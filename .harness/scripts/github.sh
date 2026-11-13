@@ -306,9 +306,10 @@
 #
 # THIS SCRIPT ENUMERATES NO CATEGORY, SEVERITY, CONFIDENCE, EFFORT OR WORKFLOW.
 # It writes the values the entry carries, so the acceptable values stay the
-# brief schema's enums and the workflows the harness defines, and a category
-# added to the schema later is a board option added rather than a second list
-# to keep in step here.
+# kinds the harness's brief-categories vocabulary declares, the brief schema's
+# enums and the workflows the harness defines, and a kind added to that
+# vocabulary later is a board option added rather than a second list to keep
+# in step here.
 #
 # It requires gh, authenticated, and jq. Both are the target's business.
 # ==========================================================================

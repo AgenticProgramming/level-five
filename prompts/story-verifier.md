@@ -263,6 +263,12 @@ approved story artifact either: nothing rewrites that mid-run, and the stage
 the pass enters at is instructed to leave it alone, so such a finding has
 nowhere to be acted on.
 
+The category a `classification` gives a finding of your own is one of these
+kinds, each given with what it means and whether it is a defect, and spelled
+exactly as it is here:
+
+{{brief_categories}}
+
 retry-guidance.json, written only when status is "failed" and a retry is
 recommended. It must satisfy this schema:
 

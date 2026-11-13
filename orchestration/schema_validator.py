@@ -2,13 +2,20 @@
 
 schemas/ is the single source of truth for every artifact shape the harness
 routes on: the same file is injected into the prompt that asks an agent to
-produce the artifact and read here to check what the agent produced.
+produce the artifact and read here to check what the agent produced. It also
+holds the vocabularies those shapes draw a list of allowed values from, each
+stated once in a file of its own, so that a list several shapes and prompts
+need is never typed out in each of them.
 
 This is a deliberately small subset of JSON Schema — type, required,
 properties, items, enum — because the harness depends on the standard
 library only. A schema keyword outside that subset raises rather than being
 silently ignored, so a schema can never claim a constraint the validator
-does not enforce.
+does not enforce. A schema node may instead refer to a vocabulary by name;
+load_schema fills that reference with an enum of the vocabulary's names, in
+its order, so what is enforced is still only an enum. The reference is not in
+the subset, so a schema read raw, with its reference unfilled, raises rather
+than validating anything.
 
 additionalProperties is not enforced by design: the failure mode that
 matters is a missing or mistyped field a later stage routes on, and an
@@ -26,6 +33,27 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 # The declared inventory of shipped schemas, beside the schemas it names.
 MANIFEST_NAME = "manifest.json"
 MANIFEST_KEY = "schemas"
+
+# The manifest's second key, declaring the vocabularies beside the schemas.
+# Its files are named apart from a schema's, so the glob that finds the
+# schemas never takes a vocabulary for one.
+VOCABULARY_MANIFEST_KEY = "vocabularies"
+VOCABULARY_SUFFIX = ".vocabulary.json"
+
+# Every key the manifest declares, one per kind of file schemas/ holds.
+MANIFEST_KEYS = (MANIFEST_KEY, VOCABULARY_MANIFEST_KEY)
+
+# A schema node carrying this keyword, naming a vocabulary, is given that
+# vocabulary's names as its enum by load_schema. It is deliberately in neither
+# set below, so validate refuses a schema whose reference was never filled.
+VOCABULARY_KEYWORD = "vocabulary"
+
+# What one entry of a vocabulary carries: its name, what it means, and whether
+# it is a defect.
+VOCABULARY_ENTRIES = "kinds"
+ENTRY_NAME = "name"
+ENTRY_DEFINITION = "definition"
+ENTRY_DEFECT = "defect"
 
 SUPPORTED_KEYWORDS = frozenset({"type", "required", "properties", "items", "enum"})
 
@@ -48,9 +76,37 @@ def schemas_dir(harness_root: Path | None = None) -> Path:
 
 
 def load_schema(name: str, harness_root: Path | None = None) -> dict:
-    """Read schemas/<name>.schema.json. Missing or malformed schemas raise."""
+    """Read schemas/<name>.schema.json, its vocabulary references filled.
+
+    Missing or malformed schemas raise. A node referring to a vocabulary is
+    given an enum of that vocabulary's names, in its order, and the reference
+    is removed; a vocabulary that cannot be loaded raises ValueError naming
+    its file, so no schema is ever loaded with a partial or empty list.
+    """
     path = schemas_dir(harness_root) / f"{name}.schema.json"
-    return json.loads(path.read_text(encoding="utf-8"))
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(schema, dict):
+        _fill_vocabularies(schema, path, harness_root)
+    return schema
+
+
+def load_schema_or_reason(
+    name: str, harness_root: Path | None = None
+) -> tuple[dict | None, str]:
+    """load_schema for a caller that raises on nothing: the schema and "", or
+    None and why the harness's own shape could not be loaded, naming the file.
+
+    The reason says the shape could not be read, never that whatever was to
+    be checked against it is malformed: nothing has been checked yet.
+    """
+    path = schemas_dir(harness_root) / f"{name}.schema.json"
+    try:
+        return load_schema(name, harness_root), ""
+    except (OSError, ValueError) as error:
+        return None, (
+            f"the harness's own {name} shape could not be loaded from {path}, "
+            f"so nothing was checked against it: {error}"
+        )
 
 
 def shipped_schemas(harness_root: Path | None = None) -> tuple[str, ...]:
@@ -62,6 +118,19 @@ def shipped_schemas(harness_root: Path | None = None) -> tuple[str, ...]:
     degrading to an empty or partial inventory, which would silently widen
     what an inventory test accepts.
     """
+    return _declared(MANIFEST_KEY, harness_root)
+
+
+def shipped_vocabularies(harness_root: Path | None = None) -> tuple[str, ...]:
+    """The declared inventory of vocabulary names, read from the same manifest.
+
+    Each names schemas/<name>.vocabulary.json. Refused on the same terms as
+    the schema inventory beside it.
+    """
+    return _declared(VOCABULARY_MANIFEST_KEY, harness_root)
+
+
+def _declared(key: str, harness_root: Path | None) -> tuple[str, ...]:
     path = schemas_dir(harness_root) / MANIFEST_NAME
     try:
         text = path.read_text(encoding="utf-8")
@@ -73,13 +142,104 @@ def shipped_schemas(harness_root: Path | None = None) -> tuple[str, ...]:
         raise ValueError(f"{path} is not parseable as JSON: {error}") from error
     if not isinstance(manifest, dict):
         raise ValueError(f"{path}: expected an object, found {type(manifest).__name__}")
-    names = manifest.get(MANIFEST_KEY)
+    names = manifest.get(key)
     if not isinstance(names, list) or not names:
-        raise ValueError(f"{path}: {MANIFEST_KEY!r} must be a non-empty array of names")
+        raise ValueError(f"{path}: {key!r} must be a non-empty array of names")
     for name in names:
         if not isinstance(name, str) or not name:
-            raise ValueError(f"{path}: every entry of {MANIFEST_KEY!r} must be a name")
+            raise ValueError(f"{path}: every entry of {key!r} must be a name")
     return tuple(names)
+
+
+def load_vocabulary(name: str, harness_root: Path | None = None) -> tuple[dict, ...]:
+    """The kinds schemas/<name>.vocabulary.json declares, in its order.
+
+    Each kind is an object carrying a name, a definition and a boolean saying
+    whether it is a defect. Anything short of a well-formed, non-empty list of
+    uniquely named kinds, at least one of them a defect, raises ValueError
+    naming the file: a missing or unreadable file, one that is not valid UTF-8,
+    one that is not JSON, an empty list, an entry without a name, a definition
+    or the defect marker, a repeated name, or no kind marked as a defect.
+    Nothing is ever read from a partial or empty list.
+    """
+    path = schemas_dir(harness_root) / f"{name}{VOCABULARY_SUFFIX}"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path} is not valid UTF-8: {error}") from error
+    except OSError as error:
+        raise ValueError(f"{path} could not be read: {error}") from error
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path} is not parseable as JSON: {error}") from error
+    if not isinstance(document, dict):
+        raise ValueError(f"{path}: expected an object, found {type(document).__name__}")
+    kinds = document.get(VOCABULARY_ENTRIES)
+    if not isinstance(kinds, list) or not kinds:
+        raise ValueError(
+            f"{path}: {VOCABULARY_ENTRIES!r} must be a non-empty array of kinds"
+        )
+    seen: set[str] = set()
+    for position, kind in enumerate(kinds, start=1):
+        if not isinstance(kind, dict):
+            raise ValueError(f"{path}: kind {position} is not an object")
+        named = kind.get(ENTRY_NAME)
+        if not isinstance(named, str) or not named:
+            raise ValueError(f"{path}: kind {position} carries no {ENTRY_NAME!r}")
+        definition = kind.get(ENTRY_DEFINITION)
+        if not isinstance(definition, str) or not definition.strip():
+            raise ValueError(
+                f"{path}: kind {named!r} carries no {ENTRY_DEFINITION!r}"
+            )
+        if not isinstance(kind.get(ENTRY_DEFECT), bool):
+            raise ValueError(
+                f"{path}: kind {named!r} carries no {ENTRY_DEFECT!r} marker "
+                "(true or false)"
+            )
+        if named in seen:
+            raise ValueError(f"{path}: the kind {named!r} is declared more than once")
+        seen.add(named)
+    if not any(kind[ENTRY_DEFECT] for kind in kinds):
+        raise ValueError(f"{path}: no kind is marked as a defect")
+    return tuple(kinds)
+
+
+def vocabulary_names(name: str, harness_root: Path | None = None) -> tuple[str, ...]:
+    """The names a vocabulary declares, in its order."""
+    return tuple(kind[ENTRY_NAME] for kind in load_vocabulary(name, harness_root))
+
+
+def _fill_vocabularies(schema: dict, path: Path, harness_root: Path | None) -> None:
+    """Replace every vocabulary reference in `schema` with an enum of names.
+
+    Walked the way unsupported_keywords walks a schema, through properties
+    and items, so every node validate reaches is filled.
+    """
+
+    def walk(node: object, where: str) -> None:
+        if not isinstance(node, dict):
+            return
+        if VOCABULARY_KEYWORD in node:
+            named = node[VOCABULARY_KEYWORD]
+            if not isinstance(named, str) or not named:
+                raise ValueError(
+                    f"{path}: {where}{VOCABULARY_KEYWORD} must name a vocabulary"
+                )
+            if "enum" in node:
+                raise ValueError(
+                    f"{path}: {where}{VOCABULARY_KEYWORD} sits beside an enum, "
+                    "so which list the node allows is ambiguous"
+                )
+            del node[VOCABULARY_KEYWORD]
+            node["enum"] = list(vocabulary_names(named, harness_root))
+        properties = node.get("properties")
+        if isinstance(properties, dict):
+            for prop, subschema in properties.items():
+                walk(subschema, f"{where}properties.{prop}.")
+        walk(node.get("items"), f"{where}items.")
+
+    walk(schema, "")
 
 
 def unsupported_keywords(schema: dict) -> list[str]:

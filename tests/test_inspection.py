@@ -126,6 +126,7 @@ import pytest
 
 import agent_runner
 import conftest
+import context_assembler
 import filed_query
 import harness_config
 import harness_source
@@ -188,13 +189,20 @@ BRIEF_REQUIRED = tuple(BRIEF_SCHEMA["required"])
 CATEGORIES = brief_enum("category")
 #: The categories a brief may carry that the Inspector does not file. Since
 #: story-098 a brief describes work rather than only a defect, so the schema
-#: accepts feature and refactor; the Inspector reads code and reports what is
-#: wrong with it, and neither is something it can find. Named here so that a
-#: category added to the schema later has to be classified as one the Inspector
-#: files or one it does not, rather than quietly leaving the prompt behind.
-NOT_THE_INSPECTORS_CATEGORIES = ("feature", "refactor")
+#: accepts kinds that are not defects; the Inspector reads code and reports
+#: what is wrong with it, and none of those is something it can find. Read off
+#: the defect marker of the vocabulary the Inspector's prompt is rendered from,
+#: since story-223 the one place a kind is classified as one the Inspector
+#: files or one it does not, so a kind added there is classified by being
+#: declared rather than by being named here.
+_KINDS = schema_validator.load_vocabulary(
+    context_assembler.BRIEF_CATEGORIES_VOCABULARY)
+NOT_THE_INSPECTORS_CATEGORIES = tuple(
+    kind[schema_validator.ENTRY_NAME] for kind in _KINDS
+    if not kind[schema_validator.ENTRY_DEFECT])
 INSPECTOR_CATEGORIES = [
-    category for category in CATEGORIES if category not in NOT_THE_INSPECTORS_CATEGORIES
+    kind[schema_validator.ENTRY_NAME] for kind in _KINDS
+    if kind[schema_validator.ENTRY_DEFECT]
 ]
 SEVERITIES = sorted(brief_enum("severity"))
 CONFIDENCES = brief_enum("confidence")
@@ -2493,15 +2501,23 @@ def flattened(text: str) -> str:
     return " ".join(text.split())
 
 
-def test_the_prompt_states_every_category_the_inspector_files():
+def test_the_prompt_states_every_category_the_inspector_files(tmp_path):
     """Derived from the schema rather than eyeballed: a category the prompt
     does not describe is one the Inspector is asked to choose blind.
 
-    The schema accepts two the Inspector does not file, and they are subtracted
-    by name so the subtraction is a classification rather than a hole: every
-    member of the enum lands on one side or the other, and one added later
-    lands on neither until somebody decides which it is."""
-    text = inspector_prompt()
+    The schema accepts kinds the Inspector does not file, and they are
+    subtracted by the vocabulary's defect marker so the subtraction is a
+    classification rather than a hole: every member of the enum lands on one
+    side or the other, because the enum and the two sides are read from the
+    one vocabulary, and the two sides share nothing.
+
+    Read from the shipped template as the inspection renders it rather than as
+    it ships: since story-223 the template carries a placeholder where the
+    kinds were, and the render hands it the kinds from the vocabulary."""
+    text = inspection._render(
+        REPO_ROOT, tmp_path, {}, inspection.Scope(path="", kind=SOURCE), (),
+        filed_query.Answer(answered=False, reason="no query ran for this test"),
+        tmp_path / "findings.json")
     for category in INSPECTOR_CATEGORIES:
         assert category in text, category
     assert set(INSPECTOR_CATEGORIES) | set(NOT_THE_INSPECTORS_CATEGORIES) == set(

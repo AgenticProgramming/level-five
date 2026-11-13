@@ -2222,15 +2222,20 @@ def live_artifact_reading_modules() -> list[str]:
 DECLARED_LIVE_ARTIFACT_READERS = {
     "test_a_brief_is_not_only_a_defect.py":
         "it builds no fixture because it has none to build: what it resolves "
-        "live are the three documents that are its subject — "
-        "schemas/story-brief.schema.json, whose widened category enum, "
-        "redefined severity and confidence and unchanged identity, field list "
-        "and required list are what the criteria are about, and "
-        "prompts/inspector.md and prompts/assist.md, because the claim is that "
-        "this repository's own two producers of briefs restate that contract "
-        "as the schema states it. A fixture schema would say only what the "
-        "module had just written into it, and a fixture prompt would say "
-        "nothing about what either producer is told. The absences it asserts "
+        "live are the documents that are its subject — "
+        "schemas/story-brief.schema.json, whose category allows the kinds the "
+        "vocabulary it refers to declares, whose severity scale orders as an "
+        "inspection's cap orders it, whose declared values each validate, "
+        "whose required fields are each required and whose identity is "
+        "unchanged, and whose redefined severity and confidence descriptions "
+        "are what the criteria are about; and prompts/inspector.md and "
+        "prompts/assist.md, rendered, because the claim is that this "
+        "repository's own two producers of briefs restate that contract as "
+        "the schema states it and are handed the kinds from the vocabulary. "
+        "Since story-223 no kind, scale or field list is typed out there: each "
+        "is read from where it is declared. A fixture schema would say only "
+        "what the module had just written into it, and a fixture prompt would "
+        "say nothing about what either producer is told. The absences it asserts "
         "of those documents are controlled against the descriptions and the "
         "sentence this story replaced, and against copies of the shipped "
         "prompts with the violation planted in them, so no assertion here "
@@ -2875,6 +2880,21 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "over a mutant of the shipped launcher that renders with the prose "
         "partial alone, over the partial that does carry the harness-layer "
         "marks, and over the superseded wording carried here as literals",
+    "test_the_kinds_a_brief_is_filed_under_are_stated_once.py":
+        "the shipped files are the subject of some of its claims and an input "
+        "to others, and the module keeps those uses apart. That no shipped "
+        "schema, prompt template or "
+        "skill carries its own copy of the kinds, and that the filing skill "
+        "enumerates neither a brief's parts nor its kinds, are claims about "
+        "what this repository ships, so schemas/, prompts/ and the skill under "
+        "plugin/ are read as they ship, and every absence is controlled over "
+        "copies with the kinds planted in them and over the superseded wording "
+        "carried as literals. That every reader takes the kinds from the "
+        "vocabulary is a claim about the readers, so the vocabulary there is "
+        "an input: the module builds a harness root whose vocabulary declares "
+        "kinds this repository does not ship and drives each reader against "
+        "it, copying the shipped schemas and templates in only because they "
+        "are what those readers load and render",
     "test_undeclared_config_keys.py":
         "its subject is this repository's own configuration keys",
     "test_validation_module_naming.py":

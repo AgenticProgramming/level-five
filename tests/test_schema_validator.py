@@ -3,8 +3,6 @@
 Fixtures are inline: nothing here reads .harness/runs/, which is gitignored
 and absent in CI.
 """
-import json
-
 import pytest
 
 import schema_validator
@@ -75,9 +73,9 @@ def test_items_errors_carry_array_index_paths():
 
 
 def test_nested_object_in_array_path_formatting():
-    schema = json.loads(
-        (schema_validator.schemas_dir() / "verification-result.schema.json").read_text()
-    )
+    # Loaded rather than read raw: the shape refers to a vocabulary that only
+    # load_schema fills, and validate refuses a reference left unfilled.
+    schema = schema_validator.load_schema("verification-result")
     instance = {
         "status": "failed",
         "retry_recommended": True,
@@ -133,9 +131,13 @@ def test_shipped_schemas_are_exactly_the_named_ones():
     names = sorted(p.name for p in directory.glob("*.schema.json"))
     assert names == sorted(f"{name}.schema.json" for name in SHIPPED)
     # The narrowed glob would ignore a stray file the old glob("*") caught,
-    # so the directory itself still holds nothing but schemas and the manifest.
+    # so the directory itself still holds nothing but schemas, the
+    # vocabularies the manifest declares beside them, and the manifest.
+    vocabularies = [f"{name}{schema_validator.VOCABULARY_SUFFIX}"
+                    for name in schema_validator.shipped_vocabularies()]
     present = sorted(p.name for p in directory.iterdir())
-    assert present == sorted(names + [schema_validator.MANIFEST_NAME])
+    assert present == sorted(
+        names + vocabularies + [schema_validator.MANIFEST_NAME])
 
 
 @pytest.mark.parametrize("name", SHIPPED)

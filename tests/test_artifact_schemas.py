@@ -139,10 +139,13 @@ def test_schemas_directory_holds_exactly_the_named_schemas(harness_root):
     directory = harness_root / "schemas"
     schemas = {p.name for p in directory.glob("*.schema.json")}
     assert schemas == {f"{name}.schema.json" for name in SHIPPED_SCHEMAS}
-    # And nothing else is in there: the narrowed glob must not let a stray
-    # file past that the previous iterdir() comparison would have caught.
+    # And nothing else is in there but the vocabularies the manifest declares
+    # beside the schemas: the narrowed glob must not let a stray file past
+    # that the previous iterdir() comparison would have caught.
+    vocabularies = {f"{name}{schema_validator.VOCABULARY_SUFFIX}"
+                    for name in schema_validator.shipped_vocabularies(harness_root)}
     present = {p.name for p in directory.iterdir()}
-    assert present == schemas | {schema_validator.MANIFEST_NAME}
+    assert present == schemas | vocabularies | {schema_validator.MANIFEST_NAME}
 
 
 def test_every_required_field_is_also_a_declared_property(harness_root):

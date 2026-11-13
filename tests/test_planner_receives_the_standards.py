@@ -173,8 +173,8 @@ from pathlib import Path
 import pytest
 
 import conftest
-from conftest import (BASELINE, ENDPOINT, repository_file_at,
-                      revision_carrying, story_diff)
+from conftest import (BASELINE, ENDPOINT, coined_name, kinds_used_by,
+                      repository_file_at, revision_carrying, story_diff)
 
 import context_assembler
 import filed_query
@@ -1532,56 +1532,6 @@ def brief_categories() -> tuple[str, ...]:
                  ["properties"]["category"]["enum"])
 
 
-def whole_word(name: str) -> str:
-    """`name` bounded, so a longer word carrying it is not a use of it."""
-    return rf"(?<![\w-]){re.escape(name)}(?![\w-])"
-
-
-#: A name coined by joining words is not something an ordinary sentence
-#: writes, so its presence is the filing vocabulary being adopted whatever
-#: the surrounding words do. Which names are of that kind is read off their
-#: own form here rather than listed, so a name added to the enum later is
-#: read the same way as the ones there today.
-WORD_JOIN = re.compile(r"[-_ ]")
-
-#: The nouns a classification is stated with. A name qualifying one of them
-#: — "a complexity problem" — is the name applied as a label rather than the
-#: word used for the thing itself, which is what "does the change add
-#: complexity the problem does not have?" does with the same word.
-CLASSIFYING_NOUNS = (
-    r"problems?", r"questions?", r"categor(?:y|ies)", r"class(?:es)?",
-    r"kinds?", r"shapes?", r"findings?", r"issues?", r"concerns?",
-    r"defects?", r"labels?", r"tags?",
-)
-
-#: The phrases that apply a classification to something, which put the name
-#: after them rather than before a noun.
-CLASSIFYING_PHRASES = (
-    r"classified as", r"categori[sz]ed as", r"filed under", r"files? under",
-    r"falls? under", r"counts? as", r"recorded as", r"reported as", r"tagged",
-)
-
-
-def coined_name(name: str) -> bool:
-    """Whether a category name is a label built by joining words rather than
-    a single word English also has an ordinary use for."""
-    return len(WORD_JOIN.split(name)) > 1
-
-
-def label_uses(name: str) -> tuple[str, ...]:
-    """The constructions that state a question by `name` rather than using
-    the word for the thing it ordinarily means: the name qualifying a noun
-    that states a classification, a phrase that applies one putting the name
-    after it, and the name standing as the label of its own item, which is
-    how a list keyed by categories is written."""
-    bounded = whole_word(name)
-    return (
-        rf"{bounded}\s+(?:{'|'.join(CLASSIFYING_NOUNS)})(?![\w-])",
-        rf"(?:{'|'.join(CLASSIFYING_PHRASES)})\s+{bounded}",
-        rf"^\s*(?:[-*]\s*)?{bounded}\s*[:—-]",
-    )
-
-
 def categories_named_by(text: str) -> list[str]:
     """Which of the brief schema's category names `text` states a question
     by, for the absence assertion and its controls to share.
@@ -1604,14 +1554,12 @@ def categories_named_by(text: str) -> list[str]:
     is the direction this reader errs in deliberately: the failure it exists
     to catch is a step that states its questions by category name, and that
     is a labelling use.
+
+    The reading itself is `conftest.kinds_used_by`, shared with every module
+    asking whether a text uses a kind as a kind; this asks it of the names
+    the brief schema's category allows.
     """
-    named = []
-    for name in brief_categories():
-        patterns = (whole_word(name),) if coined_name(name) else label_uses(name)
-        if any(re.search(pattern, text, re.IGNORECASE | re.MULTILINE)
-               for pattern in patterns):
-            named.append(name)
-    return named
+    return kinds_used_by(text, brief_categories())
 
 
 def names_a_path(candidate: str) -> bool:

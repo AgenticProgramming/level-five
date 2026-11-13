@@ -355,6 +355,15 @@ class Axis(NamedTuple):
 BRIEF_SHAPE = schema_validator.load_schema(brief_fetch.BRIEF_SCHEMA, REPO_ROOT)
 
 
+def declared_enum(name: str) -> list:
+    """Every value the brief schema allows for one of its classifying fields,
+    as the loaded schema declares it — the category's filled in from the
+    vocabulary it refers to, and the severity's still integers. The one place
+    this suite's sample briefs take a kind or a scale value from, so none of
+    them types a value out beside the declaration."""
+    return BRIEF_SHAPE["properties"][name]["enum"]
+
+
 def declared_values(name: str) -> tuple[str, ...]:
     """Every value the brief schema allows for one of its classifying fields.
 
@@ -365,7 +374,7 @@ def declared_values(name: str) -> tuple[str, ...]:
     that quietly drives nothing. Rendered as the strings a board option is
     named with, which is what turns the integer severity into an option name.
     """
-    return tuple(str(value) for value in BRIEF_SHAPE["properties"][name]["enum"])
+    return tuple(str(value) for value in declared_enum(name))
 
 
 def axis(payload_field: str, constant: str, values: tuple[str, ...]) -> Axis:
@@ -2537,15 +2546,19 @@ def a_filed_brief() -> dict:
     The workflow is derived from the definitions the harness holds rather than
     named here, because what this asserts is that the pair carries a payload
     back unchanged — a name written here would make it assert which workflows
-    this repository ships instead.
+    this repository ships instead. The kind and the scale values are taken
+    from where they are declared for the same reason: the kind is one the
+    routing does not defer, which is what lands every filing here in the
+    column `the_column_a_filing_lands_in` names, and the rest are declared
+    values whichever they are.
     """
     return {
         **AN_ENTRY,
         "slug": "the-parser-drops-the-last-token",
-        "category": "correctness",
-        "severity": 2,
-        "confidence": "high",
-        "effort": "S",
+        "category": A_REVIEWED_CATEGORY,
+        "severity": declared_enum("severity")[-1],
+        "confidence": declared_enum("confidence")[-1],
+        "effort": declared_enum("effort")[0],
         "workflow": harness_config.workflow_names(REPO_ROOT)[0],
     }
 
@@ -3262,7 +3275,7 @@ def test_a_filed_brief_carries_its_classification_on_the_board(
     The severity is asserted where it is written rather than separately: the
     payload carries it as an integer — asserted here, so the case is the one it
     claims to be — and the board carries it as the option named after it, so a
-    brief of severity 2 lands on the option named 2.
+    brief of a declared severity lands on the option named after that level.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_filed_brief()

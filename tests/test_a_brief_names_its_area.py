@@ -144,6 +144,10 @@ from test_an_inspection_records_what_it_cost import (  # noqa: F401 - shared
     no_model,
     run,
 )
+from test_inspection import (  # the severity scale's ends, read off the shape
+    HIGHEST,
+    LOWEST,
+)
 from test_a_failed_dedupe_is_visible import (  # noqa: F401 - the same run's
     ANSWERS,                                   # events.log, read the one way
     QUERY_COMMAND,
@@ -1210,13 +1214,16 @@ def test_a_suggestion_for_a_dropped_finding_is_not_printed_after_a_story(
     a line about nothing and is not written.
 
     The severity floor does the dropping, which is the harness's own way of
-    not filing a finding rather than one this module invented. The brief that
-    *was* filed is required to still get its line, so a surface that had
-    stopped printing anything at all could not pass this.
+    not filing a finding rather than one this module invented. It is set at
+    the top of the declared scale, so the finding rated there is kept and the
+    one rated at the bottom is dropped whatever the scale's levels are. The
+    brief that *was* filed is required to still get its line, so a surface
+    that had stopped printing anything at all could not pass this.
     """
+    assert LOWEST < HIGHEST, (LOWEST, HIGHEST)
     target = a_target(tmp_path, "a-suggestion-for-a-dropped-finding",
-                      **{inspection.MIN_SEVERITY_KEY: "3"})
-    kept, dropped = finding(1, severity=3), finding(2, severity=1)
+                      **{inspection.MIN_SEVERITY_KEY: str(HIGHEST)})
+    kept, dropped = finding(1, severity=HIGHEST), finding(2, severity=LOWEST)
     code, inspector = narrow_run_with(
         target, harness, monkeypatch, findings=[kept, dropped],
         suggestions=[a_suggestion(kept["slug"]),
@@ -1239,10 +1246,10 @@ def test_a_suggestion_for_a_dropped_finding_is_not_printed_after_a_story(
 
 
 def a_filed(slug: str, area: str = "") -> inspection.Filed:
-    """One filing, as a report carries it."""
+    """One filing, as a report carries it, rated at a declared severity."""
     return inspection.Filed(key=f"key-{slug}", slug=slug,
                             title=f"something to do about {slug}",
-                            severity=2, scope="src/", area=area)
+                            severity=HIGHEST, scope="src/", area=area)
 
 
 def a_report(*filed: inspection.Filed, suggestions=()) -> inspection.Report:

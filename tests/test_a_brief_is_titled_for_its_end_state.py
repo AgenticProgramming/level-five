@@ -53,9 +53,12 @@ a re-derived slug that nobody thought of is not caught; it sits beside the
 byte-for-byte assertions rather than instead of them.
 
 The shape of a brief — its fields, its required list and its enums — is held by
-`tests/test_a_brief_is_not_only_a_defect.py`, and the pre-story values recorded
-there are imported rather than written out a second time. What is asserted here
-about the shape is only what retitling could have disturbed.
+`tests/test_a_brief_is_not_only_a_defect.py`, which reads each of them from the
+schema as it loads. What is asserted here about the shape is only what
+retitling could have disturbed, and it is asserted the same way: a brief titled
+for its end state is held to every field, requirement and declared value the
+loaded schema states, so a field or a level legitimately added changes what
+the assertion iterates over and not whether it passes.
 
 Nothing here invokes a model and nothing here runs the suite.
 """
@@ -710,10 +713,15 @@ def test_no_document_asks_for_a_slug_to_be_redone_when_a_title_changes(document)
 # What retitling could have disturbed in the shape
 #
 # The fields, the required list and the enums are held by
-# `tests/test_a_brief_is_not_only_a_defect.py`, and the pre-story values it
-# records are imported here rather than written out again. What is asserted
-# here is only what a rule about how a title is pitched could have reached.
+# `tests/test_a_brief_is_not_only_a_defect.py`, read from the schema as it
+# loads. What is asserted here is only what a rule about how a title is pitched
+# could have reached, and every value it is asserted over is read the same way
+# rather than typed out, so what is held is the behaviour each value governs.
 # --------------------------------------------------------------------------
+
+#: A title pitched as this story asks — the behaviour the finished work
+#: produces, in the present tense — for the brief the shape is exercised on.
+END_STATE_TITLE = "A pending outbox entry says why it is pending"
 
 
 def test_the_title_field_gained_no_constraint_beyond_its_description():
@@ -744,22 +752,44 @@ def test_a_brief_titled_the_superseded_way_still_validates():
     assert any("$.title" in problem for problem in refused), refused
 
 
-def test_the_shape_this_story_leaves_is_the_shape_it_found():
-    """Imported rather than restated: the pre-story fields, required list and
-    enums are recorded once, in the module whose subject they are — including
-    what a later story appended beside them, so this comparison stays an
-    equality rather than becoming a containment check that a removed field
-    would pass."""
-    assert tuple(one for one in BRIEF_SCHEMA["properties"]
-                 if one not in contract.FIELDS_ADDED_SINCE) \
-        == contract.FIELDS_BEFORE
-    assert set(BRIEF_SCHEMA["properties"]) \
-        == set(contract.FIELDS_BEFORE) | set(contract.FIELDS_ADDED_SINCE)
-    assert tuple(BRIEF_SCHEMA["required"]) == contract.REQUIRED_BEFORE
-    assert BRIEF_SCHEMA["properties"]["severity"]["enum"] \
-        == contract.SEVERITIES_BEFORE
-    assert BRIEF_SCHEMA["properties"]["confidence"]["enum"] \
-        == contract.CONFIDENCES_BEFORE
+def test_a_brief_titled_for_its_end_state_is_held_to_the_rest_of_its_shape():
+    """The title no longer says that something is broken, so the fields that
+    do say it have to go on being checked, required and offered whole. That is
+    what retitling could have disturbed, and it is asserted as what the shape
+    does to one brief titled for its end state:
+
+      * the brief validates, and so does the brief carrying any value an
+        enumerated field declares in place of its own;
+      * the brief missing any one required field — its title among them — is
+        refused naming that field;
+      * any declared field given a value of a type it does not take, and any
+        enumerated field given a value it does not declare, is refused naming
+        the field.
+
+    Every field, requirement and value is read from the schema as it loads,
+    through the variants and departures the not-only-a-defect module builds
+    from it, so the refusals are the control for the acceptances: "it
+    validates" is a fact about the brief rather than about a validator that
+    has stopped deciding.
+    """
+    written = contract.brief(title=END_STATE_TITLE)
+    assert contract.problems(written) == []
+
+    enumerated = {field for field, declared in BRIEF_SCHEMA["properties"].items()
+                  if "enum" in declared}
+    assert enumerated, "the brief schema enumerates no field"
+    variants = contract.declared_variants(written)
+    assert {field for field, _, _ in variants} == enumerated
+    for field, value, variant in variants:
+        assert contract.problems(variant) == [], (field, value)
+
+    assert "title" in BRIEF_SCHEMA["required"], BRIEF_SCHEMA["required"]
+    departures = contract.forbidden_departures(written)
+    assert {field for field, _ in departures} == set(BRIEF_SCHEMA["properties"])
+    for field, departed in departures:
+        refused = contract.problems(departed)
+        assert any(f"$.{field}" in problem for problem in refused), \
+            (field, departed.get(field), refused)
 
 
 @pytest.mark.parametrize("field", ["severity", "confidence"])

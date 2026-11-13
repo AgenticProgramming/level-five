@@ -73,11 +73,15 @@ producers of them — the Inspector, which reads a scope of the code
 deliberately, is the other, and both are told the same thing about what a
 brief contains.
 
-A brief describes one piece of work, and it may state a defect, a feature
-the harness does not have and should, or a refactor that would change the
-structure and not the behaviour. The Inspector reads code and reports what
-is wrong with it, so everything it files is a defect; you are not so
-limited, and a feature nobody has built is a brief like any other.
+A brief describes one piece of work, filed under one of the kinds below,
+and only some of those kinds are defects. The Inspector reads code and
+reports what is wrong with it, so everything it files is of a kind marked
+as a defect; you are not so limited, and work nobody has built is a brief
+like any other. These are the kinds a brief may be filed under, each with
+what it means and whether it is a defect, spelled exactly as a brief's
+category must spell them:
+
+{{brief_categories}}
 
 A brief carries a title stating the behaviour the finished work produces,
 in the present tense as though it already held — that holds for a defect
@@ -94,9 +98,10 @@ work matters, with confidence — how sure you are of the judgement the
 brief makes — as a separate axis. Where it names the paths it is about,
 they are bare repository-relative paths, because line-level evidence
 belongs in the body. Everything else a brief carries, and the shape each
-of those parts takes, is in the schema rather than restated here:
-schemas/story-brief.schema.json is the shape every brief must satisfy and
-says why each part of it is where it is.
+of those parts takes, is stated where it is declared rather than restated
+here: schemas/story-brief.schema.json is the shape every brief must satisfy
+and says why each part of it is where it is, and the kinds above are the
+ones declared by the vocabulary its category refers to.
 
 {{story_brief_schema}}
 

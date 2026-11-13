@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import schema_validator
+
 PLACEHOLDER = re.compile(r"\{\{([a-z_]+)\}\}")
 
 #: The shared prose partial, injected under {{prose_layer}}. Its one home, so
@@ -41,9 +43,10 @@ def resolved_partial(
     render() is single-pass, so a partial injected into a template is not
     itself resolved afterwards; a partial carrying placeholders must therefore
     be rendered before it is injected. This is that render, in one place, so
-    the two call sites that need a partial — build_context for the workflow
-    stages, and l5-plan for the planner template, which no coordinator renders
-    — resolve it the same way rather than twice.
+    every render that needs a partial — build_context for the workflow stages,
+    inspection._render for the Inspector, scripts/l5-assist for the assist
+    session, and scripts/l5-plan for the planner template and the workflow
+    selector's prompt, which no coordinator renders — resolves it the same way.
 
     An absent partial returns None, which render() maps to the literal None,
     the optional-placeholder convention. A partial carrying no placeholders of
@@ -58,7 +61,8 @@ def resolved_partial(
 
 
 def schema_context(harness_root: Path) -> dict[str, str]:
-    """Map every artifact schema to its injectable placeholder name.
+    """Map every artifact schema to its injectable placeholder name, and
+    render the kinds a brief may be filed under.
 
     Artifact schemas are injected rather than restated inline in prompts, so
     the definition an agent is asked to satisfy is the same file the
@@ -66,17 +70,61 @@ def schema_context(harness_root: Path) -> dict[str, str]:
     {{verification_result_schema}}. A new schema file becomes an injectable
     placeholder with no code change.
 
-    This is the one place the glob lives: build_context calls it for workflow
-    stages, and l5-plan calls it for the planner template, which no
-    coordinator renders.
+    The kinds are read from the vocabulary that declares them, through the
+    reader the schemas' own fill uses, so a prompt is told exactly the kinds
+    a brief it writes is held to. They are rendered twice: every kind with
+    what it means and whether it is a defect, under {{brief_categories}}, and
+    the kinds marked as defects alone, under {{defect_categories}}. Where
+    schemas/ exists, a vocabulary that cannot be loaded raises naming its
+    file, so no prompt is rendered with a partial or empty list. A harness
+    copy with no schemas/ at all is assembled without either, exactly as it
+    is assembled without any schema.
+
+    This is the one place the glob lives and the one place the kinds are
+    rendered: build_context takes the context for workflow stages,
+    inspection._render for the Inspector, scripts/l5-assist for the assist
+    session, and scripts/l5-plan for the planner template and again for the
+    workflow selector's prompt, neither of which a coordinator renders.
     """
     context: dict[str, str] = {}
-    for schema_path in sorted((harness_root / "schemas").glob("*.schema.json")):
+    schemas = harness_root / "schemas"
+    for schema_path in sorted(schemas.glob("*.schema.json")):
         stem = schema_path.name[: -len(".schema.json")]
         context[stem.replace("-", "_") + "_schema"] = schema_path.read_text(
             encoding="utf-8"
         )
+    if schemas.is_dir():
+        context.update(brief_category_context(harness_root))
     return context
+
+
+#: The vocabulary the kinds a brief may be filed under are declared in.
+BRIEF_CATEGORIES_VOCABULARY = "brief-categories"
+
+#: The placeholders the two renderings of those kinds are injected under:
+#: every kind, and the kinds marked as defects alone.
+BRIEF_CATEGORIES_KEY = "brief_categories"
+DEFECT_CATEGORIES_KEY = "defect_categories"
+
+
+def brief_category_context(harness_root: Path) -> dict[str, str]:
+    """The two renderings of the brief kinds, one line per kind each: every
+    kind with what it means and whether it is a defect, and the kinds marked
+    as defects alone, in the form the Inspector's list has always taken.
+    Raises naming the file where the vocabulary cannot be loaded."""
+    kinds = schema_validator.load_vocabulary(BRIEF_CATEGORIES_VOCABULARY, harness_root)
+    name = schema_validator.ENTRY_NAME
+    definition = schema_validator.ENTRY_DEFINITION
+    defect = schema_validator.ENTRY_DEFECT
+    every = _dashed_lines([
+        f"{kind[name]} ({'a defect' if kind[defect] else 'not a defect'})"
+        f" — {kind[definition]}"
+        for kind in kinds
+    ])
+    defects = _dashed_lines([
+        f"{kind[name]} — {kind[definition]}" for kind in kinds if kind[defect]
+    ])
+    return {BRIEF_CATEGORIES_KEY: every, DEFECT_CATEGORIES_KEY: defects}
 
 
 @dataclass(frozen=True)

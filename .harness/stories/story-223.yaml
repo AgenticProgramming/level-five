@@ -1,0 +1,628 @@
+story:
+  id: story-223
+  title: The kinds a brief may be filed under are stated once, and every prompt, schema and document naming them reads that one statement
+  description: |
+    The kinds a brief can be filed under (a docs defect, a correctness bug, a
+    feature, a refactor and the rest) are written out in several places. They
+    are the allowed values in the brief's shape, and again in the verifier's
+    result shape. They are a list with a definition for each in the
+    Inspector's instructions, and they appear again in the assist agent's
+    instructions and in the filing skill. Tests hold those copies in
+    agreement, and some of them do it by typing the list out yet again, so a
+    legitimate change to the list turns the suite red with nothing broken.
+
+    This story gives the list one home: a single file holding each kind's
+    name, what it means, and whether it is a defect. Everything that checks a
+    brief takes the allowed values from that file, so a brief naming a kind
+    outside it is refused exactly as it is today, and the verifier's own
+    findings are held to the same list. The Inspector, the assist agent and
+    the verifier are handed the list from the file, and the filing skill
+    points at it. The skill also stops listing a brief's other parts and
+    points at the brief's shape instead. The Inspector's guidance on which
+    findings matter most stays where it is, reworded so it names no kind.
+    Tests stop pinning the kinds, the severity, confidence and effort scales
+    and the brief's field list to typed-out copies, and a new test holds the
+    claim that the list is stated once and read everywhere else.
+
+    Which kinds exist does not change, and nothing that is accepted or
+    refused today changes. The area vocabulary is left alone: it is free text
+    that nothing checks, and it stays correct as it is.
+
+    This story is planned from the brief filed under key 365. It folds in
+    brief 264, which asked the filing skill to stop restating the brief's
+    parts and to point at the brief's shape instead.
+
+    The home is a new file, schemas/brief-categories.vocabulary.json, holding
+    the kinds in today's order. Each entry carries a name, a definition and a
+    marker saying whether it is a defect. The definitions are the ones in use
+    today: the defect kinds' come from the bullets in prompts/inspector.md,
+    and feature's and refactor's come from the category description in
+    schemas/story-brief.schema.json. The file is declared in
+    schemas/manifest.json under a key of its own beside schemas. The
+    inventory check keeps exact equality in both directions between what the
+    manifest declares and what schemas/ holds, now over both kinds of file:
+    the declaration moves, and the rule is not relaxed.
+
+    schema_validator.load_schema fills a schema node that refers to the
+    vocabulary with an enum of its names, in its order. validate keeps
+    refusing any keyword it cannot honour, so a schema read raw, with its
+    reference unfilled, raises rather than passing. The constraints the
+    validator enforces stay the ones it enforces today. The category property
+    of schemas/story-brief.schema.json and both classification.category nodes
+    of schemas/verification-result.schema.json refer to the vocabulary.
+    Every path that validates a brief or a verdict already loads through
+    load_schema, so the filled list reaches all of them at once with
+    unchanged messages. Those paths are orchestration/inspection.py,
+    orchestration/brief_filing.py, orchestration/brief_fetch.py, the
+    own-brief check in orchestration/story_inspection.py, and the
+    coordinator's stage-artifact check.
+
+    context_assembler.schema_context, the one place every prompt's schema
+    placeholders already come from, also renders the vocabulary, reusing
+    _dashed_lines. It renders it twice: every kind with its definition and
+    whether it is a defect, and the defect kinds alone. It reaches the
+    verifiers through build_context, the Inspector through inspection._render,
+    the assist agent through scripts/l5-assist and the planner through
+    l5-plan, so no call site changes. prompts/inspector.md takes the defect
+    kinds in place of its bullet list. prompts/assist.md takes every kind, as
+    do prompts/story-verifier.md and prompts/refactor-verifier.md, beside the
+    sentence asking each finding of the verifier's own for a brief's
+    category. Prompts are still handed the schema files verbatim.
+
+    The Inspector's paragraphs on what deserves the most effort are reworded
+    to argue the same things without naming a kind. Breaks in parity between
+    paths, and facts stated in two places, are why the mechanism exists,
+    because no review of one change can see them. A finding citing a rule the
+    repository declares about itself is the strongest available, and a
+    drifted document is close behind. Its sentence about a repository with no
+    written rules is reworded the same way. The "What you are filing" section
+    of plugin/skills/file-a-brief/SKILL.md names the brief's shape and the
+    vocabulary as where a brief's parts and its kinds are stated, and lists
+    neither. Its opening sentence is reworded as the assist prompt's is.
+
+    brief_filing.file_brief and brief_fetch each promise to raise on nothing
+    and to report every failure as a status. Today a malformed shipped schema
+    raises out of both, and the vocabulary adds new ways to fail. Both now
+    report a brief shape or vocabulary that cannot be loaded as a refusal
+    naming the file.
+
+    What the change could break. The question about a second implementation
+    found two places where one could be written, and the plan reuses what is
+    there in both. In the system, the kinds are rendered through
+    context_assembler._dashed_lines rather than a new list renderer, and one
+    reader in schema_validator serves both the fill at load and
+    schema_context. In the machinery that validates the system, the new
+    assertion reuses existing readers rather than copying them. Those are
+    whole_word and the coined-name and label-use readers in
+    tests/test_planner_receives_the_standards.py, which tell a kind used as a
+    kind from an ordinary word, and the bullet reader in
+    tests/test_a_brief_is_not_only_a_defect.py. They move where every module
+    that needs them can import them. Searched in the system: orchestration/
+    (context_assembler, workflow_selection.candidate_block, schema_validator
+    and story_inspection._brief_vocabulary). Searched in the validating
+    machinery: tests/ (every category reader, the conftest helpers, and the
+    prompt-rendering helpers).
+
+    The question about another path doing the same job found the validation
+    paths named above, which all load through load_schema. Nothing validates
+    against a raw-read schema except tests/test_schema_validator.py, which is
+    adapted. The prompts that are told the kinds all take their placeholders
+    from schema_context. templates/scripts/github.sh and its installed copy
+    .harness/scripts/github.sh carry an identical header comment saying the
+    acceptable values stay "the brief schema's enums". Both are corrected
+    identically, since a test holds that the two copies differ only in their
+    constants. The sweep covered the source directories, the architecture
+    document and tests/. Beyond it I looked in plugin/, .harness/scripts/,
+    .harness/standards/ and README.md, in the installed skill locations under
+    ~/.claude (no copy of the skill is installed there), and in the open
+    briefs on the tracker.
+
+    The question about whether the validation can fail if the change is wrong
+    shaped the tests. The assertions that every reader takes the kinds from
+    the vocabulary run against a fixture harness whose vocabulary declares
+    invented kinds, so they fail if any reader keeps its own copy. The
+    assertion that no shipped text carries a copy is run over copies with a
+    kind planted in them. Each of the loader's refusals is driven by a
+    fixture vocabulary.
+
+    The question about a missing or unreadable value found this. A vocabulary
+    that is missing, unreadable, not JSON, empty, holding an entry without a
+    name, a definition or the defect marker, repeating a name, or marking no
+    kind as a defect is refused with a message naming the file. No path goes
+    on with a partial or empty list. The coordinator and the Inspector fail
+    loudly, as they do for a malformed schema today. Brief filing and brief
+    fetch report it as a refusal, as their contracts promise, which is the
+    gap in those contracts this story closes.
+
+    The question about written statements found these, all corrected: both
+    schemas' descriptions; the schema_validator docstring on schemas/ being
+    the single source and on the subset it enforces; the schema_context
+    docstring; the comment on story_inspection._brief_vocabulary;
+    prompts/assist.md's "in the schema rather than restated here"; the
+    Inspector's prompt; the skill; both tracker-script comments; test
+    docstrings; and the reason tests/test_baseline_honesty.py records for
+    tests/test_a_brief_is_not_only_a_defect.py. In
+    .harness/docs/ARCHITECTURE.md they are the account of the one-key
+    manifest and of what schemas/ holds, the validator's API, where the kinds
+    live and which test holds them in agreement, the paraphrase of the
+    doctrine, and story-098's account of naming the Inspector's excluded
+    kinds by hand. I looked in the same places as for the question about
+    another path.
+
+    The question about the second time through found nothing: no list is
+    cached across an attempt or a resume, every load and every render reads
+    the file, and the key a brief is filed under carries a kind's name rather
+    than its position.
+  workflow: story-workflow
+
+tasks:
+  - Create schemas/brief-categories.vocabulary.json holding exactly the
+    kinds the brief schema's category accepts at the base commit, in that
+    order. Give each its name, the definition in use today (the Inspector's
+    bullet for a defect kind, the brief schema's category description for
+    the others) and a marker saying whether it is a defect. Declare the file
+    in schemas/manifest.json under a key of its own.
+  - In orchestration/schema_validator.py, read declared vocabularies and
+    refuse loudly, naming the file, any that is missing, unreadable or
+    malformed. Have load_schema fill a node's reference to a vocabulary with
+    an enum of its names in its order. validate keeps refusing a reference
+    it was not given filled, and the constraints it enforces stay the ones
+    it enforces today.
+  - Point the category of schemas/story-brief.schema.json and both
+    classification categories of schemas/verification-result.schema.json at
+    the vocabulary. Reword their descriptions, and the brief schema's own
+    description, so that none lists or defines a kind.
+  - In context_assembler.schema_context, render the vocabulary for prompts
+    twice, reusing _dashed_lines: every kind with its definition and whether
+    it is a defect, and the defect kinds alone.
+  - In prompts/inspector.md, take the defect kinds from that rendering in
+    place of the bullet list. Reword the paragraphs on what deserves the most
+    effort, and the sentence on a repository with no written rules, so they
+    argue the same things naming no kind.
+  - In prompts/assist.md, take every kind from the rendering. Reword the
+    sentence naming a defect, a feature or a refactor, and the sentence
+    saying everything else is in the schema, so neither names a kind and both
+    stay true.
+  - In prompts/story-verifier.md and prompts/refactor-verifier.md, take every
+    kind from the rendering at the sentence asking for a brief's category on
+    each finding of the verifier's own.
+  - In plugin/skills/file-a-brief/SKILL.md, make "What you are filing" name
+    the brief's shape and the vocabulary as where a brief's parts and kinds
+    are stated, listing neither, and reword the opening sentence as the
+    assist prompt's is. The procedure, slug, title, body, area and paths
+    sections keep what they say.
+  - In orchestration/brief_filing.py and orchestration/brief_fetch.py, report
+    a brief shape or vocabulary that cannot be loaded as a refusal naming the
+    file, as both contracts already promise for every other failure.
+  - Correct the other statements the change makes untrue. Those are the
+    docstrings of schema_validator and of schema_context, and the comment on
+    story_inspection._brief_vocabulary. They are also the header comment of
+    templates/scripts/github.sh and of .harness/scripts/github.sh, corrected
+    identically in both.
+  - Adapt the existing tests the change itself breaks, and no others, so
+    that each reads the declaration rather than gaining a new literal.
+  - Write standing assertions for each of these:
+    every reader takes the kinds from the vocabulary;
+    no shipped schema, prompt template or skill carries its own copy;
+    the filing skill enumerates neither a brief's parts nor its kinds;
+    the loader's fill and each of its refusals;
+    the inventory covers the vocabulary file.
+    A module that starts reading this repository's shipped files declares it
+    in tests/test_baseline_honesty.py in the same change.
+  - Rewrite every test that holds a brief's kinds, its severity, confidence
+    or effort scale, or its field list to a typed-out copy. Each takes the
+    value from where it is declared or from a fixture of its own, and asserts
+    the behaviour the value governs.
+  - Correct .harness/docs/ARCHITECTURE.md's statements about the schema
+    inventory, the validator, where the kinds live and the Inspector's
+    doctrine, and add this story's section.
+
+acceptance_criteria:
+  - The kinds a brief may be filed under, each with its definition and
+    whether it is a defect, are declared in exactly one shipped file. That
+    file is declared in the schema inventory, and the inventory check holds
+    exact equality, in both directions, between what the manifest declares
+    and what schemas/ holds.
+  - Which kinds exist, their order and what each means are the same as at
+    the story's base commit.
+  - Loading the brief schema or the verifier's result schema gives every
+    category node exactly the vocabulary's kinds in its order. A brief or a
+    classification naming any other kind is refused with the message it was
+    refused with at the base commit.
+  - A schema carrying a reference that was not filled cannot validate
+    anything. It raises, as a schema carrying any keyword the validator
+    cannot honour does today.
+  - Each of these vocabularies is refused with a message naming the file:
+    one that is missing, unreadable or not JSON; one that is empty; one
+    holding an entry without a name, a definition or the defect marker; one
+    repeating a name; and one marking no kind as a defect. No path proceeds
+    with a partial or empty list. Brief filing and brief fetch report a brief
+    shape or vocabulary that cannot be loaded as a refusal naming the file,
+    rather than raising.
+  - Each prompt that is told the kinds takes them from the vocabulary. The
+    Inspector's rendered prompt offers exactly the kinds the vocabulary marks
+    as defects, each with its definition, in the vocabulary's order, and no
+    other kind. The rendered assist prompt and both rendered verifier prompts
+    offer every kind with its definition and whether it is a defect.
+  - No shipped schema, prompt template or skill other than the vocabulary
+    lists a kind, uses a kind's name as a kind, or restates a kind's
+    definition. Prose that happens to use an ordinary word that is also a
+    kind's name is not a use of it.
+  - The Inspector's prompt still argues three things, in words that name no
+    kind. Parity breaks between paths, and facts stated twice, deserve
+    disproportionate effort because no review of a single change can see
+    them. A finding citing a rule the repository declares about itself is the
+    strongest available. A drifted document is close behind.
+  - The filing skill states neither a brief's parts nor its kinds, and names
+    the brief's shape and the vocabulary as where they are stated.
+  - No test holds a brief's kinds, its severity, confidence or effort scale,
+    or its field list to a typed-out copy. Each test needing one of those
+    values reads it from where it is declared or supplies its own in a
+    fixture, and asserts the behaviour the value governs.
+  - Standing assertions hold that the kinds are stated once and read
+    everywhere else, and that the filing skill enumerates neither a brief's
+    parts nor its kinds. Each goes red when a reader keeps its own copy or a
+    shipped text carries one.
+  - .harness/docs/ARCHITECTURE.md describes the vocabulary, the fill at load,
+    the inventory's second kind of file and the prompts' renderings of the
+    kinds. None of its statements about the current system places the kinds
+    anywhere else.
+
+technical_plan:
+  implementation_steps:
+    - The vocabulary file is an object whose ordered list of kinds carries,
+      for each, a name, a definition and a boolean marker saying whether it
+      is a defect. Declare it in schemas/manifest.json under its own key
+      (vocabularies is proposed), so the directory glob for *.schema.json
+      does not take it for a schema and no schema placeholder is made from
+      it.
+    - In schema_validator, add a reader for the manifest's declared
+      vocabularies beside shipped_schemas. Add a reader for one vocabulary
+      that checks its shape and raises ValueError naming the file on anything
+      short of a well-formed, non-empty list of uniquely named kinds, each
+      with a definition and a marker, at least one of them a defect. Have
+      load_schema replace each node's reference keyword with an enum of the
+      named vocabulary's names. The reference keyword stays outside
+      SUPPORTED_KEYWORDS and ANNOTATION_KEYWORDS, so validate raises on one
+      left unfilled.
+    - In context_assembler.schema_context, add the two renderings. Each kind
+      is one line of the form the Inspector's bullets have today (the name, a
+      dash, the definition), produced through _dashed_lines, and the all-kinds
+      rendering also says which kinds are defects. The placeholder names
+      brief_categories and defect_categories are proposed. build_context,
+      inspection._render, scripts/l5-assist and l5-plan each take
+      schema_context whole, so none of them changes.
+    - Prompts. Over the defect rendering, the Inspector's "What to look for"
+      keeps telling it that every finding carries one of the listed kinds,
+      spelled exactly as listed. The doctrine argues by describing the
+      classes rather than naming them. The assist prompt and both verifier
+      prompts introduce the all-kinds rendering where they ask for a brief's
+      category.
+    - brief_filing and brief_fetch. Catch the failure where the brief shape
+      is loaded and return it through the refusal each already reports,
+      naming the file. The wording says the harness's own shape could not be
+      read, never that the brief is malformed.
+    - Existing tests the change breaks:
+      tests/test_schema_validator.py loads the verifier schema raw;
+      tests/test_artifact_schemas.py's directory equality must admit the
+      declared vocabulary;
+      tests/test_schema_inventory_location.py pins the manifest's keys to
+      schemas alone, and is rewritten to read the keys the validator
+      declares;
+      tests/test_planner_injection.py holds schema_context's keys to the
+      schema files alone;
+      tests/test_every_story_and_brief_opens_in_plain_english.py rebuilds
+      schemas/ file by file for a mirrored root;
+      tests/test_a_brief_is_not_only_a_defect.py compares the raw brief
+      schema with the loaded one, and reads the raw templates and the
+      category description for the kinds;
+      tests/test_inspection.py reads the raw Inspector template for the
+      kinds.
+      Another module that breaks the same way is adapted the same way: it
+      reads the declaration and gains no new literal.
+    - New validation in
+      tests/test_the_kinds_a_brief_is_filed_under_are_stated_once.py does
+      the following:
+      it builds harness roots whose vocabulary declares invented kinds, so
+      every reader is shown following the file;
+      it runs the no-copy scan over the shipped schemas, prompt templates and
+      the skill, with copies carrying a planted kind as its control;
+      it drives each loader refusal with a fixture vocabulary;
+      it holds the skill's "What you are filing" to enumerating neither a
+      brief's parts nor its kinds, with the pre-story paragraph as its
+      control.
+      The readers that tell a kind used as a kind from an ordinary word are
+      the ones tests/test_planner_receives_the_standards.py and
+      tests/test_a_brief_is_not_only_a_defect.py already have, moved where
+      every module needing them can import them.
+    - Pin rewrites. In tests/test_a_brief_is_not_only_a_defect.py the
+      typed-out kinds, scales and field lists give way to assertions of what
+      each value governs:
+      every declared kind validates, and an undeclared one is refused naming
+      the field;
+      the severity scale stays integers with the highest last, which is what
+      an inspection's cap orders on;
+      a brief using any declared value of each field validates.
+      tests/test_inspection.py reads its hand-named pair of non-defect kinds
+      from the vocabulary's marker. The sample briefs in
+      tests/test_brief_fetch.py, tests/test_plan_from_a_brief.py,
+      tests/test_filed_query.py, tests/test_a_brief_names_its_area.py and
+      tests/test_a_finding_missing_only_its_workflow_is_filed.py take their
+      kind and scale values from where those are declared.
+    - In .harness/docs/ARCHITECTURE.md, correct the statements describing the
+      one-key manifest and what schemas/ holds, the validator's API and
+      subset, where the kinds live and which test holds them in agreement,
+      and the Inspector's doctrine. Mark where story-098's account describes
+      mechanics this story replaces, and add this story's section.
+  likely_file_changes:
+    - file: schemas/brief-categories.vocabulary.json
+      stage: implementer
+      reason: The new home of the kinds, each with its name, its definition and whether it is a defect.
+    - file: schemas/manifest.json
+      stage: implementer
+      reason: Declares the vocabulary under a key of its own beside the schemas.
+    - file: schemas/story-brief.schema.json
+      stage: implementer
+      reason: The category property refers to the vocabulary, and the category and top-level descriptions stop listing or defining kinds.
+    - file: schemas/verification-result.schema.json
+      stage: implementer
+      reason: Both classification.category nodes refer to the vocabulary, and their descriptions stop restating the kinds.
+    - file: orchestration/schema_validator.py
+      stage: implementer
+      reason: Reads declared vocabularies, refuses a malformed one naming the file, fills references at load, and corrects its docstring.
+    - file: orchestration/context_assembler.py
+      stage: implementer
+      reason: schema_context renders the vocabulary for prompts, and its docstring says so.
+    - file: orchestration/brief_filing.py
+      stage: implementer
+      reason: A brief shape or vocabulary that cannot be loaded becomes a refusal naming the file.
+    - file: orchestration/brief_fetch.py
+      stage: implementer
+      reason: A brief shape or vocabulary that cannot be loaded becomes a refusal naming the file.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The comment on _brief_vocabulary says where the values are now declared.
+    - file: prompts/inspector.md
+      stage: implementer
+      reason: The defect kinds come from the rendering, and the doctrine and the no-written-rules sentence are reworded to name no kind.
+    - file: prompts/assist.md
+      stage: implementer
+      reason: Every kind comes from the rendering, and the sentences naming kinds or claiming the schema holds everything are reworded.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: Every kind comes from the rendering at the sentence asking for a brief's category.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: Every kind comes from the rendering at the sentence asking for a brief's category.
+    - file: plugin/skills/file-a-brief/SKILL.md
+      stage: implementer
+      reason: What you are filing points at the brief's shape and the vocabulary and lists neither parts nor kinds, and the opening sentence is reworded.
+    - file: templates/scripts/github.sh
+      stage: implementer
+      reason: The header comment says the acceptable values are the brief schema's enums; corrected identically to the installed copy.
+    - file: .harness/scripts/github.sh
+      stage: implementer
+      reason: The installed copy of the same header comment, corrected identically to the template.
+    - file: tests/test_schema_validator.py
+      stage: implementer
+      reason: Its path-formatting test reads the verifier's result schema raw and validates against it.
+      reverting_breaks_the_suite: The verifier's result schema now carries a reference only load_schema fills, so validating against the raw file raises; reverting the switch to load_schema turns that test red.
+    - file: tests/test_artifact_schemas.py
+      stage: implementer
+      reason: Its directory equality admits only schema files and the manifest.
+      reverting_breaks_the_suite: schemas/ now holds the declared vocabulary file, so the equality fails until it admits declared vocabularies; reverting the adaptation turns it red.
+    - file: tests/test_schema_inventory_location.py
+      stage: implementer
+      reason: It holds the manifest's keys to the schemas key alone; rewritten to read the keys the validator declares rather than updated to a new literal.
+      reverting_breaks_the_suite: The manifest gains a key of its own for vocabularies, so the assertion pinning its keys fails; reverting the rewrite turns it red.
+    - file: tests/test_planner_injection.py
+      stage: implementer
+      reason: It holds schema_context's keys to exactly the schema files.
+      reverting_breaks_the_suite: schema_context now also carries the vocabulary renderings, so the exact equality fails; reverting the adaptation turns it red.
+    - file: tests/test_every_story_and_brief_opens_in_plain_english.py
+      stage: implementer
+      reason: Its mirrored harness root rebuilds schemas/ from the schema files alone before rendering the Inspector's prompt.
+      reverting_breaks_the_suite: The render now reads the vocabulary from that root, so without it the render raises; reverting the adaptation turns the test red.
+    - file: tests/test_a_brief_is_not_only_a_defect.py
+      stage: implementer
+      reason: It compares the raw brief schema file with the loaded schema, reads the raw Inspector and assist templates for the kinds, and reads the category description for definitions.
+      reverting_breaks_the_suite: The raw file now carries a reference the loaded schema fills, the templates no longer carry the kinds, and the description no longer defines any kind, so those assertions fail; reverting the adaptation turns them red.
+    - file: tests/test_inspection.py
+      stage: implementer
+      reason: Its test that the prompt states every kind the Inspector files reads the raw template.
+      reverting_breaks_the_suite: The template no longer carries the kind names, so the test fails until it reads the rendered prompt; reverting the adaptation turns it red.
+    - file: tests/test_the_kinds_a_brief_is_filed_under_are_stated_once.py
+      stage: tester
+      reason: The standing assertions that the kinds are read everywhere from the vocabulary and stated nowhere else, the loader's fill and refusals, the inventory's coverage of the vocabulary, and the skill enumerating neither parts nor kinds.
+    - file: tests/test_a_brief_is_not_only_a_defect.py
+      stage: tester
+      reason: Its typed-out kinds, scales and field lists become assertions of what each value governs.
+    - file: tests/test_inspection.py
+      stage: tester
+      reason: Its hand-named pair of non-defect kinds is read from the vocabulary's defect marker.
+    - file: tests/test_brief_fetch.py
+      stage: tester
+      reason: Its sample brief takes its kind and scale values from where they are declared.
+    - file: tests/test_plan_from_a_brief.py
+      stage: tester
+      reason: Its sample brief takes its kind and scale values from where they are declared.
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: Its sample brief takes its kind and scale values from where they are declared.
+    - file: tests/test_a_brief_names_its_area.py
+      stage: tester
+      reason: Its findings rated by severity take the scale's ends and values from the declared scale.
+    - file: tests/test_a_finding_missing_only_its_workflow_is_filed.py
+      stage: tester
+      reason: Its finding's severity is taken from the declared scale.
+    - file: tests/test_planner_receives_the_standards.py
+      stage: tester
+      reason: The readers that tell a kind used as a kind from an ordinary word move where the new module can import them.
+    - file: tests/conftest.py
+      stage: tester
+      reason: A shared home for those readers, if that is where they move.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The new module's reading of shipped files is declared, and the reason recorded for tests/test_a_brief_is_not_only_a_defect.py is corrected.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: Corrects the statements about the inventory, the validator, where the kinds live and the doctrine, marks what story-098's account describes that this story replaces, and adds this story's section.
+
+scope:
+  modify:
+    - schemas/brief-categories.vocabulary.json
+    - schemas/manifest.json
+    - schemas/story-brief.schema.json
+    - schemas/verification-result.schema.json
+    - orchestration/schema_validator.py
+    - orchestration/context_assembler.py
+    - orchestration/brief_filing.py
+    - orchestration/brief_fetch.py
+    - orchestration/story_inspection.py
+    - prompts/inspector.md
+    - prompts/assist.md
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - plugin/skills/file-a-brief/SKILL.md
+    - templates/scripts/github.sh
+    - .harness/scripts/github.sh
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_the_kinds_a_brief_is_filed_under_are_stated_once.py
+    - tests/test_schema_validator.py
+    - tests/test_artifact_schemas.py
+    - tests/test_schema_inventory_location.py
+    - tests/test_planner_injection.py
+    - tests/test_every_story_and_brief_opens_in_plain_english.py
+    - tests/test_a_brief_is_not_only_a_defect.py
+    - tests/test_inspection.py
+    - tests/test_brief_fetch.py
+    - tests/test_plan_from_a_brief.py
+    - tests/test_filed_query.py
+    - tests/test_a_brief_names_its_area.py
+    - tests/test_a_finding_missing_only_its_workflow_is_filed.py
+    - tests/test_planner_receives_the_standards.py
+    - tests/test_baseline_honesty.py
+    - tests/conftest.py
+  do_not_modify:
+    - orchestration/inspection.py (it validates through load_schema and
+      takes its prompt placeholders from schema_context, so the kinds reach
+      it unchanged; what it accepts and refuses from a finding must stay
+      exactly as it is)
+    - orchestration/story_coordinator.py (it validates stage artifacts
+      through load_schema, so the verifier's classification is held to the
+      vocabulary with no change here; its routing, and its stopping a run on
+      an invalid verdict, must stay as they are)
+    - scripts/l5-assist (it already takes every placeholder from
+      schema_context, so the kinds reach the assist prompt with no change,
+      and it must stay a thin entry point)
+    - orchestration/story_brief.py (the identity a brief is filed under
+      treats the kind as an opaque name, and any change to what it carries
+      would refile every brief already filed)
+    - the area property of schemas/story-brief.schema.json, and
+      .harness/standards/areas.md (the area is free text nothing resolves,
+      which the brief leaves alone, and areas.md's remark that feature is a
+      value of a brief's category stays true)
+    - README.md (it says a brief carries a category, which stays true, and
+      it names no kind)
+    - the DEFERRING_CATEGORIES value in .harness/scripts/github.sh (it is
+      this repository's own choice of which kinds its board defers, reading
+      the list rather than stating it, and the template ships the value empty
+      on purpose)
+    - prompts/planner.md (its consequence questions already name no kind, so
+      a planner on a target that classifies its work differently can follow
+      them)
+    - the retry-routing categories in workflows/ (they are a different
+      vocabulary, where a failed verification is routed, and this story does
+      not touch it)
+    - the pinned finding and key in tests/test_inspection.py (they guard how
+      filing keys are built, which every key already filed depends on, and
+      the kind in them is identity input nothing checks against the list)
+    - the identity examples in tests/test_the_assist_agent_files_a_brief.py
+      (their kind is opaque input to the identity, and their expected paths
+      are worked out by hand for inputs the test supplies itself)
+    - tests/history-fixtures/ (frozen records of earlier revisions, read as
+      what was rather than what is)
+
+verification_requirements:
+  - Compare the vocabulary's kinds, in order, with the category enum of
+    schemas/story-brief.schema.json at the story's base commit. Compare each
+    definition with the meaning the base commit gave that kind: the
+    Inspector prompt's bullet for a defect kind, and the category description
+    for the others. They must be the same kinds, order and meanings. This is
+    checked once, against the base commit, and no standing test holds it.
+  - Confirm that orchestration/inspection.py, orchestration/brief_filing.py,
+    orchestration/brief_fetch.py, the own-brief check in
+    orchestration/story_inspection.py and the coordinator's stage-artifact
+    check all load the brief or verdict shape through load_schema. Confirm a
+    kind outside the vocabulary is refused on each with the message it got
+    at the base commit.
+  - Render the Inspector, assist, story verifier and refactor verifier
+    prompts. Confirm the kinds each shows come from the vocabulary with their
+    definitions, and that the Inspector's shows only the kinds marked as
+    defects.
+  - Read the Inspector prompt's reworded paragraphs against the base text,
+    and confirm they argue the same things without naming a kind.
+  - Confirm each rewritten pin now asserts the behaviour its value governs,
+    and that none was deleted, updated to today's value, or weakened.
+  - Confirm that the filing skill, both tracker-script comments and
+    .harness/docs/ARCHITECTURE.md state what the criteria require. Confirm
+    the two tracker-script copies still differ only in their constants.
+
+constraints:
+  - The kinds, their order and their meanings do not change. Every brief or
+    classification accepted or refused at the base commit is accepted or
+    refused the same way, with the same message.
+  - Validation honours no reference it was not given filled, and the
+    constraints the validator enforces are the ones it enforces today.
+  - The schema inventory check stays an exact equality in both directions.
+    It is extended to the vocabulary, and never relaxed to a subset or
+    containment check.
+  - Prompts are still handed each schema file verbatim, and no rendered
+    prompt carries an unresolved placeholder.
+  - The brief schema's two mechanical paragraphs, on bare repository-relative
+    paths and on what an entry is filed under, stand byte for byte. The
+    assist prompt's paragraph on what a brief carries still names
+    schemas/story-brief.schema.json as the shape.
+  - The Inspector files only the kinds marked as defects, as it files only
+    defect kinds today, and nothing new is refused at filing or in a run.
+  - A pin the change breaks is rewritten to accept any value. It is never
+    updated to today's value and never deleted.
+  - No test checks another test or invokes a model, and none holds a value
+    declared elsewhere to a typed-out copy. A new test module is named for
+    the behaviour it holds. Helpers are imported from where they are defined
+    rather than copied.
+  - Standard library only.
+
+gaps_left:
+  - Whether the list of kinds belongs to the harness or to the target (a
+    decision the developer has chosen not to make in this story; it is the
+    story filed beside this one, brief 366, which this story makes small by
+    giving the list one home)
+  - What becomes of briefs already filed under a kind that is later renamed
+    or removed (a different part of the system, the identity a filed brief
+    carries; it is brief 358)
+  - Tests elsewhere in the suite that pin values other than a brief's kinds,
+    scales and field list (a different part of the system, the suite's own
+    rules; filed as its own brief on 2026-11-13 under key
+    1dcc5beb6f99f17ecf5dc76e9e68960ae817c1f8c37dbfb2db98d9d0a3e046a0)
+  - The verifier sending a test that pins a value back to the stage that
+    wrote it, and the testing standard's wording of that rule (a different
+    part of the system, verification and the suite's rules; filed as its own
+    brief on 2026-11-13 under key
+    59e66c627a0c6a19a5ede27af7418d7ffc6288aac2a890d0a4b5534fdc3ca899)
+  - The verifier's result shape keeps its own copy of the severity,
+    confidence and effort scales, held in agreement with the brief's by a
+    test that reads both (a different part of the system, the scales, whose
+    level meanings need a home of their own; filed as its own brief on
+    2026-11-13 under key
+    dea31cc3cf9bc37c0f0f9fe9ae8b51b235cb8dc635dbd91c33472e644d7716d7, to be
+    planned after this story)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-13 10:53:05
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 365

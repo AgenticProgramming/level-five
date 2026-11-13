@@ -23,5 +23,8 @@
     "test-results",
     "verification-result",
     "workflow-selection"
+  ],
+  "vocabularies": [
+    "brief-categories"
   ]
 }

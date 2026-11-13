@@ -208,8 +208,13 @@ def manifest_of(root: Path) -> dict:
 
 
 def write_manifest(root: Path, names) -> None:
+    """A manifest declaring `names` as its schemas, and every other key as
+    this repository's manifest declares it, so a mutation of the schema
+    inventory leaves the rest of the declaration as it was."""
+    manifest = {**json.loads(MANIFEST.read_text(encoding="utf-8")),
+                schema_validator.MANIFEST_KEY: sorted(names)}
     (root / "schemas" / "manifest.json").write_text(
-        json.dumps({"schemas": sorted(names)}, indent=2) + "\n", encoding="utf-8")
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 # --------------------------------------------------------------------------
@@ -358,12 +363,20 @@ def test_the_search_finds_the_inventory_it_is_looking_for(tmp_path):
 
 def test_the_manifest_is_the_declaration_and_names_what_is_on_disk():
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    assert list(manifest) == ["schemas"]
+    # The keys are the ones the validator declares, one per kind of file
+    # schemas/ holds, rather than a list restated here.
+    assert list(manifest) == list(schema_validator.MANIFEST_KEYS)
     assert manifest["schemas"] == sorted(manifest["schemas"])
     on_disk = sorted(p.name[: -len(".schema.json")]
                      for p in SCHEMAS_DIR.glob("*.schema.json"))
     assert manifest["schemas"] == on_disk
     assert schema_validator.shipped_schemas() == tuple(manifest["schemas"])
+
+    suffix = schema_validator.VOCABULARY_SUFFIX
+    vocabularies = manifest[schema_validator.VOCABULARY_MANIFEST_KEY]
+    assert vocabularies == sorted(p.name[: -len(suffix)]
+                                  for p in SCHEMAS_DIR.glob(f"*{suffix}"))
+    assert schema_validator.shipped_vocabularies() == tuple(vocabularies)
 
 
 # --------------------------------------------------------------------------
@@ -655,7 +668,10 @@ def test_nothing_in_orchestration_routes_on_the_manifest():
 def test_the_injected_placeholder_set_is_exactly_what_it_was():
     context = context_assembler.schema_context(REPO_ROOT)
     expected = {f"{name.replace('-', '_')}_schema" for name in SHIPPED}
-    assert set(context) == expected
+    # Beside the schemas, exactly the renderings of the kinds a brief may be
+    # filed under, which no schema file supplies.
+    assert set(context) == expected | set(
+        context_assembler.brief_category_context(REPO_ROOT))
     assert "manifest_schema" not in context
 
     # The set is unchanged *by this story*: same schema files at both ends of

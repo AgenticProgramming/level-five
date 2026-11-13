@@ -93,6 +93,7 @@ ALREADY_FILED = "already filed"
 ALREADY_FILED_LOCALLY = "already filed by this harness"
 ALREADY_QUEUED = "already queued"
 MALFORMED = "malformed"
+SHAPE_UNREADABLE = "the harness's own brief shape could not be read"
 UNKNOWN_WORKFLOW = "names a workflow the harness does not define"
 LOST_BY_THE_QUEUE = "lost by the queue"
 
@@ -175,9 +176,15 @@ def file_brief(brief: dict, config: dict, target_root: Path,
     Raises on nothing. Every failure comes back as an outcome carrying its
     reason, so a failure to file is a status rather than a traceback.
     """
-    problems = schema_validator.validate(
-        brief, schema_validator.load_schema(BRIEF_SCHEMA, harness_root)
+    # A shape or vocabulary of the harness's own that cannot be loaded is
+    # reported as that, naming the file, and never as the brief being
+    # malformed: nothing about the brief has been judged.
+    schema, unreadable = schema_validator.load_schema_or_reason(
+        BRIEF_SCHEMA, harness_root
     )
+    if schema is None:
+        return Outcome(SHAPE_UNREADABLE, unreadable)
+    problems = schema_validator.validate(brief, schema)
     if problems:
         # Named by the field that failed rather than by the shape, so what the
         # developer is told is what to change.

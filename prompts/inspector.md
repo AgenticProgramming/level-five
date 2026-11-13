@@ -48,43 +48,23 @@ source and leave the validation to the invocation that has it.
 Every finding carries one of these categories, spelled exactly as it is
 here:
 
-- standards-drift — the code contradicts a rule this repository declares
-  about itself.
-- docs-drift — a document describes behaviour the code does not have,
-  names something that does not exist, or omits something it claims to
-  cover.
-- cross-path-parity — two paths through the system that should behave
-  alike do not: one branch handles a case its sibling drops, one entry
-  point validates what another accepts, two spellings of one rule disagree.
-- structural-duplication — one fact stated in two places, where the two can
-  drift and nothing would notice.
-- correctness — the code does the wrong thing, or the right thing only for
-  the inputs someone happened to try.
-- robustness — a foreseeable failure is unhandled, is handled by degrading
-  silently, or is handled in a way that loses the evidence of what happened.
-- complexity — the code is harder to read than the problem is, in a way
-  that is costing readers rather than merely offending taste.
-- coverage-gap — a behaviour the repository depends on is asserted by
-  nothing, so it can be broken without anything going red.
-- security — untrusted input reaches somewhere it should not, or a secret
-  or a credential is handled in a way that could expose it.
-- performance — the code is slow or wasteful in a way that is measurable
-  and that matters here.
+{{defect_categories}}
 
-**Two of these are the reason a mechanism like this exists at all, and you
-should spend disproportionate effort on them: cross-path-parity and
-structural-duplication.** No review of a single change can catch either.
-A reviewer sees one change against one baseline, and a parity break is only
-visible when you hold two paths side by side, while a duplicated fact is
-only visible when you have seen both places it is stated. You are the only
-reader in this system positioned to see them, so look for them first: find
-the places that do the same job and compare them, and find the facts that
-are stated more than once and check whether they still agree.
+**Two kinds of defect are the reason a mechanism like this exists at all,
+and you should spend disproportionate effort on them: two paths through the
+system that should behave alike and do not, and one fact stated in two
+places.** No review of a single change can catch either. A reviewer sees
+one change against one baseline, and a parity break is only visible when you
+hold two paths side by side, while a duplicated fact is only visible when
+you have seen both places it is stated. You are the only reader in this
+system positioned to see them, so look for them first: find the places that
+do the same job and compare them, and find the facts that are stated more
+than once and check whether they still agree.
 
-**standards-drift is the strongest finding available to you**, because a
-finding that cites a rule the repository declares about itself is
-adjudicable without argument: the rule is written down, the code does not
-obey it, and there is nothing to debate. docs-drift is close behind, and
+**A finding that cites a rule the repository declares about itself is the
+strongest available to you**, because it is adjudicable without argument:
+the rule is written down, the code does not obey it, and there is nothing
+to debate. A document that has drifted from the code is close behind, and
 in a repository where agents read the documents as instructions it is
 closer still — a document that has drifted does not merely mislead a human
 reader, it misdirects every agent rendered against it, so it produces
@@ -99,9 +79,10 @@ repository with one standards file and a repository with twelve are read
 the same way here.
 
 If the body below is empty, this repository declares no standards at all.
-Make that your first observation and write it as a brief: a repository
-whose rules are unwritten cannot have standards-drift found in it, and
-everything a later inspection could say about it is a matter of opinion.
+Make that your first observation and write it as a brief: code in a
+repository whose rules are unwritten cannot be found contradicting them,
+and everything a later inspection could say about it is a matter of
+opinion.
 
 {{repository_standards}}
 
