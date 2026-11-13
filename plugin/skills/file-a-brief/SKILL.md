@@ -1,14 +1,14 @@
 ---
 name: file-a-brief
-description: File a story brief into the harness outbox. Use when the developer wants a harness improvement, defect, feature or refactor written up and filed so it can later be planned into a story, or when they ask you to file the brief you have just written.
+description: File a story brief into the harness outbox. Use when the developer wants a harness improvement, a defect or any other piece of work written up and filed so it can later be planned into a story, or when they ask you to file the brief you have just written.
 ---
 
 # Filing a story brief
 
 A brief is a pre-planning artifact: one piece of work, the case for it, and
-the evidence behind it. It may state a defect, a feature the harness does not
-have and should, or a refactor that changes the structure and not the
-behaviour.
+the evidence behind it. It is filed under one of the kinds the harness
+declares, and only some of those kinds are defects: work nobody has built is
+a brief like any other.
 
 Filing one puts it in the harness's durable local queue, from which it reaches
 a tracker when that queue is next drained. **Nothing executes a brief and
@@ -20,12 +20,12 @@ filing one they did not ask for is not.
 
 ## What you are filing
 
-`schemas/story-brief.schema.json` in the harness checkout is the shape, and it
-says why each part of it is where it is. Read it rather than working from
-memory. Its required parts are a title, a slug, a body, a category, a
-severity, a confidence, an effort and the workflow the work should be planned
-under; it may also carry the paths the work is about, the area of the system it
-concerns, and what a story planned from it should deliberately leave alone.
+`schemas/story-brief.schema.json` in the harness checkout is the shape. It
+states every part a brief carries, which of them are required, and why each
+part is where it is. `schemas/brief-categories.vocabulary.json` beside it is
+where the kinds a brief's category may name are stated, with what each means
+and which of them are defects. Read both rather than working from memory, and
+take a brief's parts and its kinds from them rather than from this skill.
 
 ### The slug
 
@@ -46,8 +46,8 @@ The title is prose, and it is deliberately not part of what the brief is filed
 under — which is what makes it safe to rewrite in the tracker later, where a
 rewritten slug would file a duplicate. What it must say is the behaviour the
 finished work produces, written in the present tense as though it already
-held. That is the rule whether the brief reports a defect, a feature or a
-refactor: `l5-status shows what each queued brief is waiting on`, not `l5-status
+held. That is the rule whatever kind of work the brief reports, a defect or
+not: `l5-status shows what each queued brief is waiting on`, not `l5-status
 says nothing about why a brief is stuck`.
 
 Two things come with it. The behaviour has to pick this work out from the work
@@ -152,6 +152,8 @@ from what the system does instead.
    - already queued — the local queue holds it written down and no tracker
      has seen it yet;
    - malformed, naming the field that failed;
+   - the harness's own brief shape could not be read, naming the file — the
+     brief itself was not judged;
    - naming a workflow the harness does not define;
    - dropped by the queue, which is an item that was lost and never a key.
 

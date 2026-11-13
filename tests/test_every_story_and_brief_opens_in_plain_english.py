@@ -75,7 +75,6 @@ Nothing here invokes a model and nothing here runs the suite.
 """
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -956,14 +955,56 @@ def test_a_story_whose_description_is_one_line_still_validates():
     assert any("description" in problem for problem in refused), refused
 
 
-def test_the_brief_schemas_shape_is_the_shape_the_contract_records():
-    """Required list, fields and enums, held to the record the not-only-a-
-    defect module keeps of them: description text changed and nothing else."""
-    assert tuple(BRIEF_SCHEMA["required"]) == contract.REQUIRED_BEFORE
-    assert set(BRIEF_SCHEMA["properties"]) \
-        == set(contract.FIELDS_BEFORE) | set(contract.FIELDS_ADDED_SINCE)
-    assert BRIEF_SCHEMA["properties"]["severity"]["enum"] == contract.SEVERITIES_BEFORE
-    assert BRIEF_SCHEMA["properties"]["confidence"]["enum"] == contract.CONFIDENCES_BEFORE
+#: A body written the way this story asks — plain paragraphs first, the
+#: citation after them — for the brief the rest of the shape is exercised on.
+PLAIN_FIRST_BODY = (
+    "Two readers of the queue disagree about when an entry is still waiting, "
+    "so a developer sees one count on the board and another in the report.\n\n"
+    "The work makes both read one definition. It leaves the queue's layout "
+    "alone, which stays correct as it is.\n\n"
+    "The two readings are at orchestration/outbox.py:1 and "
+    "orchestration/filed_query.py:1."
+)
+
+
+def test_a_brief_whose_body_opens_in_plain_english_is_held_to_the_rest_of_its_shape():
+    """The story changed what the body's description asks of a writer, and
+    nothing it changed may have reached what the shape decides. That is
+    asserted as what the shape does to one brief whose body opens in plain
+    paragraphs:
+
+      * the brief validates, and so does the brief carrying any value an
+        enumerated field declares in place of its own;
+      * the brief missing any one required field — its body among them — is
+        refused naming that field;
+      * any declared field given a value of a type it does not take, and any
+        enumerated field given a value it does not declare, is refused naming
+        the field.
+
+    Every field, requirement and value is read from the brief schema as it
+    loads, through the variants and departures the not-only-a-defect module
+    builds from it, rather than held to a copy typed out beside it — so a
+    field or a level legitimately added changes what is iterated over and not
+    whether this passes. The refusals are the control for the acceptances.
+    """
+    written = contract.brief(body=PLAIN_FIRST_BODY)
+    assert contract.problems(written) == []
+
+    enumerated = {field for field, declared in BRIEF_SCHEMA["properties"].items()
+                  if "enum" in declared}
+    assert enumerated, "the brief schema enumerates no field"
+    variants = contract.declared_variants(written)
+    assert {field for field, _, _ in variants} == enumerated
+    for field, value, variant in variants:
+        assert contract.problems(variant) == [], (field, value)
+
+    assert "body" in BRIEF_SCHEMA["required"], BRIEF_SCHEMA["required"]
+    departures = contract.forbidden_departures(written)
+    assert {field for field, _ in departures} == set(BRIEF_SCHEMA["properties"])
+    for field, departed in departures:
+        refused = contract.problems(departed)
+        assert any(f"$.{field}" in problem for problem in refused), \
+            (field, departed.get(field), refused)
 
 
 # --------------------------------------------------------------------------
@@ -1086,7 +1127,9 @@ def test_the_inspector_render_against_a_layer_without_the_entry_lacks_it(
             path.read_text(encoding="utf-8"), encoding="utf-8")
     (root / "prompts" / PROSE_LAYER).write_text(
         without_the_entry(prose_layer()), encoding="utf-8")
-    for path in (REPO_ROOT / "schemas").glob("*.schema.json"):
+    # Every file schemas/ holds, the vocabularies the schemas refer to among
+    # them, since the render reads the kinds from the mirror too.
+    for path in (REPO_ROOT / "schemas").iterdir():
         (root / "schemas" / path.name).write_text(
             path.read_text(encoding="utf-8"), encoding="utf-8")
 
@@ -1105,10 +1148,10 @@ def test_the_inspector_render_against_a_layer_without_the_entry_lacks_it(
                    if phrase not in only.get(requirement, ())]
         assert missing(rendered, tuple(carried)) == [], requirement
     assert BRIEF_BODY_FIELD["description"] in rendered
-    # The mirrored schema is the shipped one, read back whole: the render
-    # carried it from the mirror rather than from this repository.
-    assert json.loads((root / "schemas" / f"{inspection.BRIEF_SCHEMA}.schema.json")
-                      .read_text(encoding="utf-8")) == BRIEF_SCHEMA
+    # The mirrored schema is the shipped one, loaded back whole from the
+    # mirror: the render carried it from the mirror rather than from this
+    # repository.
+    assert schema_validator.load_schema(inspection.BRIEF_SCHEMA, root) == BRIEF_SCHEMA
 
 
 def test_the_shipped_documents_are_the_ones_these_assertions_read():

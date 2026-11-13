@@ -59,7 +59,7 @@ from pathlib import Path
 
 import pytest
 
-from test_filed_query import fixture_command, fixture_file
+from test_filed_query import declared_enum, fixture_command, fixture_file
 from test_plan_commit import (  # noqa: F401 - shared idioms
     Planning,
     bare_remote,
@@ -116,16 +116,17 @@ def a_brief(**overrides) -> dict:
     Its workflow is one of the definitions the built harness root holds, so
     "the session was rendered against the workflow the brief named" is an
     observation about a definition this suite wrote rather than about one this
-    repository happens to ship.
+    repository happens to ship. Its kind and its scale values are declared
+    ones, taken from the brief schema rather than typed out here.
     """
     brief = {
         "title": "the parser drops the last token",
         "slug": "parser-drops-last-token",
         "body": "The reader stops one token early; see src/parser.py:118.",
-        "category": "correctness",
-        "severity": 3,
-        "confidence": "high",
-        "effort": "M",
+        "category": declared_enum("category")[0],
+        "severity": declared_enum("severity")[-1],
+        "confidence": declared_enum("confidence")[-1],
+        "effort": declared_enum("effort")[0],
         "workflow": ADDING["name"],
         "paths": ["src/parser.py", "src/reader.py"],
         "not_in_scope": ["rewriting the tokenizer"],

@@ -1,0 +1,66 @@
+{
+  "title": "brief-categories",
+  "description": "The kinds of work a brief may be filed under, stated here once. Each carries its name, what it means, and whether it is a defect: a defect is the system failing to do what it already claims to do, which is what separates it from behaviour never claimed and from a rearrangement claiming nothing new, so no kind marked as a defect overlaps one that is not. Every schema node that refers to this vocabulary is given these names, in this order, as its allowed values when the schema is loaded, and every prompt that is told the kinds is handed them from here. A kind's name is part of what a brief is filed under, so a name is never respelled: the kinds marked as defects are spelled and ordered as the Inspector has always spelled and ordered them, and a brief filed before the others existed keeps the key it was filed under.",
+  "kinds": [
+    {
+      "name": "standards-drift",
+      "definition": "the code contradicts a rule this repository declares about itself.",
+      "defect": true
+    },
+    {
+      "name": "docs-drift",
+      "definition": "a document describes behaviour the code does not have, names something that does not exist, or omits something it claims to cover.",
+      "defect": true
+    },
+    {
+      "name": "cross-path-parity",
+      "definition": "two paths through the system that should behave alike do not: one branch handles a case its sibling drops, one entry point validates what another accepts, two spellings of one rule disagree.",
+      "defect": true
+    },
+    {
+      "name": "structural-duplication",
+      "definition": "one fact stated in two places, where the two can drift and nothing would notice.",
+      "defect": true
+    },
+    {
+      "name": "correctness",
+      "definition": "the code does the wrong thing, or the right thing only for the inputs someone happened to try.",
+      "defect": true
+    },
+    {
+      "name": "robustness",
+      "definition": "a foreseeable failure is unhandled, is handled by degrading silently, or is handled in a way that loses the evidence of what happened.",
+      "defect": true
+    },
+    {
+      "name": "complexity",
+      "definition": "the code is harder to read than the problem is, in a way that is costing readers rather than merely offending taste.",
+      "defect": true
+    },
+    {
+      "name": "coverage-gap",
+      "definition": "a behaviour the repository depends on is asserted by nothing, so it can be broken without anything going red.",
+      "defect": true
+    },
+    {
+      "name": "security",
+      "definition": "untrusted input reaches somewhere it should not, or a secret or a credential is handled in a way that could expose it.",
+      "defect": true
+    },
+    {
+      "name": "performance",
+      "definition": "the code is slow or wasteful in a way that is measurable and that matters here.",
+      "defect": true
+    },
+    {
+      "name": "feature",
+      "definition": "behaviour the system does not have and should: nothing is wrong with what is there, and what is missing was never built.",
+      "defect": false
+    },
+    {
+      "name": "refactor",
+      "definition": "a change of structure that carries no change of behaviour: everything the system does it goes on doing, and what moves is how it is arranged.",
+      "defect": false
+    }
+  ]
+}

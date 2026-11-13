@@ -87,6 +87,7 @@ import schema_validator
 
 from test_inspection import (
     BRIEF_REQUIRED,
+    HIGHEST,
     MALFORMED,
     MIRROR_WORKFLOW,
     MIRROR_WORKFLOWS,
@@ -551,10 +552,10 @@ def test_the_fallback_is_spelled_in_exactly_one_file_the_harness_ships(tmp_path)
 
 
 def a_filed(slug: str, *, supplied: bool = False) -> inspection.Filed:
-    """One filing, as a report carries it."""
+    """One filing, as a report carries it, rated at a declared severity."""
     return inspection.Filed(key=f"key-{slug}", slug=slug,
                             title=f"something to do about {slug}",
-                            severity=2, scope="src/",
+                            severity=HIGHEST, scope="src/",
                             workflow_supplied=supplied)
 
 

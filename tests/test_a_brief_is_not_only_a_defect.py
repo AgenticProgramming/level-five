@@ -11,22 +11,33 @@ just asked for cannot be imagined.
 What this module holds is the widened contract and the two prompts that restate
 it:
 
-  * both appended categories validate, every category the schema accepted
-    before is still accepted, and the ten keep their positions ahead of the two;
-  * the severity and confidence enums are unchanged in membership and in type,
-    the declared fields and the required list are unchanged, so a brief written
-    against the previous schema validates unchanged;
-  * what a brief is filed under is untouched, and one brief written twice with
-    its title rewritten and its severity changed still files one entry;
+  * every kind the vocabulary declares validates, in the vocabulary's order,
+    and a kind it does not declare is refused naming the field;
+  * the severity scale is integers with the highest last, which is what an
+    inspection's cap orders on, and a brief carrying any declared value of
+    each classifying field validates, while every required field is still
+    required, field by field;
+  * what a brief is filed under is untouched, a brief of any declared kind is
+    filed under the same members, and one brief written twice with its title
+    rewritten and its severity changed still files one entry;
   * no description defines severity by what happens if the finding is left
     alone, none defines confidence solely as whether the finding is real, and
     none calls the brief's subject a defect without also saying that work to be
     done is a brief's subject too;
-  * `prompts/assist.md` says a brief may state a defect, a feature or a
-    refactor and restates severity and confidence in the schema's terms;
-  * `prompts/inspector.md` still lists its own categories, still carries its two
-    mechanical rules and its slug derivation, and its slug sentence is scoped to
-    the briefs the Inspector writes.
+  * `prompts/assist.md` says a brief may be of a kind that is not a defect, is
+    handed every kind the vocabulary declares, and restates severity and
+    confidence in the schema's terms;
+  * `prompts/inspector.md`, rendered, still lists its own categories, and it
+    still carries its two mechanical rules and its slug derivation, and its slug
+    sentence is scoped to the briefs the Inspector writes.
+
+Since story-223 the kinds are stated once, in the vocabulary the brief schema's
+category refers to, and the prompts are handed them when they are rendered, so
+what is said of the kinds here is read from that vocabulary and from rendered
+prompts rather than from the raw schema and templates. No kind, scale or field
+list is typed out here either: each value is read from where it is declared,
+and what is asserted of it is the behaviour it governs, so adding a kind or a
+level to the declaration is not a red suite with nothing broken.
 
 The shipped schema and the two shipped prompts are read live, because they
 *are* the subject: a fixture schema would say only what this module had just
@@ -39,10 +50,10 @@ descriptions are carried as constants and each scan is run over them, so a
 silence below is a fact about the text rather than about a search that has
 stopped looking; the prompt scans are run over copies of the shipped prompts
 with the violation planted in them. Nothing here resolves this repository's
-commit graph: the previous contract is recorded as literal values, which is
-what it is — a fact about a document a reader of this file cannot see — and
-recording it that way keeps these assertions still under a rebase, a squash or
-a rename.
+commit graph: the superseded descriptions are recorded as literal values, which
+is what they are — a fact about a document a reader of this file cannot see —
+and recording them that way keeps these assertions still under a rebase, a
+squash or a rename.
 
 Nothing here invokes a model and nothing here runs the suite.
 """
@@ -52,12 +63,23 @@ import re
 
 import pytest
 
+import context_assembler
 import inspection
 import outbox
 import schema_validator
+from conftest import categories_the_prompt_lists
 
 REPO_ROOT = Path(inspection.__file__).resolve().parents[1]
 PROMPTS = REPO_ROOT / "prompts"
+
+#: The brief schema as the file ships, its vocabulary reference unfilled.
+SHIPPED_BRIEF_SCHEMA = REPO_ROOT / "schemas" / f"{inspection.BRIEF_SCHEMA}.schema.json"
+
+#: The vocabulary the shipped category refers to, read off the raw file rather
+#: than named here, and the kinds it declares.
+CATEGORY_VOCABULARY = json.loads(SHIPPED_BRIEF_SCHEMA.read_text(encoding="utf-8"))[
+    "properties"]["category"][schema_validator.VOCABULARY_KEYWORD]
+KINDS = schema_validator.load_vocabulary(CATEGORY_VOCABULARY)
 
 #: The two shapes as they ship. The brief schema is the subject of nearly
 #: everything below; the envelope's is here only so a name the Inspector's
@@ -82,8 +104,21 @@ SEVERITIES = PROPERTIES["severity"]["enum"]
 CONFIDENCES = PROPERTIES["confidence"]["enum"]
 EFFORTS = PROPERTIES["effort"]["enum"]
 
+#: The kinds the vocabulary marks as defects, which are the ones the Inspector
+#: files, and the rest, which are work somebody wants done — both in the
+#: vocabulary's order and read off its marker rather than named here.
+DEFECT_KINDS = [kind[schema_validator.ENTRY_NAME] for kind in KINDS
+                if kind[schema_validator.ENTRY_DEFECT]]
+OTHER_KINDS = [kind[schema_validator.ENTRY_NAME] for kind in KINDS
+               if not kind[schema_validator.ENTRY_DEFECT]]
+
+#: Every field whose values the loaded schema enumerates, read off the schema
+#: rather than listed, with the values each may take.
+ENUMERATED = {name: prop["enum"] for name, prop in PROPERTIES.items()
+              if "enum" in prop}
+
 # --------------------------------------------------------------------------
-# The contract as it stood before this story
+# What this story replaced
 #
 # Literal values rather than a text recovered from this repository's history.
 # What is being asserted is that a document a reader of this file cannot see
@@ -92,41 +127,6 @@ EFFORTS = PROPERTIES["effort"]["enum"]
 # move under a rebase, a squash or a rename, none of which is a property of
 # the contract.
 # --------------------------------------------------------------------------
-
-#: The categories the schema accepted before this story, in the order it
-#: listed them. They are also exactly the kinds of defect the Inspector reports.
-CATEGORIES_BEFORE = (
-    "standards-drift",
-    "docs-drift",
-    "cross-path-parity",
-    "structural-duplication",
-    "correctness",
-    "robustness",
-    "complexity",
-    "coverage-gap",
-    "security",
-    "performance",
-)
-
-#: The two this story appends, in the order it appends them.
-APPENDED_CATEGORIES = ("feature", "refactor")
-
-SEVERITIES_BEFORE = [1, 2, 3]
-CONFIDENCES_BEFORE = ["low", "medium", "high"]
-EFFORTS_BEFORE = ["S", "M", "L"]
-
-FIELDS_BEFORE = ("title", "slug", "body", "category", "severity", "confidence",
-                 "effort", "workflow", "paths", "not_in_scope")
-
-#: What a later story appended beside them, each optional and each named here
-#: rather than the comparison below being loosened into a containment check.
-#: Held shut from both sides: a field added to the schema without an entry here
-#: fails, and an entry naming a field the schema no longer declares fails too.
-#: The required list is untouched by every one of them, which is what keeps the
-#: second half of that comparison an exact equality.
-FIELDS_ADDED_SINCE = ("area",)
-REQUIRED_BEFORE = ("title", "slug", "body", "category", "severity",
-                   "confidence", "effort", "workflow")
 
 #: What a brief is filed under, and the order `inspection.identity` returns it
 #: in. Widening what a brief may say must not touch this: a brief filed before
@@ -219,6 +219,33 @@ def problems(instance: dict) -> list[str]:
     return schema_validator.validate(instance, BRIEF_SCHEMA)
 
 
+def declared_variants(written: dict) -> list[tuple[str, object, dict]]:
+    """`written` carrying, in place of its own, each value a field the loaded
+    schema enumerates declares — one variant per value, beside its field and
+    its value. Read off the schema, so a value declared there is a variant here
+    without this module being told about it."""
+    return [(field, value, {**written, field: value})
+            for field, values in ENUMERATED.items() for value in values]
+
+
+def forbidden_departures(written: dict) -> list[tuple[str, dict]]:
+    """Every brief departing from `written` in one way the loaded schema
+    forbids, beside the field the departure is in: a required field taken
+    away, a declared field given a value of a type it does not take, and an
+    enumerated field given a value it does not declare. Read off the schema,
+    so a field, a requirement or a value added there is a departure here
+    without this module being told about it."""
+    taken_away = [(missing, {name: value for name, value in written.items()
+                             if name != missing})
+                  for missing in REQUIRED_FIELDS]
+    mistyped = [(field, {**written,
+                         field: [] if declared.get("type") == "object" else {}})
+                for field, declared in PROPERTIES.items()]
+    undeclared = [(field, {**written, field: "zzz-no-enum-declares-this-value"})
+                  for field in ENUMERATED]
+    return taken_away + mistyped + undeclared
+
+
 # --------------------------------------------------------------------------
 # What the schema accepts
 # --------------------------------------------------------------------------
@@ -226,11 +253,12 @@ def problems(instance: dict) -> list[str]:
 
 @pytest.mark.parametrize("category", CATEGORIES)
 def test_a_brief_carrying_each_declared_category_validates(category):
-    """Both appended categories and all ten that preceded them, one case each.
+    """Every kind the vocabulary declares, defects and the rest, one case each.
 
-    Parametrized over the enum rather than over a list written here, so a
-    category the schema gains is validated the moment it is declared. The
-    control is below: a category outside the enum is refused, naming the field.
+    Parametrized over the enum the schema is loaded with rather than over a
+    list written here, so a kind the vocabulary gains is validated the moment
+    it is declared. The control is below: a category outside the enum is
+    refused, naming the field.
     """
     assert problems(brief(category=category)) == [], category
 
@@ -242,55 +270,75 @@ def test_a_category_outside_the_enum_is_still_refused_naming_the_field():
     assert any("$.category" in problem for problem in refused), refused
 
 
-def test_the_ten_earlier_categories_keep_their_positions_ahead_of_the_two():
-    """Appended, not merged in: a brief filed before this story keeps the key
-    it was filed under, and the key carries the category."""
-    assert tuple(CATEGORIES[:len(CATEGORIES_BEFORE)]) == CATEGORIES_BEFORE
-    assert tuple(CATEGORIES[len(CATEGORIES_BEFORE):]) == APPENDED_CATEGORIES
+def test_the_schema_allows_the_vocabularys_kinds_in_the_vocabularys_order():
+    """What a brief may be filed under is what the vocabulary declares, in its
+    order, and nothing the schema states for itself. The order is the
+    vocabulary's to decide; what this holds is that loading the schema neither
+    drops a kind, nor adds one, nor reorders them — the identity carries a
+    kind by name, so a key never depends on where in the list it sits."""
+    assert CATEGORIES == [kind[schema_validator.ENTRY_NAME] for kind in KINDS]
+    assert DEFECT_KINDS, "the vocabulary marks no kind as a defect"
 
 
-def test_the_severity_and_confidence_enums_are_unchanged_in_value_and_in_type():
-    """Membership, order and type. `severity` staying integer matters beyond
-    validation: `orchestration/inspection.py` orders on it when it caps an
-    inspection, and a string enum would order alphabetically and silently."""
-    assert SEVERITIES == SEVERITIES_BEFORE
-    assert CONFIDENCES == CONFIDENCES_BEFORE
-    assert EFFORTS == EFFORTS_BEFORE
+def test_the_severity_scale_is_integers_ordered_as_the_cap_orders_them():
+    """`orchestration/inspection.py` orders on severity when it caps an
+    inspection, so what the scale governs is that ordering: integers, which
+    order numerically where a string scale would order alphabetically and
+    silently, with the highest last. Driven through the cap itself, which,
+    handed one finding at every declared level and room for one, keeps the
+    finding at the highest."""
     assert all(isinstance(level, int) and not isinstance(level, bool)
                for level in SEVERITIES), SEVERITIES
-    assert max(SEVERITIES) == SEVERITIES[-1]
+    assert SEVERITIES == sorted(SEVERITIES), SEVERITIES
+    assert len(set(SEVERITIES)) == len(SEVERITIES) > 1, SEVERITIES
+
+    found = [inspection._Found(finding=brief(slug=f"at-severity-{level}",
+                                             severity=level), scope=None)
+             for level in SEVERITIES]
+    kept, excluded = inspection.capped(found, 1)
+    assert [one.finding["severity"] for one in kept] == [SEVERITIES[-1]]
+    assert sorted(one.finding["severity"] for one in excluded) \
+        == SEVERITIES[:-1]
 
 
-def test_no_field_was_removed_and_the_required_list_is_unchanged():
-    """This story added none, and what a later one added is declared above.
+def test_every_required_field_is_declared_and_a_brief_needs_nothing_else():
+    """The field list governs what a brief must carry and what it may: every
+    required field is one the schema declares, and a brief carrying the
+    required fields and nothing else validates — the half that matters for a
+    brief written before an optional field existed, since a field nothing
+    requires cannot make one fail. Each required field still being required is
+    the parametrized refusal below."""
+    assert REQUIRED_FIELDS, "the brief schema requires nothing"
+    assert set(REQUIRED_FIELDS) <= set(DECLARED_FIELDS), \
+        sorted(set(REQUIRED_FIELDS) - set(DECLARED_FIELDS))
+    assert set(DECLARED_FIELDS) - set(REQUIRED_FIELDS), \
+        "the brief schema declares no optional field"
 
-    The fields this story found are still every field the schema declares
-    except the ones named as appended, still in the order it found them, and
-    the required list is exactly what it was — which is the half that matters
-    for a brief written before any of this, since a field nothing requires
-    cannot make one fail.
-    """
-    assert set(DECLARED_FIELDS) == set(FIELDS_BEFORE) | set(FIELDS_ADDED_SINCE)
-    assert tuple(one for one in DECLARED_FIELDS
-                 if one not in FIELDS_ADDED_SINCE) == FIELDS_BEFORE
-    assert REQUIRED_FIELDS == REQUIRED_BEFORE
-
-
-@pytest.mark.parametrize("category", CATEGORIES_BEFORE)
-def test_a_brief_written_against_the_previous_schema_validates_unchanged(
-        category):
-    """The whole of what a brief could have said before this story: any of the
-    ten categories, the highest severity, the highest confidence, the largest
-    effort, and the two optional fields carried."""
-    written = brief(category=category, severity=SEVERITIES_BEFORE[-1],
-                    confidence=CONFIDENCES_BEFORE[-1],
-                    effort=EFFORTS_BEFORE[-1],
-                    paths=["orchestration/inspection.py"],
-                    not_in_scope=["the queue, which this brief does not touch"])
-    assert problems(written) == [], category
+    bare = {name: value for name, value in brief().items()
+            if name in REQUIRED_FIELDS}
+    assert set(bare) == set(REQUIRED_FIELDS)
+    assert problems(bare) == []
 
 
-@pytest.mark.parametrize("missing", REQUIRED_BEFORE)
+@pytest.mark.parametrize("field,value", [
+    pytest.param(field, value, id=f"{field}-{value}")
+    for field, values in ENUMERATED.items() for value in values])
+def test_a_brief_carrying_any_declared_value_of_each_field_validates(
+        field, value):
+    """Any value the schema declares for any field it enumerates, with the two
+    optional lists carried, so no declared value is one a brief cannot be
+    written with. The control is the refusal of an undeclared category above;
+    the same validator refuses an undeclared value of any of these fields."""
+    written = brief(paths=["orchestration/inspection.py"],
+                    not_in_scope=["the queue, which this brief does not touch"],
+                    **{field: value})
+    assert problems(written) == [], (field, value)
+
+    outside = brief(**{field: "zzz-no-enum-carries-this-value"})
+    assert any(f"$.{field}" in problem for problem in problems(outside)), field
+
+
+@pytest.mark.parametrize("missing", REQUIRED_FIELDS)
 def test_a_brief_missing_a_required_field_is_still_refused(missing):
     """The control for the acceptance above: `required` still bites, field by
     field, so "it validates" is a fact about the brief rather than about a
@@ -314,11 +362,11 @@ def test_what_a_brief_is_filed_under_is_still_kind_category_paths_and_slug():
     assert identity["slug"] == brief()["slug"]
 
 
-@pytest.mark.parametrize("category", APPENDED_CATEGORIES)
-def test_a_brief_in_an_appended_category_is_filed_under_the_same_members(
+@pytest.mark.parametrize("category", CATEGORIES)
+def test_a_brief_of_any_declared_kind_is_filed_under_the_same_members(
         category):
-    """Widening the enum widens what the identity's category may hold and
-    nothing else."""
+    """A kind the vocabulary declares widens what the identity's category may
+    hold and nothing else, and the identity carries the kind by its name."""
     identity = inspection.identity(brief(category=category))
     assert tuple(identity) == IDENTITY_MEMBERS
     assert identity["category"] == category
@@ -359,9 +407,10 @@ def test_one_brief_written_twice_files_one_entry(tmp_path):
 # --------------------------------------------------------------------------
 
 #: The words that say a description has work to be done in view and not only a
-#: defect. Deliberately more than the two appended categories: a description may
-#: say "work" without naming either kind, which is what most of them do.
-WORK_WORDS = ("work",) + APPENDED_CATEGORIES
+#: defect. Deliberately more than the names of the kinds the vocabulary does not
+#: mark as defects, read off its marker: a description may say "work" without
+#: naming any kind, which is what every one of them does since story-223.
+WORK_WORDS = ("work",) + tuple(OTHER_KINDS)
 
 #: The clause that defined severity by the consequence of inaction. Unquotable
 #: as a fact about work somebody wants: nothing happens if a feature nobody
@@ -422,10 +471,14 @@ def test_no_description_calls_the_briefs_subject_a_defect_and_stops_there():
 
 
 def test_the_schemas_own_description_opens_on_work_rather_than_on_a_defect():
+    """It names no kind since story-223, so what it opens on is work and the
+    vocabulary the kinds are stated in, and that vocabulary declares kinds
+    that are not defects."""
     described = collapsed(BRIEF_SCHEMA["description"]).lower()
     assert "work" in described
-    for category in APPENDED_CATEGORIES:
-        assert category in described, category
+    assert (f"schemas/{CATEGORY_VOCABULARY}{schema_validator.VOCABULARY_SUFFIX}"
+            in described)
+    assert [kind for kind in KINDS if not kind[schema_validator.ENTRY_DEFECT]]
 
 
 def test_severity_is_no_longer_defined_by_what_happens_if_this_is_left_alone():
@@ -475,11 +528,18 @@ def test_confidence_asks_about_the_judgement_the_brief_makes():
     assert not any(word in superseded for word in WORK_WORDS)
 
 
-def test_the_category_description_says_what_each_appended_kind_is():
+def test_the_category_description_points_at_where_each_kind_is_defined():
+    """Where it is said: the description names the vocabulary its category
+    refers to, and that vocabulary gives every kind that is not a defect a
+    definition of its own, as it does every kind."""
     described = collapsed(DESCRIPTIONS["category"])
     assert "kind of work" in described.lower()
-    for category in APPENDED_CATEGORIES:
-        assert category in described, category
+    assert (f"schemas/{CATEGORY_VOCABULARY}{schema_validator.VOCABULARY_SUFFIX}"
+            in described)
+    others = [kind for kind in KINDS if not kind[schema_validator.ENTRY_DEFECT]]
+    assert others
+    for kind in others:
+        assert kind[schema_validator.ENTRY_DEFINITION].strip(), kind
     assert "identity" in described
 
 
@@ -513,51 +573,59 @@ def assist_prompt() -> str:
     return prompt_text("assist.md")
 
 
-#: A bullet naming a category, as `prompts/inspector.md` writes one: the name
-#: in lower case at the start of the line, then an em dash, then what it means.
-CATEGORY_BULLET = re.compile(r"^- ([a-z][a-z-]*) — ", re.MULTILINE)
+def rendered(template: str) -> str:
+    """`template` with the placeholders `schema_context` supplies filled in,
+    which is where every prompt that is told the kinds takes them from. The
+    kinds are not in a template's own text, so a list of them is read here."""
+    return context_assembler.render(
+        template, context_assembler.schema_context(REPO_ROOT))
 
 
-def categories_the_prompt_lists(text: str) -> list[str]:
-    return CATEGORY_BULLET.findall(text)
-
-
-def test_the_inspector_prompt_still_lists_its_ten_categories_as_it_spelled_them():
+def test_the_inspector_prompt_lists_the_defect_kinds_as_the_vocabulary_spells_them():
     """Order and spelling both, because the prompt's list is what the Inspector
-    chooses from and the schema's enum is what the choice is validated against.
+    chooses from and the schema's enum is what the choice is validated against:
+    exactly the kinds the vocabulary marks as defects, in its order.
 
     The control is below: the same extraction over a copy of the prompt
     carrying a bullet for a category the schema does not accept reports it.
     """
-    assert categories_the_prompt_lists(inspector_prompt()) \
-        == list(CATEGORIES_BEFORE)
+    assert categories_the_prompt_lists(rendered(inspector_prompt())) \
+        == DEFECT_KINDS
 
 
 def test_the_inspector_prompt_lists_no_category_the_schema_does_not_accept():
-    listed = categories_the_prompt_lists(inspector_prompt())
+    listed = categories_the_prompt_lists(rendered(inspector_prompt()))
+    assert listed, "the rendered Inspector prompt lists no kind at all"
     assert set(listed) <= set(CATEGORIES), sorted(set(listed) - set(CATEGORIES))
 
     invented = "zzz-no-enum-carries-this-name"
-    planted = inspector_prompt().replace(
-        f"- {CATEGORIES_BEFORE[0]} — ",
+    planted = rendered(inspector_prompt()).replace(
+        f"- {listed[0]} — ",
         f"- {invented} — a kind of finding nothing declares.\n"
-        f"- {CATEGORIES_BEFORE[0]} — ", 1)
+        f"- {listed[0]} — ", 1)
     reported = categories_the_prompt_lists(planted)
     assert invented in reported
     assert not set(reported) <= set(CATEGORIES)
 
 
-def test_the_inspector_prompt_lists_neither_category_this_story_appended():
+def test_the_inspector_prompt_lists_no_kind_the_vocabulary_does_not_mark_a_defect():
     """Not an omission: the Inspector reads code and reports what is wrong with
     it, and neither a feature nobody built nor a rearrangement of what works is
     something it can find. The story leaves its behaviour alone.
 
     The control is the extraction above, shown reporting a bullet that is
-    present; here the same extraction is silent about two that are not.
+    present; here the same extraction is silent about every kind the
+    vocabulary does not mark as a defect, and the same kinds are shown
+    reported once a bullet for each is planted.
     """
-    listed = categories_the_prompt_lists(inspector_prompt())
-    for category in APPENDED_CATEGORIES:
+    text = rendered(inspector_prompt())
+    listed = categories_the_prompt_lists(text)
+    for category in OTHER_KINDS:
         assert category not in listed, category
+
+    planted = text + "".join(f"\n- {category} — planted here.\n"
+                             for category in OTHER_KINDS)
+    assert set(OTHER_KINDS) <= set(categories_the_prompt_lists(planted))
 
 
 def test_the_inspector_prompt_keeps_its_two_mechanical_rules():
@@ -596,17 +664,23 @@ def test_the_slug_sentence_is_scoped_to_the_briefs_the_inspector_writes():
     assert collapsed(SUPERSEDED_SLUG_OPENING_AS_WRAPPED) in collapsed(restored)
 
 
-def test_the_assist_prompt_says_a_brief_may_state_any_of_the_three_kinds():
-    """One sentence naming all three, rather than three words somewhere in the
-    document: a prompt that mentions features in one paragraph and defects in
-    another has not told its reader that a brief may be either."""
+def test_the_assist_prompt_says_a_brief_may_be_of_a_kind_that_is_not_a_defect():
+    """One sentence saying that a brief is filed under one of the kinds and
+    that only some of them are defects, rather than words scattered through
+    the document: a prompt that mentions work in one paragraph and defects in
+    another has not told its reader that a brief may be either. Since
+    story-223 the sentence names no kind, and the kinds themselves, defects
+    and the rest alike, reach the rendered prompt from the vocabulary, each
+    with what it means."""
     sentences = collapsed(assist_prompt()).split(". ")
-    naming_all_three = [
-        sentence for sentence in sentences
-        if "defect" in sentence
-        and all(category in sentence for category in APPENDED_CATEGORIES)
-    ]
-    assert naming_all_three, sentences
+    saying_both = [sentence for sentence in sentences
+                   if "defect" in sentence and "kinds" in sentence]
+    assert saying_both, sentences
+
+    handed = collapsed(rendered(assist_prompt()))
+    for kind in KINDS:
+        assert kind[schema_validator.ENTRY_NAME] in handed, kind
+        assert collapsed(kind[schema_validator.ENTRY_DEFINITION]) in handed, kind
 
 
 def test_the_assist_prompt_restates_severity_and_confidence_as_the_schema_does():
@@ -708,8 +782,12 @@ def test_neither_prompt_states_an_enum_value_the_schema_does_not_accept(prompt):
 def test_the_shipped_schema_is_the_one_these_assertions_read():
     """The subject named once, so a reader can see that nothing above validated
     a brief against a shape this module wrote for itself."""
-    shipped = (REPO_ROOT / "schemas"
-               / f"{inspection.BRIEF_SCHEMA}.schema.json")
-    assert shipped.is_file()
-    assert json.loads(shipped.read_text(encoding="utf-8")) == BRIEF_SCHEMA
+    assert SHIPPED_BRIEF_SCHEMA.is_file()
+    # The shipped file with its one vocabulary reference filled from the
+    # shipped vocabulary is exactly what these assertions loaded.
+    shipped = json.loads(SHIPPED_BRIEF_SCHEMA.read_text(encoding="utf-8"))
+    category = shipped["properties"]["category"]
+    del category[schema_validator.VOCABULARY_KEYWORD]
+    category["enum"] = [kind[schema_validator.ENTRY_NAME] for kind in KINDS]
+    assert shipped == BRIEF_SCHEMA
     assert inspection.BRIEF_SCHEMA in schema_validator.shipped_schemas()

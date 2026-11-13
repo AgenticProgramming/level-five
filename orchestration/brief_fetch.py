@@ -140,9 +140,15 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
             "carries the document and nothing else"
         )
 
-    problems = schema_validator.validate(
-        document, schema_validator.load_schema(ENVELOPE_SCHEMA, harness_root)
+    # A shape or vocabulary of the harness's own that cannot be loaded is
+    # refused naming the file, and never as the answer or the brief being
+    # malformed: nothing has been judged against it.
+    envelope, unreadable = schema_validator.load_schema_or_reason(
+        ENVELOPE_SCHEMA, harness_root
     )
+    if envelope is None:
+        return _refused(unreadable)
+    problems = schema_validator.validate(document, envelope)
     if problems:
         return _refused(
             "the command's answer does not satisfy the fetched-brief schema: "
@@ -156,9 +162,12 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
             "did not resolve to a brief"
         )
 
-    problems = schema_validator.validate(
-        brief, schema_validator.load_schema(BRIEF_SCHEMA, harness_root)
+    shape, unreadable = schema_validator.load_schema_or_reason(
+        BRIEF_SCHEMA, harness_root
     )
+    if shape is None:
+        return _refused(unreadable)
+    problems = schema_validator.validate(brief, shape)
     if problems:
         # Named by the field that failed rather than by the shape, in the way
         # the Inspector already names a finding it dropped.

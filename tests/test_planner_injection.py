@@ -388,7 +388,10 @@ def test_schema_context_maps_every_schema_file_to_its_placeholder_name():
             path.read_text(encoding="utf-8")
         for path in SCHEMAS_DIR.glob("*.schema.json")
     }
-    assert context == expected
+    # Beside the schema files, exactly the renderings of the kinds a brief may
+    # be filed under, which the same call makes from the vocabulary.
+    assert context == {**expected,
+                       **context_assembler.brief_category_context(REPO_ROOT)}
     assert all(isinstance(value, str) for value in context.values())
 
 

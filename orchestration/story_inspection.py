@@ -3249,13 +3249,16 @@ UNCLASSIFIED_OWN_FINDING = (
 )
 
 #: The judgements a classification carries in a brief's own vocabulary, read
-#: off the brief schema's enums rather than restated here.
+#: off the brief schema as loaded rather than restated here: the category's
+#: values are the kinds `schemas/brief-categories.vocabulary.json` declares,
+#: filled in at load, and the others are the schema's own enums.
 _CLASSIFIED_BY_VOCABULARY = ("category", "severity", "confidence", "effort")
 
 
 def _brief_vocabulary(harness_root=None) -> dict:
     """The values a brief's category, severity, confidence and effort may
-    take, as `schemas/story-brief.schema.json` declares them.
+    take, as `schemas/story-brief.schema.json` declares them once loaded,
+    its category filled from the vocabulary it refers to.
     """
     import schema_validator
 

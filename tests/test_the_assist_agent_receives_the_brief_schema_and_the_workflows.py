@@ -326,30 +326,45 @@ def test_the_appended_prompt_matches_no_placeholder(shipped_prompt):
     assert context_assembler.PLACEHOLDER.search(shipped_prompt) is None
 
 
-def test_the_prose_only_render_differs_from_the_shipped_one_exactly_at_the_two_injections(
+def test_the_prose_only_render_differs_from_the_shipped_one_exactly_at_its_injections(
         shipped_prompt, prose_only_prompt):
     """The control, and a bound on it: the shared render leaves no placeholder
     standing for a key it lacks, so the narrowed launcher's prompt is the
     shipped prompt with the schema text and the candidate block each replaced
     by the missing-key literal — and nothing else differs, so the story added
-    those two values to what the session is handed and no other."""
+    those two values to what the session is handed and no other.
+
+    Since story-223 the schema context the mutant removes also carries the
+    rendering of every kind a brief may be filed under, so that rendering is
+    the third value replaced; it is read from the same context the launcher
+    takes it from rather than written here."""
     assert prose_only_prompt != shipped_prompt
 
+    kinds = context_assembler.schema_context(REPO_ROOT)[
+        context_assembler.BRIEF_CATEGORIES_KEY]
     narrowed = (shipped_prompt
                 .replace(BRIEF_SCHEMA_TEXT, MISSING)
-                .replace(shipped_candidate_block(), MISSING))
+                .replace(shipped_candidate_block(), MISSING)
+                .replace(kinds, MISSING))
     assert narrowed == prose_only_prompt
-    # Each replacement took a place: without either, the equality is lost.
-    assert shipped_prompt.replace(BRIEF_SCHEMA_TEXT, MISSING) != prose_only_prompt
-    assert shipped_prompt.replace(shipped_candidate_block(), MISSING) != prose_only_prompt
+    # Each replacement took a place: without any one, the equality is lost.
+    assert (shipped_prompt.replace(BRIEF_SCHEMA_TEXT, MISSING)
+            .replace(kinds, MISSING)) != prose_only_prompt
+    assert (shipped_prompt.replace(shipped_candidate_block(), MISSING)
+            .replace(kinds, MISSING)) != prose_only_prompt
+    assert (shipped_prompt.replace(BRIEF_SCHEMA_TEXT, MISSING)
+            .replace(shipped_candidate_block(), MISSING)) != prose_only_prompt
     assert context_assembler.PLACEHOLDER.search(prose_only_prompt) is None
 
 
-def test_the_template_carries_the_three_placeholders_and_not_the_harness_one():
+def test_the_template_carries_the_injected_placeholders_and_not_the_harness_one():
     template = context_assembler.load_template(REPO_ROOT, ASSIST_TEMPLATE)
     carried = set(context_assembler.PLACEHOLDER.findall(template))
 
-    assert carried == {BRIEF_SCHEMA_KEY, CANDIDATES_KEY, "prose_layer"}, carried
+    # The ones this story put there, and since story-223 the one the kinds a
+    # brief may be filed under are handed in, named where they are rendered.
+    assert carried == {BRIEF_SCHEMA_KEY, CANDIDATES_KEY, "prose_layer",
+                       context_assembler.BRIEF_CATEGORIES_KEY}, carried
     assert HARNESS_PLACEHOLDER not in template
 
 

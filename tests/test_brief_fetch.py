@@ -126,6 +126,7 @@ from test_filed_query import (  # noqa: F401 - shared fixtures and idioms
     alive,
     bodies,
     branch_source,
+    declared_enum,
     declared_marker,
     exits,
     file_through_the_reference_sync,
@@ -226,15 +227,17 @@ def a_brief(**overrides) -> dict:
     It carries every field the brief schema requires and both optional lists,
     so "the request carries the paths and the not-in-scope" is answerable from
     what came back. `overrides` is how a case states the one field it is about.
+    Its kind and its scale values are declared ones, taken from the schema the
+    fetch holds a brief to rather than typed out here.
     """
     brief = {
         "title": "the parser drops the last token",
         "slug": "parser-drops-last-token",
         "body": "The reader stops one token early; see src/parser.py:118.",
-        "category": "correctness",
-        "severity": 3,
-        "confidence": "high",
-        "effort": "M",
+        "category": declared_enum("category")[0],
+        "severity": declared_enum("severity")[-1],
+        "confidence": declared_enum("confidence")[-1],
+        "effort": declared_enum("effort")[0],
         "workflow": PLANNED_UNDER,
         "paths": ["src/parser.py", "src/reader.py"],
         "not_in_scope": ["rewriting the tokenizer"],
@@ -559,12 +562,14 @@ def test_an_empty_key_is_refused_without_the_command_being_asked(tmp_path,
     assert transcript.exists()
 
 
-@pytest.mark.parametrize("field", ["severity", "confidence", "slug"])
+@pytest.mark.parametrize(
+    "field", schema_validator.load_schema(BRIEF_SCHEMA)["required"])
 def test_a_malformed_brief_is_refused_naming_the_field_that_failed(
         field, tmp_path, harness):
     """Named by field rather than by shape, which is why the envelope types the
-    brief only as an object. Its control is the same brief unmodified, which
-    fetches."""
+    brief only as an object. Every field the brief schema requires is dropped
+    in turn, read off the schema rather than chosen here. Its control is the
+    same brief unmodified, which fetches."""
     brief = a_brief()
     brief.pop(field)
 
