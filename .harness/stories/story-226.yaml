@@ -1,0 +1,552 @@
+story:
+  id: story-226
+  title: A completed run pushes its story branch and confirms the remote holds everything it committed
+  description: |
+    When a story run finishes, everything it committed exists only in the
+    clone that ran it: nothing sends the story's branch to the remote. That
+    used to fail safe, because the branch did not exist on the remote until
+    somebody pushed it, so a pull request opened too early simply failed.
+    Since planning began reserving a story's number by pushing the story's
+    branch, the remote always holds a branch for the story, carrying only
+    the plan. A pull request opened from it before anyone pushes looks
+    normal, and merging it brings in the plan and nothing else. On
+    2026-11-14 exactly that happened to story-225, whose work survived only
+    because its commits were still in the clone that ran it. This story was
+    planned from the brief filed under 423.
+
+    After this story, a run that completes pushes its own branch once it has
+    made its last commit, and then reads back where the remote's branch
+    points, so it knows the push landed rather than assuming it did. A push
+    that does not land does not undo the run, which still completes, but the
+    run says so where the developer reads the outcome — on the terminal, in
+    the run's event log and in its completion report — naming the commits
+    the remote does not have and the command that sends them. In that case
+    it also holds back the tracker's "ready to merge" status, so the board
+    does not invite the very merge that went wrong. A repository with no
+    remote is told its branch exists only in this clone; re-running a story
+    that already finished also says whether its branch is on the remote; and
+    a repository that commits its run records is left with nothing
+    uncommitted, whatever happened to the push.
+
+    It leaves alone how planning reserves a story's number, which is correct
+    and is what stops two clones planning the same story. Opening and
+    merging the pull request stay with the developer. A run that stops
+    without completing, escalated or paused, is not pushed: its branch is
+    the developer's to inspect, not work offered for merging. And the push
+    never overwrites the remote's branch, so commits somebody else put there
+    are never discarded.
+
+    Decisions the developer made in planning. When the push does not land,
+    the ready_to_merge status is withheld and the run says it was withheld.
+    And a target that tracks its run directory is left clean after a failed
+    push: the records the run writes after the push are committed through
+    the coordinator's existing run-directory commit, commit_escalated_work,
+    only where the run directory is tracked and shows changes, so a target
+    that ignores its run directory, as this repository does, gets no extra
+    commit.
+
+    Defaults applied in planning. The line _report_moved_item_command
+    appends to events.log when the item-update command moved under the run
+    is appended before the completion commit rather than after it, beside
+    the other end-of-run notes, so it is committed with everything else; its
+    content and the condition that writes it are unchanged.
+    .harness/docs/ARCHITECTURE.md recorded that line as the one case where a
+    completed run leaves a target that tracks its run directory dirty, to be
+    revisited if such a target ever became a consideration; this story makes
+    it one, and keeping the line in events.log rather than moving it to
+    stderr keeps the record. The push never forces and never sets an
+    upstream. Where the remote's branch holds commits the local branch
+    lacks, the run says the remote diverged and offers no command that would
+    discard them. A push that did not land leaves the run completed with
+    exit status 0. Where no remote resolves, nothing is spawned, the report
+    and the terminal say the branch exists only in this clone, and
+    ready_to_merge is still sent, because without a remote there is no stale
+    branch to merge from. The push is bounded and prompt-free like the run's
+    fetches, with the repository's own pre-push hooks running inside the
+    bound, and no configuration key is added. A push that lands is reported
+    on the terminal alone and nothing is written to any file afterwards, so
+    the tip the remote holds is the tip the run leaves.
+
+    Where it lives. The push is made in _complete in
+    orchestration/story_coordinator.py, after the completion commit and
+    after the record commit the completion filing makes
+    (story_inspection.inspect_after_story or file_at_completion), and before
+    the outbox sweep and the ready_to_merge status. It pushes
+    refs/heads/<branch> to the remote git_remote.resolve answers for the run
+    root and branch, never forcing and never setting an upstream,
+    prompt-free through NO_TERMINAL_PROMPT and bounded through the module's
+    existing bounded-spawn helper (_bounded_fetch and its neighbours),
+    generalised rather than copied. It then reads the remote's tip with git
+    ls-remote through the same helper, and counts the push as landed only
+    when that tip equals the local branch tip, so an exit status of zero is
+    not the whole answer.
+
+    The completion report gains a section of its own ahead of Next Step
+    saying what becomes of the branch. Where a remote resolves, it says the
+    coordinator pushes the branch to that remote once its last commit is
+    made and that the section is rewritten if the push does not land, so
+    left as written it means the push landed; where none resolves, it says
+    the branch exists only in this clone. Next Step is unchanged.
+
+    On a push that landed the terminal says so and nothing is written to any
+    file. On one that did not land, one composed account — what prevented
+    the push (git's own words, the bound it was killed at, or the platform's
+    refusal to start it), the commits on the branch the remote is not known
+    to hold, and the command git push <remote> <branch> — is printed,
+    appended to events.log as a note-kind event, which routes to no
+    cross-run history log and so needs no history schema entry, and written
+    into the report's branch section, every other section byte for byte as
+    it was. Where the remote could not be read back, the account says so and
+    names the commits not known to be there rather than claiming what the
+    remote holds; where the remote's branch holds commits the local branch
+    lacks, it says the remote diverged and gives no command that would
+    discard them. Where the run directory is tracked and shows changes,
+    those records are then committed by calling commit_escalated_work with
+    run_dir and a message, under an "l5 recorded ..." subject that no
+    completion, escalation or pause reader recognises, and the terminal
+    names that commit as one more the remote does not hold, which the same
+    command sends; where the run directory is ignored, nothing is committed.
+    ready_to_merge is withheld and the terminal says so and why, a decision
+    reconstructable afterwards from the note in events.log. The run's status
+    stays completed and its exit code 0.
+
+    A re-run of a finished story meets _refuse_finished_branch or the
+    completed-state refusal in run_story, and both now also say whether the
+    remote holds the branch tip, read through the same bounded, prompt-free
+    helper: where it does not, they name the commits it lacks and the
+    command, and they say so where the remote cannot be read or has
+    diverged. They never push, and where no remote resolves they say nothing
+    beyond what they say today. Escalated and paused runs push nothing, and
+    no agent stage can push in any case, because hooks/bash_guard.py refuses
+    git push among the other git mutators.
+
+    What the change would break, and what the plan does about it.
+
+    A second implementation: planning already pushes a branch with
+    plan_commit.push_commit, which is not reused because it waits without a
+    bound and lets git prompt, both right for an interactive session and
+    wrong for a run that must neither hang nor ask. The coordinator already
+    has one bounded, prompt-free way to run a git network command —
+    _bounded_fetch, with FETCH_TIMEOUT_SECONDS, _fetch_detail and
+    NO_TERMINAL_PROMPT — and the push and read-back go through it,
+    generalised rather than copied; planning's remote reads
+    (orchestration/story_ids.py:126, orchestration/plan_approval.py:716) are
+    unbounded for the same reason and are not reused either. The record
+    commit reuses commit_escalated_work; inspection.commit_record_paths is
+    not used, because only scripts/l5-inspect and
+    orchestration/story_inspection.py may import the inspection module, the
+    boundary tests/test_inspection.py holds. In the machinery that validates
+    the system, tests/test_branch_base.py already has the git stand-ins and
+    bare-remote builders the new tests need (git_that, never_answers,
+    answers_at_once, fails_saying, fails_silently, on_path, add_remote,
+    make_based), and they are reused, with git_that generalised to intercept
+    a push and a remote read, rather than copied; tests/machine_load.py's
+    inconclusive stays the one route for a stalled-remote test's
+    precondition.
+
+    Another path doing the same job: escalation and pause are the other ways
+    a run ends, and they stay unpushed as the brief asks, with a test
+    holding that. The tracker status is the other end-of-run step that
+    depends on the outcome, so it moves behind the push. The two re-run
+    refusals are the other places that describe a finished branch, so they
+    gain the remote's state. Looked for in the source directories,
+    .harness/docs/ARCHITECTURE.md, tests/ and README.md, and beyond them in
+    plugin/skills/, the installed copies under .harness/scripts/,
+    .github/workflows/ and templates/scripts/.
+
+    The second time through: a resumed run that completes pushes every
+    commit on its branch, including the escalation commits its earlier
+    entries made locally. Where such a completion amends an escalation
+    commit the developer had already pushed by hand, the remote has
+    diverged; the push is rejected without forcing and the run says the
+    remote diverged. A run killed between its last commit and its push is
+    caught by the re-run refusals, which say the branch is not on the remote
+    and give the command. The record commit is made only when the run
+    directory shows changes, so a re-entry with nothing to record commits
+    nothing.
+
+    Whether the validation can fail: with the push removed the remote stays
+    where it was and the test reddens; a stand-in push that exits zero
+    without moving the remote must be reported as not landed; running the
+    command the run gives must make the remote hold the tip; a diverged
+    remote's foreign commit must survive; a stalled remote must be killed at
+    the bound; and escalated and paused runs must leave the remote unmoved,
+    with a completion beside them as the control that does move it. Where
+    the remote stands is read from the bare remote with git, never from what
+    the run printed.
+
+    An absent, unwritable or unreadable value: with no remote nothing is
+    spawned and the report and the terminal say the branch exists only here;
+    an unreachable or hung remote, or a spawn the platform refuses, is
+    reported as a push that did not land with git's words, the bound or the
+    refusal; a read-back that fails is said to have failed, naming the
+    commits not known to be on the remote; and a report rewrite, event-log
+    write or record commit that fails is said on the terminal while the run
+    stays completed with exit 0. The developer is told in each case, on the
+    terminal and, where writing works, in the run's records.
+
+    Written statements made untrue: in _complete, the completion sweep's
+    comment ("Every line this run appends is inside the commit above") and
+    the comment over the item-status call; the docstrings of _bounded_fetch,
+    _FetchOutcome, _fetch_detail and FETCH_TIMEOUT_SECONDS ("every fetch",
+    "both fetch sites"); _report_moved_item_command's docstring; the comment
+    on READY_TO_MERGE in orchestration/item_update.py ("The run completed,
+    so there is a branch to review"); the item_update_command description in
+    schemas/harness-config.schema.json ("ready_to_merge when that run
+    completes"); moved_command's docstring in
+    orchestration/harness_config.py ("a report about a run whose work is
+    already committed"), which the coordinator now calls before its
+    completion commit; README.md's run steps and command table; the
+    scripts/l5-run docstring; the "ready_to_merge, when that run completes"
+    comment in both copies of github.sh and the same statement in
+    .harness/scripts/close-brief.sh and
+    .github/workflows/close-brief-on-merge.yml; ARCHITECTURE.md's git_remote
+    caller list, bounded-fetch sections, completion-sweep section,
+    three-moments section, moved-command table and "one exposure"
+    paragraph, close-brief section and finished-branch refusal section; and
+    the docstrings of tests/test_a_moved_tracker_command_is_named.py that
+    place the coordinator's site after the completion commit, and of
+    tests/test_a_brief_follows_its_story.py ("ready_to_merge, at the
+    completion"). Looked for in the same places as another path doing the
+    same job.
+
+    Every one of these questions found something; none is answered with
+    nothing found. What the sweep found is landed in scope: each file the
+    change must correct in scope.modify, and each file left alone in
+    scope.do_not_modify with what leaving it alone protects.
+  workflow: story-workflow
+
+tasks:
+  - Generalise the bounded spawn helper in orchestration/story_coordinator.py
+    so a push and a remote read go through it as the two fetches do, with
+    failure wording that names the act, and give the push a declared bound
+    whose stated reason covers a push and the repository's pre-push hooks.
+  - Add the run's push of its story branch to the remote git_remote.resolve
+    answers, followed by a read-back of the remote's tip, answering no
+    remote, landed, or not landed with what prevented it, the commits not
+    known to be on the remote, whether the remote diverged, and the command.
+  - In _complete, write the completion report's branch section before the
+    completion commit, move _report_moved_item_command's line before the
+    completion commit, push after the completion filing's record commit, and
+    report a landed push on the terminal alone.
+  - For a push that did not land, compose one account and print it, append
+    it to events.log as a note, and rewrite the report's branch section;
+    where the run directory is tracked and shows changes, commit those
+    records through commit_escalated_work and name that commit on the
+    terminal.
+  - Ask for ready_to_merge only when the push landed or no remote resolved,
+    and otherwise say on the terminal that it was withheld and why.
+  - Give both re-run refusals of a finished story the remote's state of the
+    branch, read through the same helper and never pushing.
+  - Correct every statement the change makes untrue in
+    orchestration/story_coordinator.py, orchestration/item_update.py,
+    orchestration/harness_config.py, schemas/harness-config.schema.json,
+    README.md, scripts/l5-run, both copies of github.sh,
+    .harness/scripts/close-brief.sh and
+    .github/workflows/close-brief-on-merge.yml.
+  - Write tests/test_a_completed_run_pushes_its_branch.py holding the
+    behaviours the acceptance criteria state; extend
+    tests/test_one_rule_resolves_the_remote.py so the run's push is shown
+    reaching the same remote as the other askers; correct the docstrings in
+    tests/test_a_moved_tracker_command_is_named.py and
+    tests/test_a_brief_follows_its_story.py; and reuse or generalise the git
+    stand-ins in tests/test_branch_base.py rather than copying them.
+  - Bring .harness/docs/ARCHITECTURE.md in line with a new section on the
+    run's push and corrections to the sections the change makes untrue.
+
+acceptance_criteria:
+  - When a run completes where a remote resolves for its story branch, the
+    remote's branch afterwards points at the local branch tip, which
+    includes every commit the run made, among them the completion commit
+    and the completion filing's record commit.
+  - The push is made after the last commit the run makes before it and
+    before the run asks for any tracker status for the story, so when the
+    item command runs the remote already holds the branch tip.
+  - The run counts a push as landed only when the tip it reads back from
+    the remote equals the local branch tip; a push that exits zero while the
+    remote's branch points anywhere else is reported as not landed.
+  - Neither the push nor the read-back can wait on a terminal prompt, and
+    each ends within a declared bound; a remote that never answers is killed
+    at the bound together with every process it started, and the push is
+    reported as not landed.
+  - The push goes to the remote git_remote.resolve answers for the run root
+    and the story branch, which in a clone whose only remote is not named
+    origin is that remote, and no new place in the source decides between
+    remotes.
+  - A push that did not land leaves the run's status completed and its exit
+    status zero, and the run gives one account of it, identically on the
+    terminal, as a note-kind entry in events.log and in the completion
+    report's branch section, with every other section of the report
+    unchanged; the account says what prevented the push (git's own words,
+    the bound it was killed at, or the platform's refusal to start it), the
+    commits on the branch the remote is not known to hold, and a command
+    that sends them.
+  - Where the remote could not be read back, the account says so and names
+    the commits not known to be on it, rather than stating what the remote
+    holds.
+  - Where the remote's branch holds commits the local branch does not
+    contain, those commits are still on the remote's branch after the run,
+    and the account says the remote's branch has diverged and offers no
+    command that would discard them.
+  - Running the command the account gives, from the run root, makes the
+    remote's branch point at the local branch tip.
+  - Where no remote resolves, no push or remote read is attempted and
+    events.log gains nothing about it; the completion report and the
+    terminal say the branch exists only in this clone, and the
+    ready_to_merge status is asked for as it is today.
+  - A run that escalates or pauses leaves the remote's branch where it was
+    before the run.
+  - When the push did not land, the ready_to_merge status is not asked for
+    and the terminal says it was withheld and why; when the push landed, it
+    is asked for as today.
+  - The completion report says what became of the branch in a section of
+    its own ahead of Next Step, what that section says is true of the
+    report a run leaves whatever happened to the push, and Next Step itself
+    is unchanged.
+  - In a target that tracks its run directory, a completed run leaves
+    nothing uncommitted in the run root, whether its push landed, did not
+    land or had no remote, including a run whose item-update command moved
+    under it.
+  - Where a push did not land in such a target, the records written after
+    the completion commit are committed on the branch in a commit whose
+    subject says it is the harness's record of the push that did not land
+    and which no completion, escalation or pause reader recognises, and the
+    terminal names it as a commit the remote does not hold.
+  - In a target that ignores its run directory, no commit is made after a
+    push that did not land.
+  - The line reporting that the item-update command moved under the run is
+    still written to events.log with the same content and under the same
+    condition, and in a target that tracks its run directory it is part of
+    the completion commit.
+  - A re-run of a story that already completed, refused because its branch
+    carries the completion commit or because its run state says completed,
+    says whether the remote holds the branch tip, and where it does not
+    names the commits the remote lacks and the command that sends them, or
+    says the remote could not be read or has diverged; it attempts no push,
+    keeps its exit status, and where no remote resolves says nothing beyond
+    what it says today.
+  - No text the planning sweep found still states the old behaviour;
+    wherever they are stated, what a completed run does with its branch and
+    when ready_to_merge is sent read as this story leaves them.
+
+technical_plan:
+  implementation_steps:
+    - Generalise the bounded spawn helper and its failure wording so a push
+      and an ls-remote read go through it, and declare the push's bound with
+      its reason.
+    - Add a function that pushes refs/heads/<branch> to the remote
+      git_remote.resolve answers for the run root and branch and reads the
+      remote's tip back, returning an outcome a caller can render as no
+      remote, landed, or not landed with its detail, the commits not known
+      to be on the remote, whether the remote diverged, and the command.
+    - In _complete, add the branch section to the report before the
+      completion commit, and move the _report_moved_item_command call into
+      the end-of-run notes appended before that commit.
+    - After the completion filing, push. On a landed push print one line.
+      On a push that did not land compose the account once, print it,
+      append it as a note and rewrite the report's branch section; then,
+      where git status shows changes under the run directory, commit them
+      through commit_escalated_work with an "l5 recorded ..." message and
+      print that commit as one the remote lacks.
+    - Run the outbox sweep, then ask for ready_to_merge only when the push
+      landed or no remote resolved, printing that it was withheld otherwise.
+    - Give _refuse_finished_branch and the completed-state refusal in
+      run_story the remote's state of the branch through the same read.
+    - Correct the comments, docstrings and documents the change makes
+      untrue.
+    - Write the new test module and adapt the test modules named below.
+    - Bring ARCHITECTURE.md in line.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The push and its read-back, the report's branch section, the account of a push that did not land, the record commit, the withheld status, the moved line's new position, the re-run refusals, the generalised bounded helper, and the comments and docstrings these make untrue.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: The comment on READY_TO_MERGE says it is sent because the run completed; it is now sent when the run completed and its branch reached the remote, or no remote resolved.
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: moved_command's docstring says it reports on a run whose work is already committed, and the coordinator now calls it before its completion commit.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The item_update_command description says ready_to_merge is sent when the run completes.
+    - file: README.md
+      stage: implementer
+      reason: How a story runs gains the push step, and the l5-run row says it pushes a completed run's branch.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Its docstring gains a paragraph on the push a completed run makes.
+    - file: templates/scripts/github.sh
+      stage: implementer
+      reason: THE THREE MOMENTS says ready_to_merge is sent when the run completes.
+    - file: .harness/scripts/github.sh
+      stage: implementer
+      reason: This repository's installed copy carries the same statement.
+    - file: .harness/scripts/close-brief.sh
+      stage: implementer
+      reason: Its header says ready_to_merge is sent when the run completes.
+    - file: .github/workflows/close-brief-on-merge.yml
+      stage: implementer
+      reason: Its header says ready_to_merge is sent when the run completes.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: A new section on the run's push, and corrections to the sections the change makes untrue.
+    - file: tests/test_a_completed_run_pushes_its_branch.py
+      stage: tester
+      reason: The new standing module holding the push, its confirmation, the account, the record commit, the withheld status and the re-run refusals.
+    - file: tests/test_one_rule_resolves_the_remote.py
+      stage: tester
+      reason: The run's push shown reaching the same remote as the other askers in one repository.
+    - file: tests/test_a_moved_tracker_command_is_named.py
+      stage: tester
+      reason: Its docstrings place the coordinator's site after the completion commit.
+    - file: tests/test_a_brief_follows_its_story.py
+      stage: tester
+      reason: Its module docstring says ready_to_merge is sent at the completion.
+    - file: tests/test_branch_base.py
+      stage: tester
+      reason: git_that generalised to intercept a push and a remote read, where it is generalised in place.
+    - file: tests/conftest.py
+      stage: tester
+      reason: Only if the git stand-ins move to a shared home both modules import.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/item_update.py
+    - orchestration/harness_config.py
+    - schemas/harness-config.schema.json
+    - README.md
+    - scripts/l5-run
+    - templates/scripts/github.sh
+    - .harness/scripts/github.sh
+    - .harness/scripts/close-brief.sh
+    - .github/workflows/close-brief-on-merge.yml
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_a_completed_run_pushes_its_branch.py
+    - tests/test_one_rule_resolves_the_remote.py
+    - tests/test_a_moved_tracker_command_is_named.py
+    - tests/test_a_brief_follows_its_story.py
+    - tests/test_branch_base.py
+    - tests/conftest.py
+  do_not_modify:
+    - orchestration/story_ids.py (reserving a story's number by pushing its
+      branch is what stops two clones planning the same story, so nothing
+      about when, where or how that reservation pushes may change)
+    - orchestration/plan_commit.py (push_commit is planning's push, made
+      from an interactive session where an unbounded push that may prompt is
+      right; its behaviour, its wording and its callers stay as they are,
+      and the run's push does not call it)
+    - orchestration/plan_approval.py (approving a plan left unapproved
+      commits it, pushes it and reads the remote the way planning does, and
+      none of that is a run's push)
+    - orchestration/git_remote.py (it is the one rule deciding which remote
+      answers for a repository; the run's push and read-back call it, and
+      its answer must stay the single answer every asker gets)
+    - orchestration/story_inspection.py (the completion filing and its
+      record commit stay exactly where and what they are, because the push
+      is placed after that commit rather than the commit moved)
+    - orchestration/inspection.py (commit_record_paths stays the
+      inspection's own commit helper, importable only by l5-inspect and
+      story_inspection)
+    - orchestration/outbox_sweep.py (the sweep never refuses and reports
+      into no run directory, so a queue nobody can drain can never fail a
+      finished story; it simply runs after the push)
+    - hooks/bash_guard.py (its refusal of git push among the other git
+      mutators is what keeps every stage from pushing, so the coordinator
+      stays the only thing that pushes a run's branch)
+    - prompts/ (no stage is told to push or told a push happened, and
+      assist.md's statement that the log is committed on the story's branch
+      alone until the story merges stays true)
+    - schemas/execution-history.schema.json and
+      schemas/cross-run-history.schema.json (the push outcome is a
+      note-kind event, which routes to no cross-run history log, so neither
+      history schema gains an entry)
+    - workflows/ (no stage rule changes, because the push is coordinator
+      code at the end of a completed run rather than a stage)
+    - templates/config.yaml and .harness/config.yaml (no configuration key
+      is added: the push's bound is a constant in harness source with its
+      reason beside it, as the fetch bound is)
+    - plugin/skills/ (no skill tells anyone to push a finished story's
+      branch, so nothing there becomes untrue)
+    - tests/test_completion_survives_merge.py (its comparison of the
+      escalation writers is what shows commit_escalated_work was called
+      rather than changed, so it must pass unedited)
+    - tests/test_opportunistic_sweep.py (its check that the completion sweep
+      runs after the completion commit stays true, since the push is
+      inserted before the sweep without moving either)
+    - tests/test_cross_run_history_retention.py (its assertion that the
+      report ends with the unchanged Next Step sentence is what holds the
+      new branch section ahead of Next Step)
+    - tests/test_inspection.py (its declared set of modules that may import
+      the inspection is what keeps the coordinator from reaching for
+      commit_record_paths)
+
+verification_requirements:
+  - The new module establishes where the remote's branch points by reading
+    the bare remote with git, never from what the run printed or recorded.
+  - Each assertion that something is absent or unmoved is shown able to
+    fail by the rule README.md states; removing the push leaves the remote
+    where it was and the assertion reddens, a stand-in push that exits zero
+    without moving the remote is reported as not landed, and the escalation
+    and pause cases carry a completion beside them that does move the
+    remote.
+  - The stalled-remote case asserts the kill at the bound, and where
+    starting the stall is a precondition the machine could not meet it
+    reports through the inconclusive route tests/machine_load.py provides
+    and nothing else.
+  - tests/test_completion_survives_merge.py,
+    tests/test_opportunistic_sweep.py,
+    tests/test_cross_run_history_retention.py and tests/test_inspection.py
+    pass without edits.
+  - The scan in tests/test_one_rule_resolves_the_remote.py finds no new
+    remote-choosing site, and the run's push is shown reaching the same
+    remote as the other askers in one repository.
+  - The full suite passes under the configured test_command; no existing
+    assertion is weakened, and an existing test the change forces is
+    repointed at the new behaviour rather than relaxed.
+
+constraints:
+  - The push never forces, with no forced or lease-forced push and no
+    refspec that overwrites, and it writes no upstream or other
+    configuration into the repository.
+  - Pushing is the coordinator's act alone; no prompt, workflow definition
+    or configuration key is added or changed to ask a stage to push or to
+    tell one a push happened, and no model call is added to the
+    coordinator.
+  - A completion never fails on the push or on reporting it; every path
+    through the push, the read-back, the account, the report rewrite and the
+    record commit returns, and none changes the run's status or exit code.
+  - Nothing is written to any file after a push that landed.
+  - commit_escalated_work and commit_escalated_tree are called and not
+    changed; their statements and parameters stay as
+    tests/test_completion_survives_merge.py holds them, and a docstring
+    sentence naming the new caller is allowed.
+  - The bounded spawn helper is generalised and not copied; every git
+    command orchestration/story_coordinator.py sends to a remote goes
+    through one helper, and the words describing a failure name the act
+    that failed, so a push is never described as a fetch.
+  - The push's bound is a real, non-zero duration declared in harness
+    source with a stated reason that covers a push, including the
+    repository's own pre-push hooks running inside it, and no configuration
+    key is added for it.
+  - The record commit's subject leads with "l5 recorded", the convention the
+    harness's other record commits follow.
+  - The coordinator does not import the inspection module.
+  - The two copies of github.sh carry the same wording for the statement
+    this story changes.
+  - In orchestration/item_update.py only the comment on READY_TO_MERGE
+    changes; the status tokens, STATUSES and the command's contract are
+    unchanged.
+  - In orchestration/harness_config.py only moved_command's docstring
+    changes; its comparison and MovedCommand.describe() are unchanged.
+  - In schemas/harness-config.schema.json only the item_update_command
+    description's statement of when ready_to_merge is sent changes.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-14 08:32:22
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 423
