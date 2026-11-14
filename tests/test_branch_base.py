@@ -2467,11 +2467,20 @@ def test_the_two_entry_points_print_the_same_condition_identically(
 
 
 def test_l5_run_forwards_the_base_and_decides_nothing_itself(monkeypatch):
-    """The script parses and forwards; the resolution happens in one place."""
+    """The script parses and forwards; the resolution happens in one place.
+
+    Since story-225 the script makes one call before the run, into the
+    run-time approval of a plan planning left unapproved, and forwards the
+    base to that call too. It is replaced here by a spy that lets the run go
+    on, so this stays about the forwarding rather than about whatever the
+    repository the test is run from holds; and when the approval says the run
+    must not go on, the script exits with its status and starts no run.
+    """
     from conftest import load_script
 
     script = load_script("l5-run", name="l5_run_base_under_test")
     seen: list[dict] = []
+    approvals: list[dict] = []
 
     def spy(story_id, harness_root, target_root, runner=None, start_stage=None,
             base=None):
@@ -2479,7 +2488,14 @@ def test_l5_run_forwards_the_base_and_decides_nothing_itself(monkeypatch):
                      "base": base})
         return 0
 
+    def approval_spy(story_id, harness_root, invoked_root, base=None,
+                     stream=None):
+        approvals.append({"story_id": story_id, "base": base})
+        return script.plan_approval.Outcome(True)
+
     monkeypatch.setattr(script.story_coordinator, "run_story", spy)
+    monkeypatch.setattr(script.plan_approval, "approve_waiting_plan",
+                        approval_spy)
 
     for argv, expected in [
         (["story-001"], {"start_stage": None, "base": None}),
@@ -2489,9 +2505,19 @@ def test_l5_run_forwards_the_base_and_decides_nothing_itself(monkeypatch):
          {"start_stage": "tester", "base": "trunk"}),
     ]:
         seen.clear()
+        approvals.clear()
         monkeypatch.setattr(sys, "argv", ["l5-run", *argv])
         assert script.main() == 0
         assert seen == [{"story_id": "story-001", **expected}]
+        assert approvals == [{"story_id": "story-001", "base": expected["base"]}]
+
+    refusing = script.plan_approval.Outcome(False, 7)
+    monkeypatch.setattr(script.plan_approval, "approve_waiting_plan",
+                        lambda *args, **kwargs: refusing)
+    seen.clear()
+    monkeypatch.setattr(sys, "argv", ["l5-run", "story-001", "--base", "trunk"])
+    assert script.main() == refusing.status
+    assert seen == []
 
 
 DERIVATION_MARKERS = ("symbolic-ref", "refs/remotes/origin/HEAD", "base_branch")

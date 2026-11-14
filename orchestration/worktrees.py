@@ -9,8 +9,9 @@ could not be done at once without mixing the commits.
 This module holds the whole worktree concept, so no worktree knowledge lives in
 a script and none of it is spelled twice: where worktrees live, creating one at
 a start point, finding an existing one for a branch, reporting whether a tree
-stands on a branch, removing a worktree together with its local branch, and
-giving a tree the build state the target's configured commands name.
+stands on a branch, standing an existing one on a branch at a start point,
+removing a worktree together with its local branch, and giving a tree the build
+state the target's configured commands name.
 
 That last one is not only a worktree's problem, which is why it lives here
 rather than beside either caller. A fresh worktree holds tracked files alone, so
@@ -450,6 +451,26 @@ def create_branch(root: Path, branch: str) -> list[str]:
     result = _git(root, "checkout", "-b", branch)
     if result.returncode != 0:
         return _problems(result, "git refused to create the branch")
+    return []
+
+
+def stand_on_branch(root: Path, branch: str, start_point: str) -> list[str]:
+    """Stand the worktree at `root` on `branch`, with the branch at `start_point`.
+
+    The branch is created there when it does not exist, and reset to there when
+    it does, so the caller decides beforehand that resetting it loses nothing:
+    this repository's one caller is the run-time approval, which has already
+    refused a branch carrying a commit the start point does not. Untracked
+    files stay where they are, which is what carries a plan nothing committed
+    yet across the move; git refuses one the start point would overwrite, and
+    that refusal is reported like any other.
+
+    Reported rather than raised, one problem per line git wrote, so a caller
+    refuses the way its neighbours refuse.
+    """
+    result = _git(root, "checkout", "-B", branch, start_point)
+    if result.returncode != 0:
+        return _problems(result, "git refused to stand the worktree on the branch")
     return []
 
 

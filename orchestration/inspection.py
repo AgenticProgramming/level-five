@@ -12,10 +12,11 @@ fake one.
 **A brief is not a story artifact and nothing executes one.** It is a
 pre-planning artifact carrying intent, evidence and a severity; it is not an
 approved plan and never becomes one on its own. A human plans it into a story
-artifact through l5-plan's interview, and that interview is where the mandate is
-conferred. There is nothing here to refuse, because the coordinator has no path
-that runs a brief, and nothing in this module confers a mandate or writes
-anything under the stories directory.
+artifact through l5-plan's interview, and the mandate is conferred when the
+developer approves the plan that interview writes, either at the end of the
+interview or later when running the story offers it. There is nothing here to
+refuse, because the coordinator has no path that runs a brief, and nothing in
+this module confers a mandate or writes anything under the stories directory.
 
 **This is the outbox's first producer**, and being one carries an obligation
 `enqueue` states: it is total over what it is handed and answers with the empty

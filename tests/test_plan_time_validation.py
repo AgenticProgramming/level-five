@@ -718,6 +718,30 @@ VALIDATES_ANOTHER_ARTIFACT = (
     "orchestration/brief_filing.py",
 )
 
+#: A module that validates another artifact in one function and reads story
+#: artifacts elsewhere — through the coordinator's own reader, never a parse of
+#: its own — exempted for that one function and for nothing else in it.
+#: Since story-225 `plan_approval` holds the approval both entry points ask,
+#: which reads the plans it shows through `story_coordinator.read_story`, and
+#: validates the planning record `l5-plan` leaves beside a planning session
+#: against that record's own schema, which is how a record that cannot be used
+#: refuses the run-time approval naming its fault rather than being guessed
+#: past. Its exemption is narrower than the ones above because the module does
+#: read stories: a validator call anywhere but the named function is still a
+#: call the rule below finds.
+VALIDATES_ANOTHER_ARTIFACT_IN_ONE_FUNCTION = {
+    "orchestration/plan_approval.py": "read_planning_record",
+}
+
+
+def outside_the_exempt_function(relative: str, text: str) -> str:
+    """`text` with the one function its exemption names taken out, where it
+    has one; every other module's text unchanged."""
+    function = VALIDATES_ANOTHER_ARTIFACT_IN_ONE_FUNCTION.get(relative)
+    if function is None or not text:
+        return text
+    return text.replace(conftest.function_source(text, function), "")
+
 
 def test_the_only_caller_of_the_parser_and_the_validator_is_still_the_coordinator():
     """Asserted by search over the harness, and unchanged from the baseline."""
@@ -731,7 +755,9 @@ def test_the_only_caller_of_the_parser_and_the_validator_is_still_the_coordinato
                 if relative in VALIDATES_ANOTHER_ARTIFACT:
                     continue
                 hits = [
-                    line.strip() for line in read(relative).splitlines()
+                    line.strip()
+                    for line in outside_the_exempt_function(
+                        relative, read(relative)).splitlines()
                     if re.search(r"\b(?:story_parser\.parse|schema_validator\.validate)\(",
                                  line)
                 ]
@@ -775,6 +801,30 @@ def test_the_exempt_module_validates_something_that_is_not_a_story(exempt):
     coordinator = (HARNESS_ROOT / "orchestration" / "story_coordinator.py"
                    ).read_text(encoding="utf-8")
     assert "story_parser.parse(" in coordinator
+
+
+@pytest.mark.parametrize("exempt", sorted(VALIDATES_ANOTHER_ARTIFACT_IN_ONE_FUNCTION))
+def test_the_module_exempt_in_one_function_validates_no_story_there_and_parses_none(
+        exempt):
+    """The other side of the narrower exemption, so it cannot widen.
+
+    The named function must exist and call the validator, and must name no
+    story and read none; nothing else in the module may call the validator,
+    and the module as a whole may call the story parser nowhere and name the
+    story schema nowhere — the stories it shows reach it through the
+    coordinator's own reader alone. The control is the search above, which
+    the module's other text is put through unexempted.
+    """
+    source = (HARNESS_ROOT / exempt).read_text(encoding="utf-8")
+    function = conftest.function_source(
+        source, VALIDATES_ANOTHER_ARTIFACT_IN_ONE_FUNCTION[exempt])
+    assert "schema_validator.validate(" in function
+    assert '"story"' not in function and "read_story" not in function
+    assert "schema_validator.validate(" not in outside_the_exempt_function(
+        exempt, source)
+    assert "story_parser" not in source
+    assert "story.schema.json" not in source
+    assert "story_coordinator.read_story(" in source
 
 
 # --------------------------------------------------------------------------
@@ -1764,11 +1814,15 @@ def test_the_committed_artifact_the_ninth_class_s_reason_names_plans_blocked_wor
 RUN_SOURCE_DIRECTORIES = ("orchestration", "scripts")
 
 #: The modules that may name gaps_left in their code: the plan-time checks
-#: and the planning entry point, which reads the gaps for the approval
-#: display. Both read it through the coordinator's reader, whose definition
-#: is taken out of the coordinator's source before the scan, since defining
-#: the reader is not reading the list in a run.
-PERMITTED_GAP_READERS = ["orchestration/plan_validation.py", "scripts/l5-plan"]
+#: and the approval module, which reads the gaps for the approval display.
+#: Since story-225 that display is built in orchestration, once, for both the
+#: approval at planning and the run-time approval `l5-run` makes before a run
+#: starts, so it is the approval module rather than the planning entry point
+#: that names the field. Both read it through the coordinator's reader, whose
+#: definition is taken out of the coordinator's source before the scan, since
+#: defining the reader is not reading the list in a run.
+PERMITTED_GAP_READERS = ["orchestration/plan_approval.py",
+                         "orchestration/plan_validation.py"]
 COORDINATOR = "orchestration/story_coordinator.py"
 
 
@@ -1814,7 +1868,7 @@ def run_sources() -> dict[str, str]:
 def test_nothing_in_a_run_reads_gaps_left():
     """The eighth class's reason for being plan-time only, and the
     constraint the story sets itself, held as one scan: outside the
-    coordinator's reader, only the plan-time checks and l5-plan's approval
+    coordinator's reader, only the plan-time checks and the approval
     display name the field in their code. So no pre-flight, retry, resume or
     routing decision of the run reads what a plan leaves. What the scan does
     not see, and does not claim, is the story text every stage is handed
@@ -2286,11 +2340,24 @@ def test_a_valid_session_commits_and_pushes_exactly_as_it_did_before(
     # removed between them, which ends that line. Both are still subtracted, so
     # what is compared below is unchanged; what would go unnoticed if this said
     # "at least one" is a third.
+    #
+    # story-225 adds three more, each subtracted by a marker of its own. The
+    # screen the approval is asked beneath now shows the plan's opening
+    # paragraphs under its title, each on a line of its own and read here off
+    # the artifact the session writes by the reader the screen uses, and then
+    # the path the plan is at. And the conferring record is now written only
+    # once validation has passed, so where the stamp's line used to end by
+    # saying where the record went, the record is said on a line of its own.
+    openings = story_coordinator.opening_paragraphs(
+        story_coordinator.read_story(artifact()).parsed)
     SAID_SINCE = {
         "runs on a mandate conferred by": 1,
         "Record the mandate conferred for": 1,
         "run story-900": 2,
         "l5-plan: story-900: ": 1,
+        **{paragraph: 1 for paragraph in openings},
+        "is at ": 1,
+        "recorded the mandate on story-900 under ": 1,
     }
     lines = new.stdout.splitlines(keepends=True)
     for marker, on_lines in SAID_SINCE.items():
@@ -2547,13 +2614,23 @@ def test_the_pre_story_script_committed_the_failing_artifact(
     assert committed_paths(planning.root) == [".harness/stories/story-900.yaml"]
 
 
+def approval_wrapper(name: str) -> str:
+    """One wrapper's source in the approval module both entry points call."""
+    return conftest.function_source(
+        (HARNESS_ROOT / "orchestration" / "plan_approval.py").read_text(
+            encoding="utf-8"), name)
+
+
 def test_the_pre_story_harness_has_no_plan_validation_module(tmp_path: Path):
     """The control above is only a control if the old code really is old."""
     root = pre_story_harness(tmp_path)
     assert not (root / "orchestration" / "plan_validation.py").exists()
     assert "plan_validation" not in (root / "scripts" / "l5-plan").read_text(
         encoding="utf-8")
-    assert "plan_validation" in L5_PLAN.read_text(encoding="utf-8")
+    # Today's script validates, through the approval module's wrapper since
+    # story-225, and that wrapper is what calls the plan-time checks.
+    assert "plan_approval.validate(" in L5_PLAN.read_text(encoding="utf-8")
+    assert "plan_validation.artifact_problems(" in approval_wrapper("validate")
 
 
 # --------------------------------------------------------------------------
@@ -2683,9 +2760,14 @@ def test_the_script_stays_a_thin_entry_point():
     `plan_validation` owns. Held shut from both sides — a second reading, one
     that does not go through the coordinator, or one whose result does not
     reach the bounded-title function, each fails here.
+
+    Since story-225 the validation and its refusal are reached through the
+    approval module's `validate`, the one wrapper both entry points that
+    approve a plan call, so the script names that wrapper and the wrapper
+    names the check and the coordinator's refusal.
     """
     source = L5_PLAN.read_text(encoding="utf-8")
-    assert "plan_validation.artifact_problems" in source
+    assert "plan_approval.validate(" in source
     assert "strictness_problems" not in source
     assert "stage_exception_problems" not in source
     assert "story_parser" not in source
@@ -2693,7 +2775,9 @@ def test_the_script_stays_a_thin_entry_point():
     assert source.count("read_story") == 1
     assert "story_coordinator.read_story" in source
     assert "story_coordinator.story_title(" in source
-    assert "story_coordinator.refuse_bad_story" in source
+    validate = approval_wrapper("validate")
+    assert "plan_validation.artifact_problems(" in validate
+    assert "story_coordinator.refuse_bad_story(" in validate
 
 
 def test_scripts_l5_plan_writes_nothing_and_removes_nothing_on_a_refusal():

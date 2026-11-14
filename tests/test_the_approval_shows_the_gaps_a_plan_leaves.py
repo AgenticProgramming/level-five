@@ -15,11 +15,14 @@ implementation, at three altitudes:
     parses this module constructs, because it is a function over a mapping:
     what it answers for a parse it cannot read, and that what it answers is
     each entry whole on one line.
-  * **the question** — `approve` in `scripts/l5-plan` — is called in process
-    with a stream that claims to be a terminal and keeps what had been printed
-    at the moment it was read, so "the question is the last thing printed
-    before the answer is read" is observed at the read rather than inferred
-    from an ordering of lines afterwards.
+  * **the question** — `approve` in `orchestration/plan_approval.py`, where
+    story-225 moved it so the run-time approval shows the same screen — is
+    called in process with a stream that claims to be a terminal and keeps
+    what had been printed at the moment it was read, so "the question is the
+    last thing printed before the answer is read" is observed at the read
+    rather than inferred from an ordering of lines afterwards. Since story-225
+    each artifact's gaps sit beneath its description's opening paragraphs and
+    above the line giving its path.
   * **the session** is driven end to end: the real `scripts/l5-plan` run as a
     subprocess against the throwaway planning repository and stub `claude`
     that `tests/test_plan_commit.py` builds, the reply read from a terminal the
@@ -40,8 +43,8 @@ Every absence asserted here carries a demonstration that it can fail:
   * "an artifact whose gaps cannot be read shows none" sits beside the
     validation that follows refusing it, naming the fault;
   * "the gaps and the title come from the one reading" sits beside the same
-    reading of a copy of the script whose gaps are read a second time, which
-    it reports.
+    reading of a copy of the approval's plan builder whose gaps are read a
+    second time, which it reports.
 
 No model is invoked anywhere here, nothing here runs the suite, and nothing
 here resolves this repository's history.
@@ -50,12 +53,12 @@ from __future__ import annotations
 
 import ast
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
 import conftest
+import plan_approval
 import plan_mandate
 import story_coordinator
 
@@ -112,6 +115,18 @@ SECOND_TITLE = "Zarquon the second planned story"
 def leaving(text: str, *gaps: str) -> str:
     """An artifact's text with a gaps_left list holding `gaps` after it."""
     return text + f"\n{GAPS_LEFT}:\n" + "".join(f"  - {gap}\n" for gap in gaps)
+
+
+#: The description every artifact here carries, which is the whole of its
+#: opening: one paragraph, shown on the line beneath the artifact's own.
+DESCRIPTION = "A stand-in story written by the stub session."
+OPENING = (DESCRIPTION,)
+
+
+def test_the_artifacts_here_open_with_the_one_paragraph_this_module_expects():
+    """Every index below counts the opening's lines, so an artifact whose
+    description changed would move them for a reason that is not the gaps."""
+    assert f"  description: |\n    {DESCRIPTION}\n\n" in titled(TITLE)
 
 
 def test_the_gaps_this_module_plans_with_are_what_it_expects_printed():
@@ -185,31 +200,28 @@ class KeepingWhatWasPrinted(Answering):
         return super().readline()
 
 
-#: Two artifacts, the first leaving gaps and the second leaving none. Keyed by
-#: path, as `report` hands them to the question.
+#: Two artifacts, the first leaving gaps and the second leaving none, at the
+#: paths the session writes them to.
 FIRST, SECOND = Path(PLANNED_REL), Path(SECOND_REL)
-TITLES = {FIRST: TITLE, SECOND: SECOND_TITLE}
+FIRST_TEXT = leaving(titled(TITLE), *GAPS)
+SECOND_TEXT = titled(SECOND_TITLE, SECOND_ID)
 
 
-@pytest.fixture(scope="module")
-def l5_plan():
-    """The script under test as a module, through the shared loader, so its
-    `approve` can be called in process."""
-    return conftest.load_script("l5-plan", name="l5_plan_shows_the_gaps")
+def plans_of(*artifacts: tuple[Path, str]) -> list:
+    """Each artifact as the approval reads it, from the coordinator's reading
+    of its text, which is how both of the approval's callers build them."""
+    return [plan_approval.plan_of(path, text, story_coordinator.read_story(text).parsed)
+            for path, text in artifacts]
 
 
 @pytest.fixture
-def asked(l5_plan, monkeypatch, capsys):
-    """Ask the question in process: what it printed up to the moment its
-    answer was read, as lines, and what it returned. `pass_gaps` False makes
-    the call the script made before this story, with the titles alone."""
-    def ask(written=(), gaps=None, *, pass_gaps=True):
+def asked(capsys):
+    """Ask the question in process, as planning asks it: what it printed up to
+    the moment its answer was read, as lines, and what it returned."""
+    def ask(plans):
         stream = KeepingWhatWasPrinted(capsys)
-        monkeypatch.setattr(sys, "stdin", stream)
-        if pass_gaps:
-            approved = l5_plan.approve(list(written), TITLES, gaps)
-        else:
-            approved = l5_plan.approve(list(written), TITLES)
+        approved = plan_approval.approve(plan_mandate.RECORDED_BY, plans,
+                                         stream=stream)
         assert stream.reads == 1
         assert capsys.readouterr().out == "", \
             "something was printed after the read"
@@ -230,57 +242,61 @@ def gap_lines(lines: list[str], gaps: tuple[str, ...]) -> list[int]:
 
 def test_each_gap_is_printed_whole_beneath_its_artifacts_line_and_the_question_is_last(
         asked):
-    """Each gap of the first artifact on a line of its own, whole, directly
-    beneath that artifact's line and in the order the plan gives them; the
-    second artifact, which leaves none, is named on the line after them; and
-    the question is the last thing printed before the answer is read. A gap's
+    """Each gap of the first artifact on a line of its own, whole, beneath
+    that artifact's line and its opening paragraph and in the order the plan
+    gives them, with the artifact's path on the line after them; the second
+    artifact, which leaves none, is named on the line after that; and the
+    question is the last thing printed before the answer is read. A gap's
     line carries nothing that could be read as another story's line."""
-    lines, approved = asked(gaps={FIRST: list(GAPS)})
+    lines, approved = asked(plans_of((FIRST, FIRST_TEXT), (SECOND, SECOND_TEXT)))
 
     assert approved is False
     assert QUESTION in lines[-1]
     first = lines.index(subject_line(PLANNED_ID, TITLE))
     second = lines.index(subject_line(SECOND_ID, SECOND_TITLE))
-    assert gap_lines(lines, GAPS) == [first + 1, first + 2]
-    assert second == first + 1 + len(GAPS)
-    assert second + 1 == len(lines) - 1
+    below_the_opening = first + 1 + len(OPENING)
+    assert lines[first + 1].endswith(DESCRIPTION)
+    assert gap_lines(lines, GAPS) == [below_the_opening, below_the_opening + 1]
+    assert lines[below_the_opening + len(GAPS)].endswith(str(FIRST))
+    assert second == below_the_opening + len(GAPS) + 1
+    assert lines[second + 1 + len(OPENING)].endswith(str(SECOND))
+    assert second + 1 + len(OPENING) + 1 == len(lines) - 1
     for index in gap_lines(lines, GAPS):
         assert lines[index].startswith("l5-plan:")
         assert PLANNED_ID not in lines[index] and SECOND_ID not in lines[index]
 
 
-def test_artifacts_leaving_no_gap_print_exactly_what_the_call_without_gaps_prints(
+def test_artifacts_leaving_no_gap_print_exactly_what_the_same_artifacts_print_less_the_gap_lines(
         asked):
-    """What was printed before this story, asked of the question itself: with
-    no gaps handed, with an empty list for every artifact, and with an
-    artifact absent from the gaps handed, the question prints byte for byte
-    what the call the script made before gaps existed prints — the titles
-    alone.
+    """What an artifact leaving no gap prints, asked of the question itself:
+    the same screen the artifact leaving gaps prints, with exactly the gap
+    lines missing and nothing else changed.
 
-    The control is the same question handed gaps for one artifact, whose
-    output is that same text with the gap lines added beneath that artifact's
-    line and nothing else changed."""
-    before, _ = asked(pass_gaps=False)
-    for gaps in (None, {}, {FIRST: [], SECOND: []}, {Path("story-999.yaml"): GAPS}):
-        assert asked(gaps=gaps)[0] == before, gaps
+    The comparison is shown reporting in both directions: the screen with
+    gaps is longer by the gaps and differs from the screen without them only
+    at the gap lines."""
+    before, _ = asked(plans_of((FIRST, titled(TITLE)), (SECOND, SECOND_TEXT)))
 
-    with_gaps, _ = asked(gaps={FIRST: list(GAPS)})
+    with_gaps, _ = asked(plans_of((FIRST, FIRST_TEXT), (SECOND, SECOND_TEXT)))
     added = gap_lines(with_gaps, GAPS)
     assert [line for index, line in enumerate(with_gaps)
             if index not in added] == before
     assert len(with_gaps) == len(before) + len(GAPS)
+    assert with_gaps != before
 
 
 def test_a_session_written_block_is_still_told_of_before_the_question(asked):
-    """The other thing the question carries, unmoved: where the session wrote
-    a mandate block, the developer is told so after the artifacts' lines —
-    gaps included — and before the question, which is still last."""
-    lines, _ = asked(written=[FIRST], gaps={FIRST: list(GAPS)})
+    """The other thing the question carries: where the session wrote a mandate
+    block, the developer is told so beneath that artifact's path — gaps above
+    it — and before the question, which is still last."""
+    lines, _ = asked(plans_of((FIRST, FIRST_TEXT + conftest.MANDATE_BLOCK),
+                              (SECOND, SECOND_TEXT)))
     told = [index for index, line in enumerate(lines)
-            if plan_mandate.MANDATE_KEY in line and str(FIRST) in line]
+            if f"carries a {plan_mandate.MANDATE_KEY} block" in line]
     assert len(told) == 1, lines
+    assert lines[told[0] - 1].endswith(str(FIRST))
     assert max(gap_lines(lines, GAPS)) < told[0] < len(lines) - 1
-    assert lines.index(subject_line(SECOND_ID, SECOND_TITLE)) < told[0]
+    assert told[0] < lines.index(subject_line(SECOND_ID, SECOND_TITLE))
     assert QUESTION in lines[-1]
 
 
@@ -313,9 +329,12 @@ def test_the_approval_prints_each_gap_beneath_its_artifacts_line_before_anything
     assert result.returncode == 1
     lines = printed_lines(result.stdout)
     first = lines.index(subject_line(PLANNED_ID, TITLE))
-    assert gap_lines(lines, GAPS) == [first + 1, first + 2]
-    assert lines[first + 3] == subject_line(SECOND_ID, SECOND_TITLE)
-    assert question_index(lines) == first + 4
+    below_the_opening = first + 1 + len(OPENING)
+    assert gap_lines(lines, GAPS) == [below_the_opening, below_the_opening + 1]
+    path_line = below_the_opening + len(GAPS)
+    assert lines[path_line].endswith(PLANNED_REL)
+    assert lines[path_line + 1] == subject_line(SECOND_ID, SECOND_TITLE)
+    assert question_index(lines) == path_line + 1 + len(OPENING) + 2
 
     assert planning.head() == head
     written = (kept_worktree(result) / PLANNED_REL).read_text(encoding="utf-8")
@@ -339,8 +358,9 @@ def test_the_same_session_approved_stamps_and_commits_what_it_showed(
     assert result.returncode == 0, result.stdout + result.stderr
     lines = printed_lines(result.stdout)
     first = lines.index(subject_line(PLANNED_ID, TITLE))
-    assert gap_lines(lines, GAPS) == [first + 1, first + 2]
-    assert question_index(lines) == first + 3
+    below_the_opening = first + 1 + len(OPENING)
+    assert gap_lines(lines, GAPS) == [below_the_opening, below_the_opening + 1]
+    assert question_index(lines) == below_the_opening + len(GAPS) + 1
     assert planning.planned_head(PLANNED_ID) != head
     committed = planning.planned_file(PLANNED_REL)
     assert plan_mandate.carries_a_mandate(committed)
@@ -348,23 +368,25 @@ def test_the_same_session_approved_stamps_and_commits_what_it_showed(
         story_coordinator.read_story(committed).parsed) == list(GAPS)
 
 
-def test_an_artifact_leaving_no_gap_is_followed_directly_by_the_question(
+def test_an_artifact_leaving_no_gap_shows_no_gap_line_before_the_question(
         planning: Planning):
-    """What an artifact with no gaps_left printed before this story: its line,
-    and then the question, with nothing between. The control is the same
-    artifact leaving one gap, where that gap's line — and only it — stands
-    between the two."""
+    """An artifact with no gaps_left: its line, its opening, its path, and
+    then the question, with no gap line among them. The control is the same
+    artifact leaving one gap, where that gap's line — and only it — is added
+    between the opening and the path."""
     bare = decline_plan(planning, L5_STUB_WRITE=session_writing(titled(TITLE)))
     lines = printed_lines(bare.stdout)
-    assert question_index(lines) == lines.index(
-        subject_line(PLANNED_ID, TITLE)) + 1
+    first = lines.index(subject_line(PLANNED_ID, TITLE))
+    assert lines[first + len(OPENING) + 1].endswith(PLANNED_REL)
+    assert question_index(lines) == first + len(OPENING) + 2
 
     leaving_one = decline_plan(planning, L5_STUB_WRITE=session_writing(
         leaving(titled(TITLE), SHORT_GAP)))
     lines = printed_lines(leaving_one.stdout)
     first = lines.index(subject_line(PLANNED_ID, TITLE))
-    assert gap_lines(lines, (SHORT_GAP,)) == [first + 1]
-    assert question_index(lines) == first + 2
+    assert gap_lines(lines, (SHORT_GAP,)) == [first + len(OPENING) + 1]
+    assert lines[first + len(OPENING) + 2].endswith(PLANNED_REL)
+    assert question_index(lines) == first + len(OPENING) + 3
 
 
 @pytest.mark.parametrize("tail", [
@@ -375,9 +397,10 @@ def test_an_artifact_leaving_no_gap_is_followed_directly_by_the_question(
 def test_an_artifact_whose_gaps_cannot_be_read_shows_none_and_is_refused(
         planning: Planning, tail: str):
     """A gaps value that fails its schema, and one the dialect cannot parse,
-    show no gap at the question — the artifact's line is followed directly by
-    the question — and the validation that follows refuses the artifact with
-    its problem printed and nothing committed, which is how the developer is
+    show no gap at the question — between the artifact's line and the
+    question there is nothing but its opening, where it can be read, and its
+    path — and the validation that follows refuses the artifact with its
+    problem printed and nothing committed, which is how the developer is
     told. Neither text is printed as though it were a gap.
 
     What the refusal must print is what the coordinator's own reader says of
@@ -395,7 +418,9 @@ def test_an_artifact_whose_gaps_cannot_be_read_shows_none_and_is_refused(
     named = [index for index, line in enumerate(lines)
              if line.startswith(subject_line(PLANNED_ID))]
     assert len(named) == 1, lines
-    assert question_index(lines) == named[0] + 1
+    between = lines[named[0] + 1:question_index(lines)]
+    assert between and between[-1].endswith(PLANNED_REL), lines
+    assert all(line.endswith((DESCRIPTION, PLANNED_REL)) for line in between), lines
     assert SHORT_GAP not in result.stdout.split(QUESTION)[0]
     assert result.returncode == 1
     for fault in faults:
@@ -427,41 +452,55 @@ def readers_handed(source: str) -> dict[str, list[str]]:
     return handed
 
 
-def takes_both_from_one_reading(source: str) -> bool:
-    """Whether `source` reads each artifact once, through the coordinator's
-    reader, and hands the title's reader and the gaps' reader the same value
-    from that reading — a name bound to it, never a reading of its own."""
-    handed = readers_handed(source)
+#: The builder the approval screen is made from, which since story-225 is in
+#: orchestration so planning and the run-time approval build it alike.
+PLAN_BUILDER = plan_approval.plan_of.__name__
+
+
+def plan_builder_source() -> str:
+    return conftest.function_source(
+        Path(plan_approval.__file__).read_text(encoding="utf-8"), PLAN_BUILDER)
+
+
+def takes_both_from_one_reading(report: str, builder: str) -> bool:
+    """Whether `report` reads each artifact once, through the coordinator's
+    reader, and hands that reading to the plan builder, and whether `builder`
+    reads no artifact of its own and hands the title's reader and the gaps'
+    reader the same value — the parse it was handed, never a reading of its
+    own."""
+    handed = readers_handed(builder)
     title, gaps = handed.get(TITLE_READER), handed.get(GAPS_READER)
-    return (source.count("read_story") == 1
-            and "story_coordinator.read_story" in source
+    return (report.count("read_story") == 1
+            and "story_coordinator.read_story" in report
+            and f"plan_approval.{PLAN_BUILDER}(" in report
+            and "read_story" not in builder
             and bool(title) and title == gaps
             and all(argument.startswith("Name(") for argument in title))
 
 
 def test_the_gaps_and_the_title_are_taken_from_the_one_reading_of_each_artifact():
     """l5-plan still reads each artifact once, through the coordinator's own
-    reader, and takes both the title and the gaps from that one reading, so
-    what is printed beneath a story's line is what the validation that
-    follows reads in the same artifact."""
-    assert takes_both_from_one_reading(report_source())
+    reader, and the screen takes both the title and the gaps from that one
+    reading, so what is printed beneath a story's line is what the validation
+    that follows reads in the same artifact."""
+    assert takes_both_from_one_reading(report_source(), plan_builder_source())
 
 
 def test_the_reading_reports_gaps_read_a_second_time_or_not_at_all():
     """The control for the claim above: the same reading over a copy of the
-    script's `report` whose gaps are read by a second call to the
-    coordinator's reader reports it, and so does a copy that takes no gaps at
-    all — so the claim is about where the gaps come from rather than a reading
-    that answers yes to anything."""
-    source = report_source()
+    plan builder whose gaps are read by a second call to the coordinator's
+    reader reports it, and so does a copy that takes no gaps at all — so the
+    claim is about where the gaps come from rather than a reading that answers
+    yes to anything."""
+    report, builder = report_source(), plan_builder_source()
     reread, count = re.subn(
         rf"story_coordinator\.{GAPS_READER}\(\w+\)",
         f"story_coordinator.{GAPS_READER}("
-        f"story_coordinator.read_story(text).parsed)", source)
+        f"story_coordinator.read_story(text).parsed)", builder)
     assert count == 1
-    assert not takes_both_from_one_reading(reread)
+    assert not takes_both_from_one_reading(report, reread)
 
     unread, count = re.subn(
-        rf"story_coordinator\.{GAPS_READER}\((\w+)\)", r"[]", source)
+        rf"story_coordinator\.{GAPS_READER}\((\w+)\)", r"[]", builder)
     assert count == 1
-    assert not takes_both_from_one_reading(unread)
+    assert not takes_both_from_one_reading(report, unread)

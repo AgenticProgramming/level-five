@@ -13,8 +13,10 @@ a brief like any other.
 Filing one puts it in the harness's durable local queue, from which it reaches
 a tracker when that queue is next drained. **Nothing executes a brief and
 nothing is authorized by one.** It becomes work only when the developer plans
-it into a story through `l5-plan`'s interview, and that interview is where the
-mandate is conferred. So a brief nobody wants costs a human reading it and
+it into a story through `l5-plan`'s interview, and the mandate is conferred
+when the developer approves the plan that interview writes — at the end of the
+interview, or later when running the story offers it. So a brief nobody wants
+costs a human reading it and
 deciding no — which is why filing one on the developer's word is safe, and why
 filing one they did not ask for is not.
 

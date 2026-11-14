@@ -128,7 +128,7 @@ def should_run(stream):
 #: rather than the offer it is about.
 APPROVING_MANDATE = '''
 
-def approved(stream):
+def approval_given(stream, question):
     return True
 '''
 

@@ -294,6 +294,43 @@ def gaps_left(story: dict | None) -> list[str]:
     return [" ".join(entry.split()) for entry in entries if isinstance(entry, str)]
 
 
+#: The most paragraphs a description's plain-English opening runs to, as the
+#: story contract states the form: one to three, ahead of the paragraphs that
+#: name paths and checks. The approval display shows no more than this, so what
+#: a developer reads before approving is the opening and not the rest.
+OPENING_PARAGRAPHS_MAX = 3
+
+
+def opening_paragraphs(story: dict | None) -> list[str]:
+    """A description's opening paragraphs, each on one line, from a parse.
+
+    Beside story_title and gaps_left and for the same caller: the approval
+    display shows a plan's plain-English opening above the gaps it leaves, and
+    takes it from the one reading of each artifact it already makes. The
+    description is split on blank lines and at most the first three non-empty
+    paragraphs are returned, each whole — nothing is cut — with its whitespace
+    runs collapsed so it prints as one line.
+
+    Read defensively, as the two readers above read: an absent parse, a parse
+    carrying no story mapping, and a description that is not a string all
+    answer with an empty list, and the fault is the validation's to report.
+    """
+    if not isinstance(story, dict):
+        return []
+    inner = story.get("story")
+    if not isinstance(inner, dict):
+        return []
+    description = inner.get("description")
+    if not isinstance(description, str):
+        return []
+    paragraphs = [
+        " ".join(block.split()) for block in re.split(r"\n\s*\n", description)
+    ]
+    return [paragraph for paragraph in paragraphs if paragraph][
+        :OPENING_PARAGRAPHS_MAX
+    ]
+
+
 def story_digest(story_text: str) -> str:
     """A digest of the story artifact exactly as the run was given it.
 

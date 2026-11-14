@@ -2485,6 +2485,19 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "plain dictionaries, and the scan for a recomputed flattening reads a "
         "directory it is handed, with planted violations under tmp_path "
         "proving it reports one",
+    "test_an_unapproved_plan_is_approved_when_its_story_is_run.py":
+        "every case drives the real scripts/l5-plan and scripts/l5-run, which "
+        "resolve this repository as their own harness root, so the workflow "
+        "this repository ships is the one each plan in it is checked against "
+        "and the one each run it starts is refused by. The two reads of it "
+        "say exactly that and nothing more: that the stage the module stops "
+        "every run on is one no shipped workflow defines, so the refusal it "
+        "reads as evidence of a started run cannot be a stage that ran; and "
+        "which creation restriction the shipped workflow declares, so a plan "
+        "whose acceptance turns on that restriction is refused or passed by "
+        "the check the real scripts apply. A fixture workflow would be one "
+        "neither script loads. The targets, their remotes, their planning "
+        "worktrees and every plan are built under tmp_path",
     "test_bookkeeping_self_route_budget.py":
         "every run it drives goes through a workflow it builds with "
         "conftest.build_workflow, because the two budgets a stage declares and "

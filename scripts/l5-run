@@ -39,6 +39,20 @@ attempt was spent, so no counter is reset and nothing is archived.
 --base declares what a new story branch is cut from. Unstated, it is the
 repository's own default branch, and the coordinator refuses a run that
 would cut the branch from somewhere else.
+
+A story whose plan was written and never approved — rejected at planning, or
+approved there and then refused by planning's checks and repaired since — is
+offered for approval here before anything runs. Its plan is found uncommitted
+in the planning worktree l5-plan created for it, shown the way planning shows
+it, and put to the developer with the same question: only a typed y or yes
+approves, an empty answer asks again, and anything else changes nothing and
+exits non-zero. On y the plan is stamped, checked, committed onto the story
+branch at the tip of the base and pushed exactly as planning would have done
+it, and then the run starts there. With no terminal nothing is asked: the run
+is refused, naming where the plan is and saying to run this command from a
+terminal to approve it. A story with no such plan runs exactly as it did
+before. All of that lives in orchestration; this script makes one call into
+it, passing --base through, before the run.
 """
 import sys
 from pathlib import Path
@@ -47,6 +61,7 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import harness_config  # noqa: E402
+import plan_approval  # noqa: E402
 import story_coordinator  # noqa: E402
 
 
@@ -69,6 +84,11 @@ def main() -> int:
         print(__doc__.strip(), file=sys.stderr)
         return 1
     target_root = harness_config.find_target_root(Path.cwd())
+    approval = plan_approval.approve_waiting_plan(
+        positional[0], HARNESS_ROOT, target_root, options["--base"]
+    )
+    if not approval.go_on:
+        return approval.status
     return story_coordinator.run_story(
         positional[0],
         HARNESS_ROOT,

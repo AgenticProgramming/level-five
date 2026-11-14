@@ -13,8 +13,10 @@ paths.
 
 A brief is a pre-planning artifact. It carries intent, evidence and a
 severity, it is not an approved plan, and it never becomes one on its own:
-a human plans it into a story through l5-plan's interview, and that
-interview is where the mandate is conferred. Nothing in a run, a resume or
+a human plans it into a story through l5-plan's interview, and the mandate
+is conferred when that human approves the plan the interview writes, at
+the end of the interview or later when running the story offers it.
+Nothing in a run, a resume or
 a sweep invokes an inspection — this command is the only thing that does.
 
 A finding already filed is dropped, and there are two sources that can know

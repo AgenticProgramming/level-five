@@ -22,9 +22,11 @@ filed-query command, which the filing design names as a first-class target
 rather than a workaround.
 
 **Nothing here plans, and nothing here writes to the repository.** A filed
-brief becomes a story through l5-plan's interview and the mandate is conferred
-there; this stamps no mandate, writes nothing beneath the stories directory,
-marks no brief planned, and changes the status of nothing already filed. What
+brief becomes a story through l5-plan's interview, and the mandate is conferred
+when the developer approves the plan that interview writes, either at the end
+of the interview or later when running the story offers it; this stamps no
+mandate, writes nothing beneath the stories directory, marks no brief planned,
+and changes the status of nothing already filed. What
 it widens is what an assist agent may do — it writes, not to the repository,
 but to a tracker outside it, through a command the harness invokes — and the
 case for that is that a brief is inert: nothing executes one, nothing is
