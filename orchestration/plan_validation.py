@@ -9,6 +9,15 @@ the commit it makes after: a failing artifact is left in the working tree,
 uncommitted, with its problems reported, which is the state a developer can
 fix and re-run from.
 
+"Plan time" throughout this module means before a plan's first commit, and a
+plan reaches that moment in one of two places: when l5-plan commits what its
+session wrote, and when l5-run approves a plan planning left unapproved and
+commits it onto the story branch before the run starts. Both call
+artifact_problems through the one wrapper orchestration/plan_approval.py
+holds, so a plan approved later is held to every check here, against the tree
+at the base it is placed on. Neither is pre-flight: a committed artifact is
+never put through these checks again.
+
 The classes of problem reported here are listed below, and this module
 invents neither of the first two. Schema conformance is
 story_coordinator.read_story; agreement of a story's stage_exceptions with

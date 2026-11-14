@@ -1,8 +1,11 @@
-"""The decision behind l5-plan's mandate stamp, kept out of the script.
+"""The decision behind the mandate stamp, kept out of the scripts.
 
 Every function here returns what happened rather than printing it, exactly as
-`plan_commit` and `plan_validation` do: the script decides the wording, and
-this module decides nothing about it.
+`plan_commit` and `plan_validation` do: the caller decides the wording, and
+this module decides nothing about it. The one thing printed here is the
+approval question, handed in by its caller word for word, because asking again
+on an empty answer means printing the question again from inside the loop that
+reads the answers.
 
 What a mandate is and what a run does with it is declared in
 schemas/story.schema.json and resolved by the coordinator. What this module
@@ -13,11 +16,14 @@ than trusted — the rule that a required output must be written by the attempt
 that ran, applied to an output no attempt is asked for. Nothing here lets a
 stage prompt, a stage output or a planning session supply the block.
 
-What the observing process observes is the developer answering: `approved`
-below is how `l5-plan` asks, and it is the whole of the evidence behind a
-block. Nothing else here reads a stream, and `confer` reads none at all, so a
-process holding a recorded approval of some other kind confers through the
-same seam without prompting.
+What the observing process observes is the developer answering, and two
+processes observe it: `l5-plan`, which asks when a planning session ends, and
+`l5-run`, which asks when it finds a plan that planning left unapproved. Both
+ask through `approval_given` below, and that answer is the whole of the
+evidence behind a block, so each block and each conferring record names which
+of the two saw it. Nothing else here reads a stream, and `confer` reads none at
+all, so a process holding a recorded approval of some other kind confers
+through the same seam without prompting.
 
 The conferring record goes into the declared harness-scoped log through the
 coordinator's own per-log append, with the history directory passed
@@ -42,9 +48,15 @@ import story_coordinator
 #: when deciding whether a session wrote one of its own.
 MANDATE_KEY = "mandate"
 
-#: What this process records itself as. It is the process that observed the
-#: act, never the agent that wrote the body around it.
+#: What planning records itself as when it observes the approval at the end of
+#: its session. It is the process that observed the act, never the agent that
+#: wrote the body around it, and it is what a caller naming no process gets,
+#: because planning confers on every path but the run-time approval's.
 RECORDED_BY = "l5-plan"
+
+#: What the run records itself as when it observes the approval of a plan that
+#: planning left unapproved.
+RUN_RECORDED_BY = "l5-run"
 
 #: The event kind the conferring record carries. What routes it is the enum in
 #: schemas/cross-run-history.schema.json that names it; nothing here decides
@@ -55,10 +67,13 @@ CONFERRED_EVENT = "mandate-conferred"
 #: the block and a timestamp in the log are one form rather than two.
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 
-#: The replies that answer the approval question yes. Everything else answers
-#: no, including the empty line: the run offer's Enter-runs-it default is the
-#: opposite bias, and approval is the one question this process may not read a
-#: silence as a yes to.
+#: The replies that answer the approval question yes, in any letter case. An
+#: empty or whitespace-only reply answers nothing and the question is asked
+#: again; every other reply, and the end of input, answers no. The run offer's
+#: Enter-runs-it default is the opposite bias, and approval is the one question
+#: a silence may not answer either way: not yes, because no mandate is conferred
+#: by default, and not no, because an Enter pressed out of habit once lost an
+#: approval the developer had meant to give.
 APPROVALS = ("y", "yes")
 
 #: What the developer is handed on a rejection, so the artifacts left in the
@@ -77,10 +92,15 @@ class Mandate:
     rewrites, repairs or removes an artifact except where the developer has
     just authorized the discard, and never appends twice.
 
-    `discarded_block` is whether that conferral removed a block the session
-    wrote. It is what the conferring record says so a reader of the log can
-    tell a conferral onto a clean artifact from one the developer approved
-    with a session-written block in front of them.
+    `discarded_block` is whether that conferral removed a block that was never
+    committed — one the session wrote, or one an earlier approval stamped
+    before something stopped the plan's commit. It is what the conferring record says
+    so a reader of the log can tell a conferral onto a clean artifact from one
+    the developer approved with such a block in front of them.
+
+    `recorded_by` is the process that observed the approval, and it is what
+    both the block and the conferring record name, taken from this one value
+    so the two cannot disagree.
     """
 
     path: Path
@@ -91,26 +111,40 @@ class Mandate:
     stamped: bool
     detail: str
     discarded_block: bool = False
+    recorded_by: str = RECORDED_BY
 
 
-def approved(stream: TextIO) -> bool:
-    """Whether the developer on `stream` approves the plan.
+def approval_given(stream: TextIO, question: str) -> bool:
+    """Whether the developer on `stream` approves the plan, asking until answered.
 
-    The default is no, which is the opposite of the run offer's Enter-runs-it,
-    so this is its own function rather than a second caller of `should_run`:
-    the run offer risks a run nobody wanted, and this risks a mandate nobody
-    conferred. The reply is read once and never re-asked.
+    `question` is printed, whole and word for word as the caller composed it,
+    before each read. An empty or whitespace-only reply prints it again and
+    reads again, so rejecting takes a deliberate answer; y or yes in any letter
+    case approves; any other non-empty reply rejects; and a read that reaches
+    the end of input rejects and is not asked again, because nothing more can
+    arrive.
 
-    A stream that is not a terminal answers no *without reading*, and a read
-    that reaches end of input answers no — the same one-directional bias
-    `can_prompt` already takes, reused rather than spelled a second time here.
+    The default is never yes, which is the opposite of the run offer's
+    Enter-runs-it, so this is its own function rather than a second caller of
+    `should_run`: the run offer risks a run nobody wanted, and this risks a
+    mandate nobody conferred. It replaced a function that read one reply once
+    under another name, so a caller written for that one fails at once rather
+    than waiting on a reply it will never send.
+
+    A stream that is not a terminal answers no *without reading*, and without
+    asking — the same one-directional bias `can_prompt` already takes, reused
+    rather than spelled a second time here.
     """
     if not plan_run_offer.can_prompt(stream):
         return False
-    reply = stream.readline()
-    if reply == "":
-        return False
-    return reply.strip().lower() in APPROVALS
+    while True:
+        print(question, end="", flush=True)
+        reply = stream.readline()
+        if reply == "":
+            return False
+        answer = reply.strip()
+        if answer:
+            return answer.lower() in APPROVALS
 
 
 def strip_mandate(text: str) -> str:
@@ -168,10 +202,13 @@ def _undecided(line: str) -> bool:
 def carries_a_mandate(text: str) -> bool:
     """Whether an artifact already carries a block at the top level.
 
-    A session-written block is what this reports: the artifact this process is
-    about to stamp has not been stamped by anything, so any block in it came
-    from the session that wrote the body. Read as a top-level key, because that
-    is where the declaration puts it and where the parse would find it.
+    What the block is depends on when this is asked. At planning it can only be
+    the session's: the artifact has just been written, so any block in it came
+    from the session that wrote the body. At run time it may also be one an
+    earlier approval stamped before the plan's commit was stopped, which left
+    the stamped artifact uncommitted for the run to offer again. Read as a
+    top-level key, because that is where the declaration puts it and where the
+    parse would find it.
     """
     return any(
         line.rstrip() == f"{MANDATE_KEY}:" or line.startswith(f"{MANDATE_KEY}: ")
@@ -202,13 +239,15 @@ def _git(target_root: Path, *args: str) -> str:
     return finished.stdout.strip() if finished.returncode == 0 else ""
 
 
-def block(conferred_by: str, conferred_at: str) -> str:
+def block(
+    conferred_by: str, conferred_at: str, recorded_by: str = RECORDED_BY
+) -> str:
     """The block as the artifact dialect writes it.
 
     A source of kind human and no id, because a human is where a resolution
     walk ends and there is nothing further to follow. Composed here so the text
     appended to an artifact and the fields the record carries come from one
-    place.
+    place. `recorded_by` is the process that observed the approval.
     """
     return (
         f"\n{MANDATE_KEY}:\n"
@@ -216,7 +255,7 @@ def block(conferred_by: str, conferred_at: str) -> str:
         f"    kind: {story_coordinator.HUMAN}\n"
         f"  conferred_at: {conferred_at}\n"
         f"  conferred_by: {conferred_by}\n"
-        f"  recorded_by: {RECORDED_BY}\n"
+        f"  recorded_by: {recorded_by}\n"
     )
 
 
@@ -226,20 +265,22 @@ def confer(
     now: float | None = None,
     *,
     discarding: bool = False,
+    recorded_by: str = RECORDED_BY,
 ) -> Mandate:
     """Append a mandate to one artifact, or report why nothing was appended.
 
     This neither prompts nor reads any stream. What it is handed is a decision
-    already taken — `now` is when the authorizing act was observed, and
-    `discarding` says the developer was shown the session-written block and
-    approved anyway — so a process that observed an act some other way confers
-    through exactly this seam.
+    already taken — `now` is when the authorizing act was observed,
+    `discarding` says the developer was shown a block that was never committed
+    and approved anyway, and `recorded_by` is the process that saw them do it —
+    so a process that observed an act some other way confers through exactly
+    this seam.
 
-    Two things refuse, and neither touches the artifact: a session that already
-    wrote a block the caller has not authorized discarding, and a target whose
-    git identity cannot say who conferred anything. Otherwise the block is
-    appended to the text the session wrote, leaving every byte of it in place,
-    and what was written is returned so the caller can record it.
+    Two things refuse, and neither touches the artifact: an artifact already
+    carrying a block the caller has not authorized discarding, and a target
+    whose git identity cannot say who conferred anything. Otherwise the block
+    is appended to the text the session wrote, leaving every byte of it in
+    place, and what was written is returned so the caller can record it.
     """
     story_id = path.stem
     text = path.read_text(encoding="utf-8")
@@ -280,7 +321,8 @@ def confer(
         )
     ending = "" if text.endswith("\n") else "\n"
     path.write_text(
-        text + ending + block(conferred_by, conferred_at), encoding="utf-8"
+        text + ending + block(conferred_by, conferred_at, recorded_by),
+        encoding="utf-8",
     )
     return Mandate(
         path,
@@ -291,6 +333,7 @@ def confer(
         True,
         "",
         discarded,
+        recorded_by,
     )
 
 
@@ -303,6 +346,11 @@ def record(target_root: Path, config: dict, conferred: Mandate) -> Path:
     read off schemas/cross-run-history.schema.json: this builds an entry
     carrying the kind that declaration names and hands it over, so no condition
     here decides where it goes.
+
+    The recording process is the one `conferred` carries, which is the one the
+    block names, so the record and the block say the same process saw the act.
+    Both callers write this only once the stamped artifact has passed every
+    plan-time check, so a plan the checks refuse leaves no record behind.
     """
     directory = harness_config.history_dir(target_root, config)
     story_coordinator.append_history_records(
@@ -312,7 +360,7 @@ def record(target_root: Path, config: dict, conferred: Mandate) -> Path:
             "timestamp": conferred.conferred_at,
             "conferred_by": conferred.conferred_by,
             "source_kind": conferred.source_kind,
-            "recorded_by": RECORDED_BY,
+            "recorded_by": conferred.recorded_by,
             "discarded_session_block": conferred.discarded_block,
         },
         conferred.story_id,

@@ -13,6 +13,7 @@
     "harness-config",
     "inspection-findings",
     "outbox-entry",
+    "planning-record",
     "retry-guidance",
     "retry-history",
     "revert-check-result",

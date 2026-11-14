@@ -9,11 +9,14 @@ answer the process read.
 
 What is asserted, and at what altitude:
 
-* **The decision** — `plan_mandate.approved` — is driven directly against
-  streams this module constructs, because it is a function over a stream and
-  needs no repository, no session and no clock. The affirmative replies are
-  read off `plan_mandate.APPROVALS` rather than spelled, so a change to what
-  answers yes moves these cases with it.
+* **The decision** — `plan_mandate.approval_given` — is driven directly
+  against streams this module constructs, because it is a function over a
+  stream and its question and needs no repository, no session and no clock.
+  The affirmative replies are read off `plan_mandate.APPROVALS` rather than
+  spelled, so a change to what answers yes moves these cases with it. Since
+  story-225 an empty answer asks the question again, so every stream here
+  answers with a finite list of replies ending in one that settles it, and a
+  read past the last fails rather than waiting.
 
 * **The strip** — `plan_mandate.strip_mandate` — is driven directly against
   each block extent the story names, with the artifact around the block
@@ -46,7 +49,7 @@ Every absence asserted here carries a demonstration that it can fail:
 * "a stream that is not a terminal is never read" sits beside the same stream
   claiming to be one, where the read happens and raises;
 * "`confer` reads no stream" is driven with `sys.stdin` replaced by an object
-  that raises on any use, and sits beside `approved` under the same
+  that raises on any use, and sits beside `approval_given` under the same
   replacement, where it raises;
 * "the strip removed the block and nothing else" is an equality against the
   artifact the case was built from, so a strip that removed too much or too
@@ -69,6 +72,7 @@ baseline out of this repository's commit graph.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -82,6 +86,10 @@ import plan_run_offer
 import story_coordinator
 
 import conftest
+from test_a_run_says_which_story_it_is import run_command_as_the_script_types_it
+from test_an_unapproved_plan_is_approved_when_its_story_is_run import (
+    next_reserved_id,
+)
 from test_plan_commit import (
     Planning,
     artifact,
@@ -140,18 +148,20 @@ def planning(tmp_path: Path) -> Planning:
 
 
 class Answering:
-    """A stream that claims to be a terminal and answers with `reply`.
+    """A stream that claims to be a terminal and answers with `replies` in turn.
 
-    Constructed rather than driven through a pty because the two cases that
-    matter most cannot be produced on one: end of input on a terminal means
-    closing the master, which makes the slave's read fail rather than return
-    an empty string, and "never read" needs a read that is observable when it
-    happens. Both are properties of `approved`'s own two lines, and a stream
-    is all either of them takes.
+    Constructed rather than driven through a pty because "never read" needs a
+    read that is observable when it happens, which is a property of the
+    reading's own first lines, and a stream is all it takes.
+
+    The replies are finite, and a read past the last one fails the test. Since
+    story-225 an empty answer asks the approval question again, so a stream
+    that went on answering with one empty line would hold the reading forever;
+    this one ends every sequence where the caller ended it.
     """
 
-    def __init__(self, reply: str, *, terminal: bool = True):
-        self.reply = reply
+    def __init__(self, *replies: str, terminal: bool = True):
+        self.replies = list(replies)
         self.terminal = terminal
         self.reads = 0
 
@@ -160,7 +170,15 @@ class Answering:
 
     def readline(self) -> str:
         self.reads += 1
-        return self.reply
+        if self.reads > len(self.replies):
+            raise AssertionError(
+                f"read {self.reads} times, past the replies {self.replies!r}")
+        return self.replies[self.reads - 1]
+
+
+#: The question the reading is handed. A fixture's own wording: what is decided
+#: here is the answer, and the question is printed as the caller composed it.
+QUESTION = "approve this fixture's plan? "
 
 
 @pytest.mark.parametrize("reply", sorted(plan_mandate.APPROVALS))
@@ -168,29 +186,42 @@ def test_every_reply_the_module_calls_an_approval_approves(reply: str):
     """Read off `APPROVALS` rather than spelled, in both spellings a developer
     types: the reply as it stands and the reply as a terminal delivers it,
     with a newline and whatever case they used."""
-    assert plan_mandate.approved(Answering(reply))
-    assert plan_mandate.approved(Answering(f"{reply.upper()}\n"))
-    assert plan_mandate.approved(Answering(f"  {reply}  \n"))
+    assert plan_mandate.approval_given(Answering(reply), QUESTION)
+    assert plan_mandate.approval_given(Answering(f"{reply.upper()}\n"), QUESTION)
+    assert plan_mandate.approval_given(Answering(f"  {reply}  \n"), QUESTION)
 
 
-@pytest.mark.parametrize("reply", ["\n", "n\n", "no\n", "later\n", "yep\n",
-                                   "y n\n"])
-def test_everything_else_rejects_including_the_empty_line(reply: str):
-    """Enter alone is a rejection, which is the opposite of the run offer.
+@pytest.mark.parametrize("reply", ["n\n", "no\n", "later\n", "yep\n", "y n\n"])
+def test_every_other_answer_rejects(reply: str):
+    """Read once: an answer that carries something settles the question."""
+    stream = Answering(reply)
+    assert not plan_mandate.approval_given(stream, QUESTION)
+    assert stream.reads == 1
 
-    The run offer risks a run nobody wanted and reads Enter as yes; this risks
-    a mandate nobody conferred, so the silence a developer leaves by pressing
-    Enter is not an approval.
+
+@pytest.mark.parametrize("settling, approves", [("no\n", False), ("y\n", True)])
+def test_the_empty_line_is_no_answer_and_the_question_is_asked_again(
+        settling: str, approves: bool):
+    """Enter alone neither approves nor rejects.
+
+    Not an approval, because the run offer risks a run nobody wanted and this
+    risks a mandate nobody conferred; and since story-225 not a rejection
+    either, because an Enter pressed out of habit lost an approval the
+    developer meant to give. The answer after it is the one that decides.
     """
-    assert not plan_mandate.approved(Answering(reply))
+    stream = Answering("\n", settling)
+    assert plan_mandate.approval_given(stream, QUESTION) is approves
+    assert stream.reads == 2
 
 
 def test_the_two_questions_read_one_line_the_opposite_way():
     """Stated as the difference it is, so neither default can drift into the
     other unnoticed: the same empty line runs the story at the offer and
-    confers nothing at the approval."""
+    asks the approval again."""
     assert plan_run_offer.should_run(Answering("\n"))
-    assert not plan_mandate.approved(Answering("\n"))
+    asked_again = Answering("\n", "no\n")
+    assert not plan_mandate.approval_given(asked_again, QUESTION)
+    assert asked_again.reads == 2
 
 
 def test_end_of_input_at_the_approval_prompt_is_a_rejection():
@@ -200,7 +231,7 @@ def test_end_of_input_at_the_approval_prompt_is_a_rejection():
     to that is exactly the inference this story removes.
     """
     ended = Answering("")
-    assert not plan_mandate.approved(ended)
+    assert not plan_mandate.approval_given(ended, QUESTION)
     assert ended.reads == 1, "end of input must be read once, not re-asked"
 
 
@@ -212,11 +243,11 @@ def test_a_stream_that_is_not_a_terminal_is_never_read():
     test's and not the stream's.
     """
     piped = Answering(plan_mandate.APPROVALS[0], terminal=False)
-    assert not plan_mandate.approved(piped)
+    assert not plan_mandate.approval_given(piped, QUESTION)
     assert piped.reads == 0
 
     terminal = Answering(plan_mandate.APPROVALS[0], terminal=True)
-    assert plan_mandate.approved(terminal)
+    assert plan_mandate.approval_given(terminal, QUESTION)
     assert terminal.reads == 1
 
 
@@ -225,7 +256,8 @@ def test_the_terminal_test_is_the_offer_s_own_rather_than_a_second_spelling():
     with the offer's, and the two would then differ on whether a developer is
     present."""
     source = conftest.function_source(
-        (Path(plan_mandate.__file__)).read_text(encoding="utf-8"), "approved")
+        (Path(plan_mandate.__file__)).read_text(encoding="utf-8"),
+        "approval_given")
     assert "plan_run_offer.can_prompt" in source
     assert "isatty" not in source
 
@@ -452,7 +484,7 @@ def test_confer_neither_prompts_nor_reads_any_stream(tmp_path, monkeypatch):
     assert not conferred.discarded_block
 
     with pytest.raises(AssertionError):
-        plan_mandate.approved(sys.stdin)
+        plan_mandate.approval_given(sys.stdin, QUESTION)
 
 
 def test_confer_told_to_discard_strips_the_block_before_appending_its_own(
@@ -587,21 +619,51 @@ def test_the_same_fixture_approved_stamps_commits_and_pushes(planning: Planning)
         capture_output=True).returncode == 0
 
 
+#: The sentence a rejection printed before story-225, carried as a fixture so
+#: the detector below can be shown finding it. It stopped being true when
+#: planning moved into a worktree of its own: left artifacts are in that
+#: worktree, which no run's clean-tree pre-flight reads.
+FORMER_CLEAN_TREE_SENTENCE = (
+    "l5-plan: left there, they are what the next run's clean-tree pre-flight "
+    "refuses on, and what a later completion commit staging the whole tree "
+    "would absorb."
+)
+
+
+def mentions_the_clean_tree_pre_flight(text: str) -> bool:
+    return re.search(r"(?i)clean-tree|pre-flight", text) is not None
+
+
+def test_the_detector_finds_the_sentence_a_rejection_used_to_print():
+    """The control for the absence asserted below."""
+    assert mentions_the_clean_tree_pre_flight(FORMER_CLEAN_TREE_SENTENCE)
+    assert not mentions_the_clean_tree_pre_flight(
+        "l5-plan: rejected; stamped nothing, committed nothing, pushed nothing.")
+
+
 def test_a_rejection_says_where_the_artifacts_are_and_what_removes_them(
         planning: Planning):
     """What a developer is owed by a refusal that leaves work behind.
 
-    Each path, that they are unstamped and uncommitted, what leaving them
-    costs at the next run's clean-tree pre-flight, and the command that
-    removes them — handed over rather than run, which the byte comparison
-    above is what proves.
+    Each path, that they are unstamped and uncommitted, the command that
+    offers the plan for approval again — running the story, spelled the way
+    the run offer spells it — and the command that removes them, handed over
+    rather than run, which the byte comparison above is what proves. It no
+    longer says the artifacts are what a run's clean-tree pre-flight refuses
+    on, because they are in the planning worktree.
+
+    The session writes the id the invocation reserved, so the command handed
+    over is one that finds this plan.
     """
-    result = reject_plan(planning, L5_STUB_WRITE=session_writing(BODY))
+    story_id = next_reserved_id(planning)
+    result = reject_plan(planning, L5_STUB_WRITE=session_writing(
+        artifact(story_id), story_id))
     printed = result.stdout
 
-    assert PLANNED_REL in printed or str(planning.root / PLANNED_REL) in printed
+    assert f".harness/stories/{story_id}.yaml" in printed
     assert "unstamped and uncommitted" in printed
-    assert "clean-tree" in printed and "pre-flight" in printed
+    assert run_command_as_the_script_types_it(story_id, planning.root) in printed
+    assert not mentions_the_clean_tree_pre_flight(printed), printed
     assert f"{plan_mandate.REMOVE_COMMAND} " in printed
 
 
@@ -753,7 +815,7 @@ def test_a_session_written_block_is_put_to_the_developer_as_a_decision(
     printed = result.stdout
 
     told = printed.index(f"carries a {plan_mandate.MANDATE_KEY} block")
-    discards = printed.index("approving discards that block")
+    discards = printed.index("approving discards", told)
     assert told < discards < printed.index("approve this plan?")
 
 

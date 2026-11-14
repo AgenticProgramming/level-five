@@ -1434,13 +1434,23 @@ def git_calls(source: str) -> list[str]:
 def test_scripts_l5_plan_is_wiring_and_holds_no_git_logic():
     """The snapshot, commit, push and remote resolution live in orchestration.
 
+    Since story-225 the commit and the push are reached through the approval
+    module's wrappers, which the run-time approval calls too, and those
+    wrappers are what call `plan_commit`; the snapshot is still the script's
+    own call, because only planning has a session to snapshot around.
+
     The control below plants a git call into a copy of the script and shows
     the same reader reporting it.
     """
     source = python_code(L5_PLAN.read_text(encoding="utf-8"))
     assert git_calls(source) == []
-    for name in ("snapshot", "new_artifacts", "commit_artifacts", "push_commit"):
+    for name in ("snapshot", "new_artifacts"):
         assert f"plan_commit.{name}" in source
+    approval = (HARNESS_ROOT / "orchestration" / "plan_approval.py").read_text(
+        encoding="utf-8")
+    for wrapper, name in (("commit", "commit_artifacts"), ("push", "push_commit")):
+        assert f"plan_approval.{wrapper}(" in source
+        assert f"plan_commit.{name}(" in conftest.function_source(approval, wrapper)
     planted = python_code(
         f'{L5_PLAN.read_text(encoding="utf-8")}\nsubprocess.run(["git", "add", "x"])\n')
     assert git_calls(planted) != []

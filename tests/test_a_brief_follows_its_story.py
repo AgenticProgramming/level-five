@@ -1655,8 +1655,10 @@ def test_both_descriptions_of_the_contract_say_what_a_failure_leaves_behind(
     assert NOTHING_WAS_PUBLISHED.search(text) is None, where
 
 
-#: Where the plan-time moment's words live, as the reader below opens it.
-PLAN_SCRIPT = REPO_ROOT / "scripts" / "l5-plan"
+#: Where the plan-time moment's words live, as the reader below opens it: the
+#: approval module, whose publish act both the planning script and a run-time
+#: approval call.
+PLAN_SCRIPT = REPO_ROOT / "orchestration" / "plan_approval.py"
 
 #: The claim that the arrangement's cost is a failed publish moving no status,
 #: which is the reverse of the cost it turned out to have. Composed here so the
@@ -1673,7 +1675,7 @@ THE_REALISED_COST = re.compile(r"(?i)document first")
 
 
 def the_comment_above_the_plan_time_publish() -> str:
-    """The comment block sitting directly above l5-plan's publish call.
+    """The comment block sitting directly above the plan-time publish call.
 
     Taken by walking up from the call rather than by matching the comment's
     own words, so a comment rewritten in any words at all is still the one

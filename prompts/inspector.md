@@ -10,11 +10,12 @@ maintainer of this repository would want to know is wrong with it.
 
 A brief is a pre-planning artifact. It carries intent, evidence and a
 severity. It is not an approved plan and it never becomes one on its own:
-a human reads it and plans it into a story through an interview, and that
-interview is where the authority to do the work is conferred. So write for
-that reader. A brief that states a defect and its evidence is worth
-something even if nobody acts on it; a brief that states a preference
-wastes the reading.
+a human reads it and plans it into a story through an interview, and the
+authority to do the work is conferred when the developer approves the plan
+that interview writes, either at the end of the interview or later when
+running the story offers it. So write for that reader. A brief that
+states a defect and its evidence is worth something even if nobody acts
+on it; a brief that states a preference wastes the reading.
 
 Do not fix anything. Do not edit any file of the repository. Do not run
 the repository's tests. The one file you write is the findings file named

@@ -18,8 +18,12 @@ stop working whenever the tracker was unreachable, in a harness whose every
 other tracker interaction is explicitly allowed to fail without stopping
 anything. So the item gets a copy, stamped with the story id it was taken from
 and saying plainly that the artifact in the repository is what runs and that an
-edit made on the item reaches nothing. Nothing in a run reads this back, and no
-coordinator, resume, sweep or pre-flight path reaches this module.
+edit made on the item reaches nothing. Nothing in a run reads this back. What
+reaches this module is a plan's publish once its push has landed — at the end
+of `l5-plan`, and when `l5-run` approves a plan planning left unapproved, both
+through the one publish `plan_approval` holds — and the coordinator's status
+moves as a run reaches the moments it reports; no resume, sweep or pre-flight
+check reaches it.
 
 **One command rather than two, because the status half shares it.** The command
 takes an optional status beside an optional document, and a question carries

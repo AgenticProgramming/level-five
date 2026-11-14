@@ -815,7 +815,10 @@ def test_the_same_child_writes_its_marker_when_its_leader_is_not_killed(
 # ==========================================================================
 
 MODULE = str(Path("orchestration") / "item_update.py")
-PLANNING_SCRIPT = str(Path("scripts") / "l5-plan")
+#: Where an approved plan is published from. Since story-225 that is the one
+#: approval module both `l5-plan` and the run-time approval in `l5-run` call,
+#: rather than the planning script itself.
+APPROVAL_MODULE = str(Path("orchestration") / "plan_approval.py")
 
 #: The filing path this story leaves alone. A publish is a separate invocation
 #: and enters no queue, so the module reaches none of these.
@@ -829,7 +832,8 @@ THE_QUEUE = ("outbox", "outbox_sweep", "command_transport")
 #: rather than asserted loosely, so a third caller has to be added here
 #: deliberately.
 MAY_REACH_THE_SEAM = {
-    PLANNING_SCRIPT: "publishes the projection and moves the item to planned",
+    APPROVAL_MODULE: "publishes the projection and moves the item to planned, "
+                     "for an approval at planning or at a run",
     str(Path("orchestration") / "story_coordinator.py"):
         "moves the item at the run's start and at its completion",
 }

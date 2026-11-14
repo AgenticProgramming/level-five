@@ -1181,6 +1181,10 @@ def test_l5_plan_writes_one_conferring_record_per_story_it_stamped(planning):
         assert record["conferred_by"] == "Test <test@example.com>"
         assert record["source_kind"] == story_coordinator.HUMAN
         assert record["timestamp"]
+        # Since story-225 a mandate is also conferred when a story is run, and
+        # each record names the process that observed its approval: here that
+        # is planning.
+        assert record["recorded_by"] == plan_mandate.RECORDED_BY
     # The time in the record is the time in the block, so the two renderings of
     # one act cannot disagree.
     # Read out of the plan commit for `planned_conferring_records`' reason: the

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "planning-record",
+  "description": "What l5-plan leaves beside a planning session, so that a plan the session wrote and nobody approved can be approved later on the terms it was planned under. It is written right after the planning worktree is created, into that worktree's own git directory -- the one git rev-parse --git-path names when run in the worktree -- so it is never in a working tree, is never staged or committed, and goes when the worktree is removed. l5-run reads it when it finds a plan waiting for approval in that worktree: the plan is checked against the workflow it names and carries the brief key it names. Its reader tells three states apart: absent, which is a plan planned before this record existed or one whose record could not be written, and which falls back to the workflow the plan itself names and the key it already carries, said on the approval screen before anything is asked; present and conforming to this shape; and present but unreadable or not conforming, which refuses the approval rather than guessing. Nothing an agent writes reaches it: the planning session runs in the worktree's working tree, and this record is in no part of it.",
+  "type": "object",
+  "required": ["workflow"],
+  "properties": {
+    "workflow": {
+      "type": "string",
+      "description": "The name of the workflow the planning session was rendered against -- the name --workflow gave, the brief named or the developer confirmed. A plan approved later is checked against this workflow's stages and against this name, exactly as planning would have checked it at the end of the session."
+    },
+    "brief_key": {
+      "type": "string",
+      "description": "Optional. The key --brief gave, held exactly as it was given and never resolved, normalized or interpreted. Absent when the session was planned from request text. A plan approved later records this key on its artifact as planning would have, and an artifact already carrying a key keeps the one it carries."
+    }
+  }
+}

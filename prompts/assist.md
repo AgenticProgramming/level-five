@@ -114,8 +114,9 @@ naming any other is refused at filing.
 
 A brief is not a story artifact and nothing executes one. It states the
 work and the case for it; the developer plans it into a story through
-l5-plan's interview, and that interview is where the mandate is
-conferred.
+l5-plan's interview, and the mandate is conferred when the developer
+approves the plan that interview writes, at the end of the interview or
+later when running the story offers it.
 
 Filing a brief is what the file-a-brief skill does, and it is where the
 filing happens: it carries the slug rule, what the developer is shown
