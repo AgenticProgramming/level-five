@@ -22,6 +22,7 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import context_assembler  # noqa: E402
+import harness_config  # noqa: E402
 import workflow_selection  # noqa: E402
 
 #: The skills the harness ships to the sessions it starts. Loaded for the
@@ -46,9 +47,27 @@ def main() -> None:
     # values are in the context it is rendered against. An absent partial
     # resolves to None and renders as the literal None, the
     # optional-placeholder convention.
+    #
+    # The kinds the session is told are the list of the target it was started
+    # in, found through the walk that answers rather than exits, because a
+    # session started outside any target is still a session: there it is told
+    # the harness's own. A list the target names that cannot be loaded refuses
+    # before the session starts, and nothing stands in for it.
+    kinds_file = None
+    target_root = harness_config.target_root(Path.cwd())
+    if target_root is not None:
+        config = harness_config.load_config(target_root)
+        problems = harness_config.brief_categories_problems(
+            target_root, config, HARNESS_ROOT
+        )
+        if problems:
+            sys.exit("\n".join(problems))
+        kinds_file = harness_config.brief_categories_file(
+            target_root, config, HARNESS_ROOT
+        )
     template = context_assembler.load_template(HARNESS_ROOT, "assist.md")
     context: dict[str, str | None] = context_assembler.schema_context(
-        HARNESS_ROOT
+        HARNESS_ROOT, kinds_file
     )
     context["workflow_candidates"] = workflow_selection.candidate_block(
         workflow_selection.candidates(HARNESS_ROOT)

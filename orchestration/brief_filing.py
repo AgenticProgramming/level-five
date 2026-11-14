@@ -95,7 +95,7 @@ ALREADY_FILED = "already filed"
 ALREADY_FILED_LOCALLY = "already filed by this harness"
 ALREADY_QUEUED = "already queued"
 MALFORMED = "malformed"
-SHAPE_UNREADABLE = "the harness's own brief shape could not be read"
+SHAPE_UNREADABLE = "the brief shape, or the list of kinds it is held to, could not be read"
 UNKNOWN_WORKFLOW = "names a workflow the harness does not define"
 LOST_BY_THE_QUEUE = "lost by the queue"
 
@@ -178,11 +178,16 @@ def file_brief(brief: dict, config: dict, target_root: Path,
     Raises on nothing. Every failure comes back as an outcome carrying its
     reason, so a failure to file is a status rather than a traceback.
     """
-    # A shape or vocabulary of the harness's own that cannot be loaded is
+    # The brief's kind is held to the target's own list where it names one,
+    # and to the harness's where it names none. A shape that cannot be loaded,
+    # or a list of kinds that cannot — the harness's or the target's — is
     # reported as that, naming the file, and never as the brief being
-    # malformed: nothing about the brief has been judged.
+    # malformed: nothing about the brief has been judged. Nothing falls back
+    # to the harness's list in place of a target's.
     schema, unreadable = schema_validator.load_schema_or_reason(
-        BRIEF_SCHEMA, harness_root
+        BRIEF_SCHEMA,
+        harness_root,
+        harness_config.brief_categories_file(target_root, config, harness_root),
     )
     if schema is None:
         return Outcome(SHAPE_UNREADABLE, unreadable)

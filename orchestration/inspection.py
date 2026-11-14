@@ -1040,8 +1040,12 @@ def _severity_floor_block(min_severity: int) -> str:
 def _render(harness_root: Path, target_root: Path, config: dict, scope: Scope,
             paths: tuple[str, ...], answer, artifact: Path,
             min_severity: int = DEFAULT_MIN_SEVERITY) -> str:
-    """The prompt one invocation is given."""
-    context = context_assembler.schema_context(harness_root)
+    """The prompt one invocation is given, telling the kinds of the target's
+    own list where it names one."""
+    context = context_assembler.schema_context(
+        harness_root,
+        harness_config.brief_categories_file(target_root, config, harness_root),
+    )
     context["scope"] = scope.label
     context["scope_kind"] = scope.kind
     # Supplied by the scope its caller built rather than defaulted here, so the
@@ -1451,7 +1455,13 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
     result.area_suggestions, refused = _area_suggestions(document)
     result.dropped.extend(refused)
 
-    brief_schema = schema_validator.load_schema(BRIEF_SCHEMA, harness_root)
+    # Each finding's kind is held to the list the Inspector was told: the
+    # target's own where it names one.
+    brief_schema = schema_validator.load_schema(
+        BRIEF_SCHEMA,
+        harness_root,
+        harness_config.brief_categories_file(target_root, config, harness_root),
+    )
     defined = harness_config.workflow_names(harness_root)
     # Read once for the scope, through the one derivation that spells the
     # fallback, so an inspection and a run of the same target cannot come to

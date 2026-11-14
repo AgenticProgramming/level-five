@@ -3101,14 +3101,29 @@ def _ownership_violation(
     return None
 
 
-def _schema_violation(run_dir: Path, stage: dict) -> str | None:
+def _schema_violation(
+    run_dir: Path, stage: dict, kinds_file: Path | None = None
+) -> str | None:
     """Check the stage's declared artifacts against their schemas.
 
     The artifact-to-schema mapping lives in the workflow definition, so no
     artifact or schema name is named here. An artifact the stage did not
     write is skipped: whether it is required is the outputs list's job, and
     a conditional artifact like retry-guidance.json is legitimately absent.
+
+    `kinds_file` is the target's list of brief kinds, so a verdict's
+    classification is held to the repository's kinds; supplying none holds it
+    to the harness's own, exactly as before the argument existed. A list that
+    is supplied is loaded first, before any artifact is read, and one that
+    cannot be loaded raises UnloadableVocabulary naming the file — whatever
+    the stage's artifacts refer to, and whether or not it wrote any. The load
+    is made here rather than by the caller so that output_check.check, which
+    calls this function for a stage still in its turn, gives the coordinator's
+    own answer for every stage: a stage whose artifacts carry no kind is told
+    the list is broken as surely as one whose verdict classifies its findings.
     """
+    if kinds_file is not None:
+        schema_validator.load_vocabulary_file(kinds_file)
     for artifact, schema_name in sorted(stage.get("schemas", {}).items()):
         path = run_dir / artifact
         if not path.is_file():
@@ -3118,7 +3133,7 @@ def _schema_violation(run_dir: Path, stage: dict) -> str | None:
         except json.JSONDecodeError as error:
             return f"{artifact} is not parseable as JSON: {error}"
         errors = schema_validator.validate(
-            instance, schema_validator.load_schema(schema_name)
+            instance, schema_validator.load_schema(schema_name, kinds_file=kinds_file)
         )
         if errors:
             return (
@@ -10809,6 +10824,25 @@ def _refuse_undeclared_config_keys(target_root: Path, problems: list[str]) -> in
     )
 
 
+def refuse_unloadable_brief_categories(
+    target_root: Path, problems: list[str]
+) -> int:
+    """Refuse work whose configuration names a kinds list that cannot load.
+
+    Thin, like every other caller of `refuse`, and public for the reason it
+    is: a run's pre-flight and l5-plan refuse the same defect in the same
+    words. The problem names the file, and nothing goes further rather than
+    telling an agent the harness's kinds in place of the repository's.
+    """
+    return refuse(
+        f"{target_root / '.harness' / 'config.yaml'} names a list of brief "
+        f"kinds that cannot be loaded:",
+        problems,
+        "Repair the file it names, or point brief_categories_file at one that "
+        "loads. Nothing was created, invoked, written or committed.",
+    )
+
+
 def _refuse_bad_pause_wait(target_root: Path, problems: list[str]) -> int:
     """Refuse a run whose configured pause wait is not a duration.
 
@@ -11405,7 +11439,9 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # completed run and nothing added to it may stop it being written. A run
     # whose workflow declares no inspection gets the section only where it
     # recorded a decision.
-    account = story_inspection.account_for_the_report(run_dir, stages or [])
+    account = story_inspection.account_for_the_report(
+        run_dir, stages or [], target_root=target_root, config=config
+    )
     report = (
         f"# {state.story_id} Completion Report\n\n"
         f"## Story\n{title}\n\n"
@@ -11773,6 +11809,22 @@ def run_story(
     # terminal commits — is against the tree the run works in.
     invoked_root = target_root
     run_root = resolve_run_root(invoked_root, config, invoked_branch)
+
+    # Pre-flight: a list of brief kinds the configuration names has to load
+    # before any agent is told the kinds or held to them, and nothing falls
+    # back to the harness's list in its place. Read from the tree the run will
+    # work in where that tree already exists — a resume's worktree, or the
+    # invoked tree standing on the story branch — and otherwise from the
+    # invoked tree the configuration was read from. Below the decision of
+    # where the run works and above every act: a refusal here leaves no run
+    # directory, no state.json, no log, no branch and no worktree, and invokes
+    # no agent.
+    kinds_problems = harness_config.brief_categories_problems(
+        invoked_root if run_root.create else run_root.path, config, harness_root
+    )
+    if kinds_problems:
+        return refuse_unloadable_brief_categories(invoked_root, kinds_problems)
+
     run_dir = run_root.path / config.get("runs_dir", ".harness/runs") / story_id
     state = load_state(run_dir)
     # Whether this entry is a fresh run rather than a resume, read off the same
@@ -12702,27 +12754,43 @@ def run_story(
             harness_root=harness_root,
         )
 
-        context = context_assembler.build_context(
-            story_text=story_text,
-            story=reading.parsed,
-            run_dir=run_dir,
-            target_root=target_root,
-            harness_root=harness_root,
-            config=config,
-            rules=rules,
-            workflow=workflow,
-            retry_count=state.retry_count,
-            retry_category=routed_category,
-            retry_stage=routed_stage,
-            allowed_tools=stage_tools,
-            self_route_result=self_route_result,
-            correction_pass_result=correction_pass_result,
-            repair_pass_result=repair_pass_result,
-            suite_run_result=suite_run_result,
-            revert_check_result="\n".join(revert_records) or None,
-            inspection_findings=inspection_findings,
-            stage=name,
-        )
+        # The render reads the target's list of brief kinds from the run's own
+        # tree each time, so a list that has become unloadable since pre-flight
+        # — one never committed to the tree the run cut, or one this story's
+        # own work broke — stops the run here, naming the file, rather than
+        # raising or telling the stage the harness's kinds in its place.
+        try:
+            context = context_assembler.build_context(
+                story_text=story_text,
+                story=reading.parsed,
+                run_dir=run_dir,
+                target_root=target_root,
+                harness_root=harness_root,
+                config=config,
+                rules=rules,
+                workflow=workflow,
+                retry_count=state.retry_count,
+                retry_category=routed_category,
+                retry_stage=routed_stage,
+                allowed_tools=stage_tools,
+                self_route_result=self_route_result,
+                correction_pass_result=correction_pass_result,
+                repair_pass_result=repair_pass_result,
+                suite_run_result=suite_run_result,
+                revert_check_result="\n".join(revert_records) or None,
+                inspection_findings=inspection_findings,
+                stage=name,
+            )
+        except schema_validator.UnloadableVocabulary as unloadable:
+            return _escalate(
+                run_dir,
+                state,
+                f"{name}'s prompt could not be rendered, because the list of "
+                f"brief kinds it is told cannot be loaded: {unloadable}",
+                target_root=target_root,
+                harness_root=harness_root,
+                duration_seconds=elapsed(),
+            )
         template = context_assembler.load_template(harness_root, stage["prompt"])
         prompt = context_assembler.render(template, context)
         # A self-route does not move the attempt number, so the re-run's prompt
@@ -13068,7 +13136,28 @@ def run_story(
                 duration_seconds=elapsed(),
             )
 
-        violation = _schema_violation(run_dir, stage)
+        # A verdict's classification is held to the target's list of brief
+        # kinds, read from the run's own tree each time a stage's artifacts are
+        # checked, so a retry, a correction pass and a repair pass are each held
+        # to the list as it stands — and a stage whose own work broke it is
+        # caught here. The list is loaded inside _schema_violation rather than
+        # here, so that output_check.check, which calls the same function for a
+        # stage still in its turn, gives this check's answer for every stage.
+        # A list that cannot be loaded stops the run, naming the file, rather
+        # than passing an artifact it could not check.
+        kinds_file = harness_config.brief_categories_file(target_root, config)
+        try:
+            violation = _schema_violation(run_dir, stage, kinds_file)
+        except schema_validator.UnloadableVocabulary as unloadable:
+            return _escalate(
+                run_dir,
+                state,
+                f"{name}'s artifacts could not be checked, because the list of "
+                f"brief kinds they are held to cannot be loaded: {unloadable}",
+                target_root=target_root,
+                harness_root=harness_root,
+                duration_seconds=elapsed(),
+            )
         if violation:
             return _escalate(
                 run_dir,

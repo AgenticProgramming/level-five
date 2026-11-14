@@ -885,13 +885,15 @@ def _wrapped(fragment: str) -> str:
 def check_source() -> str:
     """The freshness check as it is written: the function that reads the
     required set, the function that compares it, and the block in run_story
-    that acts on the result."""
+    that acts on the result. The block ends where the artifact check begins,
+    at the statement that resolves the list of brief kinds that check holds
+    the stage's artifacts to."""
     functions = [
         ast.get_source_segment(COORDINATOR_SOURCE, _function(COORDINATOR_SOURCE, name))
         for name in ("required_artifacts", "stale_artifacts")
     ]
     block = STALE_CALL + COORDINATOR_SOURCE.split(STALE_CALL, 1)[1].split(
-        "        violation = _schema_violation", 1)[0]
+        "        kinds_file = harness_config.brief_categories_file(", 1)[0]
     return "\n".join(functions) + "\n" + _wrapped(block)
 
 

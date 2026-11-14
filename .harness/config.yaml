@@ -83,6 +83,12 @@ inspect_max_cost_usd: 12
 # l5-prune — run by a person on the default branch — drops them and commits
 # the rewritten files.
 # history_retention_days: 90
+#
+# brief_categories_file is deliberately left unset here too: this repository's
+# list of the kinds a brief may be filed under is the harness's own,
+# schemas/brief-categories.vocabulary.json, which is what an unset key reads.
+# Naming a copy would leave two lists in this repository to keep in step, and
+# the harness's list is the one a new repository's copy is taken from.
 architecture_docs:
   - .harness/docs/ARCHITECTURE.md
 # --durations=50 is measurement rather than behaviour: every suite run's output

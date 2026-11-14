@@ -199,6 +199,17 @@ def main() -> None:
         sys.exit(__doc__.strip())
     target_root = harness_config.find_target_root(Path.cwd())
     config = harness_config.load_config(target_root)
+    # A list of brief kinds the target names has to load before the planner is
+    # told the kinds or a brief is fetched and held to them, and nothing stands
+    # in for it. Above the fetch and the id reservation, so a refusal here
+    # leaves nothing fetched, claimed, created, invoked or written.
+    kinds_problems = harness_config.brief_categories_problems(
+        target_root, config, HARNESS_ROOT
+    )
+    if kinds_problems:
+        sys.exit(story_coordinator.refuse_unloadable_brief_categories(
+            target_root, kinds_problems
+        ))
     brief = None
     if brief_key is not None:
         # Fetched above the workflow decision, above the template render and
@@ -349,7 +360,10 @@ def main() -> None:
     # stage rules reach the planner as the enforced files themselves rather
     # than as copies of them that can drift.
     template = context_assembler.load_template(HARNESS_ROOT, "planner.md")
-    context = context_assembler.schema_context(HARNESS_ROOT)
+    context = context_assembler.schema_context(
+        HARNESS_ROOT,
+        harness_config.brief_categories_file(target_root, config, HARNESS_ROOT),
+    )
     context.update(context_assembler.workflow_context(workflow, rules))
     # The target's standards, whole, through the same reader every judged
     # stage's context is built from: the planner decides the shape of a change
@@ -673,7 +687,10 @@ def choose_workflow(
         template = context_assembler.load_template(
             harness_root, workflow_selection.SELECTOR_PROMPT
         )
-        context = context_assembler.schema_context(harness_root)
+        context = context_assembler.schema_context(
+            harness_root,
+            harness_config.brief_categories_file(target_root, config, harness_root),
+        )
         context["request"] = request
         context["workflow_candidates"] = workflow_selection.candidate_block(found)
         context["selection_path"] = str(paths.answer)
