@@ -502,17 +502,21 @@ def history_established(target_root: Path):
 
 
 def filing_driven(tmp_path: Path, harness_root: Path, name: str, *,
-                  refused=(), suggestions=()) -> tuple[Path, Path]:
+                  refused=(), suggestions=(), findings=(SIBLING_FINDING,),
+                  **config_keys) -> tuple[Path, Path]:
     """`file_at_completion` driven against a run directory whose final
     attempt's held artifact holds one area-less brief beside whatever
     suggestions and refusals the caller names. Returns the target and the run
-    directory, named for the story so the record's segment is the story's."""
-    target_root = build_pre_stage_target(tmp_path / name)
+    directory, named for the story so the record's segment is the story's.
+
+    `findings` replaces that one brief for a caller filing others, or none;
+    `config_keys` is whatever the target's configuration departs in."""
+    target_root = build_pre_stage_target(tmp_path / name, **config_keys)
     run_dir = tmp_path / f"{name}-runs" / PRE_STAGE_STORY_ID
     run_dir.mkdir(parents=True)
     story_inspection.write_held(
         run_dir, FINDINGS_ARTIFACT, 1, PRE_STAGE_STORY_ID,
-        findings=[SIBLING_FINDING],
+        findings=list(findings),
         area_suggestions=tuple(inspection.AreaSuggestion(**one)
                                for one in suggestions),
         refused_area_suggestions=tuple(refused))

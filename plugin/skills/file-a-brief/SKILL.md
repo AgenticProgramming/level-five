@@ -161,10 +161,20 @@ from what the system does instead.
    - the brief shape, or the list of kinds it is held to, could not be read,
      naming the file — the brief itself was not judged;
    - naming a workflow the harness does not define;
+   - names a kind the list records as replaced — say which kind replaced it,
+     and that the brief should name that kind instead;
+   - the local queue's entries could not be judged — the harness's own entry
+     shape could not be read, naming the file, and nothing was filed over the
+     entry that is there;
    - dropped by the queue, which is an item that was lost and never a key.
 
    If the entry point says dedupe did not run, say so: the brief was filed
    anyway, and it may duplicate something already filed elsewhere.
+
+   If the entry point says the tracker reports items filed under a kind the
+   list of kinds neither declares nor records as replaced, pass that line on
+   as it is: it names the kind, the items and the file to record it in, and
+   nothing was held back on its account.
 
 Nothing you file here reaches a tracker by itself, and nothing about a brief
 already filed is changed by filing another. Say that plainly rather than

@@ -46,7 +46,7 @@
 # ==========================================================================
 #
 #   stdin    One JSON document: the entry, carrying "key", "identity",
-#            "state" and "payload".
+#            "state" and "payload", and an optional "aliases".
 #   L5_SYNC_KEY
 #            The entry's idempotency key, the same value the document on
 #            stdin carries under "key".
@@ -72,6 +72,22 @@
 # cannot check this; it is this command's promise. The search below is that
 # promise kept: the key goes into the issue body, and the issue is created
 # only when a search for the key finds nothing.
+#
+# THE OTHER KEYS ARE SEARCHED AFTER THE ENTRY'S OWN, AND ONLY THEN. An entry
+# may carry "aliases": the keys of the other identities its item may already
+# be filed under — the same brief under a name its kind replaced, or under a
+# kind the tracker reported that the list of kinds does not account for. The
+# harness derives every one of them; this command derives none. The entry's
+# own key is searched exactly as before, and a match there is followed by the
+# label and board work below, because that path exists to finish a filing
+# whose response was lost. Where the own key finds nothing, each other key is
+# searched through the same read-only search, and an item found under one IS
+# the item: the entry lands on it, and the item is left exactly as filed — no
+# label added, no board field written. What searching them buys is that a
+# renamed kind's brief lands on the item it already has rather than being
+# filed again. A command that ignores them searches its own key alone and
+# works exactly as before, and an entry carrying no aliases files exactly as
+# it always did.
 #
 # ATOMICITY IS THIS COMMAND'S BUSINESS. Filing a finding here is several API
 # calls — create, label, add to a project board, set the board's fields. The
@@ -129,7 +145,7 @@
 #   stdout   One JSON document and NOTHING ELSE. For the dedupe question, the
 #            shape of schemas/filed-items.schema.json: an object with an "items"
 #            array, each item carrying "key" and "title" and optionally
-#            "summary" and "paths". For the fetch question, the shape of
+#            "summary", "paths" and "category". For the fetch question, the shape of
 #            schemas/fetched-brief.schema.json: an object carrying "brief", or
 #            carrying nothing where the key resolved to nothing — which is an
 #            answer, and is distinguished from failing to answer at all. A debug
@@ -146,6 +162,16 @@
 #            whoever asked. A failure here costs dedupe and nothing else: no
 #            run is blocked, refused or failed by it. NO EXIT CODE HERE IS READ
 #            AS A RETRY, because nothing retries behind this branch.
+#
+# EACH DEDUPE ITEM MAY SAY WHICH KIND IT WAS FILED UNDER, as "category". This
+# branch reads it from the payload the item records, through the one decoding
+# the fetch answer uses, and leaves the field out for an item that records no
+# payload — so an answer about items that record none is exactly what it was.
+# What reporting it buys: the harness tries a kind its list of kinds does not
+# account for as a possible old name for a filing, so a brief filed under a
+# kind somebody renamed without recording the old name is still recognised as
+# filed, and the filing's report names that kind so someone can record it. A
+# query command that reports no kind works exactly as before.
 #
 # WHICH ITEMS TO REPORT IS THIS BRANCH'S DECISION, and deliberately not the
 # harness's — it parses no status and infers no policy from what comes back.
@@ -339,6 +365,25 @@ PATH_MARKER_PREFIX="l5-path: "
 # query branch, for the reason above.
 PAYLOAD_MARKER_PREFIX="l5-payload: "
 
+# The marker the entry's key is written under. The sync branch writes it with
+# the entry's own key, and searches for it under the entry's own key and under
+# each other key the entry carries, so changing it changes every search with
+# it rather than leaving one search looking for a marker nothing writes.
+KEY_MARKER_PREFIX="l5-sync-key: "
+
+# The decoding of a recorded payload, written once as a jq definition and
+# shared by the fetch answer and the dedupe answer's per-item kind, so the two
+# cannot come to read one marker two ways. Given an issue body and the marker,
+# it answers the payload last recorded under it, or null where the body
+# records none; a payload that cannot be decoded is an error to its caller.
+recorded_payload_jq() {
+  printf '%s' 'def recorded_payload($marker):
+    [ split("\n")[]
+      | select(startswith("<!-- " + $marker) and endswith(" -->"))
+      | ltrimstr("<!-- " + $marker) | rtrimstr(" -->") ]
+    | if length == 0 then null else (last | @base64d | fromjson) end;'
+}
+
 # --- what only the sync job uses. Edit these. ----------------------------
 LABEL="${L5_SYNC_LABEL:-l5}"
 # The option a newly filed entry is put in where the rule below routes nothing,
@@ -377,7 +422,10 @@ AREA_FIELD="${L5_SYNC_AREA_FIELD:-}"
 #
 # The two lists are whitespace-separated data. This script holds no vocabulary
 # of categories and no vocabulary of paths, and checks a member of neither
-# against anything, exactly as it holds none of the field names above.
+# against anything, exactly as it holds none of the field names above. A kind
+# renamed in the list of kinds is renamed in the deferring list too, or the
+# renamed kind's new briefs land in the review column rather than where the
+# old name's did.
 REVIEW_COLUMN="${L5_SYNC_REVIEW_COLUMN:-}"
 DEFERRED_COLUMN="${L5_SYNC_DEFERRED_COLUMN:-}"
 DEFERRING_CATEGORIES="${L5_SYNC_DEFERRING_CATEGORIES:-}"
@@ -664,7 +712,7 @@ do_sync() {
 
   local key entry title body category severity confidence effort workflow area
   local marker paths encoded existing url category_label current field_id option_id added
-  local status_option overridden prefix
+  local status_option overridden prefix aliases alias landed_on
 
   key="${L5_SYNC_KEY:-}"
   [ -n "$key" ] || fail_terminal "L5_SYNC_KEY is empty; there is no key to be idempotent on"
@@ -692,8 +740,8 @@ do_sync() {
   area="$(payload_value area)" || area=""
 
   # The key is written into the body, which is what makes the search below able
-  # to find it. Change the marker if you like; search for whatever you write.
-  marker="l5-sync-key: ${key}"
+  # to find it. The marker is KEY_MARKER_PREFIX, declared once above.
+  marker="${KEY_MARKER_PREFIX}${key}"
   body="${body}
 
 <!-- ${marker} -->"
@@ -764,6 +812,8 @@ PATHS
 <!-- ${PAYLOAD_MARKER_PREFIX}${encoded} -->"
 
   # --- idempotency: search before creating ------------------------------
+  # The entry's own key first, exactly as always; the other keys it may carry
+  # are searched below only where this finds nothing.
   # A search that fails on every attempt is transient rather than terminal: we
   # do not know whether the issue exists, and creating on a failed search is
   # exactly the duplicate this whole mechanism exists to avoid.
@@ -777,6 +827,30 @@ PATHS
     # is only reachable on this path.
     url="$existing"
   else
+    # --- the other keys this item may already be filed under ---------------
+    # Searched only where the entry's own key found nothing, each through the
+    # same read-only search. An item found under one of them is the item: the
+    # entry lands on it, and it is left exactly as filed — no label added and
+    # no board field written. An entry carrying no other keys searches nothing
+    # more and files exactly as before. Every key is the harness's; none is
+    # derived here.
+    aliases="$(printf '%s' "$entry" | jq -r '(.aliases // []) | .[]' 2>/dev/null)" || aliases=""
+    landed_on=""
+    if [ -n "$aliases" ]; then
+      while IFS= read -r alias; do
+        [ -n "$alias" ] || continue
+        landed_on="$(retry_read search_for_the_key "${KEY_MARKER_PREFIX}${alias}")" \
+          || fail_transient "the search for ${alias}, a key ${key} may already be filed under, failed, so nothing was created"
+        [ -n "$landed_on" ] && break
+      done <<ALIASES
+$aliases
+ALIASES
+    fi
+    if [ -n "$landed_on" ]; then
+      echo "$landed_on"
+      exit 0
+    fi
+
     url="$(gh issue create --title "$title" --body "$body" --label "$LABEL" 2>&1)" \
       || fail_transient "the issue could not be created: ${url}"
 
@@ -1015,17 +1089,15 @@ do_query() {
     # brief that plans wrong.
     body="$(retry_read read_brief_body "$key")" \
       || fail "the item ${key} could not be read, so its brief is not known"
-    encoded="$(printf '%s\n' "$body" \
-      | sed -n "s/^<!-- ${PAYLOAD_MARKER_PREFIX}\(.*\) -->\$/\1/p" | tail -1)"
-    if [ -z "$encoded" ]; then
-      # The item exists and carries no payload — filed before the payload marker
-      # existed, or by something else. An answer carrying no brief, which the
-      # harness reads as the key not having resolved to one. That is a different
-      # answer from failing to answer, and saying so is this branch's job.
-      echo '{}'
-      exit 0
-    fi
-    printf '%s' "$encoded" | jq -R -c '{brief: (. | @base64d | fromjson)}' \
+    # An item that carries no payload — filed before the payload marker
+    # existed, or by something else — is answered with no brief, which the
+    # harness reads as the key not having resolved to one. That is a different
+    # answer from failing to answer, and saying so is this branch's job. The
+    # decoding is the one recorded_payload_jq states, shared with the dedupe
+    # answer's per-item kind.
+    printf '%s' "$body" | jq -R -s -c --arg marker "$PAYLOAD_MARKER_PREFIX" \
+      "$(recorded_payload_jq)"' recorded_payload($marker) as $brief
+       | if $brief == null then {} else {brief: $brief} end' \
       || fail "the payload recorded against ${key} could not be decoded"
     exit 0
   fi
@@ -1078,16 +1150,20 @@ PATHS
 
   # One document on stdout and nothing else. Every item's fields are what the
   # tracker said; nothing is invented for an item the searches did not return.
+  # Each item's kind is read from the payload it records, through the decoding
+  # the fetch answer uses, and left out for an item that records none or whose
+  # payload cannot be decoded — so an answer about items recording no payload
+  # is exactly what it was before the field existed.
   printf '%s' "$found" | jq -s -c \
     --arg prefix "$PATH_MARKER_PREFIX" \
     --arg payload "$PAYLOAD_MARKER_PREFIX" \
-    --argjson asked "$asked" '
+    --argjson asked "$asked" "$(recorded_payload_jq)"'
     {
       items: (
         [ .[] | .[] ]
         | map(select(.state == "OPEN" or .stateReason == "NOT_PLANNED"))
         | unique_by(.url)
-        | map(. as $issue | {
+        | map(. as $issue | ({
             key: ($issue.url // ($issue.number | tostring)),
             title: ($issue.title // ""),
             summary: (($issue.body // "") | split("\n")
@@ -1098,7 +1174,10 @@ PATHS
                      | select(($issue.body // "")
                               | contains("<!-- " + $prefix + $one + " -->"))
                      | $one ]
-          })
+          } + (((try (($issue.body // "") | recorded_payload($payload)
+                      | .category) catch null) // null) as $kind
+               | if ($kind | type) == "string" and $kind != ""
+                 then {category: $kind} else {} end)))
       )
     }' || fail "the answer could not be composed"
 

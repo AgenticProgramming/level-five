@@ -30,6 +30,13 @@
       "type": "string",
       "description": "What the last failed attempt reported, recorded on the entry so a later sweep and a human read the same record. Absent when nothing has failed."
     },
+    "aliases": {
+      "type": "array",
+      "description": "The keys of the other identities the item this entry files may already be filed under: the same brief's identity once per name its kind is recorded as replacing, and once per kind the tracker reported for an item about the brief's paths that the list of kinds does not account for. Each is a key outbox.identity_key derived, so a filing command searches the keys it is handed and derives none. Optional, and absent on an entry with none, which is written exactly as an entry was before the field existed. A filing command that searches for each of these after the entry's own key finds nothing lands a renamed kind's brief on the item it already has, leaving that item exactly as filed; a command that ignores them searches only the entry's own key, as before.",
+      "items": {
+        "type": "string"
+      }
+    },
     "reference": {
       "type": "string",
       "description": "What the provider answered with when the entry landed — the provider's own name for what was filed. Absent unless the state is landed."

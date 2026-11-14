@@ -366,15 +366,18 @@ def test_the_filing_path_hashes_nothing_and_reaches_the_queue_one_way():
     queue lives, the moved single-key read, and the two states that read is
     decided by. Since story-107 the read itself is the outbox's — the filing
     path no longer opens a file in either directory, which is what
-    `entry_path` and `read_entry` leaving this set says. The controls are
-    below.
+    `entry_path` and `read_entry` leaving this set says. Since story-227 the
+    filing also names the state a single-key read answers where the entry
+    could not be judged, and the reader that names the shape's file for it,
+    so it refuses rather than filing over an entry it could not judge. The
+    controls are below.
     """
     filing_source = Path(brief_filing.__file__).read_text(encoding="utf-8")
     identity_source = Path(story_brief.__file__).read_text(encoding="utf-8")
 
     assert producer.outbox_attributes(filing_source) == {
         "identity_key", "enqueue", "queue_dir", "local_state",
-        "LANDED", "PENDING",
+        "LANDED", "PENDING", "UNJUDGED", "entry_shape_problem",
     }
     assert producer.outbox_attributes(identity_source) == set()
     for source in (filing_source, identity_source):
@@ -1357,6 +1360,16 @@ SKILL_STATES = {
     "it is filed on their word": ("do not file it until they say so",),
     "the status decides, not the prose": ("exit status", "non-zero"),
     "a drop is a drop": ("never a key",),
+    # Read from hand filing rather than typed, and collapsed as the skill is,
+    # so the search follows the outcomes as the entry point words them.
+    "hand filing's refusals of a replaced kind and an unjudged queue": (
+        collapsed(brief_filing.REPLACED_KIND),
+        collapsed(brief_filing.QUEUE_UNJUDGED),
+    ),
+    "a kind the list does not account for is passed on as it is": (
+        "neither declares nor records as replaced",
+        "pass that line on as it is",
+    ),
 }
 
 

@@ -19,7 +19,14 @@ rather than state the harness has to track.
 whole design rests on. The harness hands the command the idempotency key, on
 stdin and in the environment, and the command is expected to search by that
 key before it creates. That is what makes the ambiguous write — created,
-response lost — safe to retry. The harness cannot enforce it, so it is
+response lost — safe to retry. An entry may also carry, under `aliases`, the
+keys of the other identities its item may already be filed under — the same
+brief under a name its kind replaced, or under a kind the tracker reported that
+the list of kinds does not account for — each derived by the harness and
+handed over in the entry this transport already passes whole. A command that
+searches them where the entry's own key finds nothing lands a renamed kind's
+brief on the item it already has; one that ignores them searches its own key
+alone, exactly as before. The harness cannot enforce either, so it is
 documented here as a contract and demonstrated by the reference
 implementation shipped at the sync branch of `templates/scripts/github.sh`.
 It is also why this transport offers **no `look_up` at all**: an ambiguous
