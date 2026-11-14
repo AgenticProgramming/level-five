@@ -1,0 +1,585 @@
+story:
+  id: story-224
+  title: A repository's own list of brief kinds is the one its agents are told and its briefs are held to
+  description: |
+    Every brief the harness files is filed under one kind from a fixed list
+    the harness ships. A brief is a write-up of a piece of work for someone
+    to plan later, filed by a person or by the harness's own reviewers. A
+    repository the harness works on cannot change that list: a team that
+    sorts its work differently has nowhere to say so, and the kinds every
+    reviewer is told to choose from, and every filing is checked against,
+    are the harness's rather than the team's.
+
+    This story lets each repository own that list. Its configuration can
+    name a file holding its own list, written in the same form as the
+    harness's, and from then on everything that tells an agent which kinds
+    exist, or checks a brief's kind, reads that file instead: the reviewers'
+    instructions, the checks on what a reviewer reports, filing a brief, and
+    fetching one for planning. A brief whose kind is not on the repository's
+    list is still refused, exactly as one off the harness's list is refused
+    today. A repository that names no file keeps the harness's list exactly
+    as now. A named file that is missing or broken stops the work before it
+    starts, saying which file, and never quietly falls back to the harness's
+    list. Setting up a new repository gives it its own copy of the harness's
+    list and a configuration pointing at that copy, so it starts with a list
+    it can edit.
+
+    Smaller corrections come with it because they sit in the same files.
+    The configuration a new repository is given now offers every setting
+    the harness understands, where today several are missing and a new
+    repository cannot discover them, and a check keeps it that way. Comments
+    in the board-filing script that say the values beneath them are empty
+    "here" are reworded so they are true in a repository's installed copy,
+    where the values are set, as well as in the harness's template, where
+    they are empty. The story leaves alone the harness's own list (its
+    kinds, their order and where its file lives), this repository's choice
+    to keep reading that list rather than naming a copy of its own, and the
+    separate list of areas a brief names.
+
+    This story is planned from the brief filed under key 366. It folds in
+    briefs 79 and 125.
+
+    The setting. brief_categories_file is declared in
+    schemas/harness-config.schema.json: a path, resolved against the target
+    root, to a file in the vocabulary form, a kinds list whose entries each
+    carry name, definition and defect. Unset, it means the harness's own
+    schemas/brief-categories.vocabulary.json. One resolver, proposed as
+    harness_config.brief_categories_file(target_root, config,
+    harness_root=None), reads the key once through a module-level constant
+    and returns the configured path, or the harness's own file at the
+    harness root it is given, its location derived where schema_validator
+    already derives it. Every caller asks the resolver, and nothing else
+    reads the key.
+
+    One reader, the same checks. schema_validator's vocabulary checks
+    (non-empty, uniquely named kinds, each with a definition and a defect
+    marker, at least one of them a defect) apply to a file at any path
+    through the same code. load_schema and load_schema_or_reason accept a
+    supplied kinds file, and context_assembler.schema_context and
+    brief_category_context render from one. A call that supplies none reads
+    the harness's list from the harness root it is given, as now, which
+    keeps every existing caller meaning what it means today, among them the
+    tests that call the loaders and renderers directly. The risk that a
+    production caller forgets to pass a repository's file is closed by
+    tests that check every production path with a list differing from the
+    harness's. load_schema_or_reason's reason names the file it could not
+    load, and calls it the harness's own only when it is.
+
+    The readers that serve a repository, each pointed at that repository's
+    file: context_assembler.build_context, which renders every stage's
+    prompt and reads the file from the run's own tree each time a stage is
+    rendered, as it reads the standards; story_coordinator._schema_violation,
+    which checks a stage's artifacts and so holds a verdict's classification
+    to the kinds; output_check.check, the same check a stage runs on itself
+    through scripts/l5-check and that hooks/stop_check.py runs at the end of
+    a turn; inspection._render, and the finding check in
+    inspection.inspect_scope; story_inspection's classification of a
+    checking stage's own findings at completion, and account_for_the_report,
+    which gains the target it needs from _complete; brief_filing.file_brief
+    and brief_fetch.fetch; scripts/l5-plan's renders of the planner prompt
+    and of the workflow selector's; and scripts/l5-assist, which finds its
+    target through harness_config.target_root, the walk that answers rather
+    than exits, and renders the harness's list where there is no target.
+
+    Refusals. A named file that cannot be loaded is refused, naming the
+    file. l5-run refuses at pre-flight beside the other configuration
+    refusals, before any run directory, state, log, branch or worktree
+    exists and before any agent runs. It reads the file from the run's own
+    tree where that tree already exists, which is a resume or an invoked
+    tree already standing on the story branch, and otherwise from the
+    invoked tree, where the configuration was read. l5-plan refuses right
+    after it loads the configuration, before it fetches a brief or reserves
+    a story id; l5-inspect refuses beside its bounds refusal, before
+    invoking; l5-assist refuses before starting a session; and brief_filing
+    and brief_fetch report it through the refusal paths they already have.
+    During a run, a stage render or an artifact check that finds the file
+    unloadable stops the run through the coordinator's existing escalation,
+    with a reason naming the file. The post-story inspection and the
+    completion account already record a failure rather than raising, and
+    record this one the same way, naming the file.
+
+    Installing it. l5-init's install steps move into an orchestration
+    module, proposed as orchestration/target_init.py, and scripts/l5-init
+    keeps argument parsing only, which is what the architecture standard
+    asks of scripts/. A new step copies the harness's list into the new
+    repository at the path the starter configuration names, reading that
+    path from templates/config.yaml so it is stated in one place. Everything
+    l5-init installs today, its arguments, its refusal of an
+    already-initialised repository and its exit codes are unchanged.
+
+    The starter configuration, from brief 79. templates/config.yaml sets
+    brief_categories_file to .harness/brief-categories.vocabulary.json with
+    its contract written above it, and comments in every declared key it
+    does not offer today, each with its contract above it, in the register
+    the sync and query keys already use. A new standing test reads the
+    declared set from the schema and requires each key to be offered, set
+    or commented out. No key is withheld from a new repository, so that test
+    carries no exemption list.
+
+    The tracker script, from brief 125. In both templates/scripts/github.sh
+    and .harness/scripts/github.sh, the comments saying the values beneath
+    them are empty "here", or that the template "carries none of it", are
+    reworded to what is true in both copies: a target sets these in its
+    installed copy, and the template ships them empty. The header's
+    statement of where the acceptable categories come from names the
+    target's configured list. Both copies are reworded identically, so the
+    existing test that the copies differ only in their values keeps their
+    comments identical. No standing check holds the new wording: the one
+    the brief suggested would ban a phrase, which pins a spelling rather
+    than holding the comment true, so the verifier confirms the wording
+    once.
+
+    This repository. .harness/config.yaml leaves the key unset, and a
+    comment beside the note on the other deliberately unset key says why:
+    this repository's list is the harness's own.
+
+    Tests. The existing tests the change breaks are adapted where the change
+    is made: a source-spelling check on build_context, the mutation anchor
+    on l5-assist's render call, the fresh-initialisation run, and the
+    l5-init mention control, each declared in likely_file_changes. The new
+    modules, the new key's place in the obedience suite, the rewrite of the
+    pins the new key breaks so they read declared values, the declarations
+    of why the new modules read shipped files, and the comments and the
+    docstring that became untrue are the validation stage's.
+
+    What the change would break, question by question.
+
+    A second implementation of something that exists. The risks were a
+    second copy of the vocabulary checks for a file at a path, a second
+    install loop beside the one that copies the starter standards, and a
+    second reading of the key. The plan generalises the checks in place,
+    moves l5-init's existing copy loop rather than giving it a twin, and has
+    one resolver serve every caller. In the machinery that validates the
+    system, the new modules build their targets with the shared fixtures in
+    tests/conftest.py (target_root, harness_root, commit_setup and
+    run_dir_for). A test that drives a run carries its own fake runner and
+    config helper, as the suite's other run-driving modules do, because no
+    shared runner exists to reuse, and that copy is accepted as the suite's
+    convention. Searched: orchestration/, scripts/, hooks/, templates/,
+    plugin/ and tests/, including conftest.py and the module-local helpers.
+
+    Another path doing the same job. Beyond the gate in inspection.py that
+    brief 366 names, the same job is done in brief_filing, brief_fetch,
+    story_inspection, the coordinator's artifact check and its twin in
+    output_check, and the renderers: build_context, the Inspector's,
+    l5-plan's and l5-assist's. All are in scope. Looked in the sweep's
+    places and beyond them in hooks/, plugin/, the installed plugin skills
+    under ~/.claude, where no installed copy of the filing skill exists, and
+    the workflow definitions' retry routing, whose categories are a
+    different list (implementation, validation, documentation) that does
+    not draw on the kinds.
+
+    The second time through. Every stage render and every artifact check
+    reads the file from the run's own tree each time rather than once at
+    the start, so a retry, a correction pass, a repair pass and every
+    verdict after the first are held to the same list, and a story whose own
+    work edits a repository's list holds its later stages to the edited
+    one, as it does with the standards. A resumed run's pre-flight reads the
+    tree the run returns to.
+
+    Whether the validation can fail if the change is wrong. A repository
+    list sharing the harness's kinds would let a path still reading the
+    harness's list pass, so the tests use a list that differs in both
+    directions, a kind the harness does not declare and a harness kind left
+    out, under which a path reading the wrong list fails either way. The
+    no-key fallback is compared with the shipped file as read from disk
+    rather than with a typed copy, and the obedience proof is held by its
+    mutation control.
+
+    A value absent, unwritable or unreadable, and who is told. The key
+    absent means the harness's list. A named file missing or malformed is
+    refused, naming it, by each entry point before it does anything (l5-run,
+    l5-plan, l5-inspect and l5-assist), and filing and fetching report a
+    refusal; nothing falls back. A file present in the developer's tree but
+    absent from a freshly cut run tree, for instance uncommitted, passes
+    pre-flight and stops the run at its first stage render, naming the file.
+    A file that becomes unloadable during a run stops it, naming the file,
+    and the post-story inspection and the completion account record it. An
+    unwritable repository makes l5-init exit non-zero, as it does today for
+    the standards.
+
+    Written statements the change makes untrue, each corrected so it is
+    true of the harness's list and of a repository's: the schema_validator
+    module docstring and load_vocabulary's docstring; context_assembler's
+    docstrings for schema_context and brief_category_context; the
+    story_inspection comment and _brief_vocabulary docstring naming the
+    shipped file; brief_filing's comment on a shape or vocabulary of the
+    harness's own; scripts/l5-init's docstring and its Next line;
+    schemas/story-brief.schema.json's top description and its category
+    description; the description inside
+    schemas/brief-categories.vocabulary.json; the filing skill's opening
+    sentence and its account of where the kinds are, which keeps naming the
+    shipped file as the default, as story-223's standing module holds; the
+    tracker script's header in both copies; in .harness/docs/ARCHITECTURE.md
+    the inventory paragraphs, the planner-step note on where the harness's
+    names live, the schema_validator, context_assembler and harness_config
+    entries, the l5-init install note, the tracker-script note and
+    story-223's section; and in the tests, the docstring of story-223's
+    standing module and the comments in test_command_transport.py and
+    test_filed_query.py calling the template directory the declaration of
+    what l5-init installs. README.md, the verification-result schema, the
+    prompts told the kinds and the manifest stay true and are left alone.
+    Looked in the sweep's places, the declared source directories, tests/
+    and .harness/docs/ARCHITECTURE.md, and beyond them in README.md,
+    .harness/standards/, .harness/config.yaml, .harness/scripts/ and
+    plugin/.
+
+    None of the consequence questions came back empty.
+  workflow: story-workflow
+
+tasks:
+  - Declare brief_categories_file in schemas/harness-config.schema.json
+    with its contract: a path resolved against the target root, to a file
+    in the vocabulary form; the harness's list when unset; refused, naming
+    the file, when it cannot be loaded.
+  - Add one resolver for a target's kinds file in
+    orchestration/harness_config.py. It reads the key through a
+    module-level constant, and returns the harness's own file at the
+    harness root it is given when the key is unset.
+  - In orchestration/schema_validator.py, apply the vocabulary checks to a
+    file at any path through the same code, and let load_schema and
+    load_schema_or_reason take a supplied kinds file. In
+    orchestration/context_assembler.py, let schema_context and
+    brief_category_context render from one. A call supplying none keeps
+    reading the harness's list. The unloadable-file reason names the file
+    and calls it the harness's own only when it is.
+  - Point every reader that serves a repository at that repository's file:
+    build_context; the coordinator's artifact check and output_check's;
+    the Inspector's render and finding check; story_inspection's own-finding
+    classification and completion account; brief_filing; brief_fetch;
+    scripts/l5-plan's renders; and scripts/l5-assist, which finds its target
+    through the walk that answers rather than exits and uses the harness's
+    list where there is none.
+  - Refuse an unloadable named file, naming it, at l5-run's pre-flight
+    before anything is created, in l5-plan before it fetches a brief or
+    reserves an id, in l5-inspect before it invokes, and in l5-assist before
+    it starts; brief_filing and brief_fetch report it as a refusal.
+  - Stop a run through the existing escalation, with a reason naming the
+    file, when the file cannot be loaded at a stage render or an artifact
+    check.
+  - Move scripts/l5-init's install steps into an orchestration module,
+    proposed as orchestration/target_init.py, leaving the script a thin
+    entry point with the same interface, and add the step that installs a
+    copy of the harness's list at the path the starter configuration names,
+    read from that configuration.
+  - In templates/config.yaml, set brief_categories_file with its contract
+    above it, and comment in every declared key it does not offer, each with
+    its contract above it, in the register of the sync and query keys.
+  - In .harness/config.yaml, leave the key unset and add a comment saying
+    why, beside the note on the other deliberately unset key.
+  - Correct every text the description lists as made untrue.
+  - Reword the tracker script's emptiness comments and its header
+    identically in templates/scripts/github.sh and
+    .harness/scripts/github.sh, so each is true in the copy it sits in.
+  - Adapt the existing tests the change breaks, changing only what the
+    change forced.
+  - Write the validation for the repository's list across every path, the
+    refusals, the mid-run stop, the fallback, the install, the starter
+    configuration's coverage of every declared key, and the obedience proof
+    for the new key; rewrite the pins the new key breaks so they read the
+    declared values.
+  - Record the change in .harness/docs/ARCHITECTURE.md, correcting the
+    statements the description lists and adding a section for this story.
+
+acceptance_criteria:
+  - The configuration schema declares brief_categories_file, and its
+    description states that the path is resolved against the target root,
+    the form the file takes, that unset means the harness's own list, and
+    that a named file which cannot be loaded is refused.
+  - With the key unset, every path named in the next criterion offers,
+    accepts and refuses exactly the kinds of the harness's own list, as
+    established against that list read from its file.
+  - With the key naming a file whose kinds differ from the harness's in
+    both directions, a kind the harness does not declare and a harness kind
+    left out, each of brief filing, brief fetch, the Inspector's check of
+    each finding, the coordinator's check of a verdict's classification,
+    the check a stage runs on itself mid-turn and at the end of its turn,
+    and the post-story classification of a checking stage's own findings
+    accepts the repository's kind and refuses the left-out harness kind;
+    and every prompt the harness renders for an agent and tells the kinds
+    is told the repository's kinds and not the left-out one, whichever code
+    renders it.
+  - A named kinds file that is missing, unreadable, not JSON, or fails any
+    check the harness's own list is held to is refused, naming the file and
+    without falling back to the harness's list, by l5-run before a run
+    directory, state, log, branch or worktree exists and before any agent
+    runs; by l5-plan before it fetches a brief, reserves a story id or
+    starts a session; by l5-inspect before it invokes an agent; by l5-assist
+    before it starts a session; and by brief filing and brief fetch as a
+    refusal rather than an unhandled exception.
+  - A run whose kinds file cannot be loaded when a stage's prompt is
+    rendered, or when a stage's artifacts are checked, stops with a reason
+    naming the file, recorded in its events, rather than raising or falling
+    back.
+  - A repository's kinds file is held to the same checks as the harness's
+    own list by the same code, and no second copy of those checks exists.
+  - l5-init installs into a new repository a copy of the harness's list
+    identical to the shipped file, at the path the configuration it writes
+    names; changing that path in the starter configuration moves where
+    l5-init installs the copy with no other edit; and a story run against a
+    freshly initialised repository reaches its stages reading the installed
+    copy.
+  - scripts/l5-init parses its arguments and hands control to a module
+    under orchestration/; everything it installed before, its arguments,
+    its refusal of an already-initialised repository and its exit codes are
+    unchanged.
+  - The starter configuration offers every key the configuration schema
+    declares, either set or commented out with its contract above it, and a
+    standing test holds this for keys declared later by reading the
+    declared set from the schema.
+  - The configuration-key obedience suite covers the new key with a proof
+    that varies it and observes the harness obey it, its fallback, its
+    mutation control and the coverage equality admitting it; and each pin in
+    that suite the new key breaks is rewritten to read the declared value
+    rather than updated to include the new key.
+  - Every text the description lists as made untrue states what is true
+    both of the harness's own list and of a repository's own.
+  - In both copies of the tracker script, each comment describing which
+    values a copy carries is true in the copy it sits in, the header names
+    the target's configured list as where the acceptable categories come
+    from, and the copies still differ only in their values.
+  - This repository's configuration leaves the key unset and says why, and
+    its runs read the harness's list as before.
+
+technical_plan:
+  likely_file_changes:
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: Declares brief_categories_file and its contract.
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: The one resolver of a target's kinds file, reading the key through a module-level constant.
+    - file: orchestration/schema_validator.py
+      stage: implementer
+      reason: The vocabulary checks applied to a file at a path, the loaders taking a supplied kinds file, the unloadable-file reason naming the file, and the module and load_vocabulary docstrings.
+    - file: orchestration/context_assembler.py
+      stage: implementer
+      reason: schema_context and brief_category_context render from a supplied file, build_context supplies the target's, and their docstrings say so.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The pre-flight refusal, the artifact check reading the target's file, the mid-run stop naming the file, and _complete handing the completion account its target.
+    - file: orchestration/output_check.py
+      stage: implementer
+      reason: The check a stage runs on itself reads the same file the coordinator's check does.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: The Inspector's render and finding check read the target's file, and the refusal l5-inspect makes before invoking.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The own-finding classification and the completion account read the target's file, and the comment and docstring naming the shipped file are corrected.
+    - file: orchestration/brief_filing.py
+      stage: implementer
+      reason: Validates a brief against the target's file, and its comment on a shape or vocabulary of the harness's own is corrected.
+    - file: orchestration/brief_fetch.py
+      stage: implementer
+      reason: Validates a fetched brief against the target's file.
+    - file: orchestration/target_init.py
+      stage: implementer
+      reason: New module holding l5-init's install steps, including the step that installs the kinds file.
+    - file: scripts/l5-init
+      stage: implementer
+      reason: Becomes a thin entry point, and its docstring and its Next line are corrected.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: Refuses an unloadable kinds file before fetching or reserving, and renders its prompts from the target's file.
+    - file: scripts/l5-inspect
+      stage: implementer
+      reason: Refuses an unloadable kinds file before invoking.
+    - file: scripts/l5-assist
+      stage: implementer
+      reason: Finds its target, renders the target's kinds or the harness's where there is no target, and refuses an unloadable file.
+    - file: schemas/story-brief.schema.json
+      stage: implementer
+      reason: Its top description and its category description stop placing the kinds in the harness's file alone.
+    - file: schemas/brief-categories.vocabulary.json
+      stage: implementer
+      reason: Its description is reworded to be true as the harness's list and as a repository's copy; the kinds are unchanged.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: Sets brief_categories_file with its contract, and comments in every declared key it does not offer.
+    - file: templates/scripts/github.sh
+      stage: implementer
+      reason: The emptiness comments and the header, reworded identically to the installed copy.
+    - file: .harness/scripts/github.sh
+      stage: implementer
+      reason: The same comments and header, reworded identically to the template.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: A comment saying why brief_categories_file is deliberately unset.
+    - file: plugin/skills/file-a-brief/SKILL.md
+      stage: implementer
+      reason: Says the kinds are the target's configured list, or the harness's file where the target names none.
+    - file: tests/test_planner_injection.py
+      stage: implementer
+      reason: It asserts build_context's body calls schema_context with the harness root alone.
+      reverting_breaks_the_suite: build_context now also hands schema_context the target's kinds file, so reverting the adaptation leaves the test asserting a call that is no longer written, and it goes red.
+    - file: tests/test_the_assist_agent_receives_the_brief_schema_and_the_workflows.py
+      stage: implementer
+      reason: Its control mutates scripts/l5-assist at the source text of the schema_context call and requires that text to occur.
+      reverting_breaks_the_suite: l5-assist's call now carries the target's kinds file, so reverting the anchor leaves text that no longer occurs, and the fixture fails.
+    - file: tests/test_undeclared_config_keys.py
+      stage: implementer
+      reason: Its fresh-initialisation run copies only the configuration l5-init wrote into the shared fixture.
+      reverting_breaks_the_suite: That configuration now names the installed kinds file, which the fixture lacks, so reverting the adaptation leaves a run that pre-flight refuses.
+    - file: tests/test_filed_query.py
+      stage: implementer
+      reason: Its mention control asserts that scripts/l5-init names filed_query_command in a comment.
+      reverting_breaks_the_suite: The comment moves with the install steps into the orchestration module, so reverting the adaptation leaves the control asserting a mention that is no longer in the script.
+    - file: tests/test_a_stage_can_check_its_own_outputs.py
+      stage: implementer
+      reason: Its stand-in for the coordinator's artifact check takes exactly a run directory and a stage; the edit is needed only if output_check passes the target's kinds file to that check as an argument.
+      reverting_breaks_the_suite: Where output_check passes the kinds file to the coordinator's check, reverting the adaptation leaves a stand-in the call no longer fits, and the test errors.
+    - file: tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py
+      stage: tester
+      reason: New module holding the repository's list across every path, the refusals, the mid-run stop, the fallback and the install.
+    - file: tests/test_the_starter_config_offers_every_declared_key.py
+      stage: tester
+      reason: New module holding that the starter configuration offers every key the schema declares.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: The new key's proof, fallback and mutation entry, and the declared-keys pin and the pin on which keys harness_config reads, rewritten to read declared values.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: Declares why each new module reads shipped files.
+    - file: tests/test_the_kinds_a_brief_is_filed_under_are_stated_once.py
+      stage: tester
+      reason: Its docstring says the kinds live in one file beside the schemas, which stops being the whole truth.
+    - file: tests/test_command_transport.py
+      stage: tester
+      reason: A comment calls the template directory the declaration of what l5-init installs, which stops being true.
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: The same comment, in this module.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: Corrects the statements the description lists and adds a section for this story.
+
+scope:
+  modify:
+    - schemas/harness-config.schema.json
+    - schemas/story-brief.schema.json
+    - schemas/brief-categories.vocabulary.json
+    - orchestration/harness_config.py
+    - orchestration/schema_validator.py
+    - orchestration/context_assembler.py
+    - orchestration/story_coordinator.py
+    - orchestration/output_check.py
+    - orchestration/inspection.py
+    - orchestration/story_inspection.py
+    - orchestration/brief_filing.py
+    - orchestration/brief_fetch.py
+    - orchestration/target_init.py
+    - scripts/l5-init
+    - scripts/l5-plan
+    - scripts/l5-inspect
+    - scripts/l5-assist
+    - templates/config.yaml
+    - templates/scripts/github.sh
+    - .harness/scripts/github.sh
+    - .harness/config.yaml
+    - plugin/skills/file-a-brief/SKILL.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py
+    - tests/test_the_starter_config_offers_every_declared_key.py
+    - tests/test_config_keys_are_obeyed.py
+    - tests/test_baseline_honesty.py
+    - tests/test_the_kinds_a_brief_is_filed_under_are_stated_once.py
+    - tests/test_command_transport.py
+    - tests/test_filed_query.py
+    - tests/test_planner_injection.py
+    - tests/test_the_assist_agent_receives_the_brief_schema_and_the_workflows.py
+    - tests/test_undeclared_config_keys.py
+    - tests/test_a_stage_can_check_its_own_outputs.py
+    - tests/conftest.py
+  do_not_modify:
+    - schemas/verification-result.schema.json (its classification fields
+      refer to the kinds by vocabulary name and name no file, so they hold a
+      verdict to whichever list the loader is handed; what must not change
+      is the verdict shape every verifier writes)
+    - prompts/inspector.md, prompts/assist.md, prompts/story-verifier.md and
+      prompts/refactor-verifier.md (each is told the kinds through the
+      injected placeholders and names no file, so it shows a repository's
+      list once its renderer is handed one; what must not change is the
+      wording story-223 settled for telling an agent the kinds)
+    - schemas/manifest.json (the harness's list stays its one declared
+      vocabulary; what must not break is the inventory equality story-223's
+      standing module holds between the manifest and the files on disk)
+    - README.md (its account of briefs carrying a category, and of
+      templates/ as the starter files l5-init copies, stays true; what must
+      not change is an overview that names no configuration key)
+    - .harness/standards/areas.md (the areas a brief names are a separate
+      list that grows by a person editing it, which brief 366 leaves alone;
+      what must not change is the board's sorting by area)
+    - orchestration/story_brief.py (a brief's key is computed from its kind
+      as an opaque string; what must not change is the identity of every
+      brief already filed)
+    - the configured values in .harness/config.yaml (this repository keeps
+      reading the harness's list and every other setting as it is, and the
+      story adds only a comment there; what must not change is how this
+      repository's runs behave)
+    - the values set in .harness/scripts/github.sh (they are this
+      deployment's board, columns and triage, including which kinds it
+      defers, and the story rewords only comments there; what must not
+      change is where this repository's briefs land)
+    - the kinds in schemas/brief-categories.vocabulary.json, their names,
+      definitions, defect markers and order (they are the list a new
+      repository copies and the one every filed brief's key was built from,
+      and the story rewords only the file's description; what must not
+      change is those keys)
+
+verification_requirements:
+  - Confirm each acceptance criterion from the suite evidence the
+    coordinator recorded and from the changed files.
+  - Confirm that each test establishing that a path reads the repository's
+    list uses a list differing from the harness's in both directions, and
+    that each absence it asserts carries a control that could turn red.
+  - Confirm that no test this story wrote or rewrote holds a declared
+    value, such as a key list, a kind list or a configured path, to a copy
+    typed into the test, and that each pin the new key broke was rewritten
+    to read the declared value rather than updated to include the new key.
+  - Confirm that each edit to an existing test changes only what this
+    story's change forced, and weakens, skips or deletes no assertion.
+  - Confirm, by comparing this story's own before and after revisions, that
+    the harness's kinds, their order, the file's place and the manifest's
+    inventory are unchanged. This is checked once, and no standing test
+    holds it.
+  - Confirm that the reworded tracker-script comments read true in both
+    copies.
+  - Confirm that this repository's configuration leaves the key unset.
+
+constraints:
+  - The check stays a check. No path accepts a kind the repository's list
+    does not declare, and no path falls back to the harness's list when a
+    named file cannot be loaded.
+  - Every call that supplies no repository file loads, renders and
+    validates exactly what it does today, reading the harness's list from
+    the harness root it is given.
+  - The coordinator stays deterministic, and every decision this story adds
+    is reconstructable from state.json and events.log. A pre-flight refusal
+    leaves nothing behind, and a mid-run stop records its reason in the
+    run's events.
+  - Scripts stay thin entry points that parse arguments and hand control to
+    orchestration.
+  - Standard library only.
+  - Every new or rewritten test reads declared values, or supplies its own
+    in a fixture it builds, and holds no value declared elsewhere to a typed
+    copy. A new test module is named for the behaviour it holds.
+  - The moved install logic introduces no line the harness's target-stack
+    scan reports.
+  - No new text lists the kinds.
+
+gaps_left:
+  - What becomes of a brief already filed under a kind that a repository's
+    list later renames or removes, which is refiled under a new identity,
+    or refused when fetched for planning under a removed kind (a different
+    part of the system, what a filed brief's identity means once its kind
+    changes; it is brief 358, as brief 366 says)
+
+brief_key: 366
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-14 07:33:55
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-run

@@ -1,0 +1,338 @@
+[
+  {
+    "sequence": 1,
+    "timestamp": "2026-08-22 10:40:06",
+    "event": "workflow-started",
+    "message": "workflow started for story-063"
+  },
+  {
+    "sequence": 2,
+    "timestamp": "2026-08-22 10:40:06",
+    "event": "stage-started",
+    "message": "implementer stage started",
+    "stage": "implementer"
+  },
+  {
+    "sequence": 3,
+    "timestamp": "2026-08-22 11:04:19",
+    "event": "self-routed",
+    "message": "self-routed: implementer runs again in place (implementer did not produce required artifacts: changed-files.json, implementation-summary.md); self-route 1 of 1",
+    "stage": "implementer",
+    "retry_reason": "implementer did not produce required artifacts: changed-files.json, implementation-summary.md",
+    "retry_stage": "implementer"
+  },
+  {
+    "sequence": 4,
+    "timestamp": "2026-08-22 11:04:19",
+    "event": "stage-started",
+    "message": "implementer stage started",
+    "stage": "implementer"
+  },
+  {
+    "sequence": 5,
+    "timestamp": "2026-08-22 11:31:02",
+    "event": "suite-rerun-started",
+    "message": "re-running the suite with tests/test_artifact_schemas.py, tests/test_attempt_archiving.py, tests/test_changed_files_records.py, tests/test_clean_clone_check.py, tests/test_config_keys_are_obeyed.py, tests/test_configured_test_location.py, tests/test_coordinator_contract.py, tests/test_correction_pass.py, tests/test_defective_retry_guidance.py, tests/test_documented_claim_support.py, tests/test_documenter_before_verification.py, tests/test_escalation_resume.py, tests/test_escalation_summary.py, tests/test_execution_history.py, tests/test_foreign_work_refusal.py, tests/test_harness_layer_extraction.py, tests/test_required_output_freshness.py, tests/test_rerun_refusal.py, tests/test_resume_guard.py, tests/test_resume_restores_the_allowance.py, tests/test_retry_history.py, tests/test_retry_routing.py, tests/test_revert_baseline.py, tests/test_revert_check.py, tests/test_self_routing_retry.py, tests/test_stage_baseline.py, tests/test_stage_output_ownership.py, tests/test_stage_tool_grants.py, tests/test_story_coordinator.py, tests/test_undeclared_config_keys.py reverted, to decide whether those edits were needed; this takes as long as a suite run",
+    "stage": "implementer",
+    "artifacts": [
+      "revert-check-result.json"
+    ]
+  },
+  {
+    "sequence": 6,
+    "timestamp": "2026-08-22 11:40:55",
+    "event": "revert-check-permitted",
+    "message": "implementer edits under tests/ permitted: the suite fails with tests/test_artifact_schemas.py, tests/test_attempt_archiving.py, tests/test_changed_files_records.py, tests/test_clean_clone_check.py, tests/test_config_keys_are_obeyed.py, tests/test_configured_test_location.py, tests/test_coordinator_contract.py, tests/test_correction_pass.py, tests/test_defective_retry_guidance.py, tests/test_documented_claim_support.py, tests/test_documenter_before_verification.py, tests/test_escalation_resume.py, tests/test_escalation_summary.py, tests/test_execution_history.py, tests/test_foreign_work_refusal.py, tests/test_harness_layer_extraction.py, tests/test_required_output_freshness.py, tests/test_rerun_refusal.py, tests/test_resume_guard.py, tests/test_resume_restores_the_allowance.py, tests/test_retry_history.py, tests/test_retry_routing.py, tests/test_revert_baseline.py, tests/test_revert_check.py, tests/test_self_routing_retry.py, tests/test_stage_baseline.py, tests/test_stage_output_ownership.py, tests/test_stage_tool_grants.py, tests/test_story_coordinator.py, tests/test_undeclared_config_keys.py reverted",
+    "stage": "implementer",
+    "artifacts": [
+      "revert-check-result.json"
+    ]
+  },
+  {
+    "sequence": 7,
+    "timestamp": "2026-08-22 11:40:55",
+    "event": "stage-completed",
+    "message": "implementer stage completed",
+    "stage": "implementer",
+    "artifacts": [
+      "changed-files.json",
+      "implementation-summary.md"
+    ],
+    "duration_seconds": 2196.342
+  },
+  {
+    "sequence": 8,
+    "timestamp": "2026-08-22 11:40:55",
+    "event": "stage-started",
+    "message": "tester stage started",
+    "stage": "tester"
+  },
+  {
+    "sequence": 9,
+    "timestamp": "2026-08-22 12:02:23",
+    "event": "stage-completed",
+    "message": "tester stage completed",
+    "stage": "tester",
+    "artifacts": [
+      "test-results.json",
+      "tester-changed-files.json"
+    ],
+    "duration_seconds": 1287.529
+  },
+  {
+    "sequence": 10,
+    "timestamp": "2026-08-22 12:02:23",
+    "event": "stage-started",
+    "message": "documenter stage started",
+    "stage": "documenter"
+  },
+  {
+    "sequence": 11,
+    "timestamp": "2026-08-22 12:05:59",
+    "event": "claim-support-checked",
+    "message": "claim support check on documenter's documents reports nothing",
+    "stage": "documenter",
+    "artifacts": [
+      "claim-support-result.json"
+    ]
+  },
+  {
+    "sequence": 12,
+    "timestamp": "2026-08-22 12:05:59",
+    "event": "stage-completed",
+    "message": "documenter stage completed",
+    "stage": "documenter",
+    "artifacts": [
+      "documentation-report.md",
+      "documenter-changed-files.json"
+    ],
+    "duration_seconds": 216.647
+  },
+  {
+    "sequence": 13,
+    "timestamp": "2026-08-22 12:05:59",
+    "event": "stage-started",
+    "message": "verifier stage started",
+    "stage": "verifier"
+  },
+  {
+    "sequence": 14,
+    "timestamp": "2026-08-22 12:09:17",
+    "event": "verification-passed",
+    "message": "verification passed",
+    "stage": "verifier",
+    "artifacts": [
+      "verification-result.json"
+    ],
+    "duration_seconds": 198.025,
+    "verifier_outcome": "passed"
+  },
+  {
+    "sequence": 15,
+    "timestamp": "2026-08-22 12:09:17",
+    "event": "suite-rerun-started",
+    "message": "re-running the suite in a fresh clone with the story committed, to check that it still passes where the code ships; this takes as long as a suite run",
+    "stage": "verifier",
+    "artifacts": [
+      "clean-clone-result.json"
+    ]
+  },
+  {
+    "sequence": 16,
+    "timestamp": "2026-08-22 12:20:27",
+    "event": "clean-clone-passed",
+    "message": "clean-clone suite passed with the story committed",
+    "stage": "verifier",
+    "artifacts": [
+      "clean-clone-result.json"
+    ]
+  },
+  {
+    "sequence": 17,
+    "timestamp": "2026-08-22 12:20:27",
+    "event": "correction-pass-routed",
+    "message": "correction pass 1 of 1: verification passed carrying 1 correctable finding(s); re-entering at implementer",
+    "stage": "verifier",
+    "retry_stage": "implementer"
+  },
+  {
+    "sequence": 18,
+    "timestamp": "2026-08-22 12:20:27",
+    "event": "stage-started",
+    "message": "implementer stage started",
+    "stage": "implementer"
+  },
+  {
+    "sequence": 19,
+    "timestamp": "2026-08-22 12:31:26",
+    "event": "self-routed",
+    "message": "self-routed: implementer runs again in place (implementer left required artifacts unwritten; these are a previous attempt's, not this one's: implementation-summary.md); self-route 1 of 1",
+    "stage": "implementer",
+    "retry_reason": "implementer left required artifacts unwritten; these are a previous attempt's, not this one's: implementation-summary.md",
+    "retry_stage": "implementer"
+  },
+  {
+    "sequence": 20,
+    "timestamp": "2026-08-22 12:31:26",
+    "event": "stage-started",
+    "message": "implementer stage started",
+    "stage": "implementer"
+  },
+  {
+    "sequence": 21,
+    "timestamp": "2026-08-22 12:32:32",
+    "event": "escalated",
+    "message": "escalated: implementer left required artifacts unwritten; these are a previous attempt's, not this one's: changed-files.json, implementation-summary.md; implementer has exhausted its self-route budget of 1",
+    "stage": "implementer",
+    "duration_seconds": 66.148
+  },
+  {
+    "sequence": 22,
+    "timestamp": "2026-08-22 13:50:01",
+    "event": "resumed",
+    "message": "resumed at stage implementer",
+    "stage": "implementer"
+  },
+  {
+    "sequence": 23,
+    "timestamp": "2026-08-22 13:50:01",
+    "event": "note",
+    "message": "entry 1 archived under resumes/resume-1: attempts, prompt-documenter-attempt-1.md, prompt-implementer-attempt-1-try-1.md, prompt-implementer-attempt-1.md, prompt-tester-attempt-1.md, prompt-verifier-attempt-1.md, self-route-implementer-attempt-1-try-1.json, verification/iteration-1.json",
+    "stage": "implementer"
+  },
+  {
+    "sequence": 24,
+    "timestamp": "2026-08-22 13:50:01",
+    "event": "note",
+    "message": "recorded spend so far: $0.00 across the run, $0.00 in the entry just ended; the allowance is back to zero and cost.json continues from where it stood",
+    "stage": "implementer"
+  },
+  {
+    "sequence": 25,
+    "timestamp": "2026-08-22 13:50:01",
+    "event": "stage-started",
+    "message": "implementer stage started",
+    "stage": "implementer"
+  },
+  {
+    "sequence": 26,
+    "timestamp": "2026-08-22 13:51:13",
+    "event": "stage-completed",
+    "message": "implementer stage completed",
+    "stage": "implementer",
+    "artifacts": [
+      "changed-files.json",
+      "implementation-summary.md"
+    ],
+    "duration_seconds": 72.603
+  },
+  {
+    "sequence": 27,
+    "timestamp": "2026-08-22 13:51:13",
+    "event": "stage-started",
+    "message": "tester stage started",
+    "stage": "tester"
+  },
+  {
+    "sequence": 28,
+    "timestamp": "2026-08-22 14:02:28",
+    "event": "self-routed",
+    "message": "self-routed: tester runs again in place (tester left required artifacts unwritten; these are a previous attempt's, not this one's: test-results.json, tester-changed-files.json); self-route 1 of 2",
+    "stage": "tester",
+    "retry_reason": "tester left required artifacts unwritten; these are a previous attempt's, not this one's: test-results.json, tester-changed-files.json",
+    "retry_stage": "tester"
+  },
+  {
+    "sequence": 29,
+    "timestamp": "2026-08-22 14:02:28",
+    "event": "stage-started",
+    "message": "tester stage started",
+    "stage": "tester"
+  },
+  {
+    "sequence": 30,
+    "timestamp": "2026-08-22 14:14:23",
+    "event": "stage-completed",
+    "message": "tester stage completed",
+    "stage": "tester",
+    "artifacts": [
+      "test-results.json",
+      "tester-changed-files.json"
+    ],
+    "duration_seconds": 715.014
+  },
+  {
+    "sequence": 31,
+    "timestamp": "2026-08-22 14:14:23",
+    "event": "stage-started",
+    "message": "documenter stage started",
+    "stage": "documenter"
+  },
+  {
+    "sequence": 32,
+    "timestamp": "2026-08-22 14:15:13",
+    "event": "claim-support-checked",
+    "message": "claim support check on documenter's documents reports nothing",
+    "stage": "documenter",
+    "artifacts": [
+      "claim-support-result.json"
+    ]
+  },
+  {
+    "sequence": 33,
+    "timestamp": "2026-08-22 14:15:13",
+    "event": "stage-completed",
+    "message": "documenter stage completed",
+    "stage": "documenter",
+    "artifacts": [
+      "documentation-report.md",
+      "documenter-changed-files.json"
+    ],
+    "duration_seconds": 49.414
+  },
+  {
+    "sequence": 34,
+    "timestamp": "2026-08-22 14:15:13",
+    "event": "stage-started",
+    "message": "verifier stage started",
+    "stage": "verifier"
+  },
+  {
+    "sequence": 35,
+    "timestamp": "2026-08-22 14:17:43",
+    "event": "verification-passed",
+    "message": "verification passed",
+    "stage": "verifier",
+    "artifacts": [
+      "verification-result.json"
+    ],
+    "duration_seconds": 149.767,
+    "verifier_outcome": "passed"
+  },
+  {
+    "sequence": 36,
+    "timestamp": "2026-08-22 14:17:43",
+    "event": "suite-rerun-started",
+    "message": "re-running the suite in a fresh clone with the story committed, to check that it still passes where the code ships; this takes as long as a suite run",
+    "stage": "verifier",
+    "artifacts": [
+      "clean-clone-result.json"
+    ]
+  },
+  {
+    "sequence": 37,
+    "timestamp": "2026-08-22 14:28:51",
+    "event": "clean-clone-passed",
+    "message": "clean-clone suite passed with the story committed",
+    "stage": "verifier",
+    "artifacts": [
+      "clean-clone-result.json"
+    ]
+  },
+  {
+    "sequence": 38,
+    "timestamp": "2026-08-22 14:28:51",
+    "event": "story-completed",
+    "message": "story completed on branch story/story-063"
+  }
+]
