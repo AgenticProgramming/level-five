@@ -28,7 +28,7 @@
     },
     "category": {
       "type": "string",
-      "description": "What kind of work this is, named exactly as one of the kinds the vocabulary this property refers to declares. That vocabulary, schemas/brief-categories.vocabulary.json, is where the kinds, their order, what each means and which of them are defects are stated, and the allowed values here are filled in from it when this schema is loaded rather than written out in it. Part of the identity, because it is a classification made from the code rather than a phrasing somebody chooses, which is why a kind's name is never respelled once a brief has been filed under it.",
+      "description": "What kind of work this is, named exactly as one of the kinds the vocabulary this property refers to declares. That vocabulary, schemas/brief-categories.vocabulary.json, is where the kinds, their order, what each means and which of them are defects are stated, and the allowed values here are filled in from it when this schema is loaded rather than written out in it. Part of the identity, because it is a classification made from the code rather than a phrasing somebody chooses. A new brief names a current kind, never a name a kind replaced; where a kind is renamed or removed, the vocabulary records the old name as one a current kind replaced, and a brief already filed under it is still recognised as filed and is read as the kind that replaced it.",
       "vocabulary": "brief-categories"
     },
     "severity": {

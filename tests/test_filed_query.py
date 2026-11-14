@@ -2313,10 +2313,17 @@ def stub_tracker(tmp_path: Path) -> tuple[dict, Path]:
 
 def run_the_sync(script: Path, tmp_path: Path, environment: dict, *,
                  key: str, payload: dict,
-                 extra: dict | None = None) -> subprocess.CompletedProcess:
-    """One invocation of a sync script on one entry, whatever it exits."""
+                 extra: dict | None = None,
+                 fields: dict | None = None) -> subprocess.CompletedProcess:
+    """One invocation of a sync script on one entry, whatever it exits.
+
+    `extra` is what the invocation's environment carries beside the stub's;
+    `fields` is what the entry on stdin carries beside its key, identity,
+    state and payload, for a caller handing the script an entry field the
+    queue writes only on some entries.
+    """
     entry = {"key": key, "identity": {"kind": "finding"}, "state": "pending",
-             "payload": payload}
+             "payload": payload, **(fields or {})}
     return subprocess.run(
         [INTERPRETER, str(script), SYNC_JOB],
         input=json.dumps(entry), capture_output=True, text=True, timeout=60,
@@ -2328,10 +2335,11 @@ def run_the_sync(script: Path, tmp_path: Path, environment: dict, *,
 def file_through_the_reference_sync(tmp_path: Path, environment: dict, *,
                                     key: str, payload: dict,
                                     script: Path | None = None,
-                                    extra: dict | None = None) -> str:
+                                    extra: dict | None = None,
+                                    fields: dict | None = None) -> str:
     """One entry filed by a sync script, and the reference it named."""
     result = run_the_sync(script or TEMPLATE_SCRIPT, tmp_path, environment,
-                          key=key, payload=payload, extra=extra)
+                          key=key, payload=payload, extra=extra, fields=fields)
     assert result.returncode == 0, result.stderr
     return result.stdout.strip().splitlines()[-1]
 

@@ -54,6 +54,18 @@ way the model did. No code this module runs reads that directory, and saying so
 is part of the answer to which sources dedupe consults: an unstated omission is
 indistinguishable from an oversight.
 
+**Both sources are asked under every key a finding may already be filed
+under**, not its own key alone. A kind's name is part of the identity, so a
+brief filed under a kind since renamed or removed carries a key this finding's
+own no longer matches. The list of kinds may record the names a kind replaced,
+and the tracker's answer may report, per item, the kind it was filed under; a
+finding is asked about under its own identity, under the names its kind is
+recorded as replacing, and under each kind the answer reports for an item about
+its paths that the list does not account for (`identity_keys`). Each reported
+kind the list does not account for is named in the report with how to record
+it. An answer that could not be had reports no kinds, so a finding is then
+asked about under its own key and its recorded names alone.
+
 **Which state a queue entry is in decides what it is evidence of.** A landed
 entry means the provider named what it holds, so it suppresses. A pending entry
 is in the queue and not yet on any tracker, so it is reported as already queued
@@ -762,6 +774,15 @@ class Report:
     #: the result of `record` on a non-dry run, so `scripts/l5-inspect` can
     #: say on every real inspection whether the record commit landed.
     record: Recorded = Recorded()
+    #: Each kind the tracker's answers reported for an item about an inspected
+    #: path that the list of kinds neither declares nor records as replaced,
+    #: with the items filed under it. Briefs were asked about under each as a
+    #: possible old name; nothing was held back on its account. Empty where no
+    #: answer reported one, which is what an inspection reported before.
+    unaccounted: tuple = ()
+    #: The sentences saying how to account for each of `unaccounted`, worded
+    #: once in `story_brief.unaccounted_report` and naming the list's file.
+    unaccounted_said: tuple[str, ...] = ()
 
     def dropped_for(self, reason: str) -> tuple[Drop, ...]:
         """Everything dropped one way, so a caller can say each way once."""
@@ -849,10 +870,16 @@ class Report:
 
 @dataclass
 class _Found:
-    """One accepted finding on its way to the queue, with where it came from."""
+    """One accepted finding on its way to the queue, with where it came from.
+
+    `reported` is the tracker answer's items that covered the finding's scope,
+    held so the filing can work out the other identities the brief may be
+    filed under from the answer it already has rather than asking again.
+    """
 
     finding: dict
     scope: Scope
+    reported: tuple = ()
 
 
 @dataclass
@@ -883,6 +910,9 @@ class _ScopeResult:
     #: What this invocation could name no area for, read off its envelope.
     area_suggestions: tuple = ()
     invocations: int = 0
+    #: The kinds this scope's answer reported that the list of kinds does not
+    #: account for, from `story_brief.unaccounted_kinds`.
+    unaccounted: tuple = ()
 
 
 # --------------------------------------------------------------------------
@@ -987,10 +1017,13 @@ def _already_filed_block(answer) -> str:
     """The items the query reported, rendered as data for the Inspector.
 
     Data to recognise its own earlier work by, and not instructions: the
-    deterministic drop below has already removed everything whose key matched,
-    so what reaches the model is the rest — items a query reported that this
-    module could not match by key, which is exactly what a reader rather than
-    a comparison is needed for.
+    deterministic drop below removes every finding filed under any key it may
+    already be filed under — its own identity's, and the identities its kind is
+    given under a name the list records as replaced or under a kind this answer
+    reports that the list does not account for — so what reaches the model is
+    the rest, items a query reported that this module could not match by any
+    of those keys, which is exactly what a reader rather than a comparison is
+    needed for.
     """
     if not answer.answered:
         return ("The query that would say what is already filed did not answer, "
@@ -1347,10 +1380,13 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
 
     The order is the point. What is already filed against this scope's paths is
     asked for *before* the invocation and injected into the prompt as data, and
-    a finding whose key matches an item the query reported is dropped without
-    the model being asked about it a second time. A query that could not answer
-    is recorded as dedupe not having run for this scope and the findings are
-    filed anyway.
+    a finding any of whose keys matches an item the query reported is dropped
+    without the model being asked about it a second time — its own identity's
+    key, and the keys of the identities its kind is given under a name the
+    list records as replaced or under a kind this answer reports that the list
+    does not account for. A query that could not answer is recorded as dedupe
+    not having run for this scope and the findings are filed anyway, asked
+    about under their own keys and recorded names alone.
 
     `index` is the local queue read once for the whole inspection and handed
     down, because the queue is not scoped. It defaults to an empty index, so a
@@ -1404,6 +1440,15 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
     # and neither source's answer depends on the other having answered. `known`
     # is kept separately so a drop can name which source knew it.
     checked = known | index.landed
+    # The list of kinds, read afresh for this scope, and the kinds this
+    # scope's answer reported that it does not account for: a finding is
+    # asked about under the names its kind is recorded as replacing and under
+    # each of those kinds too, so the same work filed under a kind since
+    # renamed or removed is recognised rather than filed again. An answer that
+    # was not had reports no kinds, and a finding is asked about under its own
+    # key and its recorded names alone.
+    kinds = story_brief.kind_list(harness_root)
+    result.unaccounted = story_brief.unaccounted_kinds(answer.items, kinds)
 
     artifact, log_path = findings_paths(target_root, config)
     artifact.parent.mkdir(parents=True, exist_ok=True)
@@ -1487,12 +1532,12 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
                 _severity(finding),
             ))
             continue
-        key = outbox.identity_key(identity(finding))
-        if key in checked:
+        keys = identity_keys(finding, kinds, answer.items)
+        if keys & checked:
             # The query first, then the local landed set. Both are in `checked`
             # and either alone is enough to drop; what this decides is only
             # which source the reader is told knew it.
-            if key in known:
+            if keys & known:
                 result.dropped.append(Drop(
                     ALREADY_FILED,
                     f"{named}: the filed query already reported it",
@@ -1505,7 +1550,7 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
                     _severity(finding),
                 ))
             continue
-        if key in index.queued:
+        if keys & index.queued:
             # Written down here and seen by no tracker, so it is not the same
             # evidence a landed entry is: it is reported as already queued, and
             # the report does not count it as newly filed.
@@ -1517,8 +1562,53 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
             continue
         # A key the local queue holds *failed* reaches here deliberately and is
         # filed: see `local_index` for why a terminal entry must not suppress.
-        result.found.append(_Found(finding=finding, scope=scope))
+        result.found.append(
+            _Found(finding=finding, scope=scope, reported=answer.items))
     return result
+
+
+def ask_what_is_filed(paths, config: dict, target_root: Path,
+                      harness_root: Path | None = None):
+    """The filed query's answer about `paths`, or None where nothing is asked.
+
+    For a filing that holds no answer of its own. None where no query command
+    is configured, so a caller says nothing beyond what it says today; an
+    answer otherwise, which may be one that could not be had and says why.
+    Total, as the query it asks is. Whether a command is configured is read
+    off the command key itself, before any bound is judged, so a target that
+    configures no command is asked nothing whatever bounds it declares.
+    """
+    if not config.get(filed_query.COMMAND_KEY):
+        return None
+    return filed_query.query(paths, config, target_root, harness_root)
+
+
+def identity_keys(finding: dict, kinds, items=()) -> frozenset:
+    """Every key a finding may already be filed under.
+
+    Its own identity's key, and one per other name `story_brief.other_names`
+    gives it — the names its kind is recorded as replacing, and each kind the
+    answer's items about its paths report that the list does not account for.
+    Every key comes from `outbox.identity_key`, so this hashes nothing of its
+    own. With nothing recorded and nothing reported this is the one key the
+    finding's own identity gives, exactly as before.
+    """
+    return frozenset(
+        outbox.identity_key(one)
+        for one in story_brief.identities(
+            finding, story_brief.other_names(finding, kinds, items))
+    )
+
+
+def alias_keys(finding: dict, kinds, items=()) -> tuple[str, ...]:
+    """The keys of a finding's other identities, its own left out, in order.
+
+    What an enqueued brief carries in its queue entry, so the filing command
+    can search them after its own key finds nothing.
+    """
+    found = story_brief.identities(
+        finding, story_brief.other_names(finding, kinds, items))
+    return tuple(outbox.identity_key(one) for one in found[1:])
 
 
 # --------------------------------------------------------------------------
@@ -1541,7 +1631,8 @@ def capped(found: list, max_findings: int):
 
 def file_findings(target_root: Path, found: list, max_findings: int, *,
                   min_severity: int = 1, dry_run: bool = False,
-                  failed: frozenset = frozenset()):
+                  failed: frozenset = frozenset(), reported=(),
+                  harness_root: Path | None = None):
     """Apply the cap and file what survives it, reporting both.
 
     Returns `(filed, dropped)`. This is the whole of what a producer of
@@ -1571,7 +1662,18 @@ def file_findings(target_root: Path, found: list, max_findings: int, *,
     filed before the field existed. It is read from before any filing rather
     than as the queue now stands, so a key this call has just overwritten with
     a pending entry is still reported as a refile.
+
+    Filing a finding is enqueuing it under its own identity and carrying, in
+    its queue entry, the keys of the other identities it may already be filed
+    under: the names its kind is recorded as replacing, and each kind a
+    tracker answer reported for an item about its paths that the list of kinds
+    does not account for. The answer is the one each finding was found under
+    (`_Found.reported`) together with `reported`, the items of an answer a
+    caller holding none asked for once; nothing here asks the tracker. A
+    finding with no other identity is enqueued exactly as before. The list of
+    kinds is read once for the call, from `harness_root`'s schemas.
     """
+    kinds = story_brief.kind_list(harness_root)
     above = [one for one in found if one.finding["severity"] >= min_severity]
     beneath = [one for one in found if one.finding["severity"] < min_severity]
     dropped = [
@@ -1598,8 +1700,12 @@ def file_findings(target_root: Path, found: list, max_findings: int, *,
     for one in kept:
         key = ""
         if not dry_run:
-            key = outbox.enqueue(queue, payload(one.finding, one.scope),
-                                 identity(one.finding))
+            key = outbox.enqueue(
+                queue, payload(one.finding, one.scope), identity(one.finding),
+                aliases=alias_keys(one.finding, kinds,
+                                   tuple(getattr(one, "reported", ()))
+                                   + tuple(reported)),
+            )
             if not key:
                 # story-090's contract: the empty string is the item having
                 # been lost rather than a key. Nothing is named after it and
@@ -1981,6 +2087,7 @@ def inspect(target_root: Path, config: dict, harness_root: Path, *,
     dedupe: list = []
     costs: list = []
     suggestions: list = []
+    unaccounted: list = []
     scope_files = 0
     invocations = 0
     for scope in covered:
@@ -1998,8 +2105,10 @@ def inspect(target_root: Path, config: dict, harness_root: Path, *,
         dedupe.append(result.dedupe)
         costs.append(result.cost_usd)
         suggestions.extend(result.area_suggestions)
+        unaccounted.append(result.unaccounted)
         scope_files += result.scope_files
 
+    merged_unaccounted = story_brief.merged(*unaccounted)
     filed, over = file_findings(
         target_root, found, bound.max_findings,
         # The floor the bounds resolved, applied here rather than at each
@@ -2009,6 +2118,9 @@ def inspect(target_root: Path, config: dict, harness_root: Path, *,
         # The index read above every invocation, so a brief whose key this same
         # inspection is about to overwrite is still reported as a refile.
         failed=index.failed,
+        # Each finding carries the answer its scope already had, so nothing
+        # is asked again here.
+        harness_root=harness_root,
     )
     dropped.extend(over)
 
@@ -2024,6 +2136,9 @@ def inspect(target_root: Path, config: dict, harness_root: Path, *,
         scope_files=scope_files,
         min_severity=bound.min_severity,
         area_suggestions=tuple(suggestions),
+        unaccounted=merged_unaccounted,
+        unaccounted_said=story_brief.unaccounted_report(
+            merged_unaccounted, story_brief.kind_list(harness_root)),
     )
     # Written last, and not by a dry run. Two reasons, and the second is the
     # one that decides it. A dry run's filed count is zero because filing was

@@ -105,6 +105,7 @@ from pathlib import Path
 
 import harness_config
 import inspection
+import story_brief
 
 #: The maximum number of files one post-story inspection may take into scope
 #: after the expansion below. Its absence disables the whole mechanism.
@@ -1289,6 +1290,13 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
                 f"{label}: dedupe did not run for {one.scope}: {one.reason}; "
                 f"what was filed may already be filed",
             )
+    # Each kind the tracker reported for an item about the inspected paths
+    # that the list of kinds does not account for, with the items filed under
+    # it and how to record it. Briefs were asked about under it too, so the
+    # same work was not filed again; nothing was held back on its account.
+    # Where no answer reported one, nothing is said.
+    for said in getattr(report, "unaccounted_said", ()):
+        _note(run_dir, f"{label}: {said}")
     # Beside that note, and on the same terms: a run that holds a filed-query
     # command the tree no longer names launched its dedupe as a command this
     # tree does not have, so an empty answer means a stale path rather than an
@@ -1483,6 +1491,10 @@ def _inspect_after_story(run_dir: Path, target_root: Path, config: dict,
         # that predates it is unchanged — a producer with a resolved bound in
         # its hand has to hand it over.
         min_severity=prepared.bound.min_severity,
+        # Each finding carries the answer the inspection already held for its
+        # scope, so the other identities its queue entry carries are worked
+        # out without asking the tracker again.
+        harness_root=harness_root,
     )
     report = inspection.Report(
         scopes=(scope,),
@@ -1496,6 +1508,9 @@ def _inspect_after_story(run_dir: Path, target_root: Path, config: dict,
         scope_files=result.scope_files,
         min_severity=prepared.bound.min_severity,
         area_suggestions=tuple(result.area_suggestions),
+        unaccounted=tuple(result.unaccounted),
+        unaccounted_said=story_brief.unaccounted_report(
+            result.unaccounted, story_brief.kind_list(harness_root)),
     )
     write_problem = _report(run_dir, target_root, config, story_id, label,
                             prepared, report, result, 0,
@@ -3619,10 +3634,38 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     # floor, the same cap, the same named drop reasons, the same dedupe and
     # the same queue — with the held findings first, since they were found
     # first, and the remainder after them.
+    #
+    # This filing holds no tracker answer and makes no already-filed check of
+    # its own, so it asks the tracker once, for the paths of what it is about
+    # to file, and uses the answer only to learn which kind each item was
+    # filed under: the briefs carry the keys of the identities they may
+    # already be filed under to the filing command's search. It asks nothing
+    # where it has nothing to file, and nothing where no query command is
+    # configured — and says so where it asked and got no answer.
+    answer = None
+    if assembled:
+        answer = inspection.ask_what_is_filed(
+            sorted({path for one in assembled
+                    for path in story_brief.bare_paths(one)}),
+            config, target_root, harness_root,
+        )
+    reported = answer.items if answer is not None and answer.answered else ()
     filed, dropped = inspection.file_findings(
         target_root, [_Routed(one, scope) for one in assembled],
         bound.max_findings, min_severity=bound.min_severity,
+        reported=reported, harness_root=harness_root,
     )
+    if answer is not None and not answer.answered:
+        _note(
+            run_dir,
+            f"{label}: the tracker could not be asked what is already filed: "
+            f"{answer.reason}; its briefs were asked about under their own "
+            f"keys and the names their kinds are recorded as replacing alone",
+        )
+    kinds = story_brief.kind_list(harness_root)
+    for said in story_brief.unaccounted_report(
+            story_brief.unaccounted_kinds(reported, kinds), kinds):
+        _note(run_dir, f"{label}: {said}")
     # The verdict's own drops join the filing's, so the line below counts and
     # names both and a reader meets one account of what did not reach the
     # queue. They are ordered after the filing's for the reason the remainder

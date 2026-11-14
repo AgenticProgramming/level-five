@@ -55,6 +55,13 @@ ENTRY_NAME = "name"
 ENTRY_DEFINITION = "definition"
 ENTRY_DEFECT = "defect"
 
+# The names a kind replaced: a name it was renamed from, or a removed kind
+# whose work it took over. Optional; a kind recording none carries no key.
+# A brief filed under one of these names is still recognised as filed, and is
+# read as the kind that replaced it, so renaming or removing a kind never
+# refiles the work already filed under the old name.
+ENTRY_REPLACES = "replaces"
+
 SUPPORTED_KEYWORDS = frozenset({"type", "required", "properties", "items", "enum"})
 
 # Annotations carry no constraint, so ignoring them ignores nothing.
@@ -161,8 +168,18 @@ def load_vocabulary(name: str, harness_root: Path | None = None) -> tuple[dict, 
     one that is not JSON, an empty list, an entry without a name, a definition
     or the defect marker, a repeated name, or no kind marked as a defect.
     Nothing is ever read from a partial or empty list.
+
+    A kind may record the names it replaced under "replaces": a list of names
+    it was renamed from, or of removed kinds whose work it took over. A kind
+    renamed again keeps the names it already replaced and adds the one it had;
+    a kind split in two gives the old name to the kind most of its work went
+    to. The record is held to checks of its own, and a malformed one refuses
+    the whole list naming the file: "replaces" must be a list, each replaced
+    name a non-empty name, none the name of a kind on the list, and none
+    recorded twice anywhere in the list, so which kind replaced a name has one
+    answer.
     """
-    path = schemas_dir(harness_root) / f"{name}{VOCABULARY_SUFFIX}"
+    path = vocabulary_file(name, harness_root)
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
@@ -202,12 +219,95 @@ def load_vocabulary(name: str, harness_root: Path | None = None) -> tuple[dict, 
         seen.add(named)
     if not any(kind[ENTRY_DEFECT] for kind in kinds):
         raise ValueError(f"{path}: no kind is marked as a defect")
+    replaced_by: dict[str, str] = {}
+    for kind in kinds:
+        named = kind[ENTRY_NAME]
+        if ENTRY_REPLACES not in kind:
+            continue
+        replaced = kind[ENTRY_REPLACES]
+        if not isinstance(replaced, list):
+            raise ValueError(
+                f"{path}: kind {named!r} carries {ENTRY_REPLACES!r} that is not "
+                "a list of names"
+            )
+        for old in replaced:
+            if not isinstance(old, str) or not old.strip():
+                raise ValueError(
+                    f"{path}: kind {named!r} records a replaced name that is not "
+                    f"a non-empty name: {old!r}"
+                )
+            if old in seen:
+                raise ValueError(
+                    f"{path}: kind {named!r} records {old!r} as a name it "
+                    "replaced, but a kind on the list is named that"
+                )
+            if old in replaced_by:
+                raise ValueError(
+                    f"{path}: the replaced name {old!r} is recorded more than "
+                    f"once (by {replaced_by[old]!r} and by {named!r}), so which "
+                    "kind replaced it has no one answer"
+                )
+            replaced_by[old] = named
     return tuple(kinds)
 
 
 def vocabulary_names(name: str, harness_root: Path | None = None) -> tuple[str, ...]:
-    """The names a vocabulary declares, in its order."""
+    """The names a vocabulary declares, in its order.
+
+    The kinds' names alone: a name a kind replaced is never among them, so a
+    schema enum filled from this list, and a prompt told the kinds, offers
+    current kinds only.
+    """
     return tuple(kind[ENTRY_NAME] for kind in load_vocabulary(name, harness_root))
+
+
+def replaced_names(
+    kind: str, name: str, harness_root: Path | None = None
+) -> tuple[str, ...]:
+    """The names the kind `kind` of vocabulary `name` records replacing.
+
+    Empty for a kind recording none, and for a name that is not a kind on the
+    list. Raises as load_vocabulary does on a list that cannot be loaded.
+    """
+    for entry in load_vocabulary(name, harness_root):
+        if entry[ENTRY_NAME] == kind:
+            return tuple(entry.get(ENTRY_REPLACES, ()))
+    return ()
+
+
+def replacing_kind(old: str, name: str, harness_root: Path | None = None) -> str:
+    """The kind of vocabulary `name` recorded as replacing `old`, or "".
+
+    "" where no kind records replacing it — whether `old` is itself a kind on
+    the list or a name the list does not account for at all. The checks
+    load_vocabulary holds the record to make the answer unique.
+    """
+    for entry in load_vocabulary(name, harness_root):
+        if old in entry.get(ENTRY_REPLACES, ()):
+            return entry[ENTRY_NAME]
+    return ""
+
+
+def accounted_names(name: str, harness_root: Path | None = None) -> frozenset[str]:
+    """Every name vocabulary `name` accounts for: its kinds and the names they
+    recorded replacing.
+
+    The one answer to whether a name a tracker reports a brief was filed
+    under is one this list knows. A name outside it is one nobody recorded,
+    tried as a possible old name for the filing and named in the filing's
+    report so someone can record it.
+    """
+    names: set[str] = set()
+    for entry in load_vocabulary(name, harness_root):
+        names.add(entry[ENTRY_NAME])
+        names.update(entry.get(ENTRY_REPLACES, ()))
+    return frozenset(names)
+
+
+def vocabulary_file(name: str, harness_root: Path | None = None) -> Path:
+    """The file vocabulary `name` is read from: what a report names when it
+    says where a replaced name is recorded."""
+    return schemas_dir(harness_root) / f"{name}{VOCABULARY_SUFFIX}"
 
 
 def _fill_vocabularies(schema: dict, path: Path, harness_root: Path | None) -> None:

@@ -35,7 +35,12 @@ test_command: {test_command}
 # lands the entry, exit 75 leaves it pending for a later sync, and any other
 # non-zero code fails it terminally. The command must be idempotent given the
 # key — it searches by that key before it creates — which is what makes a lost
-# response safe to retry, and it must not commit. l5-init installs a reference
+# response safe to retry, and it must not commit. An entry may also carry, as
+# "aliases", the keys of the other identities its item may already be filed
+# under — the same brief under a kind's old name, every key derived by the
+# harness. A command that searches them where its own key finds nothing lands a
+# renamed kind's brief on the item it already has rather than filing it again;
+# one that ignores them works exactly as before. l5-init installs a reference
 # implementation at .harness/scripts/github.sh — one file answering all three
 # of this target's tracker commands, dispatching on its first argument; read
 # its header for the whole contract before writing your own. Both keys are

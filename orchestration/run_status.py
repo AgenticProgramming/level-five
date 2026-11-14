@@ -42,7 +42,8 @@ def tail_events(run_dir: Path, count: int = TAIL_LINES) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines()[-count:]
 
 
-def format_queue(target_root: Path) -> list[str]:
+def format_queue(target_root: Path,
+                 harness_root: Path | None = None) -> list[str]:
     """The outbox as it stands — both directories — read as data and nothing else.
 
     The queue first, which is what still has to be filed, then the receipt
@@ -50,17 +51,22 @@ def format_queue(target_root: Path) -> list[str]:
 
     l5-status stays instant and works offline, so this builds no transport,
     spawns no subprocess for the outbox and files nothing: it reads the queue
-    through `outbox.entry_files` and `outbox.read_entry` alone, which is why a
-    queue holding pending and failed entries reports identically whether or
-    not sync_command is configured — nothing here looks at that key. The
-    headline goes through the sweep module's own renderer, so the aside a run
-    logs and the section a listing prints say the same thing about the same
-    queue.
+    through `outbox.entry_files` and `outbox.read_entry`, and asks
+    `outbox.entry_shape_problem` whether the entries can be judged at all,
+    which is why a queue holding pending and failed entries reports
+    identically whether or not sync_command is configured — nothing here looks
+    at that key. The headline goes through the sweep module's own renderer, so
+    the aside a run logs and the section a listing prints say the same thing
+    about the same queue.
 
     A queue directory that does not exist is an empty queue rather than an
     error, which `entry_files` already answers. One that cannot be listed is
     reported as such: the runs the developer asked for are still printed, and
-    the queue says it could not be read rather than failing the command.
+    the queue says it could not be read rather than failing the command. A
+    queue whose entries cannot be judged, because the harness's own entry
+    shape cannot be loaded, is reported the same way, as not read, naming the
+    shape's file — its entries are not called poisoned, since nothing about
+    them was judged.
     """
     queue = outbox.queue_dir(target_root)
     try:
@@ -68,12 +74,18 @@ def format_queue(target_root: Path) -> list[str]:
     except OSError as error:
         return [f"outbox: the queue could not be read: {error}", f"  at {queue}"]
 
+    if files:
+        reason = outbox.entry_shape_problem(harness_root)
+        if reason:
+            return ([f"outbox: the queue was not read: {reason}", f"  at {queue}"]
+                    + format_receipts(target_root, harness_root))
+
     pending: list[str] = []
     landed: list[str] = []
     failed: list[tuple[str, str]] = []
     poisoned: list[outbox.Poisoned] = []
     for path in files:
-        entry, problems = outbox.read_entry(path)
+        entry, problems = outbox.read_entry(path, harness_root)
         if entry is None:
             poisoned.append(outbox.Poisoned(path.name, tuple(problems)))
             continue
@@ -106,22 +118,27 @@ def format_queue(target_root: Path) -> list[str]:
         lines.append(f"  poisoned: {entry.path}")
         for problem in entry.problems:
             lines.append(f"      {problem}")
-    return lines + format_receipts(target_root)
+    return lines + format_receipts(target_root, harness_root)
 
 
-def format_receipts(target_root: Path) -> list[str]:
+def format_receipts(target_root: Path,
+                    harness_root: Path | None = None) -> list[str]:
     """The receipt index as it stands, beside the queue and read the same way.
 
     The index is the other half of the outbox: the permanent record of what
     this harness has already filed, which is what makes local dedupe work with
     no network. It is read exactly as the queue above it is — through
-    `outbox.entry_files` and `outbox.read_entry` alone, no transport, no
-    subprocess and no configuration key — so naming it here costs the listing
-    nothing it was not already paying.
+    `outbox.entry_files` and `outbox.read_entry`, asking
+    `outbox.entry_shape_problem` whether its entries can be judged at all, with
+    no transport, no subprocess and no configuration key — so naming it here
+    costs the listing nothing it was not already paying.
 
     A poisoned file is named and counted here for the reason it is in the queue
     section: it is left byte-for-byte as it is, and a reader is told it is
-    there rather than left to infer it from a count that does not add up.
+    there rather than left to infer it from a count that does not add up. An
+    index whose entries cannot be judged, because the harness's own entry
+    shape cannot be loaded, is reported as not read, naming the shape's file,
+    rather than its entries being called poisoned.
     """
     receipts = outbox.receipts_dir(target_root)
     try:
@@ -130,10 +147,16 @@ def format_receipts(target_root: Path) -> list[str]:
         return [f"receipts: the index could not be read: {error}",
                 f"  at {receipts}"]
 
+    if files:
+        reason = outbox.entry_shape_problem(harness_root)
+        if reason:
+            return [f"receipts: the index was not read: {reason}",
+                    f"  at {receipts}"]
+
     held = 0
     poisoned: list[outbox.Poisoned] = []
     for path in files:
-        entry, problems = outbox.read_entry(path)
+        entry, problems = outbox.read_entry(path, harness_root)
         if entry is None:
             poisoned.append(outbox.Poisoned(path.name, tuple(problems)))
             continue
