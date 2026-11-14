@@ -70,6 +70,7 @@ import pytest
 import agent_runner
 import command_transport
 import conftest
+import context_assembler
 import filed_query
 import harness_config
 import inspection
@@ -491,11 +492,34 @@ QUERY_PATHS = ("xyzzy-src/asked-about.py",)
 SYNC_COMMAND_REL = "xyzzy-sync/files-the-entry.sh"
 SYNC_REFERENCE = "https://tracker.example/xyzzy-issue-1"
 
+#: Where the fixture keeps its own list of the kinds a brief may be filed
+#: under, and what that list is: the harness's own, read from its file, less
+#: its last kind and plus one carrying the token. The kind left out is told
+#: by the harness's list and not by the fixture's, and the kind added the
+#: other way about, so a run telling a stage either list is told apart. The
+#: first kind stays, because the findings the inspection proofs file are of it.
+BRIEF_KINDS_REL = ".harness/xyzzy-brief-kinds.json"
+HARNESS_KINDS_DOCUMENT = json.loads(schema_validator.vocabulary_file(
+    schema_validator.BRIEF_CATEGORIES_VOCABULARY).read_text(encoding="utf-8"))
+HARNESS_KINDS = HARNESS_KINDS_DOCUMENT[schema_validator.VOCABULARY_ENTRIES]
+KIND_LEFT_OUT = HARNESS_KINDS[-1]
+KIND_ADDED = {
+    schema_validator.ENTRY_NAME: "xyzzy-kind",
+    schema_validator.ENTRY_DEFINITION: "xyzzy: a kind of work only the fixture "
+                                       "repository files briefs under.",
+    schema_validator.ENTRY_DEFECT: True,
+}
+FIXTURE_KINDS_DOCUMENT = {
+    **HARNESS_KINDS_DOCUMENT,
+    schema_validator.VOCABULARY_ENTRIES: HARNESS_KINDS[:-1] + [KIND_ADDED],
+}
+
 VARYING: dict[str, object] = {
     "allowed_tools": ["Bash(xyzzy:*)"],
     "architecture_docs": ["docs/xyzzy-architecture.md"],
     "base_branch": "xyzzy-base",
     "branch_prefix": "xyzzy-branch/",
+    "brief_categories_file": BRIEF_KINDS_REL,
     "census_command": "xyzzy-census --count",
     "filed_query_command": QUERY_COMMAND_REL,
     "filed_query_max_items": str(FILED_QUERY_MAX_ITEMS),
@@ -543,6 +567,10 @@ FALLBACKS: dict[str, object] = {
     "architecture_docs": [],
     "base_branch": None,
     "branch_prefix": "story/",
+    # Read with a bare `config.get`: absent, the target names no list, and
+    # what is read is the harness's own file rather than any path of the
+    # target's.
+    "brief_categories_file": None,
     "census_command": None,
     "filed_query_command": None,
     "filed_query_max_items": DEFAULT_FILED_QUERY_MAX_ITEMS,
@@ -617,6 +645,9 @@ KEY_PROOFS: dict[str, Proof] = {
         BEHAVIOURAL),
     "branch_prefix": Proof(
         "test_branch_prefix_names_the_branch_the_run_creates_and_works_on",
+        BEHAVIOURAL),
+    "brief_categories_file": Proof(
+        "test_brief_categories_file_is_the_list_a_stage_is_told_the_kinds_from",
         BEHAVIOURAL),
     "census_command": Proof(
         "test_census_command_is_the_command_the_suite_census_runs",
@@ -768,6 +799,13 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("orchestration/story_coordinator.py",
          'config.get("branch_prefix", "story/")',
          '"story/"'),
+    ),
+    # Read once, in the one resolver every caller asks: with the read gone,
+    # the resolver answers the harness's own file for every target.
+    "brief_categories_file": (
+        ("orchestration/harness_config.py",
+         "configured = config.get(BRIEF_CATEGORIES_FILE_KEY)",
+         "configured = None"),
     ),
     "census_command": (
         ("orchestration/story_coordinator.py",
@@ -1067,6 +1105,14 @@ def build_target(tmp_path: Path, config: dict[str, object], *,
         doc = root / str(relative)
         doc.parent.mkdir(parents=True, exist_ok=True)
         doc.write_text(f"# Architecture\n{ARCHITECTURE_MARKER}\n", encoding="utf-8")
+    # The list of brief kinds the configuration names, at that path, so a run
+    # varying the key loads a list rather than being refused for a missing one.
+    kinds = config.get(harness_config.BRIEF_CATEGORIES_FILE_KEY)
+    if kinds:
+        (root / str(kinds)).parent.mkdir(parents=True, exist_ok=True)
+        (root / str(kinds)).write_text(
+            json.dumps(FIXTURE_KINDS_DOCUMENT, indent=2) + "\n",
+            encoding="utf-8")
     (root / "src" / "app.py").write_text("print('hello')\n", encoding="utf-8")
 
     _git(root, "init", "-q")
@@ -1280,25 +1326,15 @@ def clean_clone_record(run: Run) -> dict:
 # The declaration and its only reader
 # --------------------------------------------------------------------------
 
-EXPECTED_KEYS = (
-    "allowed_tools", "architecture_docs", "base_branch", "branch_prefix",
-    "census_command", "filed_query_command", "filed_query_max_items",
-    "filed_query_timeout_seconds", "history_dir", "history_retention_days",
-    "inspect_after_story_max_files",
-    "inspect_max_cost_usd", "inspect_max_findings", "inspect_min_severity",
-    "item_update_command", "item_update_timeout_seconds",
-    "logs_dir", "mandate_max_depth", "max_pause_wait_seconds",
-    "model", "permission_mode", "runs_dir", "source_dirs", "standards_dir",
-    "stories_dir", "suite_turn_wait_suite_runs", "sweep_max_entries",
-    "sync_command", "sync_timeout_seconds", "test_command",
-    "test_selection_command", "tests_dir", "verification_runner", "workflow",
-    "worktree_dir",
-)
-
-
 def test_declared_config_keys_returns_exactly_the_declared_names():
-    assert set(DECLARED) == set(EXPECTED_KEYS)
-    assert len(DECLARED) == len(EXPECTED_KEYS)
+    """Read against the schema file itself rather than a copy of its keys
+    typed here, so declaring a key is a change to the schema alone: the reader
+    returns every property the file declares, in the file's order, each once."""
+    schema = json.loads(
+        (REPO_ROOT / "schemas" / "harness-config.schema.json").read_text(
+            encoding="utf-8"))
+    assert DECLARED == tuple(schema["properties"])
+    assert len(set(DECLARED)) == len(DECLARED)
 
 
 def test_the_schema_is_in_the_inventory_and_declares_no_key_the_harness_ignores():
@@ -1568,11 +1604,14 @@ def test_the_scan_does_not_count_a_subscript_through_a_variable(tmp_path):
         encoding="utf-8")
     assert keys_read_under([planted]) == set()
     # And over the real module, which both builds the mapping that way *and*
-    # reads keys by name: exactly the named reads are counted, and neither of
-    # the two variables the mapping is built through joins them.
+    # reads keys by name: what is counted is declared keys and nothing else —
+    # the two variables the mapping is built through are no declared key, so
+    # neither can join them — and the key it reads through a module-level
+    # constant of its own is among them. Held to the declaration and to the
+    # module's own constant rather than to a list of its reads typed here.
     read = keys_read_in(REPO_ROOT / "orchestration" / "harness_config.py")
-    assert read == {"tests_dir", "architecture_docs", "history_dir", "logs_dir",
-                    "workflow"}
+    assert read and read <= set(DECLARED)
+    assert harness_config.BRIEF_CATEGORIES_FILE_KEY in read
     assert not read & {"key", "current_list"}
 
 
@@ -2836,6 +2875,31 @@ def test_architecture_docs_names_the_documents_injected_into_a_stage(tmp_path):
     assert ARCHITECTURE_MARKER in run.prompt_for("implementer")
     assert "docs/xyzzy-architecture.md" in run.prompt_for("documenter")
     assert not (run.target / ".harness" / "docs").exists()
+
+
+def test_brief_categories_file_is_the_list_a_stage_is_told_the_kinds_from(
+        tmp_path):
+    """The stage told every kind is told the fixture's list: the kind only
+    that list declares, with its definition, and not the harness kind it
+    leaves out. A harness that had stopped reading the key would tell the
+    stage its own list, which carries the second and not the first."""
+    assert KIND_LEFT_OUT is not HARNESS_KINDS[0]
+    assert INSPECT_BRIEF["properties"]["category"]["enum"][0] in [
+        kind[schema_validator.ENTRY_NAME]
+        for kind in FIXTURE_KINDS_DOCUMENT[schema_validator.VOCABULARY_ENTRIES]]
+
+    run = complete_run(tmp_path)
+    told = run.prompt_for("verifier")
+    assert KIND_ADDED[schema_validator.ENTRY_NAME] in told
+    assert KIND_ADDED[schema_validator.ENTRY_DEFINITION] in told
+    assert KIND_LEFT_OUT[schema_validator.ENTRY_DEFINITION] not in told
+    # The control for that absence: the harness's own list, rendered the way
+    # the stage's kinds are, does carry the definition the stage was not told.
+    every = context_assembler.BRIEF_CATEGORIES_KEY
+    assert context_assembler.brief_category_context(
+        run.harness, run.target / BRIEF_KINDS_REL)[every] in told
+    assert KIND_LEFT_OUT[schema_validator.ENTRY_DEFINITION] in \
+        context_assembler.brief_category_context(run.harness)[every]
 
 
 def test_workflow_names_the_definition_the_run_actually_executes(tmp_path):

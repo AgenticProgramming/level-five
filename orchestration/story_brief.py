@@ -147,7 +147,9 @@ class KindList:
     file: Path | None = None
 
 
-def kind_list(harness_root: Path | None = None) -> KindList | None:
+def kind_list(
+    harness_root: Path | None = None, kinds_file: Path | None = None
+) -> KindList | None:
     """The list of kinds a brief is filed under, or None where it cannot be read.
 
     Read afresh on every call and cached nowhere, so a name recorded between
@@ -158,20 +160,23 @@ def kind_list(harness_root: Path | None = None) -> KindList | None:
 
     Every answer is the vocabulary reader's own — which names the list
     accounts for, which names a kind replaced and which kind replaced a name —
-    so this module states no rule of its own for either.
+    so this module states no rule of its own for either. `kinds_file` is the
+    target's own list where its configuration names one; supplying none reads
+    the harness's list, as the schema a brief is held to does.
     """
     try:
-        kinds = schema_validator.vocabulary_names(CATEGORY_VOCABULARY, harness_root)
+        kinds = schema_validator.vocabulary_names(
+            CATEGORY_VOCABULARY, harness_root, kinds_file)
         accounted = schema_validator.accounted_names(
-            CATEGORY_VOCABULARY, harness_root)
+            CATEGORY_VOCABULARY, harness_root, kinds_file)
         replaced = {
             kind: schema_validator.replaced_names(
-                kind, CATEGORY_VOCABULARY, harness_root)
+                kind, CATEGORY_VOCABULARY, harness_root, kinds_file)
             for kind in kinds
         }
         replacing = {
             old: schema_validator.replacing_kind(
-                old, CATEGORY_VOCABULARY, harness_root)
+                old, CATEGORY_VOCABULARY, harness_root, kinds_file)
             for old in sorted(accounted - set(kinds))
         }
     except (OSError, ValueError):
@@ -180,7 +185,8 @@ def kind_list(harness_root: Path | None = None) -> KindList | None:
         accounted=accounted,
         replaced=replaced,
         replacing=replacing,
-        file=schema_validator.vocabulary_file(CATEGORY_VOCABULARY, harness_root),
+        file=kinds_file or schema_validator.vocabulary_file(
+            CATEGORY_VOCABULARY, harness_root),
     )
 
 

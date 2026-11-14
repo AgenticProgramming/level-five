@@ -83,9 +83,21 @@ inspect_max_cost_usd: 12
 # l5-prune — run by a person on the default branch — drops them and commits
 # the rewritten files.
 # history_retention_days: 90
+#
+# brief_categories_file is deliberately left unset here too: this repository's
+# list of the kinds a brief may be filed under is the harness's own,
+# schemas/brief-categories.vocabulary.json, which is what an unset key reads.
+# Naming a copy would leave two lists in this repository to keep in step, and
+# the harness's list is the one a new repository's copy is taken from.
 architecture_docs:
   - .harness/docs/ARCHITECTURE.md
-test_command: .venv/bin/python -m pytest tests/ -q -n auto
+# --durations=50 is measurement rather than behaviour: every suite run's output
+# file ends with the fifty slowest tests, so where the suite's time goes can be
+# read from the runs themselves rather than from a suite run made by hand. It
+# was added to find the causes of a slow suite (the work that makes suites of
+# one repository run side by side, #426, does not make them faster) and can
+# come out once that is done.
+test_command: .venv/bin/python -m pytest tests/ -q -n auto --durations=50
 # How this repository files an outbox entry: the reference implementation it
 # ships, installed into .harness/scripts/ by l5-init and wired up here, so the
 # script the harness hands to every target is the script this repository is

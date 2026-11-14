@@ -147,7 +147,7 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
             "carries the document and nothing else"
         )
 
-    # A shape or vocabulary of the harness's own that cannot be loaded is
+    # A shape that cannot be loaded, or a list of kinds that cannot, is
     # refused naming the file, and never as the answer or the brief being
     # malformed: nothing has been judged against it.
     envelope, unreadable = schema_validator.load_schema_or_reason(
@@ -169,8 +169,15 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
             "did not resolve to a brief"
         )
 
+    # The brief's kind is held to the target's own list where it names one,
+    # and a named list that cannot be loaded is refused naming the file,
+    # never replaced by the harness's list.
     shape, unreadable = schema_validator.load_schema_or_reason(
-        BRIEF_SCHEMA, harness_root
+        BRIEF_SCHEMA,
+        harness_root,
+        harness_config.brief_categories_file(
+            Path(target_root or "."), config, harness_root
+        ),
     )
     if shape is None:
         return _refused(unreadable)
@@ -178,7 +185,12 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
     # as the kind that replaced it, so it validates and can be planned: the
     # list records the rename precisely so work filed under the old name is
     # not stranded. A copy is changed, never the answer itself.
-    kinds = story_brief.kind_list(harness_root)
+    kinds = story_brief.kind_list(
+        harness_root,
+        harness_config.brief_categories_file(
+            Path(target_root or "."), config, harness_root
+        ),
+    )
     category = brief.get("category") if isinstance(brief, dict) else None
     if kinds is not None and isinstance(category, str) and category in kinds.replacing:
         brief = {**brief, "category": kinds.replacing[category]}

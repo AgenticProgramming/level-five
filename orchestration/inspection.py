@@ -1073,8 +1073,12 @@ def _severity_floor_block(min_severity: int) -> str:
 def _render(harness_root: Path, target_root: Path, config: dict, scope: Scope,
             paths: tuple[str, ...], answer, artifact: Path,
             min_severity: int = DEFAULT_MIN_SEVERITY) -> str:
-    """The prompt one invocation is given."""
-    context = context_assembler.schema_context(harness_root)
+    """The prompt one invocation is given, telling the kinds of the target's
+    own list where it names one."""
+    context = context_assembler.schema_context(
+        harness_root,
+        harness_config.brief_categories_file(target_root, config, harness_root),
+    )
     context["scope"] = scope.label
     context["scope_kind"] = scope.kind
     # Supplied by the scope its caller built rather than defaulted here, so the
@@ -1447,7 +1451,10 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
     # renamed or removed is recognised rather than filed again. An answer that
     # was not had reports no kinds, and a finding is asked about under its own
     # key and its recorded names alone.
-    kinds = story_brief.kind_list(harness_root)
+    kinds = story_brief.kind_list(
+        harness_root,
+        harness_config.brief_categories_file(
+            target_root, config, harness_root))
     result.unaccounted = story_brief.unaccounted_kinds(answer.items, kinds)
 
     artifact, log_path = findings_paths(target_root, config)
@@ -1496,7 +1503,13 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
     result.area_suggestions, refused = _area_suggestions(document)
     result.dropped.extend(refused)
 
-    brief_schema = schema_validator.load_schema(BRIEF_SCHEMA, harness_root)
+    # Each finding's kind is held to the list the Inspector was told: the
+    # target's own where it names one.
+    brief_schema = schema_validator.load_schema(
+        BRIEF_SCHEMA,
+        harness_root,
+        harness_config.brief_categories_file(target_root, config, harness_root),
+    )
     defined = harness_config.workflow_names(harness_root)
     # Read once for the scope, through the one derivation that spells the
     # fallback, so an inspection and a run of the same target cannot come to
@@ -1632,7 +1645,8 @@ def capped(found: list, max_findings: int):
 def file_findings(target_root: Path, found: list, max_findings: int, *,
                   min_severity: int = 1, dry_run: bool = False,
                   failed: frozenset = frozenset(), reported=(),
-                  harness_root: Path | None = None):
+                  harness_root: Path | None = None,
+                  kinds_file: Path | None = None):
     """Apply the cap and file what survives it, reporting both.
 
     Returns `(filed, dropped)`. This is the whole of what a producer of
@@ -1671,9 +1685,10 @@ def file_findings(target_root: Path, found: list, max_findings: int, *,
     (`_Found.reported`) together with `reported`, the items of an answer a
     caller holding none asked for once; nothing here asks the tracker. A
     finding with no other identity is enqueued exactly as before. The list of
-    kinds is read once for the call, from `harness_root`'s schemas.
+    kinds is read once for the call, from `kinds_file`, the target's own list,
+    where one is given and from `harness_root`'s schemas otherwise.
     """
-    kinds = story_brief.kind_list(harness_root)
+    kinds = story_brief.kind_list(harness_root, kinds_file)
     above = [one for one in found if one.finding["severity"] >= min_severity]
     beneath = [one for one in found if one.finding["severity"] < min_severity]
     dropped = [
@@ -2121,6 +2136,8 @@ def inspect(target_root: Path, config: dict, harness_root: Path, *,
         # Each finding carries the answer its scope already had, so nothing
         # is asked again here.
         harness_root=harness_root,
+        kinds_file=harness_config.brief_categories_file(
+            target_root, config, harness_root),
     )
     dropped.extend(over)
 
@@ -2138,7 +2155,10 @@ def inspect(target_root: Path, config: dict, harness_root: Path, *,
         area_suggestions=tuple(suggestions),
         unaccounted=merged_unaccounted,
         unaccounted_said=story_brief.unaccounted_report(
-            merged_unaccounted, story_brief.kind_list(harness_root)),
+            merged_unaccounted, story_brief.kind_list(
+                harness_root,
+                harness_config.brief_categories_file(
+                    target_root, config, harness_root))),
     )
     # Written last, and not by a dry run. Two reasons, and the second is the
     # one that decides it. A dry run's filed count is zero because filing was

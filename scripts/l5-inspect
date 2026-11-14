@@ -269,6 +269,16 @@ def main() -> int:
         print(problem, file=sys.stderr)
         return 1
 
+    # And a list of brief kinds the target names that cannot be loaded, on the
+    # same terms: the Inspector would be told no kinds and every finding it
+    # wrote would be held to none, and nothing stands in for the target's list.
+    kinds_problems = harness_config.brief_categories_problems(
+        target_root, config, HARNESS_ROOT
+    )
+    if kinds_problems:
+        print("\n".join(kinds_problems), file=sys.stderr)
+        return 1
+
     return report(
         inspection.inspect(
             target_root, config, HARNESS_ROOT, arguments=paths, dry_run=dry_run

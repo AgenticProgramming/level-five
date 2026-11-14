@@ -167,7 +167,8 @@ def prose_only_launcher(tmp_path):
     """
     return load_mutant(
         REPO_ROOT / "scripts" / ASSIST_LAUNCHER,
-        [("context_assembler.schema_context(\n        HARNESS_ROOT\n    )", "{}"),
+        [("context_assembler.schema_context(\n        HARNESS_ROOT, kinds_file\n    )",
+          "{}"),
          ('    context["workflow_candidates"] = workflow_selection.candidate_block(\n'
           '        workflow_selection.candidates(HARNESS_ROOT)\n'
           '    )\n', "")],

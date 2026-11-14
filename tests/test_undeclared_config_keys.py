@@ -670,6 +670,13 @@ def test_a_freshly_initialised_target_can_run_a_story(
 
     shutil.copyfile(fresh / ".harness" / "config.yaml",
                     target_root / ".harness" / "config.yaml")
+    # That configuration names the list of brief kinds l5-init installed
+    # beside it, so the list goes to the same place in the fixture.
+    installed = harness_config.brief_categories_file(
+        fresh, harness_config.load_config(fresh))
+    copied = target_root / installed.relative_to(fresh)
+    copied.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(installed, copied)
     configure(target_root, verification_runner=WORKING_RUNNER)
 
     code, runner, _ = run(target_root, harness_root)

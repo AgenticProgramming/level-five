@@ -378,7 +378,8 @@ def test_the_schemas_glob_appears_once_in_context_assembler():
 def test_build_context_uses_the_same_schema_context_function():
     source = (ORCHESTRATION / "context_assembler.py").read_text(encoding="utf-8")
     body = source.split("def build_context")[1]
-    assert "schema_context(harness_root)" in body
+    # Handed the harness root and, beside it, the target's list of brief kinds.
+    assert re.search(r"schema_context\(\s*harness_root,", body)
 
 
 def test_schema_context_maps_every_schema_file_to_its_placeholder_name():

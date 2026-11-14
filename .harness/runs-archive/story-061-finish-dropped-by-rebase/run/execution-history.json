@@ -1,0 +1,181 @@
+[
+  {
+    "sequence": 1,
+    "timestamp": "2026-08-21 16:39:56",
+    "event": "workflow-started",
+    "message": "workflow started for story-061"
+  },
+  {
+    "sequence": 2,
+    "timestamp": "2026-08-21 16:39:56",
+    "event": "stage-started",
+    "message": "implementer stage started",
+    "stage": "implementer"
+  },
+  {
+    "sequence": 3,
+    "timestamp": "2026-08-21 16:51:55",
+    "event": "stage-exception-applied",
+    "message": "stage exception applied: implementer may create tests/test_escalation_resume.py",
+    "stage": "implementer"
+  },
+  {
+    "sequence": 4,
+    "timestamp": "2026-08-21 16:51:55",
+    "event": "stage-completed",
+    "message": "implementer stage completed",
+    "stage": "implementer",
+    "artifacts": [
+      "changed-files.json",
+      "implementation-summary.md"
+    ],
+    "duration_seconds": 719.05
+  },
+  {
+    "sequence": 5,
+    "timestamp": "2026-08-21 16:51:55",
+    "event": "stage-started",
+    "message": "tester stage started",
+    "stage": "tester"
+  },
+  {
+    "sequence": 6,
+    "timestamp": "2026-08-21 17:10:08",
+    "event": "self-routed",
+    "message": "self-routed: tester runs again in place (tester did not produce required artifacts: test-results.json, tester-changed-files.json); self-route 1 of 2",
+    "stage": "tester",
+    "retry_reason": "tester did not produce required artifacts: test-results.json, tester-changed-files.json",
+    "retry_stage": "tester"
+  },
+  {
+    "sequence": 7,
+    "timestamp": "2026-08-21 17:10:08",
+    "event": "stage-started",
+    "message": "tester stage started",
+    "stage": "tester"
+  },
+  {
+    "sequence": 8,
+    "timestamp": "2026-08-21 17:22:08",
+    "event": "stage-completed",
+    "message": "tester stage completed",
+    "stage": "tester",
+    "artifacts": [
+      "test-results.json",
+      "tester-changed-files.json"
+    ],
+    "duration_seconds": 720.342
+  },
+  {
+    "sequence": 9,
+    "timestamp": "2026-08-21 17:22:08",
+    "event": "stage-started",
+    "message": "documenter stage started",
+    "stage": "documenter"
+  },
+  {
+    "sequence": 10,
+    "timestamp": "2026-08-21 17:23:23",
+    "event": "claim-support-checked",
+    "message": "claim support check on documenter's documents reports nothing",
+    "stage": "documenter",
+    "artifacts": [
+      "claim-support-result.json"
+    ]
+  },
+  {
+    "sequence": 11,
+    "timestamp": "2026-08-21 17:23:23",
+    "event": "stage-completed",
+    "message": "documenter stage completed",
+    "stage": "documenter",
+    "artifacts": [
+      "documentation-report.md",
+      "documenter-changed-files.json"
+    ],
+    "duration_seconds": 74.509
+  },
+  {
+    "sequence": 12,
+    "timestamp": "2026-08-21 17:23:23",
+    "event": "stage-started",
+    "message": "verifier stage started",
+    "stage": "verifier"
+  },
+  {
+    "sequence": 13,
+    "timestamp": "2026-08-21 17:27:33",
+    "event": "self-routed",
+    "message": "self-routed: verifier runs again in place (verifier did not produce required artifacts: verification-result.json); self-route 1 of 1",
+    "stage": "verifier",
+    "retry_reason": "verifier did not produce required artifacts: verification-result.json",
+    "retry_stage": "verifier"
+  },
+  {
+    "sequence": 14,
+    "timestamp": "2026-08-21 17:27:33",
+    "event": "stage-started",
+    "message": "verifier stage started",
+    "stage": "verifier"
+  },
+  {
+    "sequence": 15,
+    "timestamp": "2026-08-21 17:31:28",
+    "event": "escalated",
+    "message": "escalated: verifier did not produce required artifacts: verification-result.json; verifier has exhausted its self-route budget of 1",
+    "stage": "verifier",
+    "duration_seconds": 235.213
+  },
+  {
+    "sequence": 16,
+    "timestamp": "2026-08-21 22:41:33",
+    "event": "resumed",
+    "message": "resumed at stage verifier",
+    "stage": "verifier"
+  },
+  {
+    "sequence": 17,
+    "timestamp": "2026-08-21 22:41:33",
+    "event": "stage-started",
+    "message": "verifier stage started",
+    "stage": "verifier"
+  },
+  {
+    "sequence": 18,
+    "timestamp": "2026-08-21 22:44:48",
+    "event": "verification-passed",
+    "message": "verification passed",
+    "stage": "verifier",
+    "artifacts": [
+      "verification-result.json"
+    ],
+    "duration_seconds": 195.183,
+    "verifier_outcome": "passed"
+  },
+  {
+    "sequence": 19,
+    "timestamp": "2026-08-21 22:44:48",
+    "event": "suite-rerun-started",
+    "message": "re-running the suite in a fresh clone with the story committed, to check that it still passes where the code ships; this takes as long as a suite run",
+    "stage": "verifier",
+    "artifacts": [
+      "clean-clone-result.json"
+    ]
+  },
+  {
+    "sequence": 20,
+    "timestamp": "2026-08-21 22:55:29",
+    "event": "clean-clone-passed",
+    "message": "clean-clone suite passed with the story committed",
+    "stage": "verifier",
+    "artifacts": [
+      "clean-clone-result.json"
+    ]
+  },
+  {
+    "sequence": 21,
+    "timestamp": "2026-08-21 22:55:29",
+    "event": "story-completed",
+    "message": "story completed on branch story/story-061"
+  }
+]

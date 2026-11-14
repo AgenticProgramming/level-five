@@ -332,10 +332,11 @@
 #
 # THIS SCRIPT ENUMERATES NO CATEGORY, SEVERITY, CONFIDENCE, EFFORT OR WORKFLOW.
 # It writes the values the entry carries, so the acceptable values stay the
-# kinds the harness's brief-categories vocabulary declares, the brief schema's
-# enums and the workflows the harness defines, and a kind added to that
-# vocabulary later is a board option added rather than a second list to keep
-# in step here.
+# kinds the target's configured list of brief kinds declares — the file its
+# brief_categories_file names, or the harness's own brief-categories
+# vocabulary where it names none — the brief schema's enums and the workflows
+# the harness defines, and a kind added to that list later is a board option
+# added rather than a second list to keep in step here.
 #
 # It requires gh, authenticated, and jq. Both are the target's business.
 # ==========================================================================
@@ -389,13 +390,13 @@ LABEL="${L5_SYNC_LABEL:-l5}"
 # by the name the board spells it with. An empty option means the item is added
 # and its Status is left at whatever the project's own default is, which is what
 # a target whose board has no such field gets — so it is a value a target sets in
-# its installed copy, and the template carries none of it.
+# its installed copy, and the template ships it empty.
 STATUS_OPTION="${L5_SYNC_STATUS_OPTION:-Inbox}"
 # The board's fields, by name, that a brief's classification is written into.
-# Each is empty here and set in a target's installed copy: an empty name means
-# that field is not written, so a board that has no such column files exactly as
-# it did before these existed. What goes into them is the value the payload
-# carries and nothing this script decides.
+# A target sets each in its installed copy, and the template ships them empty:
+# an empty name means that field is not written, so a board that has no such
+# column files exactly as it did before these existed. What goes into them is
+# the value the payload carries and nothing this script decides.
 CATEGORY_FIELD="${L5_SYNC_CATEGORY_FIELD:-Category}"
 SEVERITY_FIELD="${L5_SYNC_SEVERITY_FIELD:-Severity}"
 CONFIDENCE_FIELD="${L5_SYNC_CONFIDENCE_FIELD:-Confidence}"
@@ -411,9 +412,9 @@ AREA_FIELD="${L5_SYNC_AREA_FIELD:-Area}"
 
 # --- where a filed brief lands -------------------------------------------
 # The two columns the rule below chooses between, and the two lists it decides
-# with. Every one of them is empty here: they are this target's judgements
-# about its own backlog, and a template carrying them would hand one
-# deployment's triage to every other.
+# with. A target sets them in its installed copy, and the template ships them
+# empty: they are a target's judgements about its own backlog, and a template
+# carrying them would hand one deployment's triage to every other.
 #
 # The deferred column is the switch. Empty, the rule routes nothing and the
 # Status write uses STATUS_OPTION, which is exactly what a target that has

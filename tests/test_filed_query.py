@@ -196,7 +196,7 @@ TEMPLATES = REPO_ROOT / "templates"
 
 #: Where a target's tracker commands are installed, and the reference commands
 #: themselves, derived from what the harness ships rather than written here:
-#: the template directory is the declaration of what l5-init installs.
+#: the template directory is what l5-init copies the tracker commands from.
 SCRIPTS_DIR = "scripts"
 REFERENCE_SCRIPTS = sorted(
     path.name for path in (TEMPLATES / SCRIPTS_DIR).glob("*.sh"))
@@ -1239,8 +1239,8 @@ def sources_reading(key: str, root: Path) -> set[str]:
     Both forms the harness uses, with a key named through a module-level
     constant resolved — which is how this module's own reads are spelled, so a
     scan that did not resolve them would find nothing and say so cheerfully.
-    A *mention* is not a read: `scripts/l5-init` names the key in a comment,
-    and this scan must not report it.
+    A *mention* is not a read: `orchestration/target_init.py` names the key in
+    a comment, and this scan must not report it.
     """
     found = set()
     for path in harness_sources(root):
@@ -1316,13 +1316,15 @@ def test_the_scan_reports_a_second_source_reading_the_command_key(tmp_path):
 
 
 def test_a_mention_of_the_key_is_not_read_as_a_read(tmp_path):
-    """`scripts/l5-init` names the key in a comment, which is why the scan is
-    an AST read rather than a substring search — and why the control below
-    plants a comment and requires silence."""
+    """`orchestration/target_init.py`, which holds l5-init's install steps,
+    names the key in a comment, which is why the scan is an AST read rather
+    than a substring search — and why the control below plants a comment and
+    requires silence."""
     root = planted_root(tmp_path, "only_a_mention.py",
                         f"# a target opts in by naming {COMMAND_KEY}\n")
     assert sources_reading(COMMAND_KEY, root) == set()
-    assert COMMAND_KEY in (SCRIPTS / "l5-init").read_text(encoding="utf-8")
+    assert COMMAND_KEY in (REPO_ROOT / "orchestration" / "target_init.py").read_text(
+        encoding="utf-8")
 
 
 def test_the_seams_callers_are_the_two_producers_and_the_brief_fetch():
