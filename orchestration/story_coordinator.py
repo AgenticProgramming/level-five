@@ -9713,20 +9713,36 @@ def decided_keys(check: ScopeExtensionCheck, routed_slugs=()) -> tuple[str, ...]
     return tuple(keys)
 
 
-def own_findings_of(routed_slugs=(), *sources) -> dict[str, dict]:
+def own_findings_of(
+    routed_slugs=(), *sources, carried=(), routed_before=()
+) -> dict[str, dict]:
     """The findings the checking stage raised itself, keyed by their own
     keys, as it wrote them — first source first and first finding winning.
 
     The sources are lists of verdict entries: the verdict's correctable and
-    repairable findings as written, the repairs a live correction pass
-    postponed, and the findings a live repair pass carried, so a finding a
-    later verdict leaves without naming it again is still recorded in the
+    repairable findings as written. `carried` are lists of entries a live pass
+    record carries — the repairs a live correction pass postponed, and the
+    findings a live repair pass carried — read after the sources, so a finding
+    a later verdict leaves without naming it again is still recorded in the
     words that described it.
+
+    A carried entry is read against `routed_before` as well as
+    `routed_slugs`: the slugs earlier stretches of a resumed run routed. A
+    resume zeroes the attempt counter, so a pass an earlier stretch routed is
+    live again on the resumed stretch's first attempt, carrying entries that
+    name that stretch's routed findings. Such an entry is the inspection's
+    finding in the stretch that routed it, never a finding of the checking
+    stage's own, and is keyed by nothing here. The verdict's own entries are
+    read against `routed_slugs` alone, so a finding the checking stage raises
+    under a slug an earlier stretch's inspection used is still its own.
     """
     found: dict[str, dict] = {}
-    for source in sources:
+    carried_routed = tuple(routed_slugs) + tuple(routed_before)
+    for source, routed in [(one, routed_slugs) for one in sources] + [
+        (one, carried_routed) for one in carried
+    ]:
         for finding in source or ():
-            key = story_inspection.own_finding_key(finding, routed_slugs)
+            key = story_inspection.own_finding_key(finding, routed)
             if key and key not in found:
                 found[key] = finding
     return found
@@ -11211,7 +11227,13 @@ def _findings_account_section(account) -> str:
     an inspection it did not make.
 
     Each finding is named by the slug it is filed under, because a count says
-    which outcome was reached and not which defect reached it. The section
+    which outcome was reached and not which defect reached it. The checking
+    stage's own fixed findings are named among the repaired by their own keys,
+    and a finding of its own the run left without a usable classification has
+    a clause of its own, saying it was left unfixed and not sent to the
+    backlog because nothing can be filed for it, rendered only where it names
+    something; it is never named among the findings judged not worth filing,
+    since nobody judged it. The section
     says where the outcome of the filing is recorded rather than how many
     briefs reached the queue: the report is written and committed before the
     filing runs, so a number here would be a claim about something that has
@@ -11266,6 +11288,17 @@ def _findings_account_section(account) -> str:
                 "Abandoned because a pass allowance was spent, and sent to "
                 "the backlog with the rest: "
                 + _named_findings(account.abandoned) + "."
+            )
+        # Rendered only where it names something, so a run whose checking
+        # stage left none of its own findings unclassified renders the section
+        # it rendered before. Such a finding was judged by nobody: it is not
+        # among the discarded, which a verdict judged not worth filing.
+        if getattr(account, "unclassified", ()):
+            body.append(
+                "Raised by the checking stage itself and left unfixed, and not "
+                "sent to the backlog because nothing can be filed for it "
+                "without a classification: "
+                + _named_findings(account.unclassified) + "."
             )
         if body:
             # Where the outcome of the filing is recorded, rather than what it
@@ -12532,6 +12565,18 @@ def run_story(
     routed_category: str | None = None
     routed_stage: str | None = None
 
+    # The fixes a routed correction pass, repair pass or retry carries, noted
+    # where it is routed and recorded as started only once the stage it enters
+    # has passed the run ceiling check below: the stage to be entered, and the
+    # arguments `story_inspection.record_started_fixes` is called with — the
+    # inspection artifact, the attempt whose verdict named the fixes, and the
+    # entries that carry them.
+    # Recorded where the start happens rather than corrected at each place the
+    # run can leave, so a failed clean-clone check, an escalation, the ceiling
+    # stopping the run first and a crash all leave the fix not started without
+    # any of them having to say so. Nothing reads it back to route.
+    fixes_to_start: tuple | None = None
+
     def elapsed() -> float | None:
         if stage_started_at is None:
             return None
@@ -12830,6 +12875,15 @@ def run_story(
                 harness_root=harness_root,
                 duration_seconds=elapsed(),
             )
+
+        # The stage a routed pass or retry entered has passed the ceiling, so
+        # the fixes it carries are started from here, recorded where the
+        # verdict that asked for them was accounted. The arguments were noted
+        # where the pass or retry was routed. Total, and read back by nothing
+        # that routes.
+        if fixes_to_start is not None and fixes_to_start[0] == name:
+            story_inspection.record_started_fixes(run_dir, **fixes_to_start[1])
+            fixes_to_start = None
 
         # The allowance this one invocation is handed: the stage's declared
         # ceiling, unmodified by what the stage or the run has already spent.
@@ -13837,8 +13891,17 @@ def run_story(
             # written, from the repairs the live correction pass postponed
             # and from the findings the live repair pass carried, so one this
             # verdict leaves without naming again is recorded in the words
-            # that described it. The accounting applies one rule to every
-            # key, and nothing it records is read back here to route.
+            # that described it. A carried entry naming a slug an earlier
+            # stretch of a resumed run routed is that stretch's routed finding,
+            # live again only because the resume zeroed the attempt counter,
+            # and is never taken for one of the checking stage's own. The
+            # accounting applies one rule to every
+            # key — the latest verdict to decline a finding by name decides it,
+            # as the latest to name it in an accepted entry does — and records
+            # each key this verdict named for a fix as a fix not started, which
+            # counts as made only once a pass or retry carrying it is routed
+            # and its stage passes the run ceiling check below. Nothing it
+            # records is read back here to route.
             accounting_facts: dict = {}
             if declared_inspection:
                 live_repair = _live_pass_record(
@@ -13855,9 +13918,14 @@ def run_story(
                         routed_named,
                         repairable_as_written,
                         verdict.get("correctable_findings") or [],
-                        list(postponement.findings.values()),
-                        (live_repair.parsed.get("findings") or [])
-                        if live_repair else [],
+                        carried=(
+                            list(postponement.findings.values()),
+                            (live_repair.parsed.get("findings") or [])
+                            if live_repair else [],
+                        ),
+                        routed_before=story_inspection.slugs_routed_before(
+                            run_dir, declared_inspection
+                        ),
                     ),
                 }
                 story_inspection.account_after_verdict(
@@ -13984,6 +14052,15 @@ def run_story(
                             routed_slugs,
                             deferred=record.get(DEFERRED_REPAIRABLE_FINDINGS),
                         )
+                        # The fixes this pass carries are its correctable
+                        # findings' and not the repairs it defers: those stay
+                        # unstarted until a repair pass carrying them is
+                        # routed. Noted here and recorded as started once the
+                        # entered stage passes the run ceiling check.
+                        if declared_inspection:
+                            fixes_to_start = (routing.stage, dict(
+                                artifact=declared_inspection, attempt=attempt,
+                                findings=findings))
                         # Nothing a retry spends is spent: retry_count is
                         # untouched, archive_attempt is not reached, and no
                         # retry-history entry is appended. The pass is not a
@@ -14195,8 +14272,12 @@ def run_story(
                         # that ran out as its ground, and the filing at
                         # completion sends it on. A finding the checking stage
                         # raised itself is left on the same terms and filed
-                        # from its classification. A verdict naming no finding
-                        # for the pass abandons nothing and amends nothing.
+                        # from its classification. The record of fixes not
+                        # started is carried forward by this application, not
+                        # reset: a key now left is dropped from it, and every
+                        # other key it holds stays unstarted. A verdict naming
+                        # no finding for the pass abandons nothing and amends
+                        # nothing.
                         if declared_inspection:
                             left = abandoned_routed_slugs(
                                 stage, verdict, state, routed_named,
@@ -14266,6 +14347,14 @@ def run_story(
                         # the decision in the record just written.
                         for finding in carrying_decisions:
                             _decision_recorded(run_dir, name, finding)
+                        # The fixes this pass carries, noted here and recorded
+                        # as started once the stage it enters passes the run
+                        # ceiling check — not before, so a pass the ceiling
+                        # stops leaves its fixes unstarted.
+                        if declared_inspection:
+                            fixes_to_start = (routing.stage, dict(
+                                artifact=declared_inspection, attempt=attempt,
+                                findings=routing.resolved))
                         # Nothing a retry spends is spent: retry_count is
                         # untouched, archive_attempt is not reached, and no
                         # retry-history entry is appended. The pass names no
@@ -14486,6 +14575,13 @@ def run_story(
                     retry_category=target,
                     retry_stage=destination,
                 )
+                # The retry carries every fix this verdict named, recorded as
+                # started in the accounting of the attempt that just ended
+                # once the stage it enters passes the run ceiling check.
+                if declared_inspection:
+                    fixes_to_start = (destination, dict(
+                        artifact=declared_inspection, attempt=attempt,
+                        findings=story_inspection.verdict_entries(verdict)))
                 routed_category, routed_stage = target, destination
                 index = stage_names.index(destination)
                 continue

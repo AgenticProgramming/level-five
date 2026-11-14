@@ -2060,7 +2060,14 @@ def test_a_repairable_finding_naming_the_slug_is_acting_on_the_finding(
     declares no repair pass, so the verdict routes nowhere and the run
     completes on it — which is the point: the accounting reads what the
     verdict raised, whether or not a route acted on it, and a routed finding
-    a repairable finding names by slug is acted on and filed by nobody."""
+    a repairable finding names by slug is counted as acted on by the verdict.
+
+    Since story-228 a fix counts as made only once the run starts it, and
+    with no repair pass declared the repair this verdict asks for is never
+    started: the accounting records it as not started, its readers count the
+    finding as left, and it is filed at completion. The control below, whose
+    repairable finding names the file alone, is filed too and differs in what
+    the verdict is recorded as having acted on."""
     run = driven(findings=[OWN_FINDING],
                  verdicts=[repairing(naming_the_slug(OWN_FINDING,
                                                      REPAIRABLE_FINDING))])
@@ -2071,8 +2078,12 @@ def test_a_repairable_finding_naming_the_slug_is_acting_on_the_finding(
     assert (recorded["routed"], recorded["acted_on"], recorded["filed"]) == \
         (1, 1, 0)
     assert recorded["acted_on_slugs"] == [OWN_FINDING["slug"]]
-    assert routed_markers(run) == []
-    assert filings_of(filings, OWN_FINDING) == 0
+    assert [one["slug"] for one in recorded[story_inspection.NOT_STARTED]] == \
+        [OWN_FINDING["slug"]]
+    assert story_inspection.acted_on_slugs(run.run_dir, FINDINGS_ARTIFACT,
+                                           1) == ()
+    assert routed_markers(run) == [OWN_FINDING["body"]]
+    assert filings_of(filings, OWN_FINDING) == 1
 
 
 def test_a_repairable_finding_naming_the_file_alone_leaves_it_filed(

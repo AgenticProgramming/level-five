@@ -138,9 +138,19 @@ name its slug and the reason in declined_findings, so the verdict says why it
 was not acted on. Where a finding is correct and smaller than either of those
 cheap routes is worth, say so in that entry's not_worth_filing and the harness
 drops it: nothing is filed for it, and the drop is recorded in the accounting
-and in the line the run writes when it completes. Nothing routes on that array,
-and a routed finding no entry names is filed as a brief at the run's completion
-whether or not it is declined there. The two routes for a finding you act on
+and in the line the run writes when it completes. A decline on any
+verification decides the finding, a returning one included: a finding an
+earlier verification acted on that you decline now goes to the backlog, or is
+dropped through not_worth_filing, and naming a finding in an entry still beats
+declining it in the same verdict. A finding you have seen fixed is left
+unnamed rather than declined, and keeps what was decided before. A finding
+named for a fix the run never starts is left: it counts as repaired only once
+the pass or retry carrying the fix is routed and started, so one whose fix was
+never started is filed as a brief at the run's completion. Nothing routes on
+that array but the one exception the schema names — on the verification a
+correction pass returned to, declining a repair that pass postponed is what
+answers it — and a routed finding no verification of the attempt names in an
+entry is filed as a brief at the run's completion. The two routes for a finding you act on
 without failing the run are correctable_findings, for a fix to the words alone,
 and repairable_findings, for a fix that is not — and either is open to a
 finding of your own as much as to a routed one.
@@ -242,7 +252,11 @@ decided: a decision naming no source is refused, every file of its fix leaves
 the pass, and a routed finding is declined with the refusal as its ground.
 Every finding you raise yourself, decided or not, names a slug of your own in
 its location, distinct from every slug routed to this story, as a fix
-spanning files already does, and carries a `classification` giving the
+spanning files already does. Derive that slug by the rule the Inspector's
+slugs follow — it names the defect, and neither the fix nor the file — so a
+later stretch of a resumed run that meets the same defect recognises it, and
+you may decline the finding by that slug on a later verification. It carries
+a `classification` giving the
 judgements a brief needs — that slug, a one-line title stating the finished
 behaviour, and a brief's category, severity, confidence and effort — because
 if the run leaves it unfixed it is filed as a brief from those words, one
@@ -465,7 +479,11 @@ where an earlier verdict of this attempt left it, so one passed over or
 declined before is acted on once you name it now; a finding part of whose fix
 the coordinator refused counts only once that very part is made, in an entry
 naming it for each refused file, and a finding you leave unnamed keeps what
-was decided before. One left finding is
+was decided before. Declining one by name on a returning verification decides
+it as well, one an earlier verdict acted on included, so leave a finding you
+have seen fixed unnamed rather than declined; and a finding named for a fix
+the run never starts is left and filed rather than counted as repaired. One
+left finding is
 not filed: one your declined_findings dropped through not_worth_filing, which
 the harness drops rather than sending to the backlog, recording the drop and
 what you said about it. A finding you act on without naming its slug is filed

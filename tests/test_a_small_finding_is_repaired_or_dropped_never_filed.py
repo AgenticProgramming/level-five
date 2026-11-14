@@ -305,9 +305,12 @@ def test_the_triage_paragraph_names_the_field_that_drops_a_finding(
         prompt: Path):
     """A correct finding too small to be worth any route is dropped, and the
     paragraph says through which field and what the harness then does with
-    it: nothing is filed, and the drop is recorded and reported."""
+    it: nothing is filed, and the drop is recorded and reported. Since
+    story-228 the paragraph names the field a second time, saying a decline
+    on a returning verification may drop a finding through it too, so the
+    sentence saying what the field does is found by the entry it is in."""
     paragraph = triage_paragraph(prompt.read_text(encoding="utf-8"))
-    dropping = sentence_carrying(paragraph, NOT_WORTH_FILING)
+    dropping = sentence_carrying(paragraph, f"that entry's {NOT_WORTH_FILING}")
     assert "correct" in dropping, dropping
     assert "drops it" in dropping, dropping
     assert "nothing is filed for it" in dropping, dropping

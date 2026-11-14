@@ -46,8 +46,9 @@ control run that differs from it in the one thing the case is about:
     at completion, through the one filing call, as a brief built from the
     classification the checking stage gave it, and named in the report by
     its own slug; one carrying no classification is dropped with that reason
-    named; and a run that leaves none accounts, files and reports exactly as
-    a run that never raised one;
+    named, since story-228 under a clause of its own; and a run that leaves
+    none accounts, files and reports as a run that never raised one but for
+    recording and naming the fix it made;
   * **the rule itself**, driven as a function: written once and applied alike
     to a routed finding and to one of the checking stage's own, both writers
     of a left entry recording the same fields for the same situation, a
@@ -66,8 +67,8 @@ history that shows the same reading can see the thing it says is absent:
   * "the finding is not filed" and "nothing is left" beside the control run
     that leaves the same finding, read by the same readers;
   * "no send-back" beside the run whose unanswered repair is sent back;
-  * "a run leaving none of its own findings carries no record of them" beside
-    the run that leaves one, where the same readers find it;
+  * "a run leaving none of its own findings carries no record of one left"
+    beside the run that leaves one, where the same readers find it;
   * "a later check that changes nothing writes nothing" beside the same call
     with a verdict that moves a finding, which rewrites the artifact and says
     so;
@@ -1118,8 +1119,10 @@ def test_the_same_finding_without_a_classification_is_dropped_with_that_reason(
     """The control: identical but for the classification. Nothing is filed
     for it and nothing made up stands in for it: the run's completion line
     counts the drop under that reason, and the report names the finding by
-    the key it was followed by among the discarded, with that reason and
-    why the run left it."""
+    the key it was followed by — since story-228 under the clause of its own
+    for a finding left without a classification rather than among the
+    discarded — with what is wrong with its classification and why the run
+    left it."""
     run = run_of(tmp_path, "own-unclassified", [
         verdict(repair=[repair_of(FOUND)]), verdict(repair=[UNCLASSIFIED_OWN])],
         repairs=1)
@@ -1134,9 +1137,12 @@ def test_the_same_finding_without_a_classification_is_dropped_with_that_reason(
     assert filed["filed"] == 0
     assert filed["dropped"] == 1
     assert UNCLASSIFIED in filed["message"]
-    discarded = clause(run, "discarded")
-    assert f"{key} ({UNCLASSIFIED}" in discarded
-    assert own["abandoned_because"] in discarded
+    unclassified = clause(run, "unclassified")
+    problem = story_inspection.own_classification_problem(own, {})
+    assert problem
+    assert f"{key} ({problem}" in unclassified
+    assert own["abandoned_because"] in unclassified
+    assert named(run, "discarded") == {}
     assert named(run, "abandoned") == {}
 
 
@@ -1167,31 +1173,49 @@ def test_a_rejected_decision_on_a_finding_of_its_own_is_filed_like_a_routed_one(
     assert inspected.filed_events(unmatched) == []
 
 
-def test_a_run_that_leaves_none_of_its_own_reads_as_a_run_that_raised_none(
+def test_a_run_that_leaves_none_of_its_own_differs_from_one_that_raised_none_only_by_its_fix(
         tmp_path, filings):
-    """The verifier's own finding is repaired within the run. The accounting,
-    its events, the filing and the report's account are then exactly those
-    of a run whose second verdict raised no finding of its own at all — no
-    record of the checking stage's own findings, no completion line, nothing
-    named. The abandoned run above, where the same readers find each of
-    them, is the control."""
+    """The verifier's own finding is repaired within the run. Its events, its
+    filing and every routed field of its accounting are then exactly those of
+    a run whose second verdict raised no finding of its own at all — no
+    record of the checking stage's own findings left, no completion line.
+    Since story-228 the fix itself is not silent: the accounting records the
+    finding's key among the checking stage's own findings a verdict acted on,
+    so a resumed run can tell what a later stretch fixed, and the report
+    names that key among the findings repaired within the run and nowhere
+    else, leaving every other paragraph of its account as it was. The
+    abandoned run above, where the same readers find a left finding, a
+    completion line and a brief, is the control."""
     own_fixed = run_of(tmp_path, "own-fixed", [
         verdict(repair=[repair_of(FOUND)]), verdict(repair=[OWN]), PASS],
         repairs=2)
     none_raised = run_of(tmp_path, "none-raised", [
         verdict(repair=[repair_of(FOUND)]), verdict(repair=[repair_of(FOUND)]),
         PASS], repairs=2)
+    acted_on_own = story_inspection.OWN_ACTED_ON
     assert "own_left" not in accounting(own_fixed)
-    assert set(accounting(own_fixed)) == set(accounting(none_raised))
+    assert acted_on_own not in accounting(none_raised)
+    assert set(accounting(own_fixed)) == \
+        set(accounting(none_raised)) | {acted_on_own}
     for key, value in accounting(none_raised).items():
         assert accounting(own_fixed)[key] == value, key
+    assert [one["slug"] for one in accounting(own_fixed)[acted_on_own]] == \
+        [OWN_SLUG]
     assert [one["message"] for one in inspected.accounting_events(own_fixed)] \
         == [one["message"] for one in inspected.accounting_events(none_raised)]
     assert inspected.filed_events(own_fixed) == \
         inspected.filed_events(none_raised) == []
-    assert decided.findings_section(own_fixed) == \
-        decided.findings_section(none_raised)
-    assert OWN_SLUG not in report(own_fixed)
+
+    assert named(own_fixed, "repaired") == \
+        {**named(none_raised, "repaired"), OWN_SLUG: ""}
+
+    def beside_the_repaired(run) -> list[str]:
+        return [one for one in reported.account_body(report(run))
+                if not one.startswith(reported.CLAUSES["repaired"])]
+
+    assert beside_the_repaired(own_fixed) == beside_the_repaired(none_raised)
+    assert [one for one in beside_the_repaired(own_fixed) if OWN_SLUG in one] \
+        == []
     assert filed_once(filings, OWN_SLUG) == 0
 
 
@@ -1473,16 +1497,18 @@ def test_each_prompt_asks_every_finding_of_its_own_for_a_slug_and_a_classificati
     """Every finding the verifier raises itself, decided or not, names a slug
     of its own and carries the classification a brief needs, and the prompt
     says why: one the run leaves is filed from those words, and one left
-    without them is dropped."""
+    without them is dropped. Since story-228 the slug and the classification
+    are two sentences, with the rule the slug is derived by between them, so
+    each is read by its own words."""
     passage = repairable_passage(shipped_prompt_texts()[name])
     own = sentence_carrying(passage, "Every finding you raise yourself")
     assert "decided or not" in own
     assert "a slug of your own" in own
-    assert f"`{CLASSIFICATION}`" in own
+    classified = sentence_carrying(passage, f"`{CLASSIFICATION}`")
     for judgement in ("title", "category", "severity", "confidence", "effort"):
-        assert judgement in own, judgement
-    assert "filed as a brief from those words" in own
-    assert "dropped rather than filed" in own
+        assert judgement in classified, judgement
+    assert "filed as a brief from those words" in classified
+    assert "dropped rather than filed" in classified
 
 
 @pytest.mark.parametrize("name", sorted(shipped_prompt_texts()))
@@ -1633,8 +1659,11 @@ def test_the_verdict_schema_states_the_rule_where_each_field_is_described():
     assert "unless a later verification of the attempt names it" in flowed(
         item[DECISION]["properties"]["source"]["description"])
     declined = description("properties", "declined_findings")
-    assert "the latest verification of the attempt that deals with a finding " \
-        "decides what became of it" in declined
+    # Since story-228 the latest verification to decline a finding decides
+    # it, as the latest to name it in an accepted entry does, so the rule is
+    # stated of the decline.
+    assert "the latest verification to decline a finding by name" in declined
+    assert "decides what became of it" in declined
     assert "even where an earlier verdict of the attempt left it" in declined
     assert "for each refused file" in declined
     assert "sends that verification back once" in declined

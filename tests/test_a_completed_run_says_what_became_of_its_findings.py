@@ -442,6 +442,12 @@ CLAUSES = {
     "discarded": "Discarded as not worth filing: ",
     "abandoned": ("Abandoned because a pass allowance was spent, and sent to "
                   "the backlog with the rest: "),
+    # Since story-228 a finding the checking stage raised itself and the run
+    # left without a usable classification has a clause of its own: nobody
+    # judged it not worth filing, so it is not among the discarded.
+    "unclassified": ("Raised by the checking stage itself and left unfixed, "
+                     "and not sent to the backlog because nothing can be filed "
+                     "for it without a classification: "),
 }
 
 #: The three sentences the account writes instead of naming findings.
@@ -1874,9 +1880,11 @@ def test_the_count_covers_a_finding_the_account_has_no_routed_finding_for(
     carry the routed one. The verifier's own is accounted under its own key —
     `story_inspection.own_finding_key`, which for an entry carrying no
     classification is its location — and, carrying no classification, it is
-    dropped rather than filed: the account names it under the discarded
-    clause with that reason, the completion line counts the drop under it,
-    and the one filing carries the routed finding alone."""
+    dropped rather than filed: since story-228 the account names it under the
+    clause of its own for such a finding, with what is wrong with its
+    classification and why the run left it, and not under the discarded
+    clause; the completion line counts the drop under its reason, and the one
+    filing carries the routed finding alone."""
     run = a_verifiers_own_finding_abandoned
     (record,) = abandonment_records(run)
     assert record[ABANDONED] == 2
@@ -1896,10 +1904,13 @@ def test_the_count_covers_a_finding_the_account_has_no_routed_finding_for(
     assert own["slug"] == key
     assert own[ABANDONED] is True
     assert own["finding"] == THE_VERIFIERS_OWN
-    (discarded,) = [one for one in account_body(report)
-                    if one.startswith(CLAUSES["discarded"])]
-    assert f"{key} ({story_inspection.UNCLASSIFIED_OWN_FINDING}" in discarded
-    assert own["abandoned_because"] in discarded
+    (unclassified,) = [one for one in account_body(report)
+                       if one.startswith(CLAUSES["unclassified"])]
+    problem = story_inspection.own_classification_problem(own, {})
+    assert problem
+    assert f"{key} ({problem}" in unclassified
+    assert own["abandoned_because"] in unclassified
+    assert named_in(report, "discarded") == {}
     (filed,) = inspected.filed_events(run)
     assert story_inspection.UNCLASSIFIED_OWN_FINDING in filed["message"]
     assert filed["dropped"] == 1
