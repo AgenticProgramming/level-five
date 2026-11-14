@@ -3776,6 +3776,25 @@ DECLARED_HISTORY_READERS = {
         "this history, that the endpoints they resolve to are distinct, and "
         "that the rename a named story made is visible across it. The names "
         "this repository carries are the thing under test",
+    "test_what_became_of_a_finding_is_true_on_every_path.py":
+        "one of its assertions is a claim about this repository's own change "
+        "and nothing else: that the story making a run's account of its "
+        "findings true on every path left alone every path its own "
+        "do_not_modify names — the two history schemas, whose event kinds and "
+        "fields it adds none of; the brief, correction-pass and self-route "
+        "schemas; the Inspector's prompt, which stays the one statement of the "
+        "slug rule the verifier prompts point to; the filing in "
+        "orchestration/inspection.py; both workflow definitions; and the "
+        "writing stages' and the assistant's prompts. No constructed "
+        "repository can say what this story did not touch, and the comparison "
+        "is made through conftest.story_diff over the module's own story range "
+        "rather than against HEAD, which would go vacuously green the moment "
+        "the working tree is committed. Its control is a pair of histories the "
+        "module builds with conftest.constructed_story, one story leaving "
+        "those paths alone and one editing every one of them. Everything else "
+        "in the module drives runs against workflows and targets built under "
+        "tmp_path, or reads the shipped verifier prompts and verdict schema as "
+        "its subject",
 }
 
 

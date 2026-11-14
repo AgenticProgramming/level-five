@@ -482,16 +482,24 @@ def decided_out_of_order(tmp_path):
 
 def test_every_decision_is_named_with_its_fields_after_what_the_section_said(
         decided_out_of_order):
-    """The first criterion. Inside the findings section, after the sentence it
-    writes for a run whose inspection routed nothing, every decision has an
-    entry naming the finding it was made for, its question, answer, source and
-    rationale, and the blast radius and confidence it was recorded with."""
+    """The first criterion. Inside the findings section, after everything it
+    said before decisions existed, every decision has an entry naming the
+    finding it was made for, its question, answer, source and rationale, and
+    the blast radius and confidence it was recorded with.
+
+    The inspection routed nothing, and since story-228 the findings of the
+    verifier's own that its passes repaired are named among the findings
+    repaired within the run, by the keys they are followed by — so what the
+    section says first is that clause rather than the sentence for a run with
+    nothing to account for."""
     report = report_of(decided_out_of_order)
     section = accounted.account_section(report)
-    assert accounted.NOTHING_TO_ROUTE in section
+    assert set(accounted.named_in(report, "repaired")) == {
+        story_inspection.own_finding_key(one, ())
+        for one in DECISIONS_MADE.values()}
     part = decisions_part(report)
     assert part
-    assert section.index(part) > section.index(accounted.NOTHING_TO_ROUTE)
+    assert section.index(part) > section.index(accounted.CLAUSES["repaired"])
 
     entries = entries_in(part, [as_recorded(one) for one in DECISIONS_MADE.values()])
     assert len(entries) == len(DECISIONS_MADE)
@@ -763,7 +771,13 @@ def test_a_run_that_recorded_no_decision_leaves_the_report_it_leaves_today(
 
     plain = report_of(without)
     assert decisions_part(plain) == ""
-    assert accounted.named_in(plain, "repaired") == {SLUG: ""}
+    # Since story-228 the verifier's own finding the pass repaired is named
+    # among the repaired beside the routed one, by the key it is followed by.
+    own = story_inspection.own_finding_key(
+        paired_verdict(deciding=False)["repairable_findings"][1],
+        (SLUG, OTHER_SLUG))
+    assert own
+    assert accounted.named_in(plain, "repaired") == {SLUG: "", own: ""}
     assert accounted.named_in(plain, "backlog") == {OTHER_SLUG: accounted.GROUND}
 
     decided_report = report_of(with_decisions)
@@ -1329,11 +1343,20 @@ def test_every_sentence_the_section_wrote_before_is_written_still_in_its_order()
     beside them — is written in the words and the order it was written in at
     this story's baseline, with the decisions added and nothing taken away or
     moved. The control is the same reading in the other direction, which finds
-    the words this story added missing from the baseline."""
+    the words this story added missing from the baseline.
+
+    The premise is held to the clause openings this story's own revisions
+    write: every one the section wrote at the endpoint is among the words it
+    wrote at the baseline. A clause a later story added to the report is in
+    neither of those revisions, so it is not asked of a baseline that predates
+    it."""
     before = written_words(text_at(COORDINATOR, BASELINE), SECTION_RENDERER)
     after = written_words(text_at(COORDINATOR, ENDPOINT), SECTION_RENDERER)
     assert before
-    for opening in accounted.CLAUSES.values():
+    written_at_the_endpoint = [opening for opening in accounted.CLAUSES.values()
+                               if opening in after]
+    assert written_at_the_endpoint
+    for opening in written_at_the_endpoint:
         assert opening in before, opening
     assert kept_in_order(before, after)
     assert not kept_in_order(after, before)
