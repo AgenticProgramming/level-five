@@ -1,0 +1,587 @@
+story:
+  id: story-228
+  title: A run's account of what became of each finding is true after a retry, on a returning verification, across a resume, and for a finding nobody classified
+  description: |
+    A run keeps an account of every problem it finds in its own work: fixed
+    in the run, sent to the backlog, or dropped. That account decides what
+    gets filed as new work, and the completion report reads it to tell the
+    developer what happened. It is right on the simplest path and wrong on
+    several others. A fix that was asked for and then never started, because
+    a failed check sent the run elsewhere, is still reported as made. A
+    decline written on a later check of the same attempt is ignored, so a
+    finding the last check said could not be fixed stays recorded as fixed. A
+    resumed run files backlog items for its own findings that it went on to
+    fix after the resume. And a finding lost only because the checking stage
+    gave it no classification is reported as one somebody judged not worth
+    filing.
+
+    This story makes the account true on all of those paths at once, because
+    they are one record read by one set of functions. A fix counts as made
+    only once the run actually starts it. The latest check to decline a
+    finding decides what became of it, as the first check's decline already
+    does, and the checking stage is told to leave a finding it has seen fixed
+    unnamed rather than declining it. The checking stage names its own
+    findings by the rule the inspection names its findings by, so a resumed
+    run recognises a finding it fixed after the resume and does not file the
+    copy from before it. The report names the checking stage's own fixed
+    findings among the repaired ones, and gives a finding lost for want of a
+    classification a line of its own.
+
+    It leaves alone which findings a run may fix and which it must send on,
+    how a postponed repair is answered, how duplicates are recognised when
+    filing, how the inspection's own findings from earlier stretches of a
+    resumed run are filtered, and the rule that a later attempt's reading
+    supersedes an earlier attempt's. Each of those is right as it stands.
+
+    This story is planned from the brief filed under key 410, which covers
+    the work filed as #400, #399, #398 and #369; those are closed as
+    superseded by it.
+
+    What was decided at planning. When more than one check of an attempt has
+    spoken about a finding, the latest check to decline it decides, for the
+    inspection's findings and the checking stage's own alike. That check's
+    words, its reason or its judgement that the finding is not worth filing,
+    replace what an earlier check recorded. The files of a fix still owed and
+    a rejected design choice carry over, because a decline undoes neither; a
+    spent-allowance marker an earlier check recorded does not, because the
+    decline is now the latest word. Naming a finding in an accepted entry
+    still beats declining it on the same check. A fix counts as made only
+    once the run starts it: the correction pass or repair pass carrying it is
+    routed, or the retry a failing check asks for is, and the stage it enters
+    has passed the run's spending check. The start is recorded where it
+    happens rather than corrected at each place the run can leave, so a
+    failed clean-clone check, any escalation, the spending limit stopping the
+    run first and a crash all leave the finding unfixed without any of them
+    having to say so. A resumed run recognises a finding of the checking
+    stage's own by its key, the checking stage deriving its slugs by the rule
+    the Inspector's slugs follow, which the brief schema already holds every
+    brief's slug to; a later stretch's fix counts whether its inspection or
+    its checking stage found the defect. The report names the checking
+    stage's own fixed findings among the repaired, and names a finding of its
+    own left without a usable classification under a clause of its own.
+
+    The decline. `_decide` in orchestration/story_inspection.py gains one
+    branch, after the naming branch and before the first-verdict default: a
+    key the verdict declines by name in declined_findings, which
+    `facts.reasons` or `facts.not_worth` carries, and names in no accepted
+    entry is left. The entry is built by `_left_entry` from this verdict's
+    reason and not_worth_filing, carrying the prior entry's `refused_files`
+    and its `decision_rejected` by `_Facts.still_rejected`. On the first
+    verdict it yields exactly what the default branch yields today, so
+    `acted_on_by` and the first verdict's split are unchanged. Today a later
+    verdict's decline reaches a finding only through the postponed branch: a
+    finding an earlier verdict acted on enters with `prior` None and is
+    returned unchanged, and one an earlier verdict left keeps its entry, so a
+    not_worth_filing there never reaches it. The amendment event names each
+    finding a decline moved, and each left finding whose drop a later decline
+    changed, with the cause in the words `_CAUSE_WORDS` gives it.
+
+    The start of a fix. `_account_after_verdict` records the keys the verdict
+    named for a fix, the `named` cause, routed slugs and the checking stage's
+    own keys alike, the latter with the finding as written. It carries
+    forward recorded keys still acted on and unnamed, and drops keys now
+    left. A new entry point in story_inspection.py, total in the
+    guard-and-body shape of the others, records that the fixes a routed pass
+    or retry carries were started and removes them from that record; a call
+    that changes nothing writes nothing. The coordinator calls it, as a bare
+    statement, for a correction pass with the keys its correctable findings
+    name and not the repairs it defers, for a repair pass with the keys its
+    findings name, and for a failing verdict's retry with every key that
+    verdict named, once the stage the pass or retry enters has passed the run
+    ceiling check in the stage loop. The record's readers, `acted_on_slugs`,
+    `remainder_findings`, `declined_grounds` and `own_left_entries`, read a
+    fix not started as a left finding whose ground says the fix a check asked
+    for was never started, so `_assemble`, and the filing and the account
+    through it, agree. A record carrying no such list reads as one whose
+    every fix was started, which is what every accounting written before
+    this story says. Today the verifier branch writes the accounting before
+    the clean-clone check on the passing route, and a failed check archives
+    the attempt and reroutes, or escalates, with the accounting still
+    recording the repair as made; the repair block's amendment covers the
+    spent allowance alone.
+
+    The checking stage's own findings across a resume. The accounting records
+    the keys of the checking stage's own findings a verdict acted on.
+    `_assemble` accumulates them with the routed acted-on slugs over every
+    attempt, in its existing walk from the newest stretch to the oldest, and
+    drops each earlier stretch's own leftover whose key a newer stretch acted
+    on, as a routed slug or as one of the checking stage's own keys. A fix
+    bears only on older stretches, which is the walk's direction. Today
+    `_account_after_verdict` keeps such a finding in no list once it is acted
+    on, `write_accounting` writes `own_left` alone, and `_assemble` reads
+    each earlier entry's `own_left_entries` with no filter.
+
+    The report. `FindingsAccount` gains a disposition for a finding of the
+    checking stage's own left without a usable classification.
+    `account_for_the_report` puts it there rather than among the discarded,
+    with `own_classification_problem`'s answer and why the run left it, and
+    `repaired` includes the checking stage's own fixed keys.
+    `_findings_account_section` in orchestration/story_coordinator.py renders
+    the new clause only where it names something, saying the finding was left
+    unfixed and not sent to the backlog because nothing can be filed for it.
+    The completion line keeps naming the drop under `UNCLASSIFIED_OWN_FINDING`.
+
+    What the verifier is told. prompts/story-verifier.md and
+    prompts/refactor-verifier.md say, in the same words: a decline on any
+    verification decides the finding, a returning one included, so one an
+    earlier verification acted on that is declined now goes to the backlog,
+    or is dropped through not_worth_filing; a finding seen fixed is left
+    unnamed rather than declined; a finding named for a fix the run never
+    starts is left; and a finding the verifier raises itself takes a slug
+    derived by the rule the Inspector's slugs follow, naming the defect and
+    neither the fix nor the file, and may be declined by that slug on a later
+    verification. The triage paragraph stops saying a routed finding no entry
+    names is filed whatever later verifications did, and its "Nothing routes
+    on that array" keeps the postponed-repair exception the schema already
+    names. schemas/verification-result.schema.json says the same in the
+    declined_findings description and its slug description, in the
+    classification descriptions, whose list of the ways a finding is left
+    stops reading as closed, and in classification.slug, which is followed
+    across the verifications of an attempt and the stretches of a resumed
+    run.
+
+    A boundary an earlier decision draws. Within one stretch the final
+    attempt's reading supersedes earlier attempts' readings, and a finding an
+    earlier attempt left that the final reading does not raise again is
+    neither filed nor named; test_the_account_of_a_resumed_run_leaves_out_the_readings_it_superseded
+    holds that rule. A fix the clean-clone check took the run away from lands
+    under it within a stretch, and across a resume it is filed from the
+    earlier stretch like any earlier stretch's leftover.
+
+    What the change would break, asked before the tasks were written. A
+    second implementation: done naively it would add two, a copy of the slug
+    rule in the verifier prompts and a second table of the report's clauses
+    in the tests, and the plan avoids both. prompts/inspector.md stays the
+    slug rule's one statement, pointed to and repeated only in its core
+    clause, as schemas/story-brief.schema.json's slug description already
+    does, and the new clause joins `CLAUSES` in
+    tests/test_a_completed_run_says_what_became_of_its_findings.py. In the
+    system the decline is a branch of `_decide`, built by `_left_entry`; the
+    started-fix record is written by `write_accounting` and read once, in the
+    readers `_assemble` uses; and the own-finding filter extends `_assemble`'s
+    walk rather than adding one. In the validation machinery the new module
+    reuses the run and verdict builders of
+    tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py,
+    the report readers and clean-clone failure substitution of
+    tests/test_a_completed_run_says_what_became_of_its_findings.py, the
+    resume drivers of
+    tests/test_one_defect_found_on_several_attempts_is_filed_once.py, the
+    spending-ceiling fixtures of tests/test_cost_ceiling.py and the call-site
+    scan of tests/test_inspection_findings_reach_the_story.py. Searched:
+    orchestration/, prompts/, schemas/, and the builders, readers and
+    fixtures under tests/.
+
+    Another path doing the same job: the filing at completion and the
+    report's account move together through `_assemble`. The accounting's call
+    sites, on the verdict and at the repair block where a spent allowance is
+    met, see the same verdict, so they decide a decline alike, and the repair
+    block's application carries the started-fix record forward rather than
+    resetting it. `postponed_repairs` reads the same declines, and the new
+    branch sits after the postponed branch, so that answer is unchanged. The
+    refactor verifier prompt moves in the same words as the story verifier
+    prompt. The accounting event keeps counting what the verdict named, which
+    is what the history schemas' acted_on descriptions say. Looked: the
+    declared source directories, the architecture document and tests/, and
+    beyond them README.md, .harness/standards/, .harness/scripts/,
+    plugin/skills/ and rules/.
+
+    The second time through: on a retry the superseded attempt keeps its fix
+    not started as left, and the next attempt is accounted afresh. On a
+    resume the new records travel with the accounting artifact into the
+    entry's directory. On every verdict a later decline decides, and a
+    verdict that changes nothing writes nothing. A started fix recorded a
+    second time changes nothing. A run the spending limit stopped after
+    routing re-enters that stage when resumed, and had not counted the fix as
+    started. A run in flight when this merges reads its records as before.
+
+    Validation that could pass either way: each case sits beside a control
+    differing in the one thing it is about, as the tester's task lists them.
+
+    An absent, unwritable or unreadable value: the new entry point is total,
+    so a record it cannot read or write costs that record, is printed on
+    stderr and said in events.log, and changes no routing, status or exit
+    code. An attempt with no accounting has nothing to start. A finding of
+    the checking stage's own whose words are not at hand is skipped, as
+    `own_left` already skips one. An old record reads as before.
+
+    Written statements made untrue, and corrected by this story: in
+    orchestration/story_inspection.py the module docstring and those of
+    `verdict_locations`, `declined_reasons`, `_decide`,
+    `account_after_verdict`, `_account_after_verdict`, `write_accounting`,
+    `acted_on_slugs`, `own_finding_key`, `file_at_completion`, `_Assembly`,
+    `_assemble`, `own_left_entries`, `AccountedFinding`, `FindingsAccount`
+    and `account_for_the_report`; in orchestration/story_coordinator.py the
+    comments at the accounting, routing and repair-block sites and
+    `_findings_account_section`; each verifier prompt's triage, inspection
+    and own-finding passages; the verdict schema's declined_findings and
+    classification descriptions; README.md's list of the ways a finding the
+    run could not fix reaches the backlog; and in .harness/docs/ARCHITECTURE.md
+    the sections the documenter's task lists and the run-directory anatomy
+    entry for the accounting artifact. Looked: the places above; README.md is
+    the one found beyond the declared places.
+  workflow: story-workflow
+
+tasks:
+  - In orchestration/story_inspection.py, add the decline branch to
+    `_decide` as the description states, and have the amendment event name
+    each finding a later decline moves, and each left finding whose drop it
+    changes, with the cause.
+  - In orchestration/story_inspection.py, record the keys a verdict named
+    for a fix that has not been started, routed and the checking stage's own
+    alike, and add the total entry point that records a started fix. In
+    orchestration/story_coordinator.py, call it as a bare statement for the
+    correction pass, the repair pass and a failing verdict's retry, once the
+    stage each enters has passed the run ceiling check. Have the record's
+    readers read a fix not started as left, with a ground saying the fix a
+    check asked for was never started, and read a record carrying no such
+    list as before.
+  - Record the keys of the checking stage's own findings a verdict acted on,
+    and in `_assemble` drop each earlier stretch's own leftover whose key a
+    newer stretch acted on, as a routed slug or one of the checking stage's
+    own keys, keeping the walk's newest-to-oldest direction.
+  - Give `FindingsAccount` the disposition for a finding of the checking
+    stage's own left without a usable classification, name the checking
+    stage's own fixed findings among the repaired, and render the new clause
+    in `_findings_account_section` only where it names something.
+  - In prompts/story-verifier.md and prompts/refactor-verifier.md, in the
+    same words, and in schemas/verification-result.schema.json, state the
+    rules the description gives under what the verifier is told.
+  - Correct every docstring, comment and README.md sentence the description
+    lists as made untrue.
+  - Tester. Write tests/test_what_became_of_a_finding_is_true_on_every_path.py,
+    driving whole runs under the fake runner, each case beside a control
+    differing in one thing. A returning verification declining a routed
+    finding an earlier one acted on is left with that reason, filed once,
+    named among those sent to the backlog and said in the accounting event,
+    against the same verification naming nothing, where it stays repaired. A
+    returning verification dropping through not_worth_filing a finding the
+    first passed over is dropped and named among the discarded, against the
+    same verification leaving it unnamed, where it is filed. A finding of the
+    checking stage's own declined on the returning verification is filed from
+    its classification, against the same finding repaired, which is named
+    among the repaired. A repair asked for on a verdict whose clean-clone
+    check fails, where the next attempt's inspection does not raise the
+    finding again, is not named as repaired, against the same run with the
+    check passing. An escalated stretch whose last verdict named a routed
+    finding for a fix it never started, resumed with an inspection that does
+    not route it, files it once from the earlier stretch with the not-started
+    ground, against the same stretch whose naming verdict's retry was routed,
+    where it is not filed. A pass routed and then stopped by the run ceiling
+    before its stage runs leaves its fix not started, against the same pass
+    let through. A resumed run whose later stretch fixes the checking stage's
+    own earlier leftover under the same key, once raised by its checking
+    stage and once routed by its inspection under that slug, does not file
+    it and names it among the repaired, against a later stretch that leaves
+    it alone, where it is filed. An unclassified leftover of the checking
+    stage's own is named in its own clause, against a classified one and a
+    run with none. An accounting artifact written without the new records
+    reads exactly as before. The new entry point's call sites are bare
+    statements, beside a planted control. Each verifier prompt and the verdict
+    schema state the new rules, read live.
+  - Tester. Adapt the existing assertions this story moves, each in that
+    assertion alone. The discarded-clause assertions for an unclassified
+    finding of the checking stage's own, in
+    tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py,
+    tests/test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py
+    and tests/test_a_completed_run_says_what_became_of_its_findings.py.
+    test_a_run_that_leaves_none_of_its_own_reads_as_a_run_that_raised_none,
+    which can no longer hold that a run that fixed its own finding records
+    and reports as one that raised none. `CLAUSES` in
+    tests/test_a_completed_run_says_what_became_of_its_findings.py, which
+    gains the new clause. Any sentence assertion over the prompts or the
+    verdict schema whose sentence this story makes untrue, in those modules
+    or in tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py,
+    tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py or
+    tests/test_inspection_findings_reach_the_story.py. Declare the new module
+    in tests/test_baseline_honesty.py wherever it reads shipped texts or this
+    repository's history, with its reason.
+  - Documenter. In .harness/docs/ARCHITECTURE.md add a section for this
+    story, and correct where the existing sections state the superseded
+    rules. Those are "Acted on means the verdict named the slug" and the
+    remainder paragraph under "Every finding routed to the story is fixed,
+    filed or reported"; "An entry carrying a reason alone changes nothing
+    about what is filed" under "A finding about the story's own change is
+    repaired unless the verdict says why it was not"; the carried-over drop
+    under "Size is a reason to fix, never a reason to file"; "goes four ways"
+    under "A completed run says what became of every finding it made"; the
+    ordered rule list, the checking stage's own findings entering "only when
+    the run leaves one", "the report's existing clauses … so the layout is
+    unchanged" and what the prompts say under "A finding is reported as fixed
+    exactly when a check in its attempt fixed it"; "A recovery must not file a
+    brief about a defect this same run repaired", extended to the checking
+    stage's own findings; and the run-directory anatomy entry for the
+    accounting artifact.
+
+acceptance_criteria:
+  - On a verification after the first in an attempt, a finding that
+    verification declines by name and does not name in an accepted entry is
+    recorded as left with that verification's reason, or as dropped where
+    the decline judges it not worth filing, whether an earlier verification
+    acted on it, left it or dropped it, for the inspection's findings and the
+    checking stage's own alike, and the completion filing and report follow
+    that record. A postponed repair is answered exactly as before.
+  - A verification that neither names nor declines a finding keeps what was
+    decided before, and the first verification's split is what it was.
+  - Each finding a later decline moves from acted on to left, and each left
+    finding whose drop a later decline changes, is named in the accounting
+    event with the cause.
+  - Each verifier prompt, in the same words as the other, and the verdict
+    schema say that a decline on any verification decides the finding, that
+    a finding seen fixed is left unnamed rather than declined, and that a
+    finding named for a fix the run never starts is left. No shipped text
+    still says that a routed finding no entry names is filed whatever later
+    verifications did.
+  - A finding counts as repaired, meaning named among the findings repaired
+    within the run and kept out of what is filed from an earlier stretch,
+    only once the run started the fix a verification asked for, by routing
+    the correction or repair pass carrying it or the retry the failing
+    verification asked for, and letting the stage it entered through the run
+    ceiling check.
+  - A finding whose asked-for fix the run never started is not repaired, and
+    its ground says the fix was never started. That covers a clean-clone
+    check that sent the run to a retry or ended it, any escalation, the run
+    ceiling stopping the run before the stage, and a stop before the routing.
+    On an earlier attempt of a stretch it is superseded like any leftover of
+    that attempt, and on a stretch's final attempt it is filed and named as
+    sent to the backlog unless a newer stretch acted on it.
+  - An accounting artifact written before this story is read exactly as it
+    was read before.
+  - The new entry point in orchestration/story_inspection.py returns nothing
+    and raises on no path, and every call to it from the coordinator is a
+    bare statement.
+  - A finding of the checking stage's own that an earlier stretch of a
+    resumed run left is neither filed nor named as sent on where a newer
+    stretch acted on the same key, whether its inspection routed it under
+    that slug or its checking stage raised it under that key. One no newer
+    stretch acted on is filed as before, and one fixed in a stretch and left
+    by a later one is the later stretch's.
+  - Each verifier prompt and the verdict schema's classification.slug
+    description say the checking stage derives its own slugs by the rule the
+    Inspector's slugs follow, pointing to that rule rather than restating it
+    in full.
+  - The completion report names the checking stage's own fixed findings
+    among the findings repaired within the run, and the report of a run whose
+    checking stage raised none of its own renders as before.
+  - A finding of the checking stage's own the run left without a usable
+    classification is named under a clause of its own saying it was left
+    unfixed and not sent to the backlog because nothing can be filed for it,
+    with the classification problem and why the run left it, and never under
+    the clause for findings judged not worth filing. The clause appears only
+    where such a finding exists, and the completion line's drop reason for it
+    is unchanged.
+  - The report's dispositions stay disjoint, so every finding is named once.
+  - A run that started every fix a verification asked for and fixed none of
+    the checking stage's own findings files, reports and records exactly as
+    before, and its accounting artifact carries exactly the keys it carried
+    before.
+  - Every text the description lists as made untrue states the rule as this
+    story leaves it.
+
+technical_plan:
+  implementation_steps:
+    - The decline. Add the branch to `_decide` where the description places
+      it, and extend `_CAUSE_WORDS`, `_causes` and `_move_clauses` so the
+      amendment event says what the decline moved and which drops it
+      changed. Leave `_Facts.of` reading the declines it already reads.
+    - The record of a fix not started. In `_account_after_verdict`, keep the
+      keys decided by naming on this verdict, with the finding as written for
+      the checking stage's own, carry forward the recorded keys still acted
+      on and unnamed, and drop keys now left. Write it through
+      `write_accounting`, only where it holds one. The repair block's
+      application of the rule carries it forward.
+    - The entry point. Add a guard-and-body pair in story_inspection.py that
+      removes the keys a started pass or retry carries from that record,
+      writes nothing where nothing changes, and prints and records a failure
+      in events.log. In the coordinator, note the keys each routed pass or
+      retry carries where it is routed (a correction pass's correctable
+      findings, a repair pass's resolved findings, every entry of a failing
+      verdict), and make the call once the entered stage has passed the run
+      ceiling check in the stage loop, as a bare statement.
+    - The readers. Have `acted_on_slugs` leave out a fix not started, have
+      `remainder_findings` and `declined_grounds` include a routed one with
+      the not-started ground, and have `own_left_entries` include one of the
+      checking stage's own, so `_assemble` needs no second reading of the
+      record. Add the reader of the checking stage's own acted-on keys.
+    - The resume filter. In `_assemble`, accumulate the checking stage's own
+      acted-on keys with the routed acted-on slugs over every attempt as the
+      walk goes from newest to oldest, filter each earlier stretch's own
+      leftovers by what newer stretches acted on before adding that
+      stretch's own, and include the checking stage's own fixed keys in
+      `repaired`.
+    - The report. Add the disposition to `FindingsAccount`, fill it in
+      `account_for_the_report` in place of the discarded entry it writes
+      today, and render it in `_findings_account_section` through
+      `_named_findings`, only where it names something.
+    - The prompts and the schema, in the same words in each verifier prompt,
+      then the docstrings, comments and README.md sentence the description
+      lists.
+  likely_file_changes:
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The decline branch and its event wording, the records of fixes
+        not started and of the checking stage's own fixed findings, the entry
+        point recording a started fix, the readers, the resume filter, the
+        new disposition, and the docstrings stating the superseded rules.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: Recording a started fix for a correction pass, a repair pass
+        and a failing verdict's retry once the entered stage passes the run
+        ceiling check, the report's new clause, and the comments stating the
+        superseded rules.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: The triage, inspection and own-finding passages.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same passages, in the same words.
+    - file: schemas/verification-result.schema.json
+      stage: implementer
+      reason: The declined_findings, its slug, the classification and the
+        classification.slug descriptions.
+    - file: README.md
+      stage: implementer
+      reason: Its list of the ways a finding the run could not fix reaches
+        the backlog, which this story makes incomplete.
+    - file: tests/test_what_became_of_a_finding_is_true_on_every_path.py
+      stage: tester
+      reason: The standing module holding each path's account, each case
+        beside its control.
+    - file: tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+      stage: tester
+      reason: The unclassified finding's clause, the run that fixed its own
+        finding, and any sentence assertion this story makes untrue.
+    - file: tests/test_a_completed_run_says_what_became_of_its_findings.py
+      stage: tester
+      reason: The new clause in `CLAUSES`, and the unclassified finding's
+        clause.
+    - file: tests/test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py
+      stage: tester
+      reason: The unclassified decided finding's clause, and any sentence
+        assertion this story makes untrue.
+    - file: tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py
+      stage: tester
+      reason: Sentence assertions over the triage paragraph and the
+        declined_findings description, where this story makes one untrue.
+    - file: tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py
+      stage: tester
+      reason: Sentence assertions over the triage and inspection passages,
+        where this story makes one untrue.
+    - file: tests/test_inspection_findings_reach_the_story.py
+      stage: tester
+      reason: Sentence assertions over the inspection slot, where this story
+        makes one untrue.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The new module's declaration as a reader of shipped texts or
+        history, with its reason.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: A section for this story, and the corrections the documenter's
+        task lists.
+
+scope:
+  modify:
+    - orchestration/story_inspection.py
+    - orchestration/story_coordinator.py
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - schemas/verification-result.schema.json
+    - README.md
+    - tests/test_what_became_of_a_finding_is_true_on_every_path.py
+    - tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+    - tests/test_a_completed_run_says_what_became_of_its_findings.py
+    - tests/test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py
+    - tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py
+    - tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py
+    - tests/test_inspection_findings_reach_the_story.py
+    - tests/test_baseline_honesty.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - schemas/execution-history.schema.json and
+      schemas/cross-run-history.schema.json (the event kinds and fields a
+      run's history records carry, which this story adds none of; their
+      acted_on descriptions say the accounting event counts what the verdict
+      named, which stays true)
+    - schemas/story-brief.schema.json (the brief contract a finding of the
+      checking stage's own is filed under; its slug description already holds
+      every brief's slug to the Inspector's rule)
+    - schemas/correction-pass.schema.json and
+      schemas/self-route-result.schema.json (how a postponed repair is
+      answered and sent back once, which stays as it is, and their
+      descriptions of a decline stay true)
+    - prompts/inspector.md (the one statement of the slug rule the verifier
+      prompts point to, and what the inspection finds and how it names it)
+    - orchestration/inspection.py (the one filing call, with its floor, cap,
+      duplicate detection and drop reasons, which a finding whose fix was
+      never started or one recovered from an earlier stretch goes through
+      unchanged)
+    - workflows/story-workflow.json and workflows/refactor-workflow.json (the
+      pass budgets and their reasons, which are configuration and stay true
+      of what a pass does)
+    - prompts/story-implementer.md, prompts/story-tester.md,
+      prompts/documenter.md, prompts/refactor-implementer.md and
+      prompts/assist.md (a stage a pass enters makes the fix its findings
+      name, and nothing about that moves)
+
+verification_requirements:
+  - Confirm each acceptance criterion against the run's own evidence, the
+    new module's cases and the controls beside them, and the accounting
+    artifacts and completion reports those runs leave.
+  - Confirm that each existing assertion the run changed holds a sentence or
+    an outcome this story deliberately changed, and is changed in that alone.
+  - Confirm that the parity comparison between the verifier prompts passes
+    with no new permitted divergence.
+  - Confirm that no event kind, append_event keyword or history-schema field
+    was added, and that the history schemas declare the kinds and fields
+    they declared.
+  - Confirm the new module is declared in tests/test_baseline_honesty.py
+    wherever it reads shipped texts or this repository's history.
+  - Confirm every text the description lists as made untrue now states the
+    rule as this story leaves it.
+
+constraints:
+  - The decline is one more branch of `_decide`, which stays the one rule,
+    placed after the refusal, spent-allowance, rejected-decision, postponed
+    and naming branches and before the first-verdict default, so naming a
+    finding in an accepted entry still beats declining it on the same
+    verdict and a postponed repair is answered exactly as before.
+  - Every left entry is built by `_left_entry`, and `write_accounting` stays
+    the accounting artifact's one writer.
+  - The filing at completion and the report's account keep reading through
+    `_assemble`, and what a fix not started means is decided once, in the
+    record's readers.
+  - What the accounting artifact gains is written only where it holds
+    something, and an artifact carrying no record of fixes not started is
+    read as one whose every fix was started.
+  - The new entry point is total in the guard-and-body shape the module's
+    other entry points take, and nothing it or the accounting records is
+    read back to route.
+  - No event kind, append_event keyword or history-schema field is added.
+  - The verifier prompts carry every new or changed sentence in the same
+    words as each other.
+  - prompts/inspector.md stays the one statement of the slug rule, and the
+    verifier prompts and the verdict schema repeat at most its core clause.
+  - The report's renderers, `_findings_account_section` and
+    `_named_findings`, render what the account hands them and reach into the
+    inspection module for nothing.
+  - Left as they are, being right as they stand, how a postponed repair is
+    answered; the refused-part and rejected-decision exceptions to naming;
+    the rule that a finding fixed in one stretch and found again by a later
+    one is the later stretch's; how the inspection's findings from earlier
+    stretches are filtered; dropping an unclassified finding rather than
+    filing it with values the coordinator made up; the report's clause for
+    findings a verdict did judge not worth filing; which findings the
+    checking stage names for which kind of fix; the spent-allowance cause;
+    and the rule that a stretch's final attempt supersedes its earlier
+    attempts' readings.
+  - Existing assertions are adapted only where they hold a sentence or an
+    outcome this story deliberately changes.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-14 09:42:03
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 410
