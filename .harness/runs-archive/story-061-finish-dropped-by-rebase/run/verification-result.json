@@ -1,0 +1,9 @@
+{
+  "status": "passed",
+  "retry_recommended": false,
+  "blocking_issues": [],
+  "unverified": [
+    "The whole-suite result is taken from test-results.json (2869 run, 2869 passed, 0 failed) as the stage instructions direct; this stage ran only the modules the story touches -- tests/test_escalation_resume.py, tests/test_attempt_archiving.py, tests/test_resume_guard.py, tests/test_self_routing_retry.py -- which reported 201 passed in 79.43s.",
+    "test_the_escalated_branch_kept_the_transition_and_gave_up_the_archive reads a story-020-endpoint copy of run_story through the module's coordinator_function/ENDPOINT helpers as its non-vacuity control. The control's effectiveness was confirmed by the test passing with both its 'archive_attempt in before' and 'archive_attempt not in now' assertions, not by independently reconstructing that historical source."
+  ]
+}
