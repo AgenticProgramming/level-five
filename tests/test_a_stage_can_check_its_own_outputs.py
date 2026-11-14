@@ -518,7 +518,8 @@ def test_the_required_output_list_is_the_coordinators(
 def test_the_schema_verdict_is_the_coordinators(
         monkeypatch, harness_root, complete):
     monkeypatch.setattr(story_coordinator, "_schema_violation",
-                        lambda run_dir, stage: "the coordinator said so")
+                        lambda run_dir, stage, kinds_file=None:
+                        "the coordinator said so")
     moved = check(complete, harness_root)
     assert moved.invalid == "the coordinator said so"
     assert not moved.complete

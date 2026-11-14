@@ -1,7 +1,22 @@
 # Target-repository harness configuration (created by l5-init)
 workflow: story-workflow
 branch_prefix: story/
+# The branch a story branch is cut from, and the branch l5-plan commits a plan
+# onto. Delete the key and the base is the branch the remote's HEAD names, and
+# main where it names none.
+# base_branch: main
+# Where the harness creates the git worktrees that a planning session and a
+# run each work in, so several of them can be in flight at once. Resolved
+# against the repository root when relative, taken as it stands when absolute.
+# Delete the key and it is a sibling of this repository's primary working tree,
+# named for it with -worktrees appended — outside the repository deliberately,
+# so nothing the harness globs, copies or checks for cleanliness ever finds a
+# worktree inside it.
+# worktree_dir: ../worktrees
 permission_mode: acceptEdits
+# The Claude model every stage is run with. Delete the key and no model is
+# named, so whatever the developer's own default is applies.
+# model: <a model name>
 # How long a run paused because capacity ran out may wait in place before the
 # process exits, in seconds — five hours here. It bounds a wait whose length
 # the harness has been told, and never becomes one it guesses: a capacity
@@ -24,10 +39,48 @@ suite_turn_wait_suite_runs: 5
 stories_dir: .harness/stories
 runs_dir: .harness/runs
 logs_dir: .harness/logs
+# Where the harness keeps the cross-run history: the append-only records that
+# outlive the run directories they describe. Unlike runs_dir and logs_dir it is
+# committed, and no stage may edit it, because a stage must not be able to edit
+# the record of its own execution. Delete the key and it is .harness/history.
+# history_dir: .harness/history
 standards_dir: .harness/standards
 architecture_docs:
   - .harness/docs/ARCHITECTURE.md
+# This repository's own list of the kinds a brief may be filed under, as a path
+# from the repository root to a file written in the form of the harness's
+# schemas/brief-categories.vocabulary.json: a kinds array whose every entry
+# carries a name, a definition and a defect marker that is true or false.
+# Everything that tells an agent which kinds exist, or holds a brief, a finding
+# or a verdict to them, reads this file, and it is held to exactly the checks
+# the harness's own list is held to. l5-init installs a copy of the harness's
+# list here, so the kinds start as the harness's and are this repository's to
+# edit. A named file that is missing, unreadable, not JSON or fails one of those
+# checks stops the work before it starts, naming the file, and nothing falls
+# back to the harness's list. Delete the key and the list is the harness's own.
+brief_categories_file: .harness/brief-categories.vocabulary.json
 test_command: {test_command}
+# The executable the clean-clone and revert checks run the test command under:
+# it replaces the command's first word, and every other word is the command's
+# own. It is for a scratch clone that must reach the command's toolchain by a
+# path the command's own first word does not give. Delete the key and the
+# command runs exactly as written.
+# verification_runner: /absolute/path/to/the/runner
+# The command the revert check runs one nominated test with, read for its exit
+# status alone. {test} in it is replaced by the test a stage nominated, and
+# every other character is this repository's own; the harness knows nothing
+# about the selector it substitutes. Set, a nomination that passes with a
+# stage's edits applied and fails with them reverted settles the check without
+# the whole test command being run. Delete the key and the check runs the whole
+# test command instead; its absence never fails the check.
+# test_selection_command: ./run-one-test {test}
+# The command the suite census runs, in a clone at a stage's baseline and again
+# in the tree the stage left, wherever a workflow stage declares a census. It
+# prints to stdout one JSON object of counter names to integers, phrased so that
+# a larger number is a stronger suite; the harness compares the two objects and
+# reads no name. Delete the key and no census is taken: the check is recorded as
+# one that did not run, never as a pass.
+# census_command: ./count-the-tests
 # How the harness files an outbox entry: one command, invoked once per entry,
 # through which it knows nothing else about the tracker. The entry goes to it
 # on stdin as JSON and its key is in the environment as L5_SYNC_KEY; the last
@@ -106,6 +159,12 @@ test_command: {test_command}
 # by its own argument; it must not disturb the markers those two depend on,
 # which is another thing being one file keeps true.
 # item_update_command: .harness/scripts/github.sh item
+# How long that command may run before it is killed, in seconds. The kill
+# reaches its process group, so a command that spawned children leaves none
+# behind. A value that is not a positive number is named as the reason the
+# publish did not happen, and refuses nothing. Delete the key and the bound is
+# 60 seconds — a real one, because a timeout of zero would be no timeout at all.
+# item_update_timeout_seconds: 60
 # The parts of this repository's own source l5-inspect covers when you name no
 # scope on the command line. One agent invocation is made per entry, so
 # declaring them is what turns an inspection into several coherent invocations
@@ -160,6 +219,12 @@ test_command: {test_command}
 # until l5-prune — run by a person on the default branch — drops them and
 # commits the rewritten files.
 # history_retention_days: 90
+# How many links the check of who conferred a story's mandate may follow before
+# it gives up, as a count of hops. A chain that has not reached a person within
+# it is refused, naming this bound. Raising it makes no unresolvable chain
+# resolvable; it only decides how long finding that out takes. Delete the key
+# and the bound is 8.
+# mandate_max_depth: 8
 # Where this repository's tests live, as a path prefix ending in a slash. It is
 # what the workflow's {{tests_dir}} token resolves to: the stage restricted from
 # creating tests is restricted here, and the stage that writes them is told to

@@ -3250,19 +3250,23 @@ UNCLASSIFIED_OWN_FINDING = (
 
 #: The judgements a classification carries in a brief's own vocabulary, read
 #: off the brief schema as loaded rather than restated here: the category's
-#: values are the kinds `schemas/brief-categories.vocabulary.json` declares,
-#: filled in at load, and the others are the schema's own enums.
+#: values are the kinds of the target's own list where it names one, or of
+#: the harness's `schemas/brief-categories.vocabulary.json` where it names
+#: none, filled in at load, and the others are the schema's own enums.
 _CLASSIFIED_BY_VOCABULARY = ("category", "severity", "confidence", "effort")
 
 
-def _brief_vocabulary(harness_root=None) -> dict:
+def _brief_vocabulary(harness_root=None, kinds_file=None) -> dict:
     """The values a brief's category, severity, confidence and effort may
     take, as `schemas/story-brief.schema.json` declares them once loaded,
-    its category filled from the vocabulary it refers to.
+    its category filled from `kinds_file`, the target's own list, or from the
+    harness's own list where none is supplied.
     """
     import schema_validator
 
-    schema = schema_validator.load_schema(inspection.BRIEF_SCHEMA, harness_root)
+    schema = schema_validator.load_schema(
+        inspection.BRIEF_SCHEMA, harness_root, kinds_file
+    )
     properties = schema.get("properties") or {}
     return {name: tuple((properties.get(name) or {}).get("enum") or ())
             for name in _CLASSIFIED_BY_VOCABULARY}
@@ -3554,7 +3558,10 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     # with judgements the coordinator made up.
     if read.own:
         workflow = _run_workflow(run_dir, config)
-        vocabulary = _brief_vocabulary(harness_root)
+        vocabulary = _brief_vocabulary(
+            harness_root,
+            harness_config.brief_categories_file(target_root, config, harness_root),
+        )
         for entry in read.own:
             slug = entry["slug"]
             if entry.get("dropped"):
@@ -3952,9 +3959,16 @@ def decisions_recorded(run_dir: Path) -> tuple:
     )
 
 
-def account_for_the_report(run_dir: Path, stages) -> FindingsAccount:
+def account_for_the_report(run_dir: Path, stages, *,
+                           target_root: Path | None = None,
+                           config: dict | None = None) -> FindingsAccount:
     """What became of every finding this run made, and every decision it made
     on the developer's behalf, for its completion report.
+
+    `target_root` and `config` are the run's own tree and configuration, so a
+    finding of the checking stage's own is classified against the target's
+    list of brief kinds, as the filing beside it classifies it. Supplying
+    neither classifies it against the harness's own list.
 
     Read off the artifacts the run directory already holds — each attempt's
     findings record, its accounting record and its held record — through the
@@ -4012,7 +4026,11 @@ def account_for_the_report(run_dir: Path, stages) -> FindingsAccount:
         # without a usable classification are discarded — the second with
         # that reason, since nothing is filed for it — one a spent allowance
         # abandoned is abandoned, and the rest are being sent on.
-        vocabulary = _brief_vocabulary() if read.own else {}
+        kinds_file = (
+            harness_config.brief_categories_file(target_root, config or {})
+            if target_root is not None else None
+        )
+        vocabulary = _brief_vocabulary(kinds_file=kinds_file) if read.own else {}
         for own in read.own:
             ground = _ground_of(own)
             if own.get("dropped"):
