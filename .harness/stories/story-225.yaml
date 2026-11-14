@@ -1,0 +1,561 @@
+story:
+  id: story-225
+  title: A plan left unapproved at planning is offered for approval when its story is run, and an empty answer at the approval question asks again
+  description: |
+    At the end of planning the developer is asked to approve the plan, and
+    only a typed y approves it: pressing Enter rejects it. The very next
+    question, which offers to start the run, treats Enter as yes. So a
+    developer who presses Enter at the first question expecting it to work
+    like the second loses the approval, and there is no way to give it
+    afterwards. The plan sits unapproved in its planning folder, running the
+    story refuses because nothing approved it, and the only way back is a
+    whole second planning session that rebuilds a plan the developer had
+    already read and accepted.
+
+    This story makes that approval recoverable when the story is run. Running
+    a story whose plan exists but was never approved finds that plan and
+    shows it the way planning would: its plain-English opening first, then
+    the gaps it leaves. Then it asks for approval. A typed y records the
+    approval exactly as planning would have, with the same stamp, the same
+    record and the same checks, commits it onto the story's branch on top of
+    the current version of the branch the work builds on, pushes it, and
+    starts the run. Any other answer changes nothing. The same route also
+    takes a plan the developer approved that planning's checks then refused,
+    once it has been fixed. And at both places an empty answer now asks the
+    question again instead of rejecting, so rejecting takes a deliberate
+    answer; approval still needs a typed y and is never given by default.
+
+    It deliberately leaves alone the rule that only a person at a terminal
+    can approve: a run with no terminal refuses an unapproved plan as it does
+    today, and now also says where the plan is and how to approve it. It
+    keeps the run offer's Enter-runs-it, because that risks only a run, not
+    an approval. And nothing lets the developer edit a plan at the approval
+    question: a plan the developer wants changed is planned again.
+
+    This story is planned from the brief filed under key 417. The case that
+    prompted it is story-224, rejected at planning by an accidental Enter:
+    its artifact exists only uncommitted in its planning worktree, its id is
+    reserved by a remote story branch that carries nothing of its own, and
+    the base it was cut from may have moved since. The finished work takes
+    exactly that state.
+
+    Where it lives. A new module, orchestration/plan_approval.py, holds the
+    one approval screen and question, the run-time approval flow, the
+    planning record and the planning lock, and the wrappers that say what
+    each approval act did, moved out of scripts/l5-plan so that both entry
+    points call one copy. scripts/l5-plan's report() and scripts/l5-run both
+    call into it. l5-run gains one call before run_story, passes --base
+    through, and stays a thin entry point. orchestration/story_coordinator.py
+    gains only a reader for a description's opening paragraphs, beside
+    story_title and gaps_left, and run_story's pre-flight is unchanged.
+
+    The question. plan_mandate.approved, which reads one line once, is
+    replaced by a function with a name of its own, so a caller written for
+    the read-once behaviour fails at once rather than waiting for a reply.
+    An empty or whitespace-only answer prints the question again; y or yes
+    in any letter case approves; any other non-empty answer rejects; end of
+    input rejects and is not asked again; a stream that is not a terminal is
+    never read. The question names each of those outcomes.
+
+    The screen, at both places and before the question, shows for each
+    artifact its id and title, its description's opening paragraphs, at most
+    three because that is the most the form allows an opening, each gap on a
+    line of its own, its path, and a notice when it carries a mandate block
+    that was never committed, saying that approving discards it. At run time
+    it adds the branch and base the plan will be placed on, the workflow it
+    will be checked against and where that name came from, and the brief key
+    it will carry or that it carries none.
+
+    The planning record and lock. Right after creating the planning
+    worktree, l5-plan writes a record into that worktree's own git directory,
+    the one git rev-parse --git-path names, holding the workflow the session
+    is rendered against and the brief key --brief gave, if any. It also takes
+    an exclusive lock in the same directory and holds it until it exits.
+    Both go when the worktree is removed, and neither is ever in a working
+    tree. If either cannot be written at planning time, l5-plan says so and
+    carries on. The record's shape is schemas/planning-record.schema.json,
+    declared in schemas/manifest.json, and its reader tells an absent record
+    from a valid one and from one that is unreadable or invalid. A plan with
+    no record, as story-224 has none because it was planned before the record
+    existed, is checked against the workflow it names and carries whatever
+    brief key its artifact already holds, and the screen says so before the
+    developer answers.
+
+    Finding a plan waiting for approval. l5-run <id>, run from any tree of
+    the repository, looks in the planning worktree that
+    worktrees.worktree_path derives for the id's branch, which is the
+    derivation planning used. A plan is waiting when that worktree is
+    registered, holds <id>.yaml uncommitted in the stories directory, and
+    neither its HEAD, nor the tree l5-run was run from, nor the local story
+    branch carries a committed artifact for the id. Those checks are local,
+    so a story with no planning worktree costs nothing extra, and in every
+    other case the run takes today's path unchanged. A session that wrote
+    several artifacts has them approved together, as planning approves them.
+
+    Before the question the run refuses, asks nothing and starts no run when
+    stdin is not a terminal, naming where the plan is and saying to run
+    l5-run <id> from a terminal to approve it; when the planning lock is
+    held, because a planning session for the id is still open; when the
+    planning worktree holds anything other than the session's artifacts,
+    naming each; when the planning record is present but unreadable or
+    invalid; when the base does not resolve, refresh or pass base_problems
+    with from_head=False; when the remote cannot be reached; and when the
+    story branch, locally or on the remote, carries a commit that is not on
+    the base. The local checks come first.
+
+    On y, in order. The planning worktree is stood on the story branch at the
+    tip of the refreshed base, which creates the local branch or resets one
+    that carries nothing of its own and leaves the uncommitted artifacts
+    where they are, through a new worktrees helper that returns problems
+    rather than raising. The mandate is stamped, discarding a never-committed
+    block the screen showed, with recorded_by naming l5-run. The brief key
+    from the planning record is recorded, and an artifact already carrying
+    one keeps it, as today. The plan is validated with
+    plan_validation.artifact_problems over the workflow's stages, the
+    worktree at its new base as the root, and the workflow the planning
+    record names or, with no record, the plan's own. The conferring record is
+    written. The records are committed and then the artifacts, the commits
+    and subjects planning makes. The branch is pushed to the remote planning
+    pushes to. The plan is published onto the brief's item with the key the
+    committed artifact carries, when it carries one. The lock is released and
+    run_story is called, which finds the planning worktree on the story
+    branch and runs there.
+
+    A failure stops and starts no run. Before the commits, the worktree is
+    left on the story branch with the artifacts uncommitted, which the next
+    l5-run offers again. After a failed push the commits stay on the local
+    branch, as planning leaves them. An interrupt exits with the shell's 130,
+    defined once and used by both scripts, and undoes nothing.
+
+    At planning, the conferring record is written after validation passes
+    rather than at the stamp, so a plan the checks refuse leaves nothing in
+    the history file and nothing to collide with when it is later placed on
+    a moved base. Approve, then stamp, then validate stays the order.
+    reject() names l5-run <id>, spelled by plan_run_offer.run_command, as the
+    way to approve later, and drops the sentence saying left artifacts are
+    what the next run's clean-tree pre-flight refuses on and what a later
+    completion commit would absorb, which stopped being true when planning
+    moved into a worktree of its own.
+
+    The plan assigns every test change to the tester, because the current
+    approval tests feed an endless empty answer and would wait forever under
+    the new behaviour, and the harness puts no time limit on the suite; that
+    is also why the approval function changes its name. README.md is left to
+    the recording step after the merge, as recent stories have been.
+
+    What the change would break was asked before the tasks were written.
+
+    A second implementation: found, and moved rather than copied. The
+    approval question, the screen, and the wrappers that say what stamping,
+    key recording and publishing did exist today only inside scripts/l5-plan.
+    The run-time approval needs each of them, so they move into
+    plan_approval.py and l5-plan calls them there, while the acts beneath
+    them, plan_mandate.confer and record, brief_key.record,
+    plan_validation.artifact_problems, plan_mandate.commit_records,
+    plan_commit.commit_artifacts and push_commit, and item_update.publish,
+    are called as they are. The order of the acts is composed once per entry
+    point, because only the run-time path stands a worktree on a branch
+    first, and the equivalence criterion holds the two to the same outcome.
+    Searched were the system itself, orchestration/ and scripts/, and the
+    machinery that validates it: tests/conftest.py's a_terminal_for_stdin,
+    init_repository, build_sample_target and mandate fixtures, the planning
+    fixtures in tests/test_plan_commit.py and tests/test_story_mandate.py,
+    and the Answering stream in tests/test_the_approval_is_observed.py. The
+    new tests reuse these rather than building terminals or repositories of
+    their own.
+
+    Another path doing the same job: found. Planning's own approval in
+    report() is the path the run-time approval must move in step with, held
+    by sharing the acts and by the equivalence criterion. The planning run
+    offer starts a just-approved plan's run inside the planning worktree
+    through plan_run_offer.launch_run, and the run-time approval ends the
+    same way, by standing that worktree on the story branch. run_story's
+    artifact resolution, the invoked tree and then fetch_story_branch and
+    story_on_branch, is reused to decide that a plan is not already
+    committed, and worktrees.worktree_path stays the one derivation of where
+    a planning worktree is.
+
+    The second time through: found, and each case settled. After an approval
+    the artifact is committed, so a later run finds nothing waiting and
+    resumes like any run. After a rejection nothing changed, so the plan is
+    offered again. After a failure following y and before the commits, the
+    branch carries nothing of its own, so the plan is offered again and the
+    never-committed block is discarded on that approval. After a failure
+    between the commits the branch carries a commit of its own and the next
+    run refuses, naming it, which is the state planning leaves after the
+    same failure. After the base moves again the branch is reset to the new
+    tip, which is safe because it carries nothing of its own. An open
+    planning session, or a second l5-run approving the same plan at the same
+    moment, is shut out by the lock. And every reply is judged, not only the
+    first: the question repeats on each empty answer until an answer settles
+    it or input ends.
+
+    Whether the validation can fail: found, and settled. The current
+    approval tests feed an endless empty answer, since Answering always
+    returns the same line, and would wait forever under re-asking with no
+    time limit on the suite; hence the renamed function and the tester's
+    ownership of every test change. The new tests fail against today's code:
+    the re-ask test gets a rejection at the first empty line, and the
+    run-time tests get today's refusal to run. They drive the real scripts
+    through a pty against a real git target with a bare remote, so a fake
+    cannot satisfy them by agreeing with itself.
+
+    Absent, unwritable or unreadable values: found, and each refuses or is
+    said. No terminal is refused before asking, naming the plan and how to
+    approve it. An empty git identity is refused by plan_mandate.confer
+    before anything is written. Base or remote problems are refused before
+    asking. A missing planning record falls back to the workflow the plan
+    names and the key it carries, said on the screen, and an unreadable or
+    invalid one is refused. A lock that cannot be obtained for any reason
+    other than being held is refused. A record or lock that cannot be
+    written at planning is said, and planning carries on. A failed move,
+    stamp, conferring-record write, commit or push is refused with what
+    failed, starting no run and leaving the plan where the next run offers
+    it again, or, after a failed push, leaving the commits on the local
+    branch.
+
+    Written statements made untrue: found, and each corrected.
+    plan_mandate.py says the reply is read once and never re-asked and that
+    an empty line answers no, and it knows one recording process.
+    plan_validation.py's docstring says its checks run at plan time only.
+    brief_key.py's docstring says two processes read and write the key.
+    item_update.py's docstring says no pre-flight path reaches it, which the
+    coordinator's status moves had already made stale.
+    schemas/story.schema.json's mandate and brief_key descriptions say only
+    l5-plan asks for approval and writes the key.
+    schemas/cross-run-history.schema.json describes discarded_session_block
+    as a block only the session wrote. scripts/l5-plan's docstring and
+    reject(), and scripts/l5-run's docstring, describe approval as
+    planning's alone. scripts/l5-inspect, schemas/story-brief.schema.json,
+    prompts/assist.md and plugin/skills/file-a-brief/SKILL.md each say the
+    planning interview is where the mandate is conferred, which is untrue
+    once a plan from that interview can be approved later. And
+    .harness/docs/ARCHITECTURE.md does in the sections the documenter's task
+    names. Looked in were the source directories, tests/, .harness/docs/,
+    README.md, plugin/ and .harness/scripts/, and installed skill copies
+    under ~/.claude, where none carries these statements. README.md and
+    prompts/planner.md stay true, and the archived run logs and committed
+    story artifacts record history and stay as they are.
+
+    Every question found something, so none is answered with nothing found.
+  workflow: story-workflow
+
+tasks:
+  - Replace the read-once approval reading, plan_mandate.approved, with one
+    that asks again on an empty or whitespace-only answer. y or yes in any
+    letter case approves; end of input and any other non-empty answer
+    reject; a stream that is not a terminal is never read. Give it a name of
+    its own, so that a caller written for the read-once function fails at
+    once rather than waiting for a reply, and correct plan_mandate.py's
+    docstrings and the comment on APPROVALS.
+  - Create orchestration/plan_approval.py holding the one approval screen
+    and question both entry points use, prefixed with the name of the
+    process asking, and the wrappers that say what stamping, key recording
+    and publishing did, moved out of scripts/l5-plan. Point report() in
+    scripts/l5-plan at them.
+  - Add a reader to orchestration/story_coordinator.py, beside story_title
+    and gaps_left, that returns a description's opening paragraphs, at most
+    three.
+  - Add the planning record. Write schemas/planning-record.schema.json and
+    declare it in schemas/manifest.json. Add a writer that scripts/l5-plan
+    calls right after creating the planning worktree, putting the record in
+    that worktree's own git directory with the workflow the session is
+    rendered against and the brief key --brief gave, and a reader that tells
+    an absent record from a valid one and from one that is unreadable or
+    invalid.
+  - Add the planning lock. scripts/l5-plan takes it right after creating the
+    planning worktree and holds it until it exits; the run-time approval
+    takes it before asking and holds it until the push has landed or a
+    failure has stopped the approval.
+  - Add the run-time approval flow to plan_approval.py as the description
+    sets it out - finding a plan waiting for approval, the refusals before
+    the question, the screen and question, the acts on y in their order,
+    what each failure leaves behind, and the interrupt status, defined once
+    and used by both scripts.
+  - Make the mandate block and the conferring record name the process that
+    observed the approval, l5-plan at planning and l5-run at run time.
+  - In report(), write the conferring record after validation passes rather
+    than at the stamp, keeping approve, then stamp, then validate as the
+    order.
+  - Add a helper to orchestration/worktrees.py that stands a worktree on a
+    branch at a start point, creating the branch or resetting it, and
+    returns problems rather than raising.
+  - In scripts/l5-run, make one call into the run-time approval before
+    run_story, passing --base, and describe approving a plan left unapproved
+    in its docstring.
+  - In scripts/l5-plan, have reject() name the run command, spelled by
+    plan_run_offer.run_command, as the way to approve later, drop the
+    sentence about the clean-tree pre-flight and the completion commit, and
+    correct the docstring's account of approval and rejection.
+  - Correct the other texts the description lists under written statements
+    made untrue - the docstrings of plan_validation.py, brief_key.py and
+    item_update.py, the mandate and brief_key descriptions in
+    schemas/story.schema.json, the discarded_session_block description in
+    schemas/cross-run-history.schema.json, and the sentence placing the
+    conferring of the mandate in the planning interview in
+    scripts/l5-inspect, schemas/story-brief.schema.json, prompts/assist.md
+    and plugin/skills/file-a-brief/SKILL.md.
+  - Tester - write tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py,
+    driving the run-time approval end to end through a pty against a git
+    target with a bare remote, including the comparison with an approval
+    given at planning.
+  - Tester - write tests/test_an_empty_answer_asks_the_approval_again.py for
+    the re-asking question at both places, every reply sequence ending in
+    an answer that settles it.
+  - Tester - adapt the existing tests the change itself breaks, and no
+    others. Those are the read-once tests in
+    tests/test_the_approval_is_observed.py, the screen tests in
+    tests/test_the_approval_shows_the_gaps_a_plan_leaves.py, the declaration
+    of which sources may reach item_update in
+    tests/test_a_planned_story_is_published_onto_its_item.py, the
+    thin-entry-point assertions in tests/test_plan_time_validation.py, the
+    expected conferring records in tests/test_story_mandate.py, and, where
+    the change reaches them, the plan_mandate.block and plan_mandate.record
+    callers and the l5-run loaders.
+  - Documenter - update .harness/docs/ARCHITECTURE.md in the sections on the
+    approval being observed, a story running on a mandate it can resolve,
+    planning and running each standing on a worktree of their own, including
+    its cleanup table and how a reservation is consumed, the scripts list, a
+    story carrying its brief's key, the schemas inventory, and the sentence
+    placing the conferring of the mandate in the planning interview.
+
+acceptance_criteria:
+  - At either approval question, an empty or whitespace-only answer asks the question again; a later y or yes in any letter case approves; a later other non-empty answer rejects; end of input rejects without asking again; and a stream that is not a terminal is never read.
+  - A caller written against the old read-once approval function fails immediately rather than waiting for a reply.
+  - Running a story whose plan sits uncommitted in its planning worktree, from a terminal, shows each artifact's id and title, its description's opening paragraphs, each gap it leaves, its path, and the branch, base, workflow and brief key the approval would use, and then asks for approval, whether l5-run is run from the main checkout or from the planning worktree itself.
+  - With no terminal, running such a story refuses before asking, names where the plan is and how to approve it, writes no file into any working tree, makes no commit, pushes nothing, and leaves the planning worktree where it stood.
+  - Any answer at the run-time question other than an approval changes nothing in that same sense, exits non-zero, and says how to approve later.
+  - The run refuses before asking, changes nothing, and names what it found when the base does not resolve or fails the base checks, when the remote is unreachable, when the story branch carries a commit not on the base, when the planning worktree holds changes other than the session's artifacts, when the planning record is present but unreadable or invalid, and when a planning session for the story is still running.
+  - On approval at run time the plan is placed on the story's branch at the tip of the base the run would use and the branch is pushed, after which the run starts on that branch; this holds when the base has moved since the planning worktree was cut and the remote story branch still points at the old base.
+  - A plan approved at run time leaves the result planning would leave - the same commits, the conferring records and then the artifacts, with the same subjects, the same artifact content apart from the mandate's time and recording process, and the same conferring-record entry apart from those same fields.
+  - A plan approved at run time is held to every check planning applies before its commit, run against the tree at the base it is placed on and using the workflow the planning record names; a plan failing any of them is refused with the wording planning prints, nothing is committed or pushed, no run starts, and a later run of the story offers it again.
+  - When the planning record names a brief key, a plan approved at run time carries that key and is published onto the item with it as planning publishes, and a key the artifact already carries is kept and published instead.
+  - When there is no planning record, the screen says the plan will be checked against the workflow it names and states the brief key it carries, and the approval proceeds on that basis.
+  - A plan approved and then refused by planning's checks leaves no conferring record in the history file, at either place.
+  - A mandate stamped at run time names l5-run as the process that recorded it, and one stamped at planning names l5-plan.
+  - A plan carrying a mandate block that was never committed is shown with a notice that approving discards it, and approving replaces that block with one recording this approval.
+  - Interrupting the run-time question, or the acts after it, exits with the interrupted status planning uses and undoes nothing.
+  - A story with no planning worktree, or whose artifact is already committed, runs exactly as it did before this story.
+  - The screen and question, stamping, recording the approval, recording the key, validating, committing, pushing and publishing each have one implementation that planning and the run-time approval both call.
+  - Planning's rejection message names running the story as the way to approve the plan later, and no longer says the left artifacts are what a run's clean-tree pre-flight refuses on.
+  - Every text the description lists under written statements made untrue says what is now true.
+
+technical_plan:
+  implementation_steps:
+    - Replace plan_mandate.approved with the re-asking reading under a name
+      of its own. It prints the question, reads a line, prints the question
+      again on an empty or whitespace-only line, and returns approve or
+      reject on anything else or on end of input; it reads nothing from a
+      stream that is not a terminal. Keep APPROVALS as the one statement of
+      the approving answers.
+    - Add the opening-paragraphs reader beside story_title and gaps_left in
+      story_coordinator, splitting the description on blank lines and
+      returning at most three leading paragraphs.
+    - Create plan_approval.py. Move l5-plan's approve, stamp, record_keys and
+      publish wording into it, parameterized by the name of the process
+      speaking, and have report() call them. The screen reads each artifact
+      through story_coordinator.read_story and the title, gaps and opening
+      readers, so no reader of a story is reimplemented.
+    - Give plan_mandate.block and plan_mandate.record the recording process,
+      and move the call to record out of the stamp to after
+      plan_validation.artifact_problems passes, at both entry points.
+    - Write schemas/planning-record.schema.json with the workflow name
+      required and the brief key optional, declare it in
+      schemas/manifest.json, and add its writer and reader to
+      plan_approval.py, validating through schema_validator. Locate the
+      record and the lock with git rev-parse --git-path run in the planning
+      worktree. Take the lock with fcntl.flock, non-blocking at run time.
+    - In l5-plan's main(), right after worktrees.add_detached succeeds, write
+      the record and take the lock, printing and carrying on if either
+      fails.
+    - Add the worktrees helper, git checkout -B branch start run in the
+      worktree, returning problems.
+    - Write the run-time flow in plan_approval.py. Look for the waiting plan
+      with local checks only - the derived planning worktree registered, the
+      id's artifact untracked there, and no committed artifact for the id at
+      that worktree's HEAD, at the invoked tree's HEAD or on the local story
+      branch. Then refuse without a terminal; take the lock; refuse on extra
+      changes in the planning worktree or an invalid record; resolve,
+      refresh and check the base; check the remote is reachable; check the
+      story branch, local and remote, for commits not on the base; show the
+      screen and ask. On y run the acts in the order the description gives,
+      composing the existing functions, and return the status for l5-run to
+      act on. Catch KeyboardInterrupt and return the interrupted status.
+    - In l5-run's main(), call the flow before run_story and return its
+      status when it says the run must not go on.
+    - Change reject() and correct every text the description lists.
+  likely_file_changes:
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: New module holding the one approval screen and question, the run-time approval flow, the planning record and lock, and the wrappers moved out of scripts/l5-plan.
+    - file: orchestration/plan_mandate.py
+      stage: implementer
+      reason: The read-once approval reading is replaced by a re-asking one under its own name, the block and the conferring record name the observing process, and its docstrings are corrected.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: A reader for a description's opening paragraphs beside story_title and gaps_left.
+    - file: orchestration/worktrees.py
+      stage: implementer
+      reason: A helper that stands a worktree on a branch at a start point, creating or resetting the branch and returning problems.
+    - file: orchestration/plan_validation.py
+      stage: implementer
+      reason: Its docstring stops saying the checks run at plan time only.
+    - file: orchestration/brief_key.py
+      stage: implementer
+      reason: Its docstring names the run-time approval among the processes that write the key.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: Its docstring says which paths reach it, the run-time approval's publish among them.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: report() uses the shared screen, question and wrappers and writes the conferring record after validation, main() writes the planning record and takes the lock, reject() names the run command, and the docstring is corrected.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: One call into the run-time approval before run_story, passing --base, and a docstring describing approval of a plan left unapproved.
+    - file: scripts/l5-inspect
+      stage: implementer
+      reason: Its docstring stops placing the conferring of the mandate in the planning interview alone.
+    - file: schemas/planning-record.schema.json
+      stage: implementer
+      reason: New schema for the record planning leaves in its worktree's git directory.
+    - file: schemas/manifest.json
+      stage: implementer
+      reason: Declares the planning record's schema.
+    - file: schemas/story.schema.json
+      stage: implementer
+      reason: The mandate and brief_key descriptions name the run-time approval beside l5-plan.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The discarded_session_block description covers a block stamped by an approval whose commit never happened.
+    - file: schemas/story-brief.schema.json
+      stage: implementer
+      reason: Its description stops placing the conferring of the mandate in the planning interview alone.
+    - file: prompts/assist.md
+      stage: implementer
+      reason: Stops placing the conferring of the mandate in the planning interview alone.
+    - file: plugin/skills/file-a-brief/SKILL.md
+      stage: implementer
+      reason: Stops placing the conferring of the mandate in the planning interview alone.
+    - file: tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+      stage: tester
+      reason: New module driving the run-time approval end to end through a pty against a git target with a bare remote, including the comparison with an approval given at planning.
+    - file: tests/test_an_empty_answer_asks_the_approval_again.py
+      stage: tester
+      reason: New module for the re-asking question at both places, every reply sequence ending in an answer that settles it.
+    - file: tests/test_the_approval_is_observed.py
+      stage: tester
+      reason: Its read-once tests, including the endless empty-answer stream, are rewritten for the re-asking function.
+    - file: tests/test_the_approval_shows_the_gaps_a_plan_leaves.py
+      stage: tester
+      reason: It calls the approval screen where it now lives and expects the opening paragraphs before the gaps.
+    - file: tests/test_a_planned_story_is_published_onto_its_item.py
+      stage: tester
+      reason: The declaration of which sources may reach item_update gains the run-time approval.
+    - file: tests/test_plan_time_validation.py
+      stage: tester
+      reason: The thin-entry-point assertions follow the story reading and validation calls to where they now live.
+    - file: tests/test_story_mandate.py
+      stage: tester
+      reason: Expected conferring records follow the observing process and the record written after validation.
+    - file: tests/test_plan_commit.py
+      stage: tester
+      reason: Its comparison with plan_mandate.block follows the block's new parameter, where it gains one.
+    - file: tests/test_two_runs_merge_without_contending.py
+      stage: tester
+      reason: Its plan_mandate.record call follows the record's new parameter, where it gains one.
+    - file: tests/test_escalation_resume.py
+      stage: tester
+      reason: Its l5-run loader stays clear of the new call, where the call needs something the fixture lacks.
+    - file: tests/test_branch_base.py
+      stage: tester
+      reason: Its l5-run loader stays clear of the new call, where the call needs something the fixture lacks.
+    - file: tests/conftest.py
+      stage: tester
+      reason: A shared reply helper, only where the new modules need one.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections on approval, mandate resolution, the planning and running worktrees, the scripts, the brief key, the schemas inventory and where the mandate is conferred.
+
+scope:
+  modify:
+    - orchestration/plan_approval.py
+    - orchestration/plan_mandate.py
+    - orchestration/story_coordinator.py
+    - orchestration/worktrees.py
+    - orchestration/plan_validation.py
+    - orchestration/brief_key.py
+    - orchestration/item_update.py
+    - scripts/l5-plan
+    - scripts/l5-run
+    - scripts/l5-inspect
+    - schemas/planning-record.schema.json
+    - schemas/manifest.json
+    - schemas/story.schema.json
+    - schemas/cross-run-history.schema.json
+    - schemas/story-brief.schema.json
+    - prompts/assist.md
+    - plugin/skills/file-a-brief/SKILL.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+    - tests/test_an_empty_answer_asks_the_approval_again.py
+    - tests/test_the_approval_is_observed.py
+    - tests/test_the_approval_shows_the_gaps_a_plan_leaves.py
+    - tests/test_a_planned_story_is_published_onto_its_item.py
+    - tests/test_plan_time_validation.py
+    - tests/test_story_mandate.py
+    - tests/test_plan_commit.py
+    - tests/test_two_runs_merge_without_contending.py
+    - tests/test_escalation_resume.py
+    - tests/test_branch_base.py
+    - tests/conftest.py
+  do_not_modify:
+    - orchestration/plan_run_offer.py (its Enter-runs-it default and its
+      read-once offer are what the brief keeps, because the offer risks only
+      a run, so how it reads a reply must not change)
+    - prompts/planner.md (its paragraph saying l5-plan asks for approval once
+      the session has ended, and refuses a block the session wrote, stays
+      true, and nothing the planner is told to do changes)
+    - orchestration/story_ids.py (an id is still reserved by pushing the
+      story branch at the base, and a run-time approval uses up that
+      reservation by fast-forwarding the same branch rather than claiming
+      anew, so how ids are claimed and released must not change)
+    - orchestration/plan_commit.py (commit_artifacts and push_commit are
+      reused as they are, so the artifact commit's subject and the push
+      behave identically at both places)
+    - orchestration/workflow_selection.py (the workflow proposal's answer is
+      still read once; only the approval question gains asking again)
+    - run_story's pre-flight in orchestration/story_coordinator.py (its
+      checks, their order and its refusal telling a developer to run l5-plan
+      first stay as they are, because the approval happens before run_story
+      is called and an approved plan then passes the same pre-flight as any
+      committed plan)
+    - README.md (its account of what the harness does stays true, and it
+      gains this story through the recording step after the merge, as recent
+      stories have)
+    - .harness/runs-archive/ (archived run logs record what past runs saw, so
+      the old wording they quote must stay as it was)
+
+verification_requirements:
+  - Confirm the new tests fail against the code before this story - the re-ask test against the read-once reading, which rejects at the first empty line, and the run-time tests against today's refusal to run a plan nothing approved.
+  - Confirm the run-time tests drive scripts/l5-plan and scripts/l5-run through a pty against a real git target with a bare remote, covering a moved base, a remote story branch at the old base, running from the main checkout and from the planning worktree, no planning record, a never-committed block, a check failure followed by a later approval, and a refusal while the planning lock is held.
+  - Confirm the comparison test approves the same plan once at planning and once at run time and compares the commits, the artifacts and the conferring records.
+  - Confirm every reply sequence a test supplies to an approval question ends in an answer that settles it.
+  - Confirm by reading that each approval act has one implementation that both entry points call.
+  - Confirm each text the description lists under written statements made untrue says what is now true, and that orchestration/plan_run_offer.py and prompts/planner.md are unchanged.
+
+constraints:
+  - No plan is approved without a person at a terminal typing an approving answer - a stream that is not a terminal is never read, end of input is never an approval, and no default, flag or environment value approves.
+  - At planning the approval still precedes the stamp, and the stamp still precedes validation.
+  - A run-time approval commits only the session's artifacts and the conferring records; whatever else is in any tree stays uncommitted.
+  - No test supplies an endless run of empty answers to an approval question.
+  - The run-time approval lives in orchestration, and scripts/l5-run makes one call into it before run_story; the coordinator reads no terminal.
+  - A plan is never edited at the approval question.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-13 21:46:10
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 417
