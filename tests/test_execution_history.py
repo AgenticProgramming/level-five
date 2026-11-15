@@ -839,6 +839,11 @@ DECLARED_RUN_HISTORY_READERS = {
         "through the projection the decision log is written by, for the "
         "completion report's account of the run's findings; the report is "
         "written once, at completion, and nothing routes on what it says",
+    "orchestration/run_status.py":
+        "run_figures reads a run's history for how long the run has been in "
+        "its state and how long since it last recorded anything, which the "
+        "status listing prints and nothing routes on; the listing writes "
+        "nothing",
 }
 
 

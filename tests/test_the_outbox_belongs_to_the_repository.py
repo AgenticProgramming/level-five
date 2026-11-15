@@ -106,13 +106,17 @@ THE_PAIR = (outbox.queue_dir.__name__, outbox.receipts_dir.__name__)
 #: module spells no function name of its own.
 DERIVATION = worktrees.primary_root.__name__
 
-#: The two modules that may name the derivation: the one that defines it, and
-#: the one that resolves the pair through it. Every other caller of `queue_dir`
-#: and `receipts_dir` passes the root it already had, which is what "the
-#: repository holds one derivation of where the queue lives" means.
+#: The modules that may name the derivation: the one that defines it, the one
+#: that resolves the pair through it, and the status listing, which resolves
+#: the primary tree for the committed plans and the committed history its
+#: details read — never for the queue, whose sections it asks for with the
+#: root it already had. Every caller of `queue_dir` and `receipts_dir` passes
+#: the root it already had, which is what "the repository holds one derivation
+#: of where the queue lives" means.
 MODULES_THAT_MAY_NAME_THE_DERIVATION = (
     f"{worktrees.__name__}.py",
     f"{outbox.__name__}.py",
+    "run_status.py",
 )
 
 #: The sentence in the coordinator's sweep comment this story rewrote, anchored

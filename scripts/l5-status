@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""Show a read-only snapshot of story runs.
+"""Show a read-only snapshot of the repository's stories.
 
-Usage: l5-status [story-id]
-With no arguments, lists every run under the runs directory. With a
-story id, shows that run's full state and its most recent events.
+Usage: l5-status [-d | --details] [story-id]
+
+With no arguments, lists every story still in flight wherever its work lives —
+in any working tree of the repository or on a story branch no tree stands on —
+with the stage of its life it is in, how long it has been there, and where its
+work is; a story leaves the listing once the base carries its finished work.
+With -d / --details, every other story the repository knows follows, marked
+merged where the base has finished it. With a story id, shows that story's run
+from whichever tree holds its run folder, and its most recent events.
 The target repository is found by walking up from the current directory
 to the nearest .harness/config.yaml.
 """
+import argparse
 import sys
 from pathlib import Path
 
@@ -18,12 +25,21 @@ import run_status  # noqa: E402
 
 
 def main() -> int:
-    if len(sys.argv) > 2:
-        print(__doc__.strip(), file=sys.stderr)
-        return 1
+    parser = argparse.ArgumentParser(
+        prog="l5-status",
+        description=__doc__.strip().splitlines()[0],
+    )
+    parser.add_argument(
+        "-d", "--details", action="store_true",
+        help="also list every other story the repository knows",
+    )
+    parser.add_argument("story_id", nargs="?", help="show one story's run")
+    arguments = parser.parse_args()
+    if arguments.details and arguments.story_id is not None:
+        parser.error("-d lists every story and takes no story id")
     target_root = harness_config.find_target_root(Path.cwd())
-    story_id = sys.argv[1] if len(sys.argv) == 2 else None
-    return run_status.main(target_root, story_id)
+    return run_status.main(
+        target_root, arguments.story_id, details=arguments.details)
 
 
 if __name__ == "__main__":
