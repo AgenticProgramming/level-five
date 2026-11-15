@@ -1,0 +1,59 @@
+def completion_commits(target_root: Path, branch: str, story_id: str) -> list[str]:
+    """Commits reachable from `branch` that a finished run of `story_id` made.
+
+    One "<abbrev sha> <subject>" line per match, newest first, and an empty
+    list when there is nothing to say. A commit qualifies on two pieces of
+    evidence together: a line of the completion shape for *this* story, and
+    `COMPLETION_COMMIT_MARKER`. Neither alone is enough — the subject shape is
+    one a hand-written commit can wear, and the marker without a line naming
+    this story would report another story's run.
+
+    Both are required *anywhere in the message*, subject and body together,
+    rather than in particular fields of it, and that is what makes a
+    squash-merged completion recognisable: a squash writes the pull request's
+    title as the subject and the folded commits' messages into the body, so
+    matching the completion subject against `%s` alone found nothing however
+    the run had ended. Requiring both together still holds, so a commit
+    carrying only the subject shape and one carrying only the marker are both
+    rejected. Together with `_complete` amending this story's escalation
+    commit rather than adding an empty one on top of it, no merge method can
+    drop the completion any longer: a merge commit keeps it, a rebase has a
+    non-empty commit to replay, and a squash folds its message into the body
+    where this reads it.
+
+    Reachability from the branch is the whole test, deliberately rather than
+    `<base>..<branch>`. Being ahead of a base is no longer the same thing as
+    having finished: since story-020 an escalation leaves two commits, so an
+    ahead-of-base test would refuse every escalated resume. It is also base-
+    free, which is what makes it still hold when the developer is standing on
+    the story branch a completed run left them on.
+
+    The target repository is only read: no commit, no branch, no checkout, no
+    index change, no stash. A branch that does not exist, a root that is not a
+    git repository, and a git invocation that fails all return an empty list —
+    the check refuses only on positive evidence of finished work, the same
+    one-directional bias `dirty_paths` and `unchanged_since_escalation` take.
+    """
+    if _git(target_root, "rev-parse", "--verify", branch).returncode != 0:
+        return []
+    result = _git(
+        target_root, "log", "--format=%h%x1f%s%x1f%b%x1e", branch
+    )
+    if result.returncode != 0:
+        return []
+    found = []
+    for record in result.stdout.split("\x1e"):
+        fields = record.strip("\n").split("\x1f")
+        if len(fields) != 3:
+            continue
+        sha, subject, body = fields
+        message = f"{subject}\n{body}"
+        if COMPLETION_COMMIT_MARKER not in message:
+            continue
+        if not _carries_completion_subject(message, story_id):
+            continue
+        # The commit's real subject, not the line that matched: a squashed
+        # completion's subject is the pull request's title, and that is what a
+        # reader scanning the trunk sees.
+        found.append(f"{sha} {subject}")
+    return found

@@ -2899,6 +2899,16 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "deployment's own assist prompt keeps the brief shape and now names "
         "the skill, and because the launcher is asserted to hand the session "
         "that very file rather than a file shaped like it",
+    "test_the_assist_agent_finds_a_live_run_through_the_status_listing.py":
+        "the shipped prompts/assist.md is its subject and not an input a "
+        "fixture could replace: the contract is that this deployment's own "
+        "assist prompt names the status command under the variable l5-assist "
+        "exports for the harness root, so the agent can run it from whatever "
+        "tree it starts in, and a fixture prompt would say only what the "
+        "module had written into it. The variable is read off the launcher "
+        "rather than spelled, and the absence it asserts is controlled "
+        "against a copy of the shipped prompt naming the command relative to "
+        "where the agent started, which is the reach story-229 replaced",
     "test_the_assist_agent_receives_the_brief_schema_and_the_workflows.py":
         "what it resolves live is the one document its criteria are about: "
         "schemas/story-brief.schema.json, because the claim is that this "

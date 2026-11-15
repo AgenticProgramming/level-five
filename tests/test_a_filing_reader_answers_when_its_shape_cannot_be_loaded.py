@@ -204,7 +204,9 @@ def test_the_listing_reports_each_directory_unread_naming_the_shape(
     """The l5-status listing of the queue and the receipt index. With the
     shape intact the pending entry is counted pending and the landed one
     held; broken, each directory's line names the shape's file and no entry
-    is listed as poisoned, since nothing about any of them was judged."""
+    is listed as poisoned, since nothing about any of them was judged. The
+    two are separate sections since story-229, so both are read, in the
+    order the listing prints them."""
     root = a_root(tmp_path)
     target = target_repository(tmp_path, name="lists-its-outbox")
     planted(target, a_brief(slug="zzz-a-pending-brief"), PENDING)
@@ -212,13 +214,15 @@ def test_the_listing_reports_each_directory_unread_naming_the_shape(
     queue, receipts = outbox.queue_dir(target), outbox.receipts_dir(target)
     assert outbox.entry_files(queue) and outbox.entry_files(receipts)
 
-    intact = run_status.format_queue(target, root)
+    intact = (run_status.format_queue(target, root)
+              + run_status.format_receipts(target, root))
     assert "pending 1" in the_line_above(intact, queue), intact
     assert "1 held" in the_line_above(intact, receipts), intact
     assert not any(line.startswith(POISONED_LINE) for line in intact), intact
 
     shape = broken(root, ENTRY_SHAPE, how)
-    listing = run_status.format_queue(target, root)
+    listing = (run_status.format_queue(target, root)
+               + run_status.format_receipts(target, root))
     assert str(shape) in the_line_above(listing, queue), listing
     assert str(shape) in the_line_above(listing, receipts), listing
     assert not any(line.startswith(POISONED_LINE) for line in listing), listing

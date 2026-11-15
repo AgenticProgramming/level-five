@@ -83,6 +83,37 @@ def _numbers(names) -> list[int]:
     ]
 
 
+def story_branch_refs(target_root: Path, config: dict) -> list[str]:
+    """Every story branch this clone knows, local and remote-tracking, as full
+    ref names.
+
+    Local branches under the configured prefix and remote-tracking refs under
+    it, in the order git lists them. Full names rather than short ones, so a
+    caller can tell a local branch (`refs/heads/...`) from a remote-tracking one
+    (`refs/remotes/...`) without a second question. Which of these name a story
+    is the caller's to decide by the id pattern; this is the enumeration alone,
+    read by `highest_known` below and by the status listing, so the two cannot
+    come to disagree about which branches this clone knows. A git that fails
+    answers with no branches, which is the same as knowing none.
+
+    Both patterns carry the prefix exactly as configured, trailing slash and
+    all, because a `*` in a ref pattern does not cross a slash: a prefix ending
+    in `/` names a directory of refs, and only `refs/remotes/*/story/*` reaches
+    the branches beneath it, where `refs/remotes/*/story*` reaches none.
+    """
+    prefix = config.get("branch_prefix", "story/")
+    listed = _git(
+        target_root,
+        "for-each-ref",
+        "--format=%(refname)",
+        f"refs/heads/{prefix}*",
+        f"refs/remotes/*/{prefix}*",
+    )
+    if listed.returncode != 0:
+        return []
+    return listed.stdout.split()
+
+
 def highest_known(target_root: Path, config: dict) -> int:
     """The highest story id this clone knows of, from three places at once.
 
@@ -90,26 +121,19 @@ def highest_known(target_root: Path, config: dict) -> int:
     still an id somebody used. Local branches under the configured prefix,
     because a branch cut and not yet pushed is the same. And remote-tracking
     refs under it, because a fetch is how this clone learns what other clones
-    have claimed. Zero when none of the three knows anything, so the first id a
-    repository ever plans is one.
+    have claimed — both of those read through `story_branch_refs`, the one
+    enumeration of story branches the status listing reads too. Zero when none
+    of the three knows anything, so the first id a repository ever plans is
+    one.
 
     It is a *candidate*, not an answer: the answer comes from the remote
     refusing or accepting the claim built on it.
     """
-    prefix = config.get("branch_prefix", "story/")
     stories_dir = target_root / config.get("stories_dir", ".harness/stories")
     known: list[int] = []
     if stories_dir.is_dir():
         known += _numbers(path.stem for path in stories_dir.glob("*.yaml"))
-    listed = _git(
-        target_root,
-        "for-each-ref",
-        "--format=%(refname:short)",
-        f"refs/heads/{prefix}*",
-        f"refs/remotes/*/{prefix.rstrip('/')}*",
-    )
-    if listed.returncode == 0:
-        known += _numbers(listed.stdout.split())
+    known += _numbers(story_branch_refs(target_root, config))
     return max(known, default=0)
 
 

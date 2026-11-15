@@ -364,6 +364,22 @@ def test_a_claim_on_a_ref_standing_at_the_very_commit_being_pushed_is_refused(
     assert remote_refs(target.remote)[f"refs/heads/{branch}"] == held
 
 
+def forget_the_claims_this_clone_pushed(
+        target: Target, config: dict, highest: int) -> None:
+    """Delete the remote-tracking refs a claim from this clone left behind.
+
+    A push updates the pushing clone's remote-tracking ref for what it pushed,
+    and `highest_known` reads remote-tracking story branches, so a claim made
+    from this clone is an id this clone then knows is taken and never tries.
+    A refused claim is about an id somebody else took — one this clone has not
+    learned of — so the claims are forgotten here, which leaves this clone as
+    one that did not make them would be.
+    """
+    for number in range(1, highest + 1):
+        branch = story_coordinator.story_branch(config, f"story-{number:03d}")
+        target.git("update-ref", "-d", f"refs/remotes/origin/{branch}")
+
+
 def test_a_refused_claim_takes_the_next_id_and_the_retry_is_bounded(
         target: Target):
     """Two ids already claimed, so the reservation walks past both.
@@ -383,6 +399,7 @@ def test_a_refused_claim_takes_the_next_id_and_the_retry_is_bounded(
             story_coordinator.story_branch(config, f"story-{number:03d}"),
             "HEAD~1")
         assert made, detail
+    forget_the_claims_this_clone_pushed(target, config, 3)
 
     reservation = story_ids.reserve(target.root, config, DEFAULT_BRANCH, "origin")
     assert reservation.reserved
@@ -397,6 +414,7 @@ def test_a_refused_claim_takes_the_next_id_and_the_retry_is_bounded(
     hook.parent.mkdir(parents=True, exist_ok=True)
     hook.write_text("#!/bin/sh\necho refused >&2\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
+    forget_the_claims_this_clone_pushed(target, config, 3)
 
     bounded = story_ids.reserve(
         target.root, config, DEFAULT_BRANCH, "origin", maximum=3)

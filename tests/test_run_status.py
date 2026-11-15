@@ -1,11 +1,27 @@
+"""Unit validation of the l5-status module: the listing's rows under its
+columns, what it says when it cannot read a run, and one story's detail view.
+
+Since story-229 the listing is built from every working tree of the repository
+and every story branch rather than from the run folders of the tree it is asked
+from, so every run here is where a run really is — in the worktree a run of its
+story works in, made by `conftest.run_directory_a_run_left` — and the module is
+asked from the primary checkout, which holds none of them. The columns, the
+cell with no value and the label for a state that cannot be read are read off
+the module; the statuses and stages are what each fixture records.
+"""
 import json
+import re
+import time
 from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 
+import conftest
 from conftest import load_mutant
 
+import harness_config
+import outbox
 import run_status
 import story_coordinator
 from story_coordinator import RunState
@@ -16,46 +32,67 @@ runs_dir: .harness/runs
 
 RUN_STATUS_PATH = Path(story_coordinator.__file__).resolve().parent / "run_status.py"
 
+#: The clock the detail views below are measured against, supplied rather than
+#: read, so two renderings of one run cannot differ by when they were made.
+NOW = time.mktime((2026, 7, 15, 12, 0, 0, 0, 0, -1))
+
 
 @pytest.fixture
 def status_root(tmp_path: Path) -> Path:
     root = tmp_path / "status-target"
     (root / ".harness").mkdir(parents=True)
     (root / ".harness" / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    conftest.init_repository(root)
     return root
 
 
 def make_run(root: Path, story_id: str, **overrides) -> Path:
-    run_dir = root / ".harness" / "runs" / story_id
-    run_dir.mkdir(parents=True)
-    state = RunState(story_id=story_id, branch=f"story/{story_id}", **overrides)
+    """A run of `story_id` in its own worktree, recording what it is told to."""
+    run_dir = conftest.run_directory_a_run_left(root, story_id)
+    branch = story_coordinator.story_branch(harness_config.load_config(root), story_id)
+    state = RunState(story_id=story_id, branch=branch, **overrides)
     (run_dir / "state.json").write_text(
         json.dumps(asdict(state)) + "\n", encoding="utf-8"
     )
     return run_dir
 
 
-def test_listing_shows_all_runs_sorted_by_story_id(status_root, capsys):
+def cells(line: str) -> list[str]:
+    """A printed line split into the cells its columns are padded into."""
+    return re.split(r"\s{2,}", line.strip())
+
+
+def rows_by_story(text: str) -> dict[str, list[str]]:
+    return {found[0]: found for found in map(cells, text.splitlines())
+            if found and found[0].startswith("story-")}
+
+
+def either_spelling(path: Path, text: str) -> bool:
+    return str(path) in text or str(path.resolve()) in text
+
+
+def test_listing_shows_all_runs_sorted_by_story_id_under_the_declared_columns(
+        status_root, capsys):
     make_run(status_root, "story-002", status="running", current_stage="tester")
     make_run(status_root, "story-001", status="completed", retry_count=1)
 
     assert run_status.main(status_root) == 0
     lines = capsys.readouterr().out.strip().splitlines()
-    assert lines[0].split() == ["STORY", "STATUS", "STAGE", "RETRIES"]
-    assert lines[1].split() == ["story-001", "completed", "-", "1"]
-    assert lines[2].split() == ["story-002", "running", "tester", "0"]
+    assert cells(lines[0]) == list(run_status.COLUMNS)
+    first, second = cells(lines[1]), cells(lines[2])
+    assert first[0] == "story-001" and second[0] == "story-002"
+    assert {"completed", run_status.NO_FIGURE, "1"} <= set(first)
+    assert {"running", "tester", "0"} <= set(second)
 
 
 def test_listing_flags_missing_state_without_aborting(status_root, capsys):
     make_run(status_root, "story-001", status="completed")
-    (status_root / ".harness" / "runs" / "story-002").mkdir(parents=True)
+    conftest.run_directory_a_run_left(status_root, "story-002")
 
     assert run_status.main(status_root) == 0
-    out = capsys.readouterr().out
-    assert "story-001" in out
-    assert ["story-002", "unreadable", "-", "-"] in [
-        line.split() for line in out.splitlines()
-    ]
+    rows = rows_by_story(capsys.readouterr().out)
+    assert "completed" in rows["story-001"]
+    assert run_status.UNREADABLE in rows["story-002"]
 
 
 def test_listing_flags_unparseable_state_without_aborting(status_root, capsys):
@@ -63,19 +100,28 @@ def test_listing_flags_unparseable_state_without_aborting(status_root, capsys):
     (run_dir / "state.json").write_text("{not json", encoding="utf-8")
 
     assert run_status.main(status_root) == 0
-    assert "unreadable" in capsys.readouterr().out
+    assert run_status.UNREADABLE in rows_by_story(capsys.readouterr().out)["story-001"]
+
+
+def assert_lists_no_story_and_still_prints_the_queue(root: Path, out: str) -> None:
+    assert rows_by_story(out) == {}, out
+    assert list(run_status.COLUMNS) not in [cells(line) for line in out.splitlines()]
+    assert out.splitlines()[0].strip(), "the listing says something where it has no row"
+    assert either_spelling(outbox.queue_dir(root), out), out
 
 
 def test_listing_with_no_runs_directory_exits_zero(status_root, capsys):
     assert run_status.main(status_root) == 0
-    assert "no runs found" in capsys.readouterr().out
+    assert_lists_no_story_and_still_prints_the_queue(status_root,
+                                                     capsys.readouterr().out)
 
 
 def test_listing_with_empty_runs_directory_exits_zero(status_root, capsys):
     (status_root / ".harness" / "runs").mkdir(parents=True)
 
     assert run_status.main(status_root) == 0
-    assert "no runs found" in capsys.readouterr().out
+    assert_lists_no_story_and_still_prints_the_queue(status_root,
+                                                     capsys.readouterr().out)
 
 
 def test_detail_view_shows_full_state_and_events(status_root, capsys):
@@ -109,13 +155,35 @@ def test_detail_view_without_events_log(status_root, capsys):
     assert "(no events recorded)" in capsys.readouterr().out
 
 
-def test_unknown_story_id_errors_to_stderr(status_root, capsys):
+def test_the_detail_view_finds_a_run_from_any_tree_and_says_where_it_is(status_root):
+    """From the primary checkout and from another story's worktree, neither of
+    which holds the run folder, the detail view finds it in the run's own tree
+    and prints where it is."""
+    run_dir = make_run(status_root, "story-001", status="running")
+    other_runs = make_run(status_root, "story-002").parent
+    other_tree = conftest.run_root_for(status_root, "story-002")
+    assert not (other_runs / "story-001").exists()
+    assert not (status_root / ".harness" / "runs" / "story-001").exists()
+
+    for asked_from in (status_root, other_tree):
+        text = run_status.format_detail(asked_from, "story-001", now=NOW)
+        assert either_spelling(run_dir, text), text
+        assert "running" in text
+
+
+def test_unknown_story_id_errors_to_stderr_naming_where_it_looked(status_root, capsys):
+    """Every runs directory it looked in is named: the primary checkout's and
+    the one worktree's."""
     make_run(status_root, "story-001")
+    config = harness_config.load_config(status_root)
+    worktree = conftest.run_root_for(status_root, "story-001")
 
     assert run_status.main(status_root, "story-999") != 0
     captured = capsys.readouterr()
     assert "story-999" in captured.err
     assert captured.out == ""
+    for tree in (status_root, worktree):
+        assert either_spelling(tree / config["runs_dir"], captured.err), captured.err
 
 
 def test_detail_with_unreadable_state_errors(status_root, capsys):
@@ -242,8 +310,8 @@ def test_the_lines_printed_before_this_story_are_printed_unchanged(
                           name="run_status_without_the_entry_rows",
                           tmp_path=tmp_path)
 
-    text = run_status.format_detail(status_root, "story-001")
-    before = without.format_detail(status_root, "story-001")
+    text = run_status.format_detail(status_root, "story-001", now=NOW)
+    before = without.format_detail(status_root, "story-001", now=NOW)
 
     assert text != before
     kept = [line for line in text.splitlines()

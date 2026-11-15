@@ -101,7 +101,7 @@
     },
     "runs_dir": {
       "type": "string",
-      "description": "Directory, relative to the target root, holding per-run state, events and artifacts. Defaults to .harness/runs. Also what l5-status lists."
+      "description": "Directory, relative to the target root, holding per-run state, events and artifacts. Defaults to .harness/runs. l5-status looks for a story's run folder under this directory in every working tree of the repository — the tree on the story's branch first, then the others — rather than in the tree it is invoked from alone."
     },
     "source_dirs": {
       "type": "array",

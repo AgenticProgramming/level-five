@@ -10511,6 +10511,26 @@ def completion_commit_message(
 MERGE_BULLETS = ("* ", "- ")
 
 
+def _completion_lines(message: str) -> Iterable[str]:
+    """Each line of `message` in order, as the completion shape is compared
+    against it.
+
+    The line is stripped, and where it opens with one of `MERGE_BULLETS` that
+    bullet is removed and what remains is stripped again. This is the one
+    statement of how a line is tidied before the completion subject is looked
+    for in it, so `_carries_completion_subject` and `finished_stories` read the
+    same lines and cannot come to disagree about which shapes a completion
+    may arrive in.
+    """
+    for line in message.splitlines():
+        text = line.strip()
+        for bullet in MERGE_BULLETS:
+            if text.startswith(bullet):
+                text = text[len(bullet):].strip()
+                break
+        yield text
+
+
 def _carries_completion_subject(message: str, story_id: str) -> bool:
     """Whether any line of `message` names `story_id` in the completion shape.
 
@@ -10523,12 +10543,7 @@ def _carries_completion_subject(message: str, story_id: str) -> bool:
     completion.
     """
     prefix = completion_commit_subject(story_id, "")
-    for line in message.splitlines():
-        text = line.strip()
-        for bullet in MERGE_BULLETS:
-            if text.startswith(bullet):
-                text = text[len(bullet):].strip()
-                break
+    for text in _completion_lines(message):
         if text.startswith(prefix) and text != prefix:
             return True
     return False
@@ -10570,19 +10585,8 @@ def completion_commits(target_root: Path, branch: str, story_id: str) -> list[st
     the check refuses only on positive evidence of finished work, the same
     one-directional bias `dirty_paths` and `unchanged_since_escalation` take.
     """
-    if _git(target_root, "rev-parse", "--verify", branch).returncode != 0:
-        return []
-    result = _git(
-        target_root, "log", "--format=%h%x1f%s%x1f%b%x1e", branch
-    )
-    if result.returncode != 0:
-        return []
     found = []
-    for record in result.stdout.split("\x1e"):
-        fields = record.strip("\n").split("\x1f")
-        if len(fields) != 3:
-            continue
-        sha, subject, body = fields
+    for sha, subject, body in _commit_records(target_root, branch):
         message = f"{subject}\n{body}"
         if COMPLETION_COMMIT_MARKER not in message:
             continue
@@ -10592,6 +10596,77 @@ def completion_commits(target_root: Path, branch: str, story_id: str) -> list[st
         # completion's subject is the pull request's title, and that is what a
         # reader scanning the trunk sees.
         found.append(f"{sha} {subject}")
+    return found
+
+
+def _commit_records(target_root: Path, ref: str) -> list[tuple[str, str, str]]:
+    """Every commit reachable from `ref` as (abbrev sha, subject, body), newest
+    first.
+
+    The one read of a ref's history both `completion_commits` and
+    `finished_stories` make, so the two ask git the same question and parse the
+    answer the same way. A ref that does not resolve, a root that is not a git
+    repository and a git that fails all answer with no commits.
+    """
+    if _git(target_root, "rev-parse", "--verify", ref).returncode != 0:
+        return []
+    result = _git(target_root, "log", "--format=%h%x1f%s%x1f%b%x1e", ref)
+    if result.returncode != 0:
+        return []
+    records = []
+    for record in result.stdout.split("\x1e"):
+        fields = record.strip("\n").split("\x1f")
+        if len(fields) == 3:
+            records.append((fields[0], fields[1], fields[2]))
+    return records
+
+
+def finished_stories(target_root: Path, ref: str) -> dict[str, list[str]]:
+    """Which stories' finishing commits `ref` carries, answered in one pass.
+
+    Each story id mapped to its "<abbrev sha> <subject>" lines, newest first —
+    for every story id, exactly what `completion_commits(target_root, ref,
+    story)` answers, and no story id for which it answers nothing. The
+    recognition is the same function's, not a second spelling of it: the ref's
+    history is read once through `_commit_records`, the commits considered are
+    the ones carrying `COMPLETION_COMMIT_MARKER`, and a story is named only
+    where `_carries_completion_subject` says the message carries its completion
+    subject.
+
+    Only story ids are named. A candidate is the text before a ": " on a line
+    of such a commit, kept where the whole of it has the shape story ids are
+    read with (`story_ids.STORY_NUMBER`) — so the line a squash folds into its
+    body naming an escalation reason, or a sentence that happens to hold a
+    colon, is not a story this ref finished, even where `completion_commits`
+    asked about that text would find a commit.
+
+    Asked story by story through `completion_commits`, the same question would
+    cost one pass over the ref per story asked about; this is one pass.
+    """
+    # Imported here rather than at module scope: story_ids imports this module.
+    import story_ids
+
+    separator = completion_commit_subject("", "")
+    found: dict[str, list[str]] = {}
+    for sha, subject, body in _commit_records(target_root, ref):
+        message = f"{subject}\n{body}"
+        if COMPLETION_COMMIT_MARKER not in message:
+            continue
+        named: list[str] = []
+        for text in _completion_lines(message):
+            start = 0
+            while True:
+                at = text.find(separator, start)
+                if at < 0:
+                    break
+                candidate = text[:at]
+                if (candidate not in named
+                        and story_ids.STORY_NUMBER.fullmatch(candidate)
+                        and _carries_completion_subject(message, candidate)):
+                    named.append(candidate)
+                start = at + 1
+        for story in named:
+            found.setdefault(story, []).append(f"{sha} {subject}")
     return found
 
 
@@ -11560,6 +11635,23 @@ def _report_branch_on_remote(target_root: Path, branch: str) -> None:
         print(said, file=sys.stderr)
     except Exception:  # noqa: BLE001 - a report may not fail a refusal
         pass
+
+
+def _refuse_finished_on_base(base: str, commits: list[str]) -> int:
+    """Refuse a run of a story whose finishing commit the base already carries.
+
+    The branch half of this check cannot see it once the story's branch has
+    been deleted after its merge, which cleanup does to every merged story;
+    this half names the base and each finishing commit found on it.
+    """
+    return refuse(
+        f"The base {base} already carries this story's finishing work, so a "
+        f"run would cut a new branch and run a story that has already "
+        f"finished:",
+        commits,
+        f"The story has already been merged into {base}; the right response is "
+        f"a new story describing what is still wanted, not a re-run.",
+    )
 
 
 def _commits_the_tree_it_ends_on(escalate):
@@ -12984,22 +13076,30 @@ def run_story(
     if exception_problems:
         return refuse_bad_story(story_path, exception_problems)
 
-    # Pre-flight: refuse a run onto a branch that already holds this story's
-    # finished work. `resolve_run_root` returns to an existing worktree for the
+    # Pre-flight: refuse a run of a story whose work is already finished, asked
+    # of the story branch here and of the base further down. This one reads the
+    # story branch: `resolve_run_root` returns to an existing worktree for the
     # branch, and `worktrees.add` cuts a new one onto the existing branch rather
     # than resetting it, so deleting only the run directory puts the implementer
     # in a repository where the story is already done, the tester finds the
     # tests written and passing, the verifier verifies a tree that genuinely
     # satisfies the story, and the run reports success having changed nothing.
+    # The branch alone is not enough, because the branch of a merged story is
+    # deleted at cleanup and a branch that does not resolve carries nothing, so
+    # the second check, below the base's resolution and refresh, asks the same
+    # question of the base: a story the base has finished is refused whether or
+    # not its branch still exists.
     #
-    # The evidence is deliberately a *finished run* — `_complete`'s own commit,
-    # recognized by its subject and marker — and not the existence of commits on
-    # the branch. Those are different statements, and only the first is what
-    # makes a re-run pointless: an escalation already leaves two commits, so an
+    # The evidence for both is deliberately a *finished run* — `_complete`'s own
+    # commit, recognized by its subject and marker — and not the existence of
+    # commits. Those are different statements, and only the first is what makes
+    # a re-run pointless: an escalation already leaves two commits, so an
     # ahead-of-base test would refuse every escalated resume, and a later design
     # that commits partial progress would have to unpick a check written that
-    # way. It is base-free for the same reason, so it still holds when the
-    # developer is standing on the branch a completed run left them on.
+    # way. The branch check is base-free for the same reason, so it still holds
+    # when the developer is standing on the branch a completed run left them on.
+    # Both refuse only on that positive evidence: a ref that cannot be read
+    # refuses nothing.
     #
     # A loaded state recording `completed` keeps its own refusal below: that one
     # has the run directory to point at and says more.
@@ -13057,6 +13157,23 @@ def run_story(
         )
         if problems:
             return _refuse_base(resolved_base, problems)
+
+    # Pre-flight: the base half of the finished-story check described above the
+    # branch half. Asked of the base and of its remote-tracking counterpart,
+    # after the refresh above where one is made, through the same recognition
+    # the branch half uses. A base that cannot be read and a base carrying only
+    # this story's escalation commit refuse nothing; a `completed` state keeps
+    # its own refusal below.
+    if not (state and state.status == "completed"):
+        finished_on_base: list[str] = []
+        for ref in (resolved_base, _base_tracking_ref(target_root, resolved_base)):
+            if ref:
+                finished_on_base += [
+                    line for line in completion_commits(target_root, ref, story_id)
+                    if line not in finished_on_base
+                ]
+        if finished_on_base:
+            return _refuse_finished_on_base(resolved_base, finished_on_base)
 
     # Pre-flight: a run commits the tree it ends on, so it has to start from a
     # tree it can account for. Which runs this applies to is decided by the

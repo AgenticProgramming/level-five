@@ -1,0 +1,21 @@
+def render(summary: outbox.Summary) -> str:
+    """What a sweep did, in one line.
+
+    One rendering shared by the sites that mention a queue in passing — the
+    two coordinator sweeps and the l5-status listing — so they say the same
+    thing about the same queue rather than each composing their own sentence.
+    `l5-sync` keeps its own multi-line report: a terminal invocation the
+    developer asked for says more than an aside inside a run.
+    """
+    line = (
+        f"outbox: landed {summary.landed}, pending {summary.pending}, "
+        f"failed {summary.failed}, poisoned {summary.poisoned}"
+    )
+    if not summary.transport:
+        # "was used" rather than "is configured": l5-status renders through
+        # here and reads no configuration key at all, so a queue it reports
+        # must read identically whether or not sync_command is set.
+        line += "; no transport was used, so nothing was filed"
+    for note in summary.notes:
+        line += f"; {note}"
+    return line

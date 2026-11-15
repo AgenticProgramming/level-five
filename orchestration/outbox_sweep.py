@@ -69,10 +69,10 @@ def _transport_module():
     scope.
 
     Two reasons, the same pair the queue module's own deferred import of the
-    coordinator carries. `render` and the queue reading beside it are wanted by
-    l5-status, which builds no transport and spawns no subprocess for the
-    outbox, and a module-scope import would pull the one module in the harness
-    that does spawn one into that path. And a caller that never builds a
+    coordinator carries. `counts` is wanted by l5-status, which builds no
+    transport and spawns no subprocess for the outbox, and a module-scope
+    import would pull the one module in the harness that does spawn one into
+    that path. And a caller that never builds a
     transport pays nothing for the capability.
     """
     import command_transport
@@ -184,23 +184,37 @@ def drain(queue: Path, transport, harness_root: Path | None = None,
                        limit=limit, reclaim_after=reclaim_after)
 
 
-def render(summary: outbox.Summary) -> str:
-    """What a sweep did, in one line.
+def counts(summary: outbox.Summary) -> str:
+    """What the queue holds, in the words both a sweep and the status use.
 
-    One rendering shared by the sites that mention a queue in passing — the
-    two coordinator sweeps and the l5-status listing — so they say the same
-    thing about the same queue rather than each composing their own sentence.
-    `l5-sync` keeps its own multi-line report: a terminal invocation the
-    developer asked for says more than an aside inside a run.
+    The composition of the counts alone, shared by `render` below and by the
+    l5-status queue line, so the two cannot come to report one queue in two
+    shapes. It says nothing about filing or a transport: a status report reads
+    the queue and files nothing, so a clause about what was filed belongs to a
+    sweep's line and not to this one.
     """
-    line = (
+    return (
         f"outbox: landed {summary.landed}, pending {summary.pending}, "
         f"failed {summary.failed}, poisoned {summary.poisoned}"
     )
+
+
+def render(summary: outbox.Summary) -> str:
+    """What a sweep did, in one line.
+
+    One rendering shared by the two coordinator sweeps, so they say the same
+    thing about the same queue rather than each composing their own sentence.
+    The counts are composed by `counts` above, which the l5-status queue line
+    reads too; what this adds is what a sweep did — whether a transport was
+    used, and the notes the drain left. `l5-sync` keeps its own multi-line
+    report: a terminal invocation the developer asked for says more than an
+    aside inside a run.
+    """
+    line = counts(summary)
     if not summary.transport:
-        # "was used" rather than "is configured": l5-status renders through
-        # here and reads no configuration key at all, so a queue it reports
-        # must read identically whether or not sync_command is set.
+        # "was used" rather than "is configured": a sweep inside a run that
+        # built no transport reports through here exactly as one whose command
+        # is unset does, because neither filed anything.
         line += "; no transport was used, so nothing was filed"
     for note in summary.notes:
         line += f"; {note}"

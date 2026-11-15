@@ -1,0 +1,459 @@
+story:
+  id: story-229
+  title: l5-status lists every story in flight wherever its work lives, by the stage of its life it is in and how long it has been there, and every story the repository has run under -d
+  description: |
+    l5-status is meant to tell a developer what is happening to their
+    stories, and today it cannot see any story that is actually happening.
+    Planning sessions and runs moved into working trees of their own beside
+    the repository, and l5-status still reads only the run folders of the
+    checkout it is started in. On 2026-11-14, with four stories running, it
+    listed 120 runs that had finished months earlier and none of the four.
+    The assist agent is pointed at the same stale folders, and every listing
+    ends with a line that reads as though filing had failed.
+
+    This story makes l5-status, with no arguments, list every story still in
+    flight, wherever its work lives: being planned, waiting for approval,
+    approved but not yet run, running and at which stage, paused, escalated,
+    or finished and waiting to be merged. Each row says where the work is and
+    how long the story has been in that state, in days, hours and minutes,
+    and a row that has sat for a day or more is highlighted, so a run that
+    died days ago and still says "running" stands out. A story leaves the
+    listing once the base branch carries its finished work. With -d it also
+    lists every other story the repository knows: every committed plan,
+    every story the committed history records, and every story whose
+    finished work the base branch carries, marking each one the base has
+    finished as merged. The assist agent is told to find live runs through
+    the listing, and the queue line says only what the queue holds.
+
+    It leaves alone what a run records about itself and how a run or a
+    planning session chooses where to work. Beyond the status it changes one
+    thing about a run, found while planning this: a run refuses to start a
+    story the base branch has already finished, where today it refuses only
+    while that story's own branch still exists, and the branch of every
+    merged story is deleted at cleanup, so any finished story can be run
+    again from scratch. The status itself reads no tracker, contacts no
+    remote and writes nothing. This story was planned from the brief filed
+    under 287, which already covers the briefs once filed as #26, #64 and #70.
+
+    What the listing looks like, illustrated with the runs in flight at
+    12:19 on 2026-11-14. Column names, labels and exact layout are the
+    implementer's to choose; the criteria hold what each row says, not how
+    it is spelled.
+
+        STORY      STATE          STAGE        RETRIES  AGE        QUIET FOR  WHERE
+        story-224  running        verifier     0        0d 04h44m  0d 00h00m  /Users/jerodw/.../level-five-worktrees/story-224
+        story-226  running        verifier     1        0d 03h46m  0d 00h00m  /Users/jerodw/.../level-five-worktrees/story-226
+        story-227  running        implementer  0        0d 03h21m  0d 00h00m  /Users/jerodw/.../level-five-worktrees/story-227
+        story-228  running        implementer  0        0d 02h36m  0d 00h11m  /Users/jerodw/.../level-five-worktrees/story-228
+        story-229  being planned  -            -        0d 00h32m  -          /Users/jerodw/.../level-five-worktrees/story-229
+
+        outbox: landed 0, pending 0, failed 0, poisoned 0
+          at /Users/jerodw/.../level-five/.harness/outbox
+        receipts: ... held, poisoned 0
+          at /Users/jerodw/.../level-five/.harness/receipts
+
+    AGE is how long the story has been in the state shown; QUIET FOR is how
+    long since the run last recorded anything. A row whose AGE has a day
+    count above zero prints in red on a terminal. -d adds every other story
+    the repository knows below the same columns, for example
+    "story-001  merged  -  -" and "story-081  merged  -  1"; a story the base
+    has not finished shows the status its latest record carries, or that it
+    has no recorded run.
+
+    Today. scripts/l5-status:24 resolves the target with
+    harness_config.find_target_root(Path.cwd()), and
+    orchestration/run_status.py:151-155 lists target_root / runs_dir. A run
+    works in the tree story_coordinator.resolve_run_root answers
+    (orchestration/story_coordinator.py:2860), a worktree at
+    worktrees.worktree_path; a planning session works in a worktree standing
+    on no branch at that same derived path (scripts/l5-plan:304-305), and its
+    branch is named only on approval. format_detail raises "no run found" for
+    a run running normally in its worktree (run_status.py:188-191).
+    format_queue returns before appending the receipts section when the
+    queue cannot be listed (run_status.py:68-69, :109). outbox_sweep.render
+    appends "; no transport was used, so nothing was filed" whenever no
+    transport ran (orchestration/outbox_sweep.py:200-204), and the listing
+    never builds one.
+
+    Every working tree, through worktrees.working_trees. A tree standing on
+    a story branch (a branch whose name, with the configured prefix removed,
+    is a story id by the pattern story_ids already uses, and which
+    story_coordinator.story_branch builds for that id) holds that story's
+    run folder, read through story_coordinator.load_state. Status, stage and
+    retry count are shown as the state records them; run_status.py names no
+    status of its own, which tests/test_capacity_pause.py holds. A tree on a
+    story branch whose story has no run folder in any tree is a story
+    approved but not yet run. A tree standing on no branch, at the path
+    worktrees.worktree_path derives for the story branch of the id its
+    directory names, is a planning tree: plan_approval.find_waiting_plan
+    says whether its plan is waiting for approval, and otherwise it is being
+    planned. No planning lock is taken or probed. Every other tree, the
+    primary checkout on the base among them, belongs to no story.
+
+    Every story branch this clone knows that no tree stands on, local or
+    remote-tracking, that carries commits the base does not have.
+    Remote-tracking matters: an approved plan whose run offer was declined
+    lives only there, because l5-plan removes its tree and local branch
+    (scripts/l5-plan:1212-1228). Such a story, when no tree holds its run
+    folder, is finished and waiting to be merged where the branch carries
+    its completion commit (story_coordinator.completion_commits), and
+    approved but not yet run otherwise. The enumeration is the one
+    story_ids.highest_known already makes (orchestration/story_ids.py:104-112),
+    extracted so both read one function.
+
+    A story's run folder is the one in the tree standing on its branch;
+    where that tree holds none, or no tree stands on its branch, it is
+    looked for in every tree's runs directory, the primary checkout's
+    included. That still finds a run started in the primary checkout on its
+    branch after the checkout moved back to the base. A folder whose story
+    has neither a tree on its branch nor an unmerged branch is never read,
+    so the old folders in the primary checkout (story-001 to story-129, all
+    completed) stop appearing, story-061 and story-063 among them.
+
+    Merged. A story whose completion commit the base carries (the branch
+    story_coordinator.resolve_base answers, locally or at its remote-tracking
+    counterpart, story_coordinator._base_tracking_ref) is left out of the
+    default listing. The recognition is completion_commits', which finds a
+    merge, a rebase and a squash, asked through the one-pass answer
+    described under -d below. Where the base resolves to nothing, nothing is
+    hidden and the listing says so.
+
+    How long. The day count always present, then zero-padded hours and
+    minutes: 0d 04h45m. For a story with a run, the time since the latest
+    entry in the run's execution-history.json whose kind the execution log's
+    declaration names (today resumed, capacity-paused, escalated,
+    budget-stopped and story-completed in
+    schemas/cross-run-history.schema.json), or since its first entry where
+    there is none, so a run resumed an hour ago after days escalated reads
+    one hour. The kinds are read through
+    story_coordinator.history_log_declarations and execution_log_name, never
+    spelled in run_status.py. Beside it, the time since that history's
+    latest entry of any kind. Being planned: since the planning record
+    l5-plan writes when it creates the tree (plan_approval.PLANNING_RECORD).
+    Waiting for approval: since the plan file was last written. Approved or
+    finished on a branch with no run: since the branch's tip commit. A
+    source that is missing, unreadable or in the future gives no figure
+    rather than a wrong one. The current time is a parameter, so a test
+    supplies its own.
+
+    Highlight. A row whose AGE has a day count above zero prints in red when
+    standard output is a terminal (plan_run_offer.can_prompt answers that)
+    and NO_COLOR is unset or empty. Anywhere else (a pipe, a file, the
+    assist agent's shell, a test) the output is plain text.
+
+    -d / --details. Every in-flight row, and then every other story the
+    repository knows, once each: every plan committed in the primary working
+    tree's stories directory, every story the committed execution log there
+    records, and every story whose finishing commit the base carries. Each
+    is marked merged where the base carries its finishing commit; otherwise
+    it shows the status of its most recent record by timestamp; otherwise it
+    is marked as having no recorded run. Its retry count is its most recent
+    record's, where it has one. The log is read with
+    story_coordinator.read_history over the primary working tree's history
+    directory (worktrees.primary_root, harness_config.history_dir) and
+    located by execution_log_name. Which stories the base has finished is
+    answered in one pass over the base's history by a function added beside
+    story_coordinator.completion_commits and built on the same recognition
+    (_carries_completion_subject and COMPLETION_COMMIT_MARKER), so the two
+    cannot disagree; asked story by story through completion_commits, the
+    same question would cost one pass over the base per committed plan. "No
+    recorded run" rather than "never run", because a target that prunes its
+    history loses the records of stories that did run. A history that
+    cannot be read is reported and everything else is still printed.
+    Nothing here names this repository's stories: on this repository it
+    marks nearly every story from story-001 on as merged.
+
+    When git cannot list the trees, the listing says so and lists every run
+    folder in the tree it was invoked from, as it stands: the bias
+    worktrees.primary_root already takes, answering with the tree it was
+    given when git cannot say.
+
+    One story's detail. l5-status <story-id> finds the run folder the way
+    the listing does, prints where it is and both figures beside the rows it
+    prints today, and for a story with no run folder anywhere fails naming
+    where it looked.
+
+    The queue and the receipts. The caller composes the two sections, so a
+    directory that cannot be listed costs only its own section (the case
+    once filed as #26). The queue line gives the counts through the part of
+    outbox_sweep.render that composes them, shared rather than copied, and
+    says nothing about filing or a transport. The coordinator's sweeps keep
+    their lines word for word.
+
+    A finished story is not run again. run_story's pre-flight
+    (orchestration/story_coordinator.py:11899-11922) refuses a run whose
+    story branch carries the story's completion commit, through
+    _refuse_finished_branch. completion_commits answers nothing for a branch
+    that does not resolve, so a story whose branch was deleted after it
+    merged passes that check, and the run cuts a new branch from the base
+    and runs the finished story again. The existing test of a re-run after a
+    merge (tests/test_completion_survives_merge.py:760) points the story
+    branch at the trunk rather than deleting it, so it never reaches this
+    case. The pre-flight also asks whether the base, locally or at its
+    remote-tracking counterpart after the refresh the pre-flight already
+    makes, carries the story's completion commit, and refuses when it does,
+    naming the base and each finishing commit found, above every act: no
+    run directory, no state, no branch, no worktree, no agent. It refuses
+    only on that positive evidence, as the branch check does: a base that
+    cannot be read refuses nothing, and a base carrying only the story's
+    escalation commit refuses nothing. Every way a run starts (l5-run,
+    l5-plan's run offer, the approval l5-run asks for a waiting plan)
+    reaches this one pre-flight.
+
+    The assist agent. prompts/assist.md:9-10 sends it to .harness/runs/ and
+    .harness/logs/ of the tree it starts in, and :22 forbids modifying run
+    state there. It is told instead that a story's run folder and log are in
+    the tree its work lives in, which "$L5_HARNESS_ROOT/scripts/l5-status"
+    names (l5-assist sets that variable), that -d lists every story the
+    repository has run, and that run state is not to be modified in any
+    tree. The decision-log paragraph (:37-68) stays as it is.
+
+    What the change could break, question by question.
+
+    Another path doing the same job. The detail view and the listing must
+    find a story's run the same way, so both use one resolution. The
+    coordinator's sweeps and the status line share the composition of the
+    counts, so the counts cannot drift, while each sweep keeps its own
+    clause about the transport. The assist prompt must send the agent where
+    the listing looks. scripts/l5-sync keeps its own drain report, which is
+    true of an explicit drain. Every way a run starts reaches the one
+    pre-flight that gains the base check, so no second starting path needs
+    it. Looked in: the declared source directories, tests/,
+    .harness/docs/ARCHITECTURE.md, and beyond them README.md,
+    plugin/skills/, .harness/standards/, .harness/config.yaml, templates/
+    and the installed .harness/scripts/.
+
+    The second time through. The listing keeps no state and recomputes on
+    every invocation. A resumed run's age restarts at its resume. A plan
+    approved at run time moves from waiting for approval to approved or
+    running as its tree is stood on the branch. A resume works in the tree
+    its earlier entry used, so its row stays where it was. The base check
+    runs on every entry: a resumed story that has not finished has no
+    finishing commit on the base and is not refused, a completed state keeps
+    the refusal it already has, and a re-run of a merged story is refused
+    every time it is tried.
+
+    Validation that cannot fail. Today's listing reads the invoked tree's
+    run folders, so a test that plants the run in that same tree passes
+    either way. Every fixture puts the work where it really lives (a run in
+    a worktree, a plan in a planning tree, a plan commit on a
+    remote-tracking branch, a merge and a squash on the base) and lists from
+    another tree, so the listing as it stands today fails each one. Ages are
+    checked against a supplied clock, and the highlight with the terminal
+    decision supplied. The re-run test deletes the story branch after the
+    merge, the case the existing test never reaches, and its control is the
+    same target with only the escalation on the base, where the run starts.
+
+    Absent or unreadable values. Git cannot list the trees: said, and the
+    invoked tree is read. A state file missing or unparseable: the row says
+    unreadable, as today. A tree registered but gone from disk: the row says
+    so. The base resolves to nothing: nothing hidden, and said. The history
+    cannot be read: reported, the rest printed. Queue or receipts
+    unreadable: each reported in its own section, the other printed. A
+    timestamp missing, unreadable or in the future: no figure. No terminal,
+    or NO_COLOR set: plain text. All of it is told in the listing itself,
+    and a listing still exits zero. For the run's base check, a base that
+    cannot be read is no evidence of a finished story, so the run is not
+    refused for it; the base pre-flight beside it already refuses a base
+    that does not resolve.
+
+    Written statements made untrue. The scripts/l5-status docstring; the
+    module, format_queue and format_listing docstrings in run_status.py;
+    render's docstring and comment and _transport_module's docstring in
+    outbox_sweep.py; the runs_dir description in
+    schemas/harness-config.schema.json ("Also what l5-status lists.");
+    README.md:46 and :88; prompts/assist.md:9-10 and :22;
+    story_ids.highest_known's docstring if its body moves; the comment above
+    the finished-branch check in story_coordinator.py (:11899-11918), which
+    describes the check as reading the branch alone; the descriptions of the
+    listing and of the run's pre-flight in .harness/docs/ARCHITECTURE.md
+    (:226, :2152, :2674, the pre-flight table above :520, and wherever else
+    it describes either); and the docstrings of the tests rewritten.
+    scripts/l5-run's docstring and README.md describe no finished-story
+    refusal, so neither needs a sentence for it. Checked and still true:
+    outbox.py:618 and :1157, inspection.py:41, scripts/l5-sync:10,
+    story_coordinator.py:2193 and :4456, read_history's docstring (it names
+    the callers it serves, not an exclusive list),
+    plugin/skills/file-a-brief/SKILL.md:52 and .harness/standards/areas.md:63.
+    Looked in the same places as above.
+
+    A second implementation. Searched the system (orchestration/, scripts/)
+    and the machinery that validates it (tests/conftest.py, the fixtures and
+    the test helpers). Every question the listing asks already has an answer
+    that is reused rather than copied: working_trees, worktree_path,
+    primary_root, story_branch, resolve_run_root, resolve_base,
+    _base_tracking_ref, completion_commits, load_state, find_waiting_plan,
+    read_history, execution_log_name, history_log_declarations, can_prompt,
+    the counts inside render, and the story-id pattern in story_ids. The one
+    inline answer, highest_known's enumeration of story branches, is
+    extracted so the listing does not spell it again. Which stories the base
+    has finished, asked for every committed plan, gets a one-pass function
+    beside completion_commits built on its recognition, so a finishing
+    commit is still recognised in one place; the run's base check asks the
+    same recognition and refuses through the shared refuse. On the test
+    side, the fixtures build their repositories and trees with
+    conftest.init_repository, run_root_for, run_dir_for and
+    worktree_a_run_left. Only the duration format and the highlight are new.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) Rebuild the default listing in orchestration/run_status.py - enumerate the working trees and the story branches, classify each story's stage of life, leave out the stories the base has finished, find each run folder where it lives, and give each row where its work is, how long it has been in its state and, for a run, how long since it last recorded anything, highlighting on a terminal a row a day or more in its state.
+  - (implementer) Add -d / --details to the listing - every other story the repository knows, from committed plans, recorded stories and stories the base has finished, each once, marked merged where the base carries its finishing commit, otherwise with its latest record's status, otherwise as having no recorded run.
+  - (implementer) Add, beside story_coordinator.completion_commits, one function that answers in a single pass over a ref's history which stories' finishing commits it carries, built on the recognition completion_commits uses, and use it for both the default listing's merged check and -d.
+  - (implementer) Make run_story's pre-flight refuse a story whose finishing commit the base carries, locally or at its remote-tracking counterpart, above every act, and correct the comment above the finished-branch check.
+  - (implementer) Make l5-status <story-id> find the run folder where it lives and print where it is with both figures; a story with no run folder anywhere fails naming where it looked.
+  - (implementer) Compose the queue and receipt sections in the caller so neither suppresses the other, and give the status queue line the counts through the part of outbox_sweep.render that composes them, without the clause about filing, leaving the sweeps' lines unchanged.
+  - (implementer) Extract story_ids.highest_known's enumeration of story branches into one function that it and the listing both read.
+  - (implementer) Give scripts/l5-status the -d / --details flag and its usage text, keeping it a thin entry point.
+  - (implementer) Point prompts/assist.md at the listing for finding the tree a story's run lives in, and extend its rule against modifying run state to every tree.
+  - (implementer) Correct the statements the change makes untrue - the scripts/l5-status docstring; run_status.py's module, format_queue and format_listing docstrings; render's docstring and comment and _transport_module's docstring in outbox_sweep.py; the runs_dir description in schemas/harness-config.schema.json; README.md's observability paragraph and its l5-status row; highest_known's docstring if its body moves.
+  - (tester) Write the tests that hold the new behaviour, building their repositories and trees through the existing helpers in tests/conftest.py, and rewrite the existing status tests that held the old listing.
+  - (documenter) Bring .harness/docs/ARCHITECTURE.md in line with what the listing now reads and prints and with the run's new pre-flight refusal.
+
+acceptance_criteria:
+  - Invoked from any tree of a repository, the primary checkout or any worktree, the default listing lists each story whose run works in any of the repository's trees, not only the one it was invoked from, with the status, stage and retry count its state records and where its work is.
+  - A planning tree whose plan is not yet written is listed as being planned, and one holding an uncommitted plan as waiting for approval, by the same answer plan_approval.find_waiting_plan gives; no planning lock is taken or probed.
+  - A tree standing on a story branch whose story has no run folder in any tree is listed as approved but not yet run.
+  - A story branch no tree stands on, local or remote-tracking, that carries commits the base does not have and whose story has no run folder in any tree, is listed as finished and waiting to be merged where it carries its completion commit, and as approved but not yet run otherwise.
+  - A story with a tree on its branch, or an unmerged branch, whose run folder sits in some other tree's runs directory, the primary checkout's among them, is listed with the status and stage that folder records.
+  - A story whose completion commit the base carries, whether merged, rebased or squashed, on the local base or its remote-tracking counterpart, is absent from the default listing.
+  - A run folder whose story has neither a tree on its branch nor an unmerged branch is not listed by default, wherever it sits.
+  - Each row gives how long the story has been in the state shown, as a day count always present followed by hours and minutes; a row with a run also gives how long since the run last recorded anything; a row whose source is missing, unreadable or in the future gives no figure.
+  - A run resumed after a stop shows the time since its resume, not since its first start.
+  - A row whose age has a day count above zero is highlighted when standard output is a terminal and NO_COLOR is unset or empty, and no row is highlighted otherwise.
+  - The -d listing lists, once each, every story in flight and every other story the repository knows - every plan committed in the primary working tree's stories directory, every story the committed execution log there records, and every story whose finishing commit the base carries. Each story not in flight is marked merged where the base carries its finishing commit; otherwise it carries the status of its most recent record; otherwise it is marked as having no recorded run. A history that cannot be read is reported and the rest is still printed.
+  - For any ref, the stories the one-pass answer names are exactly those for which completion_commits finds a finishing commit on that ref, and completion_commits answers what it answered before.
+  - A run of a story whose finishing commit the base carries, locally or at its remote-tracking counterpart, is refused whether or not the story's branch still exists, before it creates a run directory, a state file, a branch or a worktree and before any agent is invoked; the refusal names the base and the finishing commits it found.
+  - A run of a story the base carries no finishing commit for, none at all or only its escalation commit, is not refused by that check.
+  - l5-status <story-id> finds a story's run folder from any tree, says where it is, and for a story with no run folder anywhere exits non-zero naming where it looked.
+  - A queue directory that cannot be listed leaves the receipt section printed, and a receipt directory that cannot be listed leaves the queue section printed.
+  - The status queue line reports what the queue holds and says nothing about filing or a transport; the lines the coordinator's sweeps write inside a run are unchanged; the counts are composed in one place both read.
+  - The status is read-only and offline - it writes no file, ref or lock in any tree or git directory, fetches nothing, contacts no remote, invokes no tracker command and builds no transport.
+  - Where git cannot list the repository's working trees, the listing says so and lists the run folders of the tree it was invoked from.
+  - Every value the status reads to decide what to list - branch prefix, stories directory, runs directory, history directory, where worktrees live, the base, the remotes and the kinds that mark a change of state - comes from the target's configuration, git, or the shipped declarations; nothing in it names this repository's stories, numbers or paths.
+  - orchestration/run_status.py names no run status of its own.
+  - story_ids.highest_known and the listing read the story branches through one function, and highest_known answers what it answered before.
+  - The assist prompt directs the agent to the status listing to find the tree a story's run lives in, and its rule against modifying run state covers every tree.
+  - None of the texts named in the description as made untrue by this change still says that l5-status lists the run folders of the tree it is started in alone, or that the run's finished-story check reads the story branch alone.
+
+technical_plan:
+  implementation_steps:
+    - Extract the story-branch enumeration from story_ids.highest_known into one function naming the story branches this clone knows, local and remote-tracking, and have highest_known read it so its answer is unchanged.
+    - Add beside story_coordinator.completion_commits a function that reads a ref's history once and answers which stories' finishing commits it carries, deciding each with the recognition completion_commits uses (_carries_completion_subject together with COMPLETION_COMMIT_MARKER), so the two answers cannot disagree and completion_commits answers what it answered.
+    - In run_story's pre-flight, after the base is resolved and refreshed, refuse a story whose finishing commit the base carries, locally or at its remote-tracking counterpart, through the shared refuse and above every act, naming the base and the commits found; rewrite the comment above the finished-branch check to describe both checks.
+    - In orchestration/run_status.py, build each story's row from the working trees (worktrees.working_trees), the story branches (the extracted enumeration), and the run folders found where they live, classifying planning trees with plan_approval.find_waiting_plan and leaving out the stories the base has finished through the one-pass answer on the base and its remote-tracking counterpart.
+    - Compute each row's age and, for a run, the time since its last record, against a current time the caller supplies (main passes the real one), reading a run's state-changing kinds through history_log_declarations and execution_log_name; render them as a day count always present followed by zero-padded hours and minutes.
+    - Highlight a row whose age has a day count above zero only when plan_run_offer.can_prompt answers that standard output is a terminal and NO_COLOR is unset or empty; declare the state labels, column names and highlight once in the module, where tests read them.
+    - Add the -d listing - the union of the plans in the primary working tree's stories directory, the stories its execution log records (read_history over harness_config.history_dir of worktrees.primary_root, the log located by execution_log_name) and the stories the base has finished, each once, with the live row first.
+    - Where git cannot list the working trees, say so and list the invoked tree's run folders as they stand.
+    - Make the detail view find the run folder the way the listing does and print where it is and both figures; a story with no run folder anywhere fails naming where it looked.
+    - Compose the queue and receipt sections in the caller; split the composition of the counts out of outbox_sweep.render into a function render and the status line both read, so the sweeps' lines are unchanged and the status line drops the clause about filing.
+    - Give scripts/l5-status an argument parser taking -d / --details and an optional story id, still resolving the target through harness_config.find_target_root and handing everything else to run_status.
+    - Edit prompts/assist.md's first responsibility and its rule against modifying run state, leaving the decision-log paragraph as it is.
+    - Correct the remaining statements the description names as made untrue.
+  likely_file_changes:
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: The listing, -d, the detail view, the ages, the highlight and the composition of the queue and receipt sections.
+    - file: scripts/l5-status
+      stage: implementer
+      reason: The -d / --details flag and the usage text in its docstring.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The one-pass answer of which stories a ref has finished, beside completion_commits, and the pre-flight's refusal of a story the base has finished, with the comment above the finished-branch check.
+    - file: orchestration/outbox_sweep.py
+      stage: implementer
+      reason: The composition of the counts shared with the status line, and the docstrings and comment that describe the listing rendering through render.
+    - file: orchestration/story_ids.py
+      stage: implementer
+      reason: The enumeration of story branches extracted from highest_known so the listing reads the same function.
+    - file: prompts/assist.md
+      stage: implementer
+      reason: Where the assist agent finds a live run's folder and log, and the rule against modifying run state in any tree.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The runs_dir description says the directory is also what l5-status lists, which stops being the whole truth.
+    - file: README.md
+      stage: implementer
+      reason: The observability paragraph and the l5-status row of the command table describe the old listing.
+    - file: tests/test_the_status_lists_every_story_in_flight_wherever_its_work_lives.py
+      stage: tester
+      reason: The in-flight listing across trees and branches, the stories the base has finished, the old folders left out, read-only and offline, and the case where git cannot list the trees.
+    - file: tests/test_the_status_lists_every_story_the_repository_has_run.py
+      stage: tester
+      reason: The -d listing, and the one-pass answer agreeing with completion_commits.
+    - file: tests/test_the_status_says_how_long_each_story_has_been_where_it_is.py
+      stage: tester
+      reason: The age and the time since the last record against a supplied clock, the resumed run, and the highlight.
+    - file: tests/test_a_story_the_base_has_finished_is_not_run_again.py
+      stage: tester
+      reason: The run's refusal of a story whose finishing commit the base carries with its branch deleted, and its control with only the escalation on the base.
+    - file: tests/test_run_status.py
+      stage: tester
+      reason: Rewritten, because it held the old columns, the no-runs wording and runs read from the invoked tree.
+    - file: tests/test_l5_status_cli.py
+      stage: tester
+      reason: Rewritten, because it held the old columns, the no-runs wording and runs read from the invoked tree.
+    - file: tests/test_opportunistic_sweep.py
+      stage: tester
+      reason: Adapted where its listing tests read the runs section or the queue line.
+    - file: tests/test_the_queue_holds_work_and_the_index_holds_receipts.py
+      stage: tester
+      reason: Adapted where its listing tests read the runs section.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: Adapted if the runs_dir read in run_status.py that it anchors moves.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The description of the listing, the table of the run's pre-flight checks and the finished-story refusal.
+
+scope:
+  modify:
+    - orchestration/run_status.py
+    - scripts/l5-status
+    - orchestration/story_coordinator.py
+    - orchestration/outbox_sweep.py
+    - orchestration/story_ids.py
+    - prompts/assist.md
+    - schemas/harness-config.schema.json
+    - README.md
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/plan_approval.py (the approval question, what an approval commits, and the planning lock that keeps a run from offering a plan whose session is still open must not change; the listing calls find_waiting_plan as it is and takes no lock)
+    - orchestration/worktrees.py (how runs and planning sessions find, create and remove their trees must not change; the listing reads working_trees, worktree_path and primary_root as they are)
+    - orchestration/outbox.py (how the queue and the receipt index are read, and how a sweep claims an entry, belong to the outbox; the listing reads entry_files, read_entry, queue_dir and receipts_dir as they are)
+    - orchestration/inspection.py (its statement that the local index read is the read l5-status makes stays true, and the Inspector's dedupe is not part of this story)
+    - scripts/l5-sync (its own drain report, including its line that nothing was filed when no transport is configured, is true of an explicit drain and stays as it is)
+    - scripts/l5-plan (how a planning session creates, keeps and removes its tree and branch must not change)
+    - plugin/skills/file-a-brief/SKILL.md (its example title naming l5-status illustrates a title's form and stays correct)
+    - .harness/standards/areas.md (the observability area already covers the listing, and the vocabulary of areas is not this story's to change)
+
+verification_requirements:
+  - Confirm each behaviour the story adds is demonstrated by a test that fails against the files the story changes as they stood before the story; the criteria that preserve existing behaviour are confirmed by the existing tests that hold them or by comparing the story's own revisions.
+  - Confirm the fixtures build their repositories and trees through the existing helpers in tests/conftest.py rather than a scaffold of their own.
+  - Confirm no test holds a state label, column name, colour code or configured value to a specific spelling - each reads it from where the module or the configuration declares it, or supplies its own.
+  - Confirm the ages are checked against a supplied clock, and that no test bounds how long the listing takes.
+  - Confirm, by comparing the story's own starting and finishing revisions, that the lines the coordinator's sweeps write are unchanged.
+  - Confirm by reading that each text the description names as made untrue was corrected and each one it names as checked and still true was left alone.
+
+constraints:
+  - What a run records - state.json, events.log, execution-history.json - and how a run or a planning session chooses, creates and removes its tree are unchanged.
+  - Changes to orchestration/story_coordinator.py are limited to the one-pass answer of which stories' finishing commits a ref carries, to sharing the recognition completion_commits uses with it, and to the pre-flight's refusal of a story whose finishing commit the base carries, with the comment above the finished-branch check. No answer completion_commits gives changes, and no other refusal, routing decision or record a run makes changes; the listing calls load_state, story_branch, resolve_run_root, resolve_base, _base_tracking_ref, read_history, execution_log_name and history_log_declarations as they are.
+  - l5-status stays read-only and offline - no file, ref or lock written anywhere, no network, no tracker, no transport.
+  - run_status.py renders the status a state records and names none of its own.
+  - scripts/l5-status stays a thin entry point that resolves the target through the shared lookup, refusing exactly as the other entry points do without a configuration.
+  - No test pins a configurable value or a shipped vocabulary, and no test bounds wall-clock time.
+
+gaps_left:
+  - A run whose process died is still listed as running, with how long it has been running beside it and highlighted once that passes a day, because its state file still says running (a different part of the system - what a run records when its process dies - filed as #320)
+  - The queue section does not count an entry a sweep is holding as pending, so it can read pending 0 while an entry is being filed (a different part of the system - the outbox's readers of the local queue - filed as #273, which the developer chose to keep as its own story)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-14 13:15:34
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 287
