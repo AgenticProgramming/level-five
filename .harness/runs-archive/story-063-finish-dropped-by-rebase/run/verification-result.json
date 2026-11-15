@@ -1,0 +1,9 @@
+{
+  "status": "passed",
+  "retry_recommended": false,
+  "blocking_issues": [],
+  "unverified": [
+    "That the agent CLI accepts --max-budget-usd and enforces it inside an invocation. The suite drives a fake Popen and a fake runner, so what is verified here is that run_agent places the flag and its value in the command it builds; the CLI's own behaviour on that flag is outside anything the repository can demonstrate.",
+    "The derivation figures in the workflow's _reason strings (the 23-run distributions, the $124.98 and $67.88 run totals, the per-stage percentiles) and the $14.12 truncated invocation stated in ARCHITECTURE.md. The harness logs they were computed from are gitignored and reach no clone, so nothing readable from this repository confirms or refutes the numbers. The claim-support check reported no unsupported claim, and the tests hold each reason string to stating the ceiling it explains, which is the part that is checkable."
+  ]
+}

@@ -604,13 +604,18 @@ def test_the_schema_declares_declined_findings_optional_with_slug_and_reason():
 
 
 def test_the_schemas_description_says_what_the_field_is_and_is_not():
-    """Presence-as-signal on its siblings' terms, nothing routes on it, and
-    an unnamed slug is still filed as a brief whether or not declined here."""
+    """Presence-as-signal on its siblings' terms, nothing routes on it, and a
+    routed finding the attempt's verifications left is still filed as a
+    brief. Since story-228 a decline decides the finding it names rather than
+    changing nothing about what is filed, so the description says what is
+    filed of the findings left instead of saying a decline makes no
+    difference to it."""
     description = VERDICT_SCHEMA["properties"][DECLINED]["description"]
     assert "presence-as-signal" in description
     assert "Nothing routes on it" in description
     assert "brief" in description or "files" in description
-    assert "whether or not" in description
+    assert ("files at the run's completion every routed finding the attempt's "
+            "verifications left") in description
     assert "without a reason" in description
 
 

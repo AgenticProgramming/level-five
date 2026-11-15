@@ -1,0 +1,21 @@
+[2026-08-21 16:39:56] workflow started for story-061
+[2026-08-21 16:39:56] implementer stage started
+[2026-08-21 16:51:55] stage exception applied: implementer may create tests/test_escalation_resume.py
+[2026-08-21 16:51:55] implementer stage completed
+[2026-08-21 16:51:55] tester stage started
+[2026-08-21 17:10:08] self-routed: tester runs again in place (tester did not produce required artifacts: test-results.json, tester-changed-files.json); self-route 1 of 2
+[2026-08-21 17:10:08] tester stage started
+[2026-08-21 17:22:08] tester stage completed
+[2026-08-21 17:22:08] documenter stage started
+[2026-08-21 17:23:23] claim support check on documenter's documents reports nothing
+[2026-08-21 17:23:23] documenter stage completed
+[2026-08-21 17:23:23] verifier stage started
+[2026-08-21 17:27:33] self-routed: verifier runs again in place (verifier did not produce required artifacts: verification-result.json); self-route 1 of 1
+[2026-08-21 17:27:33] verifier stage started
+[2026-08-21 17:31:28] escalated: verifier did not produce required artifacts: verification-result.json; verifier has exhausted its self-route budget of 1
+[2026-08-21 22:41:33] resumed at stage verifier
+[2026-08-21 22:41:33] verifier stage started
+[2026-08-21 22:44:48] verification passed
+[2026-08-21 22:44:48] re-running the suite in a fresh clone with the story committed, to check that it still passes where the code ships; this takes as long as a suite run
+[2026-08-21 22:55:29] clean-clone suite passed with the story committed
+[2026-08-21 22:55:29] story completed on branch story/story-061

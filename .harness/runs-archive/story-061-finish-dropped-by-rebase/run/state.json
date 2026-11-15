@@ -1,0 +1,15 @@
+{
+  "story_id": "story-061",
+  "branch": "story/story-061",
+  "status": "completed",
+  "current_stage": "",
+  "retry_count": 0,
+  "verification_iterations": 1,
+  "artifacts": [],
+  "story_digest": "30e2077cd11bf06bc9cbbdac8dd49f48b2c8bc24eaa6b22a2e06d568fd90a321",
+  "escalation_commit": "d98f094a616774b11556a7920976ad9001fbdaca",
+  "harness_revision": "9e86a274f61bfa1a9e00503a248be3d35365e01c",
+  "self_route_count": 0,
+  "guidance_in_force": [],
+  "correction_pass_count": 0
+}

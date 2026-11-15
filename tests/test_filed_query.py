@@ -196,7 +196,7 @@ TEMPLATES = REPO_ROOT / "templates"
 
 #: Where a target's tracker commands are installed, and the reference commands
 #: themselves, derived from what the harness ships rather than written here:
-#: the template directory is the declaration of what l5-init installs.
+#: the template directory is what l5-init copies the tracker commands from.
 SCRIPTS_DIR = "scripts"
 REFERENCE_SCRIPTS = sorted(
     path.name for path in (TEMPLATES / SCRIPTS_DIR).glob("*.sh"))
@@ -1239,8 +1239,8 @@ def sources_reading(key: str, root: Path) -> set[str]:
     Both forms the harness uses, with a key named through a module-level
     constant resolved — which is how this module's own reads are spelled, so a
     scan that did not resolve them would find nothing and say so cheerfully.
-    A *mention* is not a read: `scripts/l5-init` names the key in a comment,
-    and this scan must not report it.
+    A *mention* is not a read: `orchestration/target_init.py` names the key in
+    a comment, and this scan must not report it.
     """
     found = set()
     for path in harness_sources(root):
@@ -1316,13 +1316,15 @@ def test_the_scan_reports_a_second_source_reading_the_command_key(tmp_path):
 
 
 def test_a_mention_of_the_key_is_not_read_as_a_read(tmp_path):
-    """`scripts/l5-init` names the key in a comment, which is why the scan is
-    an AST read rather than a substring search — and why the control below
-    plants a comment and requires silence."""
+    """`orchestration/target_init.py`, which holds l5-init's install steps,
+    names the key in a comment, which is why the scan is an AST read rather
+    than a substring search — and why the control below plants a comment and
+    requires silence."""
     root = planted_root(tmp_path, "only_a_mention.py",
                         f"# a target opts in by naming {COMMAND_KEY}\n")
     assert sources_reading(COMMAND_KEY, root) == set()
-    assert COMMAND_KEY in (SCRIPTS / "l5-init").read_text(encoding="utf-8")
+    assert COMMAND_KEY in (REPO_ROOT / "orchestration" / "target_init.py").read_text(
+        encoding="utf-8")
 
 
 def test_the_seams_callers_are_the_two_producers_and_the_brief_fetch():
@@ -2313,10 +2315,17 @@ def stub_tracker(tmp_path: Path) -> tuple[dict, Path]:
 
 def run_the_sync(script: Path, tmp_path: Path, environment: dict, *,
                  key: str, payload: dict,
-                 extra: dict | None = None) -> subprocess.CompletedProcess:
-    """One invocation of a sync script on one entry, whatever it exits."""
+                 extra: dict | None = None,
+                 fields: dict | None = None) -> subprocess.CompletedProcess:
+    """One invocation of a sync script on one entry, whatever it exits.
+
+    `extra` is what the invocation's environment carries beside the stub's;
+    `fields` is what the entry on stdin carries beside its key, identity,
+    state and payload, for a caller handing the script an entry field the
+    queue writes only on some entries.
+    """
     entry = {"key": key, "identity": {"kind": "finding"}, "state": "pending",
-             "payload": payload}
+             "payload": payload, **(fields or {})}
     return subprocess.run(
         [INTERPRETER, str(script), SYNC_JOB],
         input=json.dumps(entry), capture_output=True, text=True, timeout=60,
@@ -2328,10 +2337,11 @@ def run_the_sync(script: Path, tmp_path: Path, environment: dict, *,
 def file_through_the_reference_sync(tmp_path: Path, environment: dict, *,
                                     key: str, payload: dict,
                                     script: Path | None = None,
-                                    extra: dict | None = None) -> str:
+                                    extra: dict | None = None,
+                                    fields: dict | None = None) -> str:
     """One entry filed by a sync script, and the reference it named."""
     result = run_the_sync(script or TEMPLATE_SCRIPT, tmp_path, environment,
-                          key=key, payload=payload, extra=extra)
+                          key=key, payload=payload, extra=extra, fields=fields)
     assert result.returncode == 0, result.stderr
     return result.stdout.strip().splitlines()[-1]
 

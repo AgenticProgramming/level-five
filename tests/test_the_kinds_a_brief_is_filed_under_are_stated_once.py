@@ -5,9 +5,13 @@ The kinds — the defects the Inspector files and the work somebody wants done
 that is not a defect — used to be typed out in the brief's shape, twice more in
 the verifier's result shape, as a list in the Inspector's prompt and again in
 the assist agent's and the filing skill's words, with tests holding the copies
-in agreement. They now live in one vocabulary file beside the schemas. This
-module holds that claim from both sides: that every reader takes the kinds from
-that file, and that no shipped text carries a copy of its own.
+in agreement. The harness's own list now lives in one vocabulary file beside
+the schemas, and a repository may name a file of its own in the same form,
+which every reader then takes in its place; whether a reader takes a
+repository's file is `tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py`'s
+subject. This module holds the claim about the harness's list from both
+sides: that every reader handed no repository's file takes the kinds from the
+vocabulary file, and that no shipped text carries a copy of its own.
 
 Every reader is shown following the file rather than keeping a list of its own
 by being run against a harness root this module builds, whose vocabulary

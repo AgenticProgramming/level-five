@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import harness_config
 import schema_validator
 
 PLACEHOLDER = re.compile(r"\{\{([a-z_]+)\}\}")
@@ -60,7 +61,9 @@ def resolved_partial(
     return render(load_template(harness_root, name), context or {})
 
 
-def schema_context(harness_root: Path) -> dict[str, str]:
+def schema_context(
+    harness_root: Path, kinds_file: Path | None = None
+) -> dict[str, str]:
     """Map every artifact schema to its injectable placeholder name, and
     render the kinds a brief may be filed under.
 
@@ -70,15 +73,17 @@ def schema_context(harness_root: Path) -> dict[str, str]:
     {{verification_result_schema}}. A new schema file becomes an injectable
     placeholder with no code change.
 
-    The kinds are read from the vocabulary that declares them, through the
+    The kinds are read from `kinds_file`, the list a target names for itself,
+    or from the harness's own vocabulary where none is supplied, through the
     reader the schemas' own fill uses, so a prompt is told exactly the kinds
     a brief it writes is held to. They are rendered twice: every kind with
     what it means and whether it is a defect, under {{brief_categories}}, and
     the kinds marked as defects alone, under {{defect_categories}}. Where
-    schemas/ exists, a vocabulary that cannot be loaded raises naming its
-    file, so no prompt is rendered with a partial or empty list. A harness
-    copy with no schemas/ at all is assembled without either, exactly as it
-    is assembled without any schema.
+    schemas/ exists, a list that cannot be loaded raises naming its file, so
+    no prompt is rendered with a partial or empty list and none is rendered
+    from the harness's list in place of a target's. A harness copy with no
+    schemas/ at all is assembled without either, exactly as it is assembled
+    without any schema.
 
     This is the one place the glob lives and the one place the kinds are
     rendered: build_context takes the context for workflow stages,
@@ -94,12 +99,12 @@ def schema_context(harness_root: Path) -> dict[str, str]:
             encoding="utf-8"
         )
     if schemas.is_dir():
-        context.update(brief_category_context(harness_root))
+        context.update(brief_category_context(harness_root, kinds_file))
     return context
 
 
 #: The vocabulary the kinds a brief may be filed under are declared in.
-BRIEF_CATEGORIES_VOCABULARY = "brief-categories"
+BRIEF_CATEGORIES_VOCABULARY = schema_validator.BRIEF_CATEGORIES_VOCABULARY
 
 #: The placeholders the two renderings of those kinds are injected under:
 #: every kind, and the kinds marked as defects alone.
@@ -107,12 +112,19 @@ BRIEF_CATEGORIES_KEY = "brief_categories"
 DEFECT_CATEGORIES_KEY = "defect_categories"
 
 
-def brief_category_context(harness_root: Path) -> dict[str, str]:
+def brief_category_context(
+    harness_root: Path, kinds_file: Path | None = None
+) -> dict[str, str]:
     """The two renderings of the brief kinds, one line per kind each: every
     kind with what it means and whether it is a defect, and the kinds marked
     as defects alone, in the form the Inspector's list has always taken.
-    Raises naming the file where the vocabulary cannot be loaded."""
-    kinds = schema_validator.load_vocabulary(BRIEF_CATEGORIES_VOCABULARY, harness_root)
+    Read from `kinds_file`, a target's own list, or from the harness's own
+    where none is supplied, and raises naming the file where the list cannot
+    be loaded."""
+    kinds = schema_validator.load_vocabulary_file(
+        kinds_file
+        or schema_validator.vocabulary_file(BRIEF_CATEGORIES_VOCABULARY, harness_root)
+    )
     name = schema_validator.ENTRY_NAME
     definition = schema_validator.ENTRY_DEFINITION
     defect = schema_validator.ENTRY_DEFECT
@@ -448,7 +460,14 @@ def build_context(
         "output_check_command": output_check_command(harness_root, run_dir, stage),
     }
 
-    context.update(schema_context(harness_root))
+    # The kinds a brief may be filed under are the target's own list where it
+    # names one, read from the run's own tree each time a stage is rendered,
+    # as the standards below are, so a story whose work edits the list holds
+    # its later stages to the edited one.
+    context.update(schema_context(
+        harness_root,
+        harness_config.brief_categories_file(target_root, config, harness_root),
+    ))
     # The workflow's own facts — its stages, its create restrictions, its
     # retry routes — come off the loaded definition rather than being restated
     # in any template. blocked_paths is rendered identically by both, through

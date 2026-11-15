@@ -167,6 +167,19 @@ def check(
         )
 
     required = story_coordinator.required_artifacts(stage)
+    # The kinds a verdict's classification is held to are the target's own
+    # list where it names one, read from the run's own tree exactly as the
+    # coordinator reads it, so the two cannot hold one artifact to two lists.
+    # A list that cannot be loaded is a check that could not run, never a pass.
+    try:
+        invalid = story_coordinator._schema_violation(
+            run_dir, stage, harness_config.brief_categories_file(root, config)
+        )
+    except ValueError as error:
+        return Verdict(
+            stage=name,
+            problem=f"its artifacts could not be checked against their shapes: {error}",
+        )
     return Verdict(
         stage=name,
         missing=[
@@ -175,7 +188,7 @@ def check(
         stale=story_coordinator.stale_artifacts(
             run_dir, required, baseline.signatures
         ),
-        invalid=story_coordinator._schema_violation(run_dir, stage),
+        invalid=invalid,
     )
 
 

@@ -1,0 +1,18 @@
+{
+  "story_id": "story-063",
+  "branch": "story/story-063",
+  "status": "completed",
+  "current_stage": "",
+  "retry_count": 0,
+  "verification_iterations": 1,
+  "artifacts": [],
+  "story_digest": "ec15576b9e888bd5f2eca4c821af148fb44feb891497df0547de2f776493653c",
+  "escalation_commit": "c957db3e28b64e03ceb92ab88744db9664528567",
+  "harness_revision": "f49d958cebefb55acaa2ddaa96464178c0a605cd",
+  "self_route_count": 0,
+  "guidance_in_force": [],
+  "correction_pass_count": 1,
+  "resume_count": 1,
+  "entry_cost_usd": 5.3518645,
+  "stopped_on_cost": false
+}

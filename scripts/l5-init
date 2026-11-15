@@ -3,63 +3,32 @@
 
 Usage: l5-init [--test-command "<command>"]
 Run from the root of the repository you want the harness to work on.
-Creates .harness/ with a starter config, starter standards, and the
-stories, runs, and logs directories. Starter standards are templates;
-replace them with the repository's real expectations before running
-stories.
+Creates .harness/ with a starter config, starter standards, the reference
+tracker commands, a copy of the harness's list of the kinds a brief may be
+filed under at the path the starter config names, and the stories, runs,
+and logs directories. Starter standards are templates; replace them with the
+repository's real expectations before running stories. The list of kinds is
+this repository's own to edit.
 """
 import sys
 from pathlib import Path
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
-TEMPLATES = HARNESS_ROOT / "templates"
+
+sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
+
+import target_init  # noqa: E402
 
 
 def main() -> int:
-    target = Path.cwd()
-    test_command = "echo 'no test command configured'"
+    test_command = target_init.DEFAULT_TEST_COMMAND
     args = sys.argv[1:]
     if args[:1] == ["--test-command"] and len(args) == 2:
         test_command = args[1]
     elif args:
         print(__doc__.strip(), file=sys.stderr)
         return 1
-
-    harness_dir = target / ".harness"
-    if (harness_dir / "config.yaml").is_file():
-        print(f"{harness_dir} already initialized.", file=sys.stderr)
-        return 1
-
-    for sub in ("standards", "docs", "stories", "runs", "logs", "scripts"):
-        (harness_dir / sub).mkdir(parents=True, exist_ok=True)
-
-    config = (TEMPLATES / "config.yaml").read_text(encoding="utf-8")
-    config = config.replace("{test_command}", test_command)
-    (harness_dir / "config.yaml").write_text(config, encoding="utf-8")
-
-    for template in sorted((TEMPLATES / "standards").glob("*.md")):
-        (harness_dir / "standards" / template.name).write_text(
-            template.read_text(encoding="utf-8"), encoding="utf-8"
-        )
-
-    # The reference tracker commands, installed executable because the harness
-    # launches one as a command rather than reading it. One file answers all
-    # three jobs — it dispatches on its first argument — so the sync, query and
-    # item commands cannot be installed apart from each other: they are one
-    # family over one item, the sync job records a path and a payload in a
-    # tracker item, the query job searches for what it recorded, and the item
-    # job publishes a planned story onto that same item without disturbing
-    # either marker. A target opts in by naming one in sync_command,
-    # filed_query_command or item_update_command; installing the file files
-    # nothing, asks nothing and publishes nothing.
-    for script in sorted((TEMPLATES / "scripts").glob("*.sh")):
-        installed = harness_dir / "scripts" / script.name
-        installed.write_text(script.read_text(encoding="utf-8"), encoding="utf-8")
-        installed.chmod(0o755)
-
-    print(f"Initialized {harness_dir}")
-    print("Next: replace the starter standards in .harness/standards/, then plan a story with l5-plan.")
-    return 0
+    return target_init.initialize(Path.cwd(), test_command, HARNESS_ROOT)
 
 
 if __name__ == "__main__":

@@ -6,9 +6,10 @@ description: File a story brief into the harness outbox. Use when the developer 
 # Filing a story brief
 
 A brief is a pre-planning artifact: one piece of work, the case for it, and
-the evidence behind it. It is filed under one of the kinds the harness
-declares, and only some of those kinds are defects: work nobody has built is
-a brief like any other.
+the evidence behind it. It is filed under one of the kinds its repository's
+list declares — the repository's own where its configuration names one, the
+harness's where it does not — and only some of those kinds are defects: work
+nobody has built is a brief like any other.
 
 Filing one puts it in the harness's durable local queue, from which it reaches
 a tracker when that queue is next drained. **Nothing executes a brief and
@@ -24,10 +25,13 @@ filing one they did not ask for is not.
 
 `schemas/story-brief.schema.json` in the harness checkout is the shape. It
 states every part a brief carries, which of them are required, and why each
-part is where it is. `schemas/brief-categories.vocabulary.json` beside it is
-where the kinds a brief's category may name are stated, with what each means
-and which of them are defects. Read both rather than working from memory, and
-take a brief's parts and its kinds from them rather than from this skill.
+part is where it is. The kinds a brief's category may name, with what each
+means and which of them are defects, are stated in the target repository's own
+list where its `.harness/config.yaml` names one under `brief_categories_file`,
+and otherwise in the harness's own list,
+`schemas/brief-categories.vocabulary.json` beside the shape. Read the shape and
+the list in force rather than working from memory, and take a brief's parts and
+its kinds from them rather than from this skill.
 
 ### The slug
 
@@ -154,13 +158,23 @@ from what the system does instead.
    - already queued — the local queue holds it written down and no tracker
      has seen it yet;
    - malformed, naming the field that failed;
-   - the harness's own brief shape could not be read, naming the file — the
-     brief itself was not judged;
+   - the brief shape, or the list of kinds it is held to, could not be read,
+     naming the file — the brief itself was not judged;
    - naming a workflow the harness does not define;
+   - names a kind the list records as replaced — say which kind replaced it,
+     and that the brief should name that kind instead;
+   - the local queue's entries could not be judged — the harness's own entry
+     shape could not be read, naming the file, and nothing was filed over the
+     entry that is there;
    - dropped by the queue, which is an item that was lost and never a key.
 
    If the entry point says dedupe did not run, say so: the brief was filed
    anyway, and it may duplicate something already filed elsewhere.
+
+   If the entry point says the tracker reports items filed under a kind the
+   list of kinds neither declares nor records as replaced, pass that line on
+   as it is: it names the kind, the items and the file to record it in, and
+   nothing was held back on its account.
 
 Nothing you file here reaches a tracker by itself, and nothing about a brief
 already filed is changed by filing another. Say that plainly rather than

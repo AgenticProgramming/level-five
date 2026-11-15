@@ -1,0 +1,641 @@
+story:
+  id: story-227
+  title: Briefs filed under a kind's old name are still recognised after the kind is renamed or removed
+  description: |
+    A brief is filed under a key worked out from its kind (which sort of
+    defect or work it reports), the files it is about, and a short name.
+    Once a repository can edit its own list of kinds, renaming one gives
+    every brief already filed under the old name a different key from the
+    one a new review works out. The next review files all of that work
+    again. The tracker script's own duplicate check misses it too, because
+    it searches for the new key. And planning from one of those old briefs
+    is refused, because its kind is no longer on the list. Removing a kind
+    does the same to whatever kind its work is classified under next.
+
+    This story lets the list remember. A kind can record the old names it
+    replaced: a rename, or a removed kind whose work it took over. Every
+    check for whether a brief is already filed also asks under those old
+    names, including the tracker script's search before it creates an
+    issue, so the same work found again lands on the issue it already has,
+    whichever machine finds it, and a brief filed under an old name can
+    still be planned. Forgetting to record a name does not refile work
+    either. Before filing, the harness asks the tracker which kind each
+    issue about the same files was filed under, and tries any kind the list
+    does not know as a possible old name for that filing. The filing's
+    report names that kind so someone can record it, which is still what
+    lets a brief filed under it be planned, and what a tracker whose script
+    cannot say which kind an issue was filed under relies on.
+
+    New briefs are still filed under the current name, and the key of every
+    brief whose kind has never been renamed is unchanged, so nothing already
+    filed moves. Nothing is held back and nothing filed is changed: no
+    tracker item is rewritten or relabelled, an issue found under an old
+    name keeps the labels and board fields it has, and the harness never
+    edits the list itself. The harness stays as tracker-neutral as it is:
+    what it asks of a tracker's scripts grows only by optional fields, and a
+    script that skips them works as it does today. The kinds the harness
+    ships, and the separate list of areas a brief names, are unchanged. This
+    story is planned from the brief filed under key 358, and folds in brief
+    415, because the readers filing depends on to learn what is already
+    filed crash when one of the harness's own shape files cannot be read,
+    and this story leans on them answering.
+
+    Provenance and timing. This was planned while story-224 ran. story-224
+    is what lets a repository declare, and so rename, its own kinds, and its
+    plan leaves exactly this gap to brief 358, but this story does not wait
+    on it: every path here reads the kinds the way it already does, the
+    harness's list or after story-224 a repository's own, and the harness's
+    own list can be renamed today. The two stories change some of the same
+    files (the list reader, the tracker scripts, the architecture document),
+    so whichever lands second reconciles those. On this repository every
+    brief the tracker
+    holds, open or closed, records a kind still on the list, and the list
+    has only ever grown, so no filing here reports an unrecorded kind the
+    day this lands.
+
+    The record. A kind in a list may carry the names it replaced (proposed
+    field: `replaces`, a list of names; like every field proposed here, the
+    run may name it otherwise). The reader every list is loaded through, the
+    schema_validator vocabulary reader, which also reads a repository's own
+    list once story-224 lands, holds it to checks: each replaced name is a
+    non-empty name, none is the name of a kind on the list, and none is
+    recorded twice anywhere in the list, so which kind replaced a name has
+    one answer. A kind split in two gives the old name to the kind most of
+    its work went to. A malformed record refuses the whole list, naming the
+    file, as every other malformed list is refused. That reader is also the
+    one place that says which names a list accounts for (its kinds and their
+    replaced names) and which kind replaced a given name. A kind renamed
+    again keeps the names it already replaced and adds the one it had.
+    Schema enums are still filled with the kinds' names alone, and prompts
+    are still told the current kinds alone.
+
+    The names a brief may already be filed under. story_brief gains the
+    identities a brief may already be filed under: its own identity first,
+    then the same identity once per other name it is given. Keys still come
+    only from outbox.identity_key, so the reference script searches the keys
+    it is handed and derives none. A brief's other names are the names its
+    kind is recorded as replacing and, at filing time, each kind the
+    tracker's answer reports for an item about the brief's paths that the
+    list neither declares nor records as replaced. Which reported kinds the
+    list does not account for is worked out in one place, from the filed
+    query's answer and the list reader's accounting, and every filing path
+    uses it. Each already-filed check asks about every resulting key:
+    inspection.inspect_scope's tracker-key, landed and queued tiers, and
+    brief_filing.file_brief's tracker-key and local-state checks. Every
+    brief enqueued, through inspection.file_findings (which the broad
+    inspection, the post-story inspection's filing and end-of-run filing all
+    file through) and through brief_filing, carries the keys of its other
+    identities in its queue entry (proposed field: `aliases`, declared in
+    schemas/outbox-entry.schema.json). An entry with none is written exactly
+    as today. The sync transport already hands the command the whole entry,
+    so the field reaches it with no transport change.
+
+    The tracker's answer at every filing. Where an answer covering a brief's
+    paths is already held, an inspection scope's or hand filing's, it is
+    used, and the tracker is asked afresh only for paths no held answer
+    covers. End-of-run filing, which holds none and has no already-filed
+    check of its own, therefore asks once for the paths of what it is about
+    to file, asks nothing when it has nothing to file, and uses the answer
+    only to learn the kinds; its briefs carry the resulting keys to the
+    tracker script's search. Each filing's report (l5-inspect's output, the
+    events the post-story inspection and end-of-run filing write, hand
+    filing's status) names each reported kind the list does not account
+    for, with the items filed under it, and says how to account for it:
+    record the name as one the kind that took over its work replaced, in the
+    list's file, which the words name. Nothing is held back on that account.
+    Where no query command is configured, nothing is asked and nothing is
+    reported beyond what is reported today. Where the answer could not be
+    had (a command that failed, an answer refused as malformed) or an item
+    reports no kind, a brief is asked about under its own key and its
+    recorded names alone, and a filing that asked and got no answer says so
+    in the report it already makes; end-of-run filing, which has asked
+    nothing before, says so in its events. A filing whose answer names no
+    unaccounted kind reports exactly what it reports today. Losing the
+    answer costs that recognition and nothing else.
+
+    The reference script. Its sync branch, in templates/scripts/github.sh
+    and .harness/scripts/github.sh alike, searches for the entry's own key
+    exactly as now, and a match there is followed by the label and board
+    work that follows it today, since that path exists to finish a filing
+    whose response was lost. Where the own key finds nothing, it searches
+    for each of the entry's other keys through the same read-only, retried
+    search helper. An item found under one of them is the item: the entry
+    lands on it and the item is left exactly as filed, with no label added
+    and no board field written. An entry carrying no other keys files
+    exactly as now. Its query branch reports, for each item, the kind it was
+    filed under (proposed field: `category`), read from the payload the item
+    records through the decoding the fetch answer already uses, written once
+    and shared by the fetch and the query. An item recording no payload is
+    reported with the field left out, so an answer about items that record
+    none is exactly what it is today. Each copy changes identically, so the
+    copies still differ only in their values. Everything tracker-specific
+    stays in the script, and the harness computes every key it hands over.
+
+    The contract a person's own scripts are written to. The sync_command and
+    filed_query_command descriptions in schemas/harness-config.schema.json,
+    the sync comment in templates/config.yaml and the reference script's
+    header say what each optional field buys. A filing script that searches
+    the other keys it is handed lands a renamed kind's brief on its existing
+    item, and a query script that reports each item's kind lets a kind
+    nobody recorded be tried. A script that does neither works exactly as it
+    does today.
+
+    Carrying the kind. filed_query carries each item's reported kind,
+    bounded like every other text field, and schemas/filed-items.schema.json
+    declares it as optional.
+
+    Planning and filing by hand. brief_fetch reads a fetched brief whose kind
+    is a name the list records as replaced as the kind that replaced it, so
+    it validates and is planned. One whose kind the list does not account
+    for is refused as now, and the refusal still names the field it refused
+    and adds that kind and how to record it as a name a current kind
+    replaced, naming the list's file. brief_filing refuses a brief naming a
+    replaced name, and the refusal names the kind that replaced it.
+
+    Brief 415. filed_query loads its items shape through
+    schema_validator.load_schema_or_reason, so an unloadable shape is an
+    answer of nothing known naming the file, as the query's own contract
+    promises, rather than a raise. outbox.read_entry reports an unloadable
+    entry shape as a reason naming the file rather than raising.
+    outbox.local_index then reports that it was not read, naming the file,
+    which costs the local tier and nothing else. outbox.local_state reports
+    that it could not judge the entry, and brief_filing refuses with a
+    status naming the file rather than filing over an entry that may really
+    be pending. The coordinator, and a hand-run inspection, still stop
+    loudly on a broken shape everywhere else, as they do today.
+
+    Statements this makes untrue, each corrected so it is true of the
+    harness's own list and of a repository's: the description inside
+    schemas/brief-categories.vocabulary.json, that a name is never
+    respelled; the category description in schemas/story-brief.schema.json,
+    which says the same; the filed-items description, that the harness
+    interprets nothing in an answer; filed_query.Item's docstring, that
+    every field is unread; the sync contract, that the command searches for
+    the key, in command_transport's docstring,
+    schemas/harness-config.schema.json's sync_command description,
+    templates/config.yaml's comment on it, and the header and search comment
+    of each script copy; filed_query_command's description of what an
+    answer carries; the docstrings of story_brief, of inspection on what
+    dedupe consults, of inspect_scope and _already_filed_block on matching
+    by key, of file_findings on what filing a finding is, of brief_filing on
+    asking about one key, of outbox.enqueue and read_entry, and of
+    schema_validator's vocabulary reader; and in
+    .harness/docs/ARCHITECTURE.md, the identity paragraph, the sync
+    idempotency paragraph, the queue-as-dedupe-index section, the
+    filed-query section, the planning-from-a-brief section, story-223's
+    note on the filing gap brief 415 records, and anything the document says
+    by the time this story runs about a brief filed under a renamed or
+    removed kind being filed again or refused for planning, as story-224's
+    section may. The reference script's comment on its deferring list gains
+    a sentence saying that a kind renamed in the list is renamed in that
+    list too, or the renamed kind's new briefs land in the review column
+    rather than where the old name's did.
+
+    What the change could break, question by question.
+
+    A second implementation of something that exists: it found places where
+    one could be written, and the plan reuses what is there in each. In the
+    system, replaced names are read and checked in the one list reader
+    rather than by a second parse; the identities come from story_brief
+    beside identity(), and every key from outbox.identity_key, with the
+    reference script searching the keys it is handed rather than deriving
+    its own; which reported kinds the list does not account for is worked
+    out in one place every filing path calls; every path reads the same
+    filed query, reusing an answer already held; the script's query reads
+    the kind through the payload decoding its fetch branch already does,
+    written once; and its sync searches the other keys through the helper
+    that searches the entry's own. In the machinery that validates the
+    system: the stub tracker and sync runner in tests/test_filed_query.py
+    (stub_tracker, run_the_sync, file_through_the_reference_sync), with
+    run_the_sync extended to carry extra entry fields rather than a second
+    runner written; brief(), answering_query and recording_query in
+    tests/test_inspection.py; a_brief, already defined in
+    tests/test_the_assist_agent_files_a_brief.py, tests/test_brief_fetch.py
+    and tests/test_plan_from_a_brief.py and imported from one of them rather
+    than written again; the target_root and harness_root fixtures in
+    tests/conftest.py; story-223's harness_declaring, which builds a harness
+    root declaring whatever kinds it is given and so a malformed record too,
+    and harness_with_malformed, in
+    tests/test_the_kinds_a_brief_is_filed_under_are_stated_once.py; and
+    story-224's fixtures for a repository's own list, where they exist once
+    it lands. Searched: orchestration/, scripts/, templates/scripts/,
+    .harness/scripts/ and tests/, including conftest.py and the
+    module-local helpers.
+
+    Another path doing the same job: the checks for whether a brief is
+    already filed are inspection.inspect_scope, brief_filing.file_brief,
+    the post-story and end-of-run filings (which have no check of their own
+    and rely on the tracker script's search, end-of-run filing now asking
+    the tracker only to learn the kinds), and the script's search before it
+    creates, in each copy. Reading a filed brief back is brief_fetch.
+    Learning what is filed depends on filed_query's shape load and
+    outbox.read_entry, the readers brief 415 names. All are in scope. Left
+    alone because they stay right: story_inspection._deduped, which
+    compares findings of one run classified under one list; the Inspector's
+    reading of already-filed items, which reads titles and summaries, not
+    keys; and the board's labels and deferring list, which are a target's
+    own script settings, where an old item keeps what it was filed as.
+    Looked in the sweep's places (the declared source directories,
+    .harness/docs/ARCHITECTURE.md and tests/) and beyond them in plugin/,
+    .harness/scripts/, .harness/config.yaml, .harness/standards/, README.md
+    and every brief on the tracker, open and closed.
+
+    The second time through: the list and the tracker's answer are read at
+    every check and every filing, never cached across an attempt, a resume
+    or a later entry, so a name recorded between two filings is used by the
+    second. An entry carries the other keys it was enqueued with, so a
+    retried sync searches the same ones. A failed entry filed again is
+    rewritten with keys from the list and the answer in force then. A
+    resumed run's end-of-run filing asks the tracker afresh.
+
+    Whether the validation can fail if the change is wrong: every
+    recognition test pairs what recognises (a recorded name, or a kind the
+    tracker reports that the list does not account for) with a control
+    lacking it, in which the same brief, under a list recording nothing and
+    an answer reporting no such kind, is filed. A brief whose slug differs
+    from the item's is filed although that kind is tried, so recognition is
+    shown to rest on the key rather than on sharing files. The reference
+    script's tests pair an entry carrying other keys (lands on the existing
+    item, creates nothing, writes no label) with one carrying none
+    (creates). The keys of briefs whose kind records no replaced name are
+    compared with what the existing derivation gives, not with typed values.
+    Brief 415's cases drive a broken copy of each shape.
+
+    A value absent, unwritable or unreadable, and who is told: a list with
+    no record, and an answer reporting no kind the list does not account
+    for, behave as today. A malformed record refuses the list, naming the
+    file, through the same checks, which after story-224 run at the entry
+    points that refuse an unusable list. No query command, a failed query,
+    an answer refused as malformed, or an item reporting no kind: a brief is
+    asked about under its own key and recorded names alone, and a filing
+    that asked and got no answer says so. A kind the list does not account
+    for is named in the filing's report with how to record it, and a brief
+    filed under one is refused for planning with the same advice. A
+    target's own tracker script that ignores the other keys searches only
+    its own key, as today. An unloadable items or entry shape (brief 415) is
+    nothing known, or an entry that could not be judged, naming the file,
+    rather than a raise; hand filing refuses with a status rather than
+    filing over an entry it could not judge.
+
+    Written statements the change makes untrue: listed above, each
+    corrected. Looked in the same places as for another path.
+
+    None of the questions came back empty.
+  workflow: story-workflow
+
+tasks:
+  - Let a kind in a list record the names it replaced. Hold that record to
+    its checks in the one list reader, refusing a malformed one naming the
+    file, and give that reader the one answer to which names a list
+    accounts for and which kind replaced a name.
+  - In orchestration/story_brief.py, derive the identities a brief may
+    already be filed under, its own first and then one per other name it is
+    given.
+  - Work out in one place, from the filed query's answer and the list
+    reader's accounting, which kinds reported for items about a brief's
+    paths the list does not account for.
+  - Make every already-filed check ask under the brief's recorded names and
+    under those reported kinds, namely the inspection's tracker-key, landed
+    and queued tiers and hand filing's tracker-key and local-state checks.
+  - Make every enqueued brief carry the keys of its other identities in its
+    queue entry, declared in schemas/outbox-entry.schema.json, writing an
+    entry with none exactly as today.
+  - Give every filing path a tracker answer covering what it files, reusing
+    an answer already held and asking only for paths none covers, so
+    end-of-run filing asks once when it has something to file and never
+    when no query command is configured.
+  - Name, in each filing path's report, every reported kind the list does
+    not account for, with the items filed under it and how to record it,
+    naming the list's file, and say there when filing asked the tracker and
+    got no answer.
+  - In each copy of the reference script, search the entry's other keys
+    after its own key finds nothing, through the same search helper, and
+    land on an item found under one, leaving it exactly as filed.
+  - In each copy of the reference script, report each answer item's kind,
+    read from the payload the item records through the decoding the fetch
+    answer uses, written once, leaving the field out for an item that
+    records none.
+  - In orchestration/filed_query.py, carry each item's reported kind,
+    bounded like every other field, and declare it as optional in
+    schemas/filed-items.schema.json.
+  - In orchestration/brief_fetch.py, read a brief filed under a replaced
+    name as the kind that replaced it, and have the refusal of a brief whose
+    kind the list does not account for keep naming the field it refused and
+    add how to record that kind.
+  - In orchestration/brief_filing.py, refuse a brief naming a replaced
+    name, naming the kind that replaced it.
+  - For brief 415, load the items shape in filed_query and the entry shape
+    in outbox.read_entry through the reporting loader, and carry what each
+    reports through local_index, local_state and brief_filing as the
+    description says.
+  - Have l5-inspect print the reported kinds the list does not account for,
+    with the items filed under each and how to record it, beside its dedupe
+    status lines.
+  - State in the script contract (the sync_command and filed_query_command
+    descriptions, the sync comment in templates/config.yaml and the
+    reference script's header) what each optional field buys and that a
+    script skipping it works as today.
+  - Correct every statement the description lists as made untrue, including
+    the sentence the reference script's deferring-list comment gains,
+    identically in each copy.
+  - Adapt the existing tests the change breaks, changing only what it
+    forced.
+  - Write the validation for the record and its checks, the identities,
+    each already-filed check under a recorded name and under a reported kind
+    the list does not account for, the entry's other keys and the script's
+    search, the query's reported kind, end-of-run filing's ask, the reports
+    naming an unaccounted kind, planning and hand filing under a replaced
+    name, and brief 415's shapes.
+  - Record the change in .harness/docs/ARCHITECTURE.md, correcting the
+    statements the description lists and adding a section for this story.
+
+acceptance_criteria:
+  - A kind in a list may record the names it replaced. A list whose record
+    is malformed (a replaced name that is not a non-empty name, that is the
+    name of a kind on the list, or that is recorded more than once in the
+    list) is refused naming the file, through the same checks every list is
+    held to.
+  - With a list that records no replaced name and a tracker answer
+    reporting no kind the list does not account for, every key, every
+    dedupe outcome, every queue entry written, every search the reference
+    script makes before it creates, every answer the reference script gives
+    about items that record no kind, every filing's report, and every fetch
+    of a brief whose kind is on the list is what it is at the story's base.
+  - With a list in which a kind records a replaced name, a brief of that
+    kind sharing its paths and slug with a brief filed under the replaced
+    name is recognised as already filed by the inspection's tracker and
+    local checks, by hand filing's tracker and local checks, and by the
+    reference script's search before it creates, whichever path enqueued
+    it. The same brief under a list that does not record the name, with an
+    answer reporting no kind, is filed.
+  - With a list that records nothing, a brief sharing its paths and slug
+    with an item the tracker's answer reports under a kind the list does not
+    account for is recognised as already filed wherever its key under that
+    kind is held (the inspection's and hand filing's tracker and local
+    checks, and the reference script's search before it creates) on every
+    filing path, end-of-run filing included. The same brief is filed where
+    the answer reports no kind for that item, and a brief whose slug differs
+    from every such item's is filed although that kind is tried.
+  - Each filing's report names every reported kind the list does not
+    account for, the items filed under it and how to record it, including
+    the list's file. No brief is held back or dropped on account of such a
+    kind.
+  - End-of-run filing asks the tracker only when it has something to file
+    and only about paths no answer it holds covers, and where no query
+    command is configured it asks nothing and reports nothing it does not
+    report today.
+  - Where a filing asked the tracker and the answer could not be had, its
+    briefs are asked about under their own keys and recorded names alone,
+    and its report says the tracker could not be asked.
+  - Given an entry whose other keys name an item already filed, the
+    reference script lands on that item, creates no issue, and changes none
+    of its labels or board fields. Given an entry with no other keys, it
+    searches and files exactly as at the base, a match on the entry's own
+    key included.
+  - A new brief is filed under the key of its current kind, and what an
+    identity is made of is unchanged.
+  - A brief filed under a replaced name can be fetched for planning, read as
+    the kind that replaced it. One filed under a kind the list does not
+    account for is refused, and the refusal names the field it refused, that
+    kind, and how to record it as a name a current kind replaced, including
+    the list's file.
+  - A brief filed by hand under a replaced name is refused, and the refusal
+    names the kind that replaced it.
+  - The reference script's answer to what is filed reports, for each item,
+    the kind the item records it was filed under, and reports no kind for an
+    item that records none.
+  - A filed-items shape that cannot be loaded makes the filed query answer
+    that nothing is known, naming the file, rather than raising. An entry
+    shape that cannot be loaded makes the entry read report that it could
+    not judge the entry, naming the file. Hand filing then reports a status
+    naming the file, never raising and never filing over an entry it could
+    not judge, and the local index reports that it was not read, naming the
+    file.
+  - The copies of the reference script change identically and still differ
+    only in their values, neither derives a key, and the header still states
+    that the command is idempotent given the key.
+  - The script contract says what each optional field buys, and a filing or
+    query script that handles neither field is treated exactly as at the
+    base.
+  - Every statement the description lists as made untrue states what is
+    true after the change, of the harness's own list and of a repository's.
+  - .harness/docs/ARCHITECTURE.md describes the record of replaced names,
+    the checks that ask under them and under the kinds the tracker reports
+    that the list does not account for, the script's search and the kind in
+    its answer, planning from an old brief and brief 415's corrections, and
+    none of its statements about the current system says a renamed kind's
+    briefs are filed again.
+
+technical_plan:
+  likely_file_changes:
+    - file: schemas/brief-categories.vocabulary.json
+      stage: implementer
+      reason: Its description explains the record of replaced names; the kinds themselves are unchanged.
+    - file: schemas/story-brief.schema.json
+      stage: implementer
+      reason: The category description stops saying a name is never respelled.
+    - file: schemas/filed-items.schema.json
+      stage: implementer
+      reason: An item may carry the kind it was filed under, and the description says the harness reads it and why.
+    - file: schemas/outbox-entry.schema.json
+      stage: implementer
+      reason: An entry may carry the other keys its item may already be filed under.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The sync and query command descriptions say what each optional field buys.
+    - file: orchestration/schema_validator.py
+      stage: implementer
+      reason: The record's checks, the answers to which names a list accounts for and which kind replaced a name, and the reader's docstring.
+    - file: orchestration/story_brief.py
+      stage: implementer
+      reason: The identities a brief may already be filed under, and its docstring.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: The one place reported kinds are checked against the list, the extended checks, the answer the one filing call holds or asks for, entries carrying other keys, the report of unaccounted kinds, and its docstrings.
+    - file: orchestration/brief_filing.py
+      stage: implementer
+      reason: The extended checks, the report of unaccounted kinds, the refusal naming the replacing kind, brief 415's status, and its docstring.
+    - file: orchestration/brief_fetch.py
+      stage: implementer
+      reason: A brief under a replaced name is read as the kind that replaced it, and the refusal of an unaccounted kind says how to record it.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The post-story and end-of-run filings hand the one filing call the answer they hold, and their events name unaccounted kinds and a failed ask.
+    - file: orchestration/outbox.py
+      stage: implementer
+      reason: Enqueue records the other keys, the entry read reports an unloadable shape, and its docstrings.
+    - file: orchestration/filed_query.py
+      stage: implementer
+      reason: Each item carries its reported kind, the items shape loads through the reporting loader, and its docstrings.
+    - file: orchestration/command_transport.py
+      stage: implementer
+      reason: The idempotency docstring covers the other keys.
+    - file: templates/scripts/github.sh
+      stage: implementer
+      reason: The sync searches the other keys, the query reports each item's kind, and the contract comments and deferring-list sentence change, identically with the other copy.
+    - file: .harness/scripts/github.sh
+      stage: implementer
+      reason: The same changes as the template copy, with its values untouched.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The sync command's comment states the other keys and what searching them buys.
+    - file: scripts/l5-inspect
+      stage: implementer
+      reason: Prints the unaccounted kinds beside its dedupe status lines.
+    - file: tests/test_a_renamed_kind_keeps_its_filed_briefs.py
+      stage: tester
+      reason: New. The record and its checks, the identities, every already-filed check under a recorded name, the entry's other keys and the script's search, planning and hand filing under a replaced name, and keys unchanged where nothing is recorded.
+    - file: tests/test_a_kind_missing_from_the_list_is_tried_as_an_old_name.py
+      stage: tester
+      reason: New. The query's reported kind, recognition under a reported kind the list does not account for on each filing path, end-of-run filing's ask, the reports naming such a kind, and filing when the tracker cannot say.
+    - file: tests/test_a_filing_reader_answers_when_its_shape_cannot_be_loaded.py
+      stage: tester
+      reason: New. Brief 415's shapes, each driven with a broken copy.
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: run_the_sync carries extra entry fields so the new modules reuse it rather than writing a second runner.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: Declares each new module that reads a shipped file, with why that file is its subject, as its check of exactly which modules read shipped files requires.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: Corrects the statements the description lists and adds this story's section.
+
+scope:
+  modify:
+    - schemas/brief-categories.vocabulary.json
+    - schemas/story-brief.schema.json
+    - schemas/filed-items.schema.json
+    - schemas/outbox-entry.schema.json
+    - schemas/harness-config.schema.json
+    - orchestration/schema_validator.py
+    - orchestration/story_brief.py
+    - orchestration/inspection.py
+    - orchestration/brief_filing.py
+    - orchestration/brief_fetch.py
+    - orchestration/story_inspection.py
+    - orchestration/outbox.py
+    - orchestration/filed_query.py
+    - orchestration/command_transport.py
+    - templates/scripts/github.sh
+    - .harness/scripts/github.sh
+    - templates/config.yaml
+    - scripts/l5-inspect
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_a_renamed_kind_keeps_its_filed_briefs.py
+    - tests/test_a_kind_missing_from_the_list_is_tried_as_an_old_name.py
+    - tests/test_a_filing_reader_answers_when_its_shape_cannot_be_loaded.py
+    - tests/test_filed_query.py
+    - tests/test_baseline_honesty.py
+    - tests/conftest.py
+    - tests/test_inspection.py
+    - tests/test_the_assist_agent_files_a_brief.py
+    - tests/test_brief_fetch.py
+    - tests/test_outbox.py
+    - tests/test_the_post_story_inspection_reports_its_other_outcomes.py
+    - tests/test_inspection_findings_reach_the_story.py
+    - tests/test_the_kinds_a_brief_is_filed_under_are_stated_once.py
+  do_not_modify:
+    - prompts/inspector.md, prompts/assist.md, prompts/story-verifier.md and
+      prompts/refactor-verifier.md (each is told the current kinds through
+      the rendering; what must not change is that no agent is offered a
+      replaced name as a kind to classify under)
+    - orchestration/context_assembler.py (it renders the kinds for prompts
+      from their names and definitions; what must not change is that the
+      rendering offers current kinds only)
+    - orchestration/story_coordinator.py, orchestration/output_check.py and
+      schemas/verification-result.schema.json (they hold a verdict's
+      classification to the current kinds, which stays right because a
+      classification is a new filing; what must not change is that check)
+    - the kinds in schemas/brief-categories.vocabulary.json, with their
+      names, definitions, defect markers and order (every key already filed
+      was built from them and the harness's own list renames nothing here;
+      what must not change is those keys)
+    - schemas/manifest.json (the vocabulary inventory is unchanged; what must
+      not break is the equality between the manifest and the files on disk)
+    - what an identity is made of, and outbox.identity_key (kind, category,
+      sorted bare paths and slug, hashed in one place; what must not change
+      is the key of anything already filed)
+    - the reference script's query search composition and truncation rules
+      (brief 278's subject; what must not change here is how many searches a
+      scope costs and when an answer is refused as truncated)
+    - orchestration/outbox_sweep.py and scripts/l5-sync (they hand each entry
+      to the command whole, so the other keys reach it unchanged; what must
+      not change is how a sweep claims, files and records an entry)
+    - scripts/l5-assist and scripts/l5-plan (they reach filing and fetching
+      through brief_filing and brief_fetch; what must not change is that
+      they stay thin entry points)
+    - plugin/skills/file-a-brief/SKILL.md (it sends a person to the list for
+      the kinds a brief may name, which stays true because a new brief names
+      a current kind; what must not change is that pointer)
+    - .harness/config.yaml (its comments on the tracker commands stay true;
+      what must not change is how this repository's runs and filings are
+      configured)
+    - the values set in .harness/scripts/github.sh (this deployment's board,
+      columns, labels and deferring list; what must not change is where this
+      repository's briefs land)
+    - README.md (the developer records each story in it by hand after it
+      merges, and its line that entries are deduplicated by identity stays
+      true; what must not change is that hand-kept record)
+    - .harness/standards/areas.md (the areas are a separate list nothing
+      resolves; what must not change is the board's sorting by area)
+    - tests/history-fixtures/ (frozen records of earlier revisions, read as
+      what was rather than what is; what must not change is that record)
+
+verification_requirements:
+  - Confirm each acceptance criterion from the suite evidence the
+    coordinator recorded and from the changed files.
+  - Confirm each recognition test pairs what recognises (a recorded name, or
+    a kind the tracker reports that the list does not account for) with a
+    control lacking it, and that each absence it asserts carries a control
+    that could turn red.
+  - Confirm that the keys of briefs whose kind records no replaced name are
+    established against the existing derivation, not typed values.
+  - Confirm that the reference script's copies differ only in their values,
+    and that neither derives a key.
+  - Confirm that no new or changed shipped text names a kind as an example.
+  - Confirm that no test this story wrote or rewrote holds a declared value
+    to a typed copy, and that each edit to an existing test changes only
+    what the change forced, weakening, skipping or deleting no assertion.
+
+constraints:
+  - The key of every brief whose kind records no replaced name is
+    unchanged, what an identity is made of is unchanged, outbox.identity_key
+    stays the only derivation of a key, and no other module or script
+    hashes.
+  - Nothing already filed is rewritten. No tracker item, label, board field,
+    receipt or queue entry is changed to carry a new name, and the harness
+    never writes the list.
+  - Every new brief and every classification names a current kind, and
+    prompts are told current kinds only.
+  - Nothing tracker-specific enters the harness. A kind reaches it only as a
+    field of the query's answer, and other keys leave it only as a field of
+    the entry the filing command is handed.
+  - The filed query stays total and scoped to the paths asked about, and
+    nothing asks a tracker for everything it holds.
+  - The fields added to the filing command's input and the query's answer
+    are optional. A command that ignores the one, or reports none of the
+    other, behaves and is treated as it is today, and the search for an
+    entry's own key is unchanged and comes first.
+  - Losing the tracker's answer costs dedupe, including recognition under
+    the kinds it would have reported, and nothing else. Recognition never
+    stops a run or holds back a brief; only a malformed record refuses, as
+    every malformed list does. The coordinator and a hand-run inspection
+    still stop loudly on a broken shape everywhere brief 415 does not name.
+  - The coordinator stays deterministic, and every decision this story adds
+    is reconstructable from the run's state and events.
+  - The entry points in scripts/ stay thin. Standard library only.
+  - No new text lists or names a kind.
+  - Every new or rewritten test reads declared values or supplies its own in
+    a fixture it builds. A new test module is named for the behaviour it
+    holds. Helpers are imported from where they are defined rather than
+    copied.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-14 08:57:32
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 358

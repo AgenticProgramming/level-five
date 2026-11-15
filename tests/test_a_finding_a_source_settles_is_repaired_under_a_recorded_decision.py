@@ -870,10 +870,14 @@ def test_the_returning_verification_is_handed_the_decision_in_its_prompt(
 def test_the_report_names_a_decision_that_stood_among_the_repaired(decided_run):
     """The report's existing account: the routed finding repaired under a
     decision that stood is named as repaired within the run, and nothing is
-    sent on. The rejected run below is the control for the absence, read by
-    the same reader."""
+    sent on. Since story-228 the verifier's own finding the same pass
+    repaired is named beside it, by the key it is followed by. The rejected
+    run below is the control for the absence, read by the same reader."""
     section = findings_section(decided_run)
-    assert f"Repaired or corrected within the run: {SLUG}." in section
+    own = story_inspection.own_finding_key(UNRELATED, (SLUG,))
+    assert own
+    assert (f"Repaired or corrected within the run: "
+            f"{'; '.join(sorted([SLUG, own]))}.") in section
     assert "Sent to the backlog" not in section
 
 
@@ -1153,7 +1157,9 @@ def test_a_decision_on_the_verifiers_own_finding_is_rejected_by_its_own_slug(
     the terms a routed one is: the accounting carries it under its own key,
     `story_inspection.own_finding_key`, with the rejection as its ground. It
     carries no classification, so it is dropped at completion with that
-    reason rather than filed, and the account names it among the discarded.
+    reason rather than filed, and since story-228 the account names it under
+    the clause of its own for a finding left without a classification, with
+    the rejection as why the run left it, rather than among the discarded.
     The run below, whose rejection names the finding by its path, leaves
     nothing of the kind and is the control."""
     assert OWN_SLUG not in {SLUG, OTHER_SLUG}
@@ -1200,9 +1206,15 @@ def test_a_decision_on_the_verifiers_own_finding_is_rejected_by_its_own_slug(
     (filed,) = inspected.filed_events(run)
     assert story_inspection.UNCLASSIFIED_OWN_FINDING in filed["message"]
     assert filed["filed"] == 0
-    discarded = next(one for one in findings_section(run).split("\n\n")
-                     if one.startswith("Discarded as not worth filing: "))
-    assert f"{key} ({story_inspection.UNCLASSIFIED_OWN_FINDING}" in discarded
+    section = findings_section(run)
+    unclassified = next(one for one in section.split("\n\n")
+                        if one.startswith("Raised by the checking stage itself "
+                                          "and left unfixed"))
+    problem = story_inspection.own_classification_problem(own, {})
+    assert problem
+    assert f"{key} ({problem}" in unclassified
+    assert own["reason"] in unclassified
+    assert "Discarded as not worth filing: " not in section
 
 
 def test_a_rejection_naming_the_verifiers_own_finding_by_its_path_matches_nothing(

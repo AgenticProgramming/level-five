@@ -140,15 +140,21 @@ ERROR_TAIL_LENGTH = 2048
 class Item:
     """One item the command reported, and nothing the harness invented.
 
-    Every field is what the command said, bounded in length and otherwise
-    unread: no status is parsed, no policy is inferred, and no field is
-    synthesized for a command that did not report one.
+    Every field is what the command said, bounded in length: no status is
+    parsed, no policy is inferred, and no field is synthesized for a command
+    that did not report one. One field is read rather than only recorded.
+    `category` is the kind the item was filed under, where the command could
+    say; a caller compares it with the list of kinds it files under, to try a
+    kind that list does not account for as a possible old name for a filing.
+    Empty where the command reported none, which is what every item reported
+    before the field existed carries.
     """
 
     key: str
     title: str
     summary: str = ""
     paths: tuple[str, ...] = ()
+    category: str = ""
 
 
 @dataclass(frozen=True)
@@ -386,6 +392,7 @@ def _item(reported: dict, excluded: list[str]) -> Item:
             _bounded_text(path, excluded)
             for path in (paths if isinstance(paths, list) else ())
         ),
+        category=_bounded_text(reported.get("category", ""), excluded),
     )
 
 
@@ -452,9 +459,13 @@ def query(paths, config: dict, target_root: Path | None = None,
             "carries the document and nothing else"
         )
 
-    problems = schema_validator.validate(
-        document, schema_validator.load_schema(ITEMS_SCHEMA, harness_root)
-    )
+    # The items shape is the harness's own, and one that cannot be loaded is
+    # an answer of nothing known naming the file rather than a raise: this
+    # function's contract is that it raises on nothing.
+    shape, reason = schema_validator.load_schema_or_reason(ITEMS_SCHEMA, harness_root)
+    if shape is None:
+        return _nothing_known(reason)
+    problems = schema_validator.validate(document, shape)
     if problems:
         return _nothing_known(
             "the command's stdout does not satisfy the filed-items schema, so "
