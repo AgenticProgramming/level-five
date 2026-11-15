@@ -84,7 +84,7 @@ All harness capabilities are invoked through `l5-` scripts in `scripts/`:
 | --- | --- |
 | `l5-init` | Initialize a `.harness/` structure in a target repository |
 | `l5-plan` | Plan a story interactively, from request text or from a filed brief named with `--brief`; commits and pushes the artifact, then offers to run it |
-| `l5-run` | Execute an approved story through its workflow |
+| `l5-run` | Execute an approved story through its workflow; a run that completes pushes its story branch and confirms the remote holds it |
 | `l5-status` | List every story in flight wherever its work lives (`-d` adds every story the repository knows), or one story's run |
 | `l5-assist` | Launch the interactive assist agent with harness context and the skills the harness ships |
 | `l5-check` | Report whether a stage's required outputs are present, fresh and valid — the coordinator's own check, reachable while the turn is still open. It decides nothing |
@@ -131,6 +131,7 @@ This repository is both the harness repository and its own first target reposito
 5. **Repair or retry.** A failing verdict routes to the stage that owns the defect. A passing verdict carrying small findings re-enters a stage to act on them without spending a retry. A stage that failed mechanically runs again in place.
 6. **Confirm.** On a passing verdict the suite runs again in a fresh clone with the story committed, because the working tree is the one place that commit does not yet exist.
 7. **Inspect.** A completed run is inspected, and what it finds reaches either this story's verifier or the backlog.
+8. **Push.** Once its last commit is made, a completed run pushes its story branch to the remote — never forcing — and reads the remote's tip back to confirm the push landed. Where it did not, the run still completes, but it says why on the terminal, in its event log and in its completion report, names the commits the remote does not hold and the command that sends them, and does not tell the tracker the story is ready to merge. A run that escalates or pauses pushes nothing. Opening and merging the pull request stay with you.
 
 Every one of these steps has a reason, a boundary and a set of things it deliberately does not do. Those are in [`.harness/docs/ARCHITECTURE.md`](.harness/docs/ARCHITECTURE.md), which the documenter maintains as a stage of every run.
 

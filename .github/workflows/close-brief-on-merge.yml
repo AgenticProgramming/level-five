@@ -5,7 +5,9 @@
 # briefs closed on a merge. The harness makes none of those assumptions and
 # learns nothing from this — it gained no fourth status token and no
 # configuration key, and its last tracker moment is still ready_to_merge, sent
-# when the run completes. The step after that one is here.
+# when the run completes and its branch has reached the remote, or completes
+# where no remote is configured; a run whose push did not land withholds it.
+# The step after that one is here.
 #
 # Everything it decides lives in .harness/scripts/close-brief.sh: which branch
 # is a story's, which brief that story was planned from, and what is worth

@@ -1122,8 +1122,8 @@ def fails_silently() -> str:
     return f"exit {FETCH_EXIT_CODE}\n"
 
 
-def git_that(directory: Path, on_fetch: str) -> Path:
-    """A `git` doing `on_fetch` for a fetch and being real git for anything else.
+def git_that(directory: Path, on_act: str, *, act: str = "fetch") -> Path:
+    """A `git` doing `on_act` for one subcommand and being real git for the rest.
 
     Everything the refresh and `fetch_story_branch` ask git that is *not* a
     fetch -- the upstream, the remote, the refs the check compares -- has to go
@@ -1131,6 +1131,15 @@ def git_that(directory: Path, on_fetch: str) -> Path:
     repository that stopped working rather than a fetch that stopped answering.
     So the stub dispatches on the one subcommand it exists to intercept and
     execs the real git for the rest.
+
+    `act` is that subcommand, and a fetch unless a caller names another. Since
+    story-226 the coordinator sends two more git commands to a remote through
+    the same bounded helper as the fetches -- the push of a completed run's
+    branch and the `ls-remote` that reads the remote's tip back -- and
+    `tests/test_a_completed_run_pushes_its_branch.py` drives each of them
+    through this one stand-in rather than a copy of it. The stand-ins below
+    (`never_answers`, `answers_at_once`, `fails_saying`, `fails_silently`) are
+    what the intercepted command does, whichever command that is.
     """
     assert REAL_GIT, "there is no git on PATH to hand the other subcommands to"
     directory.mkdir(parents=True, exist_ok=True)
@@ -1138,8 +1147,8 @@ def git_that(directory: Path, on_fetch: str) -> Path:
     stub.write_text(
         "#!/bin/sh\n"
         'for arg in "$@"; do\n'
-        '  if [ "$arg" = fetch ]; then\n'
-        + on_fetch +
+        f'  if [ "$arg" = "{act}" ]; then\n'
+        + on_act +
         "  fi\n"
         "done\n"
         f'exec {REAL_GIT} "$@"\n',
@@ -1192,9 +1201,10 @@ def recorded_waits(patch) -> list[tuple[bool, float | None]]:
 
 #: What the escaping subject below exits with. Distinct from every other exit
 #: status this module produces, so an outcome carrying it can only have carried
-#: the subject's own answer: `_FetchOutcome` defaults `returncode` to None and a
-#: fetch killed at the bound is constructed without one, so nothing but the
-#: subject exiting could have put this number there.
+#: the subject's own answer: `_RemoteOutcome` (`_FetchOutcome` until story-226
+#: generalised it to every git command sent to a remote) defaults `returncode`
+#: to None and a fetch killed at the bound is constructed without one, so
+#: nothing but the subject exiting could have put this number there.
 ESCAPING_EXIT_CODE = 23
 
 
@@ -1720,8 +1730,8 @@ def test_the_two_fetches_word_the_same_outcome_the_same_way(
     is a second.
 
     The no-remote case is not among these. There was no fetch, so there is no
-    `_FetchOutcome` to word, and the refresh answers a repository with no remote
-    with silence rather than with a sentence.
+    `_RemoteOutcome` to word, and the refresh answers a repository with no
+    remote with silence rather than with a sentence.
     """
     only_on_the_remote(based)
     config = config_of(based)
