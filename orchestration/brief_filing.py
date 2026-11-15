@@ -41,11 +41,18 @@ a result into lines and an exit status. Nothing raises out of the entry point:
 every way of not filing is reported and turned into a status, so an assist
 session can tell filed from not filed without reading prose.
 
-**Dedupe is the two sources the Inspector already consults**, asked about one
-key rather than about a scope. The filed query asks a tracker what it holds
-against this brief's paths; the receipt index and the local queue are asked
-directly for the entry this key would be written to, which is a file read
-apiece because a key names its own file in each. Which state that entry is in
+**Dedupe is the two sources the Inspector already consults**, asked about this
+brief's keys rather than about a scope: its own identity's key, and the key of
+each identity it may already be filed under — under a name the list of kinds
+records its kind as replacing, and under any kind the tracker's answer reports
+for an item about its paths that the list does not account for. The filed
+query asks a tracker what it holds against this brief's paths; the receipt
+index and the local queue are asked directly for the entry each key would be
+written to, which is a file read apiece because a key names its own file in
+each. An entry the local queue holds that cannot be judged, because the
+harness's own entry shape could not be loaded, refuses the filing with a status
+naming the shape's file rather than filing over an entry that may really be
+pending. Which state that entry is in
 decides what it is evidence of: a landed receipt means a provider named what it
 holds and suppresses; a pending queue entry
 is written down here and seen by no tracker, so it is reported as already
@@ -95,9 +102,11 @@ ALREADY_FILED = "already filed"
 ALREADY_FILED_LOCALLY = "already filed by this harness"
 ALREADY_QUEUED = "already queued"
 MALFORMED = "malformed"
-SHAPE_UNREADABLE = "the harness's own brief shape could not be read"
+SHAPE_UNREADABLE = "the brief shape, or the list of kinds it is held to, could not be read"
 UNKNOWN_WORKFLOW = "names a workflow the harness does not define"
 LOST_BY_THE_QUEUE = "lost by the queue"
+REPLACED_KIND = "names a kind the list records as replaced"
+QUEUE_UNJUDGED = "the local queue's entries could not be judged"
 
 
 @dataclass(frozen=True)
@@ -126,6 +135,11 @@ class Outcome:
     dedupe_asked: bool = False
     dedupe_ran: bool = False
     dedupe_reason: str = ""
+    #: One sentence per kind the tracker reported for an item about the
+    #: brief's paths that the list of kinds does not account for, saying how
+    #: to record it. Empty where none was reported, so a status is then what
+    #: it was before.
+    unaccounted: tuple[str, ...] = ()
 
     @property
     def filed(self) -> bool:
@@ -178,14 +192,35 @@ def file_brief(brief: dict, config: dict, target_root: Path,
     Raises on nothing. Every failure comes back as an outcome carrying its
     reason, so a failure to file is a status rather than a traceback.
     """
-    # A shape or vocabulary of the harness's own that cannot be loaded is
+    # The brief's kind is held to the target's own list where it names one,
+    # and to the harness's where it names none. A shape that cannot be loaded,
+    # or a list of kinds that cannot — the harness's or the target's — is
     # reported as that, naming the file, and never as the brief being
-    # malformed: nothing about the brief has been judged.
+    # malformed: nothing about the brief has been judged. Nothing falls back
+    # to the harness's list in place of a target's.
     schema, unreadable = schema_validator.load_schema_or_reason(
-        BRIEF_SCHEMA, harness_root
+        BRIEF_SCHEMA,
+        harness_root,
+        harness_config.brief_categories_file(target_root, config, harness_root),
     )
     if schema is None:
         return Outcome(SHAPE_UNREADABLE, unreadable)
+    # A new brief names a current kind. One naming a name the list records as
+    # replaced is refused naming the kind that replaced it, so what the
+    # developer is told is what to write instead — the schema's refusal alone
+    # would say only that the name is not allowed.
+    kinds = story_brief.kind_list(
+        harness_root,
+        harness_config.brief_categories_file(
+            target_root, config, harness_root))
+    category = brief.get("category")
+    if kinds is not None and isinstance(category, str) and category in kinds.replacing:
+        return Outcome(
+            REPLACED_KIND,
+            f"the brief names the kind '{category}', which the list of kinds "
+            f"records as replaced by '{kinds.replacing[category]}'; name "
+            f"'{kinds.replacing[category]}' instead",
+        )
     problems = schema_validator.validate(brief, schema)
     if problems:
         # Named by the field that failed rather than by the shape, so what the
@@ -221,19 +256,36 @@ def file_brief(brief: dict, config: dict, target_root: Path,
 
     paths = story_brief.bare_paths(brief)
     answer = filed_query.query(paths, config, target_root, harness_root)
+    # The brief may already be filed under more than its own identity: under
+    # a name the list records its kind as replacing, and under any kind the
+    # answer reports for an item about its paths that the list does not
+    # account for. Every key is asked about, each derived by the outbox, and
+    # the unaccounted kinds are said with how to record them.
+    unaccounted = story_brief.unaccounted_kinds(answer.items, kinds, paths)
+    others = story_brief.identities(
+        brief, story_brief.other_names(brief, kinds, answer.items))[1:]
+    aliases = tuple(outbox.identity_key(one) for one in others)
+    keys = {key, *aliases}
     asked = {"dedupe_asked": True, "dedupe_ran": answer.answered,
-             "dedupe_reason": answer.reason}
-    if answer.answered and any(item.key == key for item in answer.items):
+             "dedupe_reason": answer.reason,
+             "unaccounted": story_brief.unaccounted_report(unaccounted, kinds)}
+    if answer.answered and any(item.key in keys for item in answer.items):
         return Outcome(ALREADY_FILED,
                        "the filed query already reported it against these "
                        "paths", **asked)
 
-    state = local_state(target_root, key, harness_root)
-    if state == outbox.LANDED:
+    states = [local_state(target_root, one, harness_root)
+              for one in (key, *aliases)]
+    if outbox.UNJUDGED in states:
+        # Filing over an entry that could not be judged could file over one
+        # that is really pending, so this refuses and names the shape's file.
+        return Outcome(QUEUE_UNJUDGED, outbox.entry_shape_problem(harness_root),
+                       **asked)
+    if outbox.LANDED in states:
         return Outcome(ALREADY_FILED_LOCALLY,
                        "the receipt index holds it landed, so this harness "
                        "filed it and a provider named what it holds", **asked)
-    if state == outbox.PENDING:
+    if outbox.PENDING in states:
         return Outcome(ALREADY_QUEUED,
                        "the local queue holds it pending, so it is written "
                        "down here and no tracker has seen it yet", **asked)
@@ -245,7 +297,8 @@ def file_brief(brief: dict, config: dict, target_root: Path,
     # identity alone.
 
     written = outbox.enqueue(outbox.queue_dir(target_root),
-                             story_brief.payload(brief), identity)
+                             story_brief.payload(brief), identity,
+                             aliases=aliases)
     if not written:
         return Outcome(LOST_BY_THE_QUEUE,
                        "the queue dropped the item, so nothing was filed",
@@ -287,6 +340,8 @@ def report(outcome: Outcome) -> int:
                 # lose the brief, so a query that could not answer costs
                 # dedupe and costs nothing else.
                 print("      the brief was filed anyway rather than refused")
+    for said in outcome.unaccounted:
+        print(f"  {said}")
 
     if outcome.filed:
         print("nothing has reached a tracker: a brief is filed into the "

@@ -79,7 +79,7 @@ TEMPLATES = REPO_ROOT / "templates"
 
 #: Where a target's sync commands are installed, and the reference command
 #: itself, derived from what the harness ships rather than written here: the
-#: template directory is the declaration of what l5-init installs.
+#: template directory is what l5-init copies the tracker commands from.
 #: Where a target's tracker commands are installed. Since story-130 one file
 #: answers all three of them, dispatching on its first argument, so the sync
 #: command is that file plus the word that names its job.

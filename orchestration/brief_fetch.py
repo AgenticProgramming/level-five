@@ -37,6 +37,12 @@ because there is nothing to ask about.
 looser shape.** The envelope says only that what came back is an object
 carrying an optional brief; the brief itself is validated on its own, so one
 that is malformed in a field is refused naming the field rather than the shape.
+One exception is made before that check, and it is the list of kinds' rather
+than this module's: a brief whose kind is a name the list records as replaced
+is read as the kind that replaced it, so a brief filed before its kind was
+renamed or removed can still be planned. A kind the list neither declares nor
+records as replaced is refused as any unknown kind is, and the refusal adds
+how to record it as a name a current kind replaced, naming the list's file.
 
 **The brief is a plan-time input only.** Nothing here writes it anywhere,
 stores it or reads it back, and no coordinator, run, resume or sweep path
@@ -52,6 +58,7 @@ from pathlib import Path
 import filed_query
 import harness_config
 import schema_validator
+import story_brief
 
 #: The shape a command answers a brief-fetch question with.
 ENVELOPE_SCHEMA = "fetched-brief"
@@ -140,7 +147,7 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
             "carries the document and nothing else"
         )
 
-    # A shape or vocabulary of the harness's own that cannot be loaded is
+    # A shape that cannot be loaded, or a list of kinds that cannot, is
     # refused naming the file, and never as the answer or the brief being
     # malformed: nothing has been judged against it.
     envelope, unreadable = schema_validator.load_schema_or_reason(
@@ -162,19 +169,52 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
             "did not resolve to a brief"
         )
 
+    # The brief's kind is held to the target's own list where it names one,
+    # and a named list that cannot be loaded is refused naming the file,
+    # never replaced by the harness's list.
     shape, unreadable = schema_validator.load_schema_or_reason(
-        BRIEF_SCHEMA, harness_root
+        BRIEF_SCHEMA,
+        harness_root,
+        harness_config.brief_categories_file(
+            Path(target_root or "."), config, harness_root
+        ),
     )
     if shape is None:
         return _refused(unreadable)
+    # A brief filed under a name the list of kinds records as replaced is read
+    # as the kind that replaced it, so it validates and can be planned: the
+    # list records the rename precisely so work filed under the old name is
+    # not stranded. A copy is changed, never the answer itself.
+    kinds = story_brief.kind_list(
+        harness_root,
+        harness_config.brief_categories_file(
+            Path(target_root or "."), config, harness_root
+        ),
+    )
+    category = brief.get("category") if isinstance(brief, dict) else None
+    if kinds is not None and isinstance(category, str) and category in kinds.replacing:
+        brief = {**brief, "category": kinds.replacing[category]}
     problems = schema_validator.validate(brief, shape)
     if problems:
         # Named by the field that failed rather than by the shape, in the way
         # the Inspector already names a finding it dropped.
-        return _refused(
+        reason = (
             f"the brief filed under {key} does not satisfy the story-brief "
             f"schema: {problems[0]}"
         )
+        if (kinds is not None and isinstance(category, str)
+                and category not in kinds.accounted):
+            # The kind it was filed under is one the list neither declares
+            # nor records as replaced. Saying how to account for it is what
+            # lets this brief be planned once someone records it.
+            reason += (
+                f". The kind '{category}' is one the list of kinds neither "
+                f"declares nor records as replaced; if a current kind took over "
+                f"its work, record '{category}' under "
+                f"\"{schema_validator.ENTRY_REPLACES}\" on that kind, in "
+                f"{kinds.file}, and the brief is then read as that kind"
+            )
+        return _refused(reason)
 
     undefined = workflow_problem(brief, harness_root)
     if undefined:

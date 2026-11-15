@@ -2471,6 +2471,26 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "is absent, blank, silent, or about the level whose name contains the "
         "declared one — so neither depends on the shipped text staying silent "
         "for a reason nobody checked",
+    "test_a_target_declares_the_kinds_its_briefs_are_filed_under.py":
+        "the shipped files are the subject of some of its claims and an input "
+        "to others, and the module keeps those uses apart. Its subjects are "
+        "what this repository ships: that a copy l5-init installs is byte for "
+        "byte schemas/brief-categories.vocabulary.json, and that with no list "
+        "named every path offers exactly the kinds that file declares, read "
+        "from disk rather than through the loader under test; that the "
+        "configuration schema declares the key; that the shipped prompt "
+        "templates told the kinds are told a repository's; and that moving "
+        "the path in templates/config.yaml moves the copy, which only the "
+        "template a new repository is created from can answer, so "
+        "orchestration/, schemas/ and templates/ are copied into a harness "
+        "root with that one line rewritten; and that the list this "
+        "repository's own .harness/config.yaml configures, or the harness's "
+        "where it names none, loads and is the one the resolver answers, its "
+        "control that same file with the key added. Wherever a list is an "
+        "input it is "
+        "this module's own — a target's file differing from the harness's in "
+        "both directions — and every run it drives executes a workflow it "
+        "builds",
     "test_a_worktree_is_named_for_its_story.py":
         "the one thing it resolves live is the subject of one criterion and "
         "could be nothing else: schemas/harness-config.schema.json's "
@@ -2908,6 +2928,15 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "kinds this repository does not ship and drives each reader against "
         "it, copying the shipped schemas and templates in only because they "
         "are what those readers load and render",
+    "test_the_starter_config_offers_every_declared_key.py":
+        "its subject is what this repository gives a new one: that "
+        "templates/config.yaml, the file l5-init writes into every repository "
+        "it sets up, offers every key schemas/harness-config.schema.json "
+        "declares, each commented-out key beneath its contract. Both are read "
+        "as they ship because a fixture template or schema could only say back "
+        "what the module wrote into it; each check is shown reporting a "
+        "violation over a copy of the schema declaring one more key and over "
+        "the template with lines taken out",
     "test_undeclared_config_keys.py":
         "its subject is this repository's own configuration keys",
     "test_validation_module_naming.py":
@@ -3548,6 +3577,20 @@ DECLARED_HISTORY_READERS = {
         "bounded at the wrong commits. Everything else in the module reads the "
         "shipped prompts and schema as its subject or runs against the "
         "sibling modules' built workflow",
+    "test_a_target_declares_the_kinds_its_briefs_are_filed_under.py":
+        "one of its criteria is a claim about this repository's own change and "
+        "nothing else: that moving l5-init's install steps into orchestration "
+        "left everything the script installed before installed still. What "
+        "the script stated it installed exists nowhere but this repository's "
+        "history, and a list of its directories and templates typed into the "
+        "test would be a second copy of the answer. The script is read through "
+        "the shared reader at the module's own story baseline rather than at "
+        "HEAD, which would read the new script and compare it with itself once "
+        "the story is committed, and it is compared and never run: what it "
+        "states it creates is read off its source, and the new script's "
+        "install is held to that. The same read is the control for the "
+        "thin-entry-point scan, which must report the install calls the old "
+        "script made itself",
     "test_a_verdict_asks_for_the_assertion_its_repair_needs.py":
         "one of its criteria is a claim about this repository's own change and "
         "nothing else: that adding the instruction asking for the assertion a "
@@ -3733,6 +3776,25 @@ DECLARED_HISTORY_READERS = {
         "this history, that the endpoints they resolve to are distinct, and "
         "that the rename a named story made is visible across it. The names "
         "this repository carries are the thing under test",
+    "test_what_became_of_a_finding_is_true_on_every_path.py":
+        "one of its assertions is a claim about this repository's own change "
+        "and nothing else: that the story making a run's account of its "
+        "findings true on every path left alone every path its own "
+        "do_not_modify names — the two history schemas, whose event kinds and "
+        "fields it adds none of; the brief, correction-pass and self-route "
+        "schemas; the Inspector's prompt, which stays the one statement of the "
+        "slug rule the verifier prompts point to; the filing in "
+        "orchestration/inspection.py; both workflow definitions; and the "
+        "writing stages' and the assistant's prompts. No constructed "
+        "repository can say what this story did not touch, and the comparison "
+        "is made through conftest.story_diff over the module's own story range "
+        "rather than against HEAD, which would go vacuously green the moment "
+        "the working tree is committed. Its control is a pair of histories the "
+        "module builds with conftest.constructed_story, one story leaving "
+        "those paths alone and one editing every one of them. Everything else "
+        "in the module drives runs against workflows and targets built under "
+        "tmp_path, or reads the shipped verifier prompts and verdict schema as "
+        "its subject",
 }
 
 

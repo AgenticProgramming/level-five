@@ -233,6 +233,58 @@ def history_segment(history_directory: Path, story_id: str) -> Path:
     return history_directory / (story_id or moment_segment_name())
 
 
+#: The key naming a target's own list of the kinds a brief may be filed under.
+BRIEF_CATEGORIES_FILE_KEY = "brief_categories_file"
+
+
+def brief_categories_file(
+    target_root: Path, config: dict, harness_root: Path | None = None
+) -> Path:
+    """The file a target's kinds of brief are read from.
+
+    The configured path, resolved against the target root, where the target
+    names one; otherwise the harness's own list at the harness root given,
+    located where schema_validator locates it. This is the one reading of the
+    key: every caller that tells an agent the kinds or holds a brief to them
+    asks here, so two callers cannot disagree about which list a repository
+    keeps. Whether the file can be loaded is the loader's question, asked by
+    each caller where a failure is that caller's to report; a path is returned
+    either way and nothing here falls back.
+    """
+    configured = config.get(BRIEF_CATEGORIES_FILE_KEY)
+    if configured:
+        return Path(target_root) / configured
+    return schema_validator.vocabulary_file(
+        schema_validator.BRIEF_CATEGORIES_VOCABULARY, harness_root
+    )
+
+
+def brief_categories_problems(
+    target_root: Path, config: dict, harness_root: Path | None = None
+) -> list[str]:
+    """One problem naming the file a target names for its kinds of brief where
+    that file cannot be loaded, in the shape every pre-flight refusal
+    enumerates; empty where it loads, and where the target names none.
+
+    The refusal every entry point makes before it starts any work, so l5-run,
+    l5-plan, l5-inspect and l5-assist refuse a broken list in the same words,
+    and none of them goes on with the harness's list in its place. A target
+    naming no file reads the harness's own list exactly as it did before a
+    target could name one, so nothing is asked of it here.
+    """
+    path = brief_categories_file(target_root, config, harness_root)
+    if path == schema_validator.vocabulary_file(
+        schema_validator.BRIEF_CATEGORIES_VOCABULARY, harness_root
+    ):
+        return []
+    try:
+        schema_validator.load_vocabulary_file(path)
+    except ValueError as error:
+        # The loader's refusal names the file, so it is not named twice.
+        return [f"the list of brief kinds cannot be loaded: {error}"]
+    return []
+
+
 #: Where a target keeps the raw output of the agents a run invokes when it says
 #: nothing about it, spelled the way runs_dir's and history_dir's own fallbacks
 #: are spelled at the sites that read them.

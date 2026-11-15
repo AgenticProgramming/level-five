@@ -131,6 +131,13 @@ def report(found, dry_run: bool) -> int:
         for one in unanswered:
             print(f"  {one.scope}: {one.reason}")
 
+    # Each kind the tracker reported that the list of kinds does not account
+    # for, with the items filed under it and how to record it — worded once in
+    # orchestration and printed here beside the dedupe lines it qualifies.
+    # Nothing was held back on its account. Silent where none was reported.
+    for said in found.unaccounted_said:
+        print(f"  {said}")
+
     # The other tier, said on every inspection including one where the index
     # held nothing: a source that is silent when it found nothing is
     # indistinguishable from one that did not run. It is not scoped, because
@@ -260,6 +267,16 @@ def main() -> int:
     _, problem = inspection.bounds(config)
     if problem:
         print(problem, file=sys.stderr)
+        return 1
+
+    # And a list of brief kinds the target names that cannot be loaded, on the
+    # same terms: the Inspector would be told no kinds and every finding it
+    # wrote would be held to none, and nothing stands in for the target's list.
+    kinds_problems = harness_config.brief_categories_problems(
+        target_root, config, HARNESS_ROOT
+    )
+    if kinds_problems:
+        print("\n".join(kinds_problems), file=sys.stderr)
         return 1
 
     return report(

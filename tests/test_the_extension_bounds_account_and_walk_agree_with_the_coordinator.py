@@ -711,8 +711,16 @@ def test_a_later_verdict_refusing_nothing_leaves_the_artifact_byte_for_byte(
     assert accounting_bytes(accounted) == before
     assert len(accounting_lines(accounted)) == 1
     # A refused slug the artifact does not record as routed changes nothing.
+    # Since story-228 a later verdict that declines a routed slug by name
+    # leaves it, so the refusal the coordinator writes into the verdict is
+    # written against the unrouted slug too, as it would be for a refusal of
+    # that slug: what is held here is the refusal, not a decline of the slug
+    # the artifact does record.
     handed, _ = refusing(REFUSED_ON_RETURN)
-    account(accounted, handed, refused_slugs=("zzz-never-routed",))
+    unrouted = "zzz-never-routed"
+    elsewhere = {**handed, "declined_findings": [
+        {**one, "slug": unrouted} for one in handed["declined_findings"]]}
+    account(accounted, elsewhere, refused_slugs=(unrouted,))
     assert accounting_bytes(accounted) == before
     assert len(accounting_lines(accounted)) == 1
     # Control for the equality: the same call with the refused slug named
@@ -906,6 +914,13 @@ def test_the_amendment_moves_only_the_refused_slug_and_keeps_the_other_acted_on(
     run_dir = tmp_path / "two-routed"
     routing_both(run_dir)
     account(run_dir, repairing(IN_SCOPE_HALF, OTHER_IN_SCOPE_HALF))
+    # Since story-228 a fix counts as made only once the run starts it, so the
+    # pass the first verdict asks for is recorded as started, as a run records
+    # it once that pass's stage is entered; without it the other finding's
+    # fix would read as never started and be part of what is filed below.
+    story_inspection.record_started_fixes(
+        run_dir, artifact=inspected.FINDINGS_ARTIFACT, attempt=1,
+        findings=[IN_SCOPE_HALF, OTHER_IN_SCOPE_HALF])
     recorded = json.loads(accounting_bytes(run_dir))
     assert recorded["acted_on_slugs"] == [SLUG, OTHER_SLUG]
     assert recorded["remainder_slugs"] == []

@@ -177,6 +177,15 @@ PENDING = "pending"
 LANDED = "landed"
 FAILED = "failed"
 
+# Not a state an entry is ever written in: what `local_state` answers where an
+# entry file is there and the harness's own entry shape could not be loaded,
+# so whether it is landed, pending or failed could not be judged.
+UNJUDGED = "unjudged"
+
+# The optional entry field carrying the keys of the other identities the item
+# may already be filed under. Absent on an entry with none.
+ALIASES = "aliases"
+
 #: The suffix a half-written entry wears while it is being written. It is not
 #: the suffix the queue is read by, so a process killed mid-write leaves
 #: nothing a sync will read, rather than half an entry it would call poisoned.
@@ -495,7 +504,7 @@ def _report_drop(message: str, run_dir: Path | None) -> None:
 
 
 def enqueue(queue: Path, payload: dict, identity: dict, now: float | None = None,
-            *, run_dir: Path | None = None) -> str:
+            *, run_dir: Path | None = None, aliases=()) -> str:
     """Write one pending entry, total over the payload and the identity given.
 
     Whatever it is handed, it returns: an item that cannot be rendered as an
@@ -519,22 +528,34 @@ def enqueue(queue: Path, payload: dict, identity: dict, now: float | None = None
 
     A refused item is not a silent one. Every drop is reported on stderr, and
     in the run's events.log as well when `run_dir` names one.
+
+    `aliases` are the keys of the other identities the item may already be
+    filed under — each one a key `identity_key` derived, handed in by the
+    caller — and are recorded on the entry under "aliases" so a filing command
+    can search them after its own key finds nothing, and a retried filing
+    searches the same ones. The entry's own key, and any key given twice, is
+    left out; an entry with none carries no such field and is written exactly
+    as an entry was before the field existed.
     """
     try:
         key = identity_key(identity)
         stamped = _now(now)
-        write_entry(
-            queue,
-            {
-                "key": key,
-                "identity": identity,
-                "state": PENDING,
-                "payload": payload,
-                "attempts": 0,
-                "created_at": stamped,
-                "updated_at": stamped,
-            },
-        )
+        entry = {
+            "key": key,
+            "identity": identity,
+            "state": PENDING,
+            "payload": payload,
+            "attempts": 0,
+            "created_at": stamped,
+            "updated_at": stamped,
+        }
+        others = list(dict.fromkeys(
+            alias for alias in aliases
+            if isinstance(alias, str) and alias and alias != key
+        ))
+        if others:
+            entry[ALIASES] = others
+        write_entry(queue, entry)
     except (OSError, TypeError, ValueError) as error:
         # One drop site rather than three, so the queue that cannot be
         # written to, the value json cannot render and the recursive
@@ -571,14 +592,31 @@ def entry_files(queue: Path) -> list[Path]:
     )
 
 
+def entry_shape_problem(harness_root: Path | None = None) -> str:
+    """Why the entry shape cannot be loaded, naming its file, or "".
+
+    The shape is the harness's own, so one that cannot be loaded says nothing
+    about any entry: an entry read against it is neither valid nor poisoned,
+    it is an entry that could not be judged.
+    """
+    _, reason = schema_validator.load_schema_or_reason(ENTRY_SCHEMA, harness_root)
+    return reason
+
+
 def read_entry(path: Path, harness_root: Path | None = None):
-    """One entry, or the reason it is poisoned.
+    """One entry, or the reason it is poisoned or could not be judged.
 
     Returns `(entry, problems)`. A file that is not valid JSON, that is not an
     object, or that does not satisfy the entry schema is poisoned: `entry` is
     None and `problems` says which. Poisoned is a decidable condition rather
     than a judgement precisely because the schema decides it, and the schema
     is the same file `enqueue` writes to.
+
+    An entry shape that cannot be loaded raises nothing here: `entry` is None
+    and `problems` is one reason naming the shape's file and saying that
+    nothing was checked against it — never that the file is malformed, since
+    nothing about it was judged. `entry_shape_problem` tells that case apart
+    for a caller that must.
     """
     try:
         text = path.read_text(encoding="utf-8")
@@ -590,7 +628,10 @@ def read_entry(path: Path, harness_root: Path | None = None):
         return None, [f"is not valid JSON: {error}"]
     if not isinstance(entry, dict):
         return None, ["is not a JSON object"]
-    schema = schema_validator.load_schema(ENTRY_SCHEMA, harness_root)
+    schema, shape_problem = schema_validator.load_schema_or_reason(
+        ENTRY_SCHEMA, harness_root)
+    if schema is None:
+        return None, [shape_problem]
     problems = schema_validator.validate(entry, schema)
     if problems:
         return None, problems
@@ -616,9 +657,10 @@ class LocalIndex:
 
     This is the free tier of the dedupe: no network, no configuration, no
     subprocess and nothing that can fail slowly — the same read `l5-status`
-    already makes, through `entry_files` and `read_entry` alone. It is consulted
-    on every inspection rather than only when the filed query fails, because
-    both answer the same question and both are asked.
+    already makes, through `entry_files` and `read_entry`, after asking
+    `entry_shape_problem` whether a directory's entries can be judged at all.
+    It is consulted on every inspection rather than only when the filed query
+    fails, because both answer the same question and both are asked.
 
     **It is a subset of what the filed query answers**, and a reader must not
     mistake it for a complete one. It knows only what this machine filed:
@@ -675,6 +717,16 @@ def _keys_in(directory: Path, label: str, states: set,
     except OSError as error:
         return (by_state, 0,
                 f"the {label} at {directory} could not be listed: {error}")
+
+    if files:
+        shape_problem = entry_shape_problem(harness_root)
+        if shape_problem:
+            # The harness's own entry shape could not be loaded, so nothing
+            # in this directory can be judged: the directory is reported as
+            # not read, naming the shape's file, which costs this tier and
+            # nothing else.
+            return (by_state, 0,
+                    f"the {label} at {directory} was not read: {shape_problem}")
 
     unreadable = 0
     for path in files:
@@ -755,11 +807,18 @@ def local_state(target_root: Path, key: str,
     poisoned entry stops nothing here, exactly as it stops nothing when the
     Inspector indexes the two directories, and the brief is filed and replaces
     it.
+
+    Where an entry file is there and the harness's own entry shape cannot be
+    loaded, the entry could not be judged: the answer is `UNJUDGED` rather
+    than "", because "" would let a caller file over an entry that may really
+    be pending. `entry_shape_problem` names the file for a caller reporting it.
     """
     for directory in (receipts_dir(target_root), queue_dir(target_root)):
         path = entry_path(directory, key)
         if not path.is_file():
             continue
+        if entry_shape_problem(harness_root):
+            return UNJUDGED
         entry, _ = read_entry(path, harness_root)
         if entry is None:
             continue
@@ -1049,6 +1108,12 @@ def _sync_one(queue: Path, receipts: Path, in_flight: Path, path: Path,
         tally.claimed_elsewhere += 1
         tally.pending.append(path.stem)
         return
+    shape_problem = entry_shape_problem(harness_root)
+    if shape_problem:
+        # The harness's own shape, not this entry, is what could not be read:
+        # the caller's per-entry guard leaves the entry pending with this
+        # reason noted, exactly as a sweep met a broken shape before.
+        raise ValueError(shape_problem)
     entry, problems = read_entry(path, harness_root)
     if entry is None:
         if not path.exists():
