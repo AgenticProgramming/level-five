@@ -76,9 +76,11 @@ jobs:
       # `--last-failed` re-runs only what failed, so the log names exactly
       # what needed a second attempt, and the warning puts it in the run
       # summary. A job that is green *because* of this step says so.
+      # `-n auto`, as .harness/config.yaml's test_command runs it: the suite
+      # has grown well past what one worker finishes in a reasonable time.
       - name: tests (one retry of failures on a second attempt)
         run: |
           set -o pipefail
-          if python -m pytest tests/ -q; then exit 0; fi
+          if python -m pytest tests/ -q -n auto; then exit 0; fi
           echo "::warning title=Suite retried::The first attempt failed; re-running only the failed tests once. If this job is green, it needed two attempts — check the list below before trusting it."
-          python -m pytest tests/ -q --last-failed
+          python -m pytest tests/ -q -n auto --last-failed
