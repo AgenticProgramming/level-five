@@ -277,9 +277,12 @@
 # THE THREE MOMENTS. The harness sends a status at three points in a story's
 # life: planned, when the planning session's artifact has been committed and
 # pushed; in_progress, when the run for that story begins; and ready_to_merge,
-# when that run completes. The first arrives beside a document, because the
-# invocation that publishes the projection carries it; the other two arrive
-# alone, because there is nothing new to publish then.
+# when that run completes and its branch has reached the remote, or completes
+# where no remote is configured -- a run whose push did not land withholds it,
+# so the board never invites a merge of a branch missing its work. The first
+# arrives beside a document, because the invocation that publishes the
+# projection carries it; the other two arrive alone, because there is nothing
+# new to publish then.
 #
 # THE HARNESS DOES NOT KNOW WHAT A STATUS IS. It knows a key and which of those
 # three moments the work has reached; what a token means in a tracker is

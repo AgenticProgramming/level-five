@@ -160,9 +160,11 @@ def moved_command(config: dict, target_root: Path, key: str):
     move and then does exactly what it would have done without it.
 
     A configuration file that is absent, unreadable or unparseable answers
-    "nothing moved". This is a report about a run whose work is already
-    committed, so it may not become the thing that fails: a caller with no
-    answer is left saying nothing, which is what it said before this existed.
+    "nothing moved". This is a report about a run whose work is done -- the
+    coordinator asks it with the end-of-run notes just ahead of the completion
+    commit, the inspection and the sweep after it -- so it may not become the
+    thing that fails: a caller with no answer is left saying nothing, which is
+    what it said before this existed.
     """
     try:
         current = load_config(Path(target_root))

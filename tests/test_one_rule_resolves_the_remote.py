@@ -19,9 +19,12 @@ four things:
     configured to track the non-`origin` one, a detached HEAD, and a `branch`
     argument naming a branch other than the one checked out.
   * **the call sites answering alike.** In one repository, the shared
-    resolver, the remote `_base_remote` answers for the base and the remote
-    `fetch_story_branch` fetches from are the same remote — asserted for an
-    `upstream`-only clone and for a clone holding both.
+    resolver, the remote `_base_remote` answers for the base, the remote
+    `fetch_story_branch` fetches from and — since story-226 — the remote a
+    completed run's push of its branch reaches are the same remote — asserted
+    for an `upstream`-only clone and for a clone holding both, and for the
+    push by where the pushed commit is afterwards as well as by what was
+    spawned.
   * **the reservation end to end.** A clone whose single remote is named
     `upstream` and whose branch tracks nothing reserves its story id on
     `upstream`, asserted by the ref that is on the bare remote afterwards
@@ -271,7 +274,7 @@ def fetch_through(planning: Planning, monkeypatch,
 
     def recording(argv: list[str]):
         spawned.append(argv)
-        return story_coordinator._FetchOutcome(
+        return story_coordinator._RemoteOutcome(
             returncode=1, stderr="the fixture's remote declined")
 
     monkeypatch.setattr(story_coordinator, "_bounded_fetch", recording)
@@ -287,6 +290,36 @@ def remote_fetched_from(spawned: list) -> str:
     return argv[argv.index("fetch") + 1]
 
 
+def push_through(planning: Planning, monkeypatch,
+                 branch: str = DEFAULT_BRANCH) -> tuple:
+    """What `push_story_branch` answered, and every push it spawned.
+
+    Unlike the fetch above, the push is let through: each remote here is a
+    bare repository that can take it, and where the pushed commit lands
+    afterwards is the stronger of the two answers to which remote the push
+    reached. The spawn is recorded on its way to the coordinator's one bounded
+    helper, so the argument list it was spawned with is the other answer.
+    """
+    spawned = []
+    real = story_coordinator._bounded_remote
+
+    def recording(argv: list[str], **bounded):
+        if "push" in argv:
+            spawned.append(list(argv))
+        return real(argv, **bounded)
+
+    monkeypatch.setattr(story_coordinator, "_bounded_remote", recording)
+    answer = story_coordinator.push_story_branch(planning.root, branch)
+    return answer, spawned
+
+
+def remote_pushed_to(spawned: list) -> str:
+    """The remote a recorded push was pointed at."""
+    assert len(spawned) == 1, spawned
+    argv = spawned[0]
+    return argv[argv.index("push") + 1]
+
+
 @pytest.mark.parametrize("remotes,tracking,expected", [
     pytest.param(("upstream",), None, "upstream", id="upstream only"),
     pytest.param(("origin", "upstream"), None, "origin",
@@ -295,21 +328,41 @@ def remote_fetched_from(spawned: list) -> str:
 def test_every_asker_in_one_repository_reaches_the_same_remote(
         tmp_path: Path, monkeypatch, remotes: tuple[str, ...],
         tracking: str | None, expected: str):
-    """The shared resolver, the base's remote and the fetch's, in one clone.
+    """The shared resolver, the base's remote, the fetch's and the push's, in
+    one clone.
 
     This is the disagreement the story exists to close, asked as one question:
-    the three answers are compared with each other rather than each against a
-    literal, and the literal is there as well so a repository where all three
-    had become empty could not pass.
+    the answers are compared with each other rather than each against a
+    literal, and the literal is there as well so a repository where all of
+    them had become empty could not pass.
+
+    Since story-226 a completed run pushes its branch, and the push asks the
+    same rule. It is held here twice: by the remote its spawn named, and by
+    the bare repositories afterwards — the one that answers holds the commit
+    only the push could have carried, and in the clone holding two remotes the
+    other one is still where it was, which is what makes the first a push that
+    reached one remote rather than a commit that is everywhere.
     """
-    planning, _ = a_clone(tmp_path, "askers", remotes=remotes,
-                          tracking=tracking)
+    planning, bare = a_clone(tmp_path, "askers", remotes=remotes,
+                             tracking=tracking)
+    before = planning.head()
+    (planning.root / "README.md").write_text("a commit only a push carries\n",
+                                             encoding="utf-8")
+    planning.git("commit", "-q", "-am", "a commit only a push carries")
+    assert planning.head() != before
 
     resolved = git_remote.resolve(planning.root)
     base = story_coordinator._base_remote(planning.root, DEFAULT_BRANCH)
     _, spawned = fetch_through(planning, monkeypatch)
+    pushed, pushes = push_through(planning, monkeypatch)
 
-    assert resolved == base == remote_fetched_from(spawned) == expected
+    assert resolved == base == remote_fetched_from(spawned) \
+        == remote_pushed_to(pushes) == pushed.remote == expected
+    assert pushed.landed is True
+    branch_ref = f"refs/heads/{DEFAULT_BRANCH}"
+    for name, remote in bare.items():
+        assert remote_refs(remote)[branch_ref] \
+            == (planning.head() if name == expected else before), name
 
 
 def test_a_clone_with_no_remote_says_so_without_spawning_a_fetch(

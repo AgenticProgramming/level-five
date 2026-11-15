@@ -1,13 +1,21 @@
 """story-133 validation: a run whose tracker commands moved under it says so.
 
 A run reads its target's configuration once, before anything else happens, and
-threads that one dictionary through to the end — including to the post-story
-steps that reach for the tracker commands after the completion commit. So a
-story whose own work is to move one of those commands spends the rest of its
-run calling the name it has just replaced. Loading once is deliberate and this
-story keeps it; what it adds is that each of those steps now compares the value
-it holds against the value the tree's configuration carries, and names the
-disagreement where a reader of that run will meet it.
+threads that one dictionary through to the end — including to the end-of-run
+steps that reach for the tracker commands once the story's own work is done.
+So a story whose own work is to move one of those commands spends the rest of
+its run calling the name it has just replaced. Loading once is deliberate and
+this story keeps it; what it adds is that each of those steps now compares the
+value it holds against the value the tree's configuration carries, and names
+the disagreement where a reader of that run will meet it.
+
+Where those steps sit moved in story-226. The post-story inspection still runs
+after the completion commit, but the coordinator's check on the item-update
+command is made with the other end-of-run notes just ahead of that commit, so
+in a target that tracks its run directory the line it writes is committed with
+everything else; what it writes, and when it writes it, are unchanged.
+`tests/test_a_completed_run_pushes_its_branch.py` holds the line being inside
+the completion commit.
 
 The subjects are kept apart deliberately:
 
@@ -238,11 +246,18 @@ class Stages:
     source file, repoints the tree's configuration, and records both in its
     changed-files. Nothing it does depends on which commands moved, so the
     moved run and the unmoved one differ in the configured value alone.
+
+    `act`, where given, is done to the tree the verifying stage stands in, which
+    is after the writing stage has repointed the configuration and before
+    either drift check: since story-226 the coordinator's check runs with the
+    end-of-run notes ahead of the completion commit, and the inspection's after
+    it, so the verifying stage is the last place a test can reach both.
     """
 
-    def __init__(self, target_root: Path, moves: dict):
+    def __init__(self, target_root: Path, moves: dict, act=None):
         self.run_dir = conftest.run_dir_for(Path(target_root), STORY_ID)
         self.moves = dict(moves)
+        self.act = act
         self.calls: list[str] = []
 
     def __call__(self, prompt, *, stage, cwd=None, log_path=None,
@@ -261,16 +276,22 @@ class Stages:
                 encoding="utf-8")
         elif stage == VERIFYING:
             _write(self.run_dir / conftest.VERIFICATION_RESULT, PASSED)
+            if self.act is not None:
+                self.act(Path(cwd))
         return AgentResult(ok=True, result_text=f"{stage} done")
 
 
 def a_run(target: Path, harness: Path, monkeypatch, *, moves: dict,
           act=None) -> tuple[int, Inspector, Stages]:
-    """One completing run of the fixture, with the fake inspector installed."""
+    """One completing run of the fixture, with the fake inspector installed.
+
+    `act` is handed to the verifying stage, which is the last point before both
+    drift checks; see `Stages`.
+    """
     config = harness_config.load_config(target)
-    inspector = Inspector(target, config, findings=[finding()], act=act)
+    inspector = Inspector(target, config, findings=[finding()])
     monkeypatch.setattr(agent_runner, "run_agent", inspector)
-    stages = Stages(target, moves)
+    stages = Stages(target, moves, act=act)
     code = story_coordinator.run_story(
         STORY_ID, harness, target, stages, sleep=lambda _seconds: None)
     return code, inspector, stages
@@ -302,8 +323,9 @@ def test_the_two_sites_in_a_run_each_name_the_command_that_moved(
         tmp_path, harness, monkeypatch):
     """The lines this story exists to add, in the run's own events.log.
 
-    Both sites are reached by one run because both sit after the completion
-    commit of the same run, and a story that moves a tracker command moves it
+    Both sites are reached by one run because both sit at the end of the same
+    run — the coordinator's just ahead of the completion commit, the
+    inspection's after it — and a story that moves a tracker command moves it
     once for all of them. Each line is required to name the key, the value the
     run held and the value the tree now carries, so a reader meeting an empty
     dedupe or an unsent status can tell a stale name from a broken command.
@@ -326,9 +348,10 @@ def test_the_two_sites_in_a_run_each_name_the_command_that_moved(
     assert len(item_lines) == 1, messages(target)
     assert item_update.COMMAND_KEY in item_lines[0], item_lines[0]
 
-    # The line about the item sits beside the report of whether the status was
-    # sent, which is on stderr rather than in the log; what the log has to show
-    # is that the status was in fact sent by the command the run held.
+    # The line about the item is written to the log ahead of the completion
+    # commit, and the report of whether the status was sent is on stderr
+    # rather than in the log; what the log has to show is that the status was
+    # in fact sent by the command the run held.
     assert ITEM_HELD in launched(journal), launched(journal)
 
 
@@ -441,12 +464,13 @@ def test_a_run_whose_drift_check_cannot_read_the_configuration_records_what_it_w
         tmp_path, harness, monkeypatch):
     """The configuration is made unreadable underneath the checks themselves.
 
-    The inspection's own invocation writes bytes that are not text into the
-    configuration file, which is the last thing to happen before the first
-    drift check and well before the last. So both checks meet a file they
-    cannot read, and the run is required to end exactly as the run beside it
-    ends — the same exit code, the same record, the same queue — with no drift
-    line and nothing raised.
+    The verifying stage writes bytes that are not text into the configuration
+    file, which is the last thing to happen before the first drift check —
+    since story-226 the coordinator's, made with the end-of-run notes ahead of
+    the completion commit — and well before the last, the inspection's. So both
+    checks meet a file they cannot read, and the run is required to end exactly
+    as the run beside it ends — the same exit code, the same record, the same
+    queue — with no drift line and nothing raised.
 
     The file stays unreadable for the whole of the run and is put back exactly
     as it stood when it was blinded, once the run has ended and nothing under
@@ -707,12 +731,13 @@ def test_the_helper_answers_nothing_moved_where_the_two_values_agree(tmp_path):
 def test_the_helper_answers_nothing_moved_for_a_file_it_cannot_read(tmp_path):
     """The ways a file can fail to be read, and the control beside them.
 
-    This is a report about a run whose work is already committed, so it may not
-    become the thing that fails: a configuration that is absent, that is not
-    text, or that is not a file at all answers nothing moved rather than
-    raising or reporting a move the file does not support. The control is the same call against a readable file that
-    *has* moved, which the same helper reports — without it, three Nones would
-    be satisfied by a helper that had stopped comparing anything.
+    This is a report about a run whose work is done, so it may not become the
+    thing that fails: a configuration that is absent, that is not text, or
+    that is not a file at all answers nothing moved rather than raising or
+    reporting a move the file does not support. The control is the same call
+    against a readable file that *has* moved, which the same helper reports —
+    without it, three Nones would be satisfied by a helper that had stopped
+    comparing anything.
     """
     held = {A_KEY: QUERY_HELD}
 

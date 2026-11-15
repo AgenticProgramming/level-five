@@ -2451,8 +2451,10 @@ def _base_remote(target_root: Path, base: str) -> str:
     return git_remote.resolve(target_root, base)
 
 
-#: The prefix that runs the refresh's fetch with git's terminal prompting
-#: disabled. `GIT_TERMINAL_PROMPT=0` is the only thing git reads for this --
+#: The prefix that runs every git command this module sends to a remote -- the
+#: two fetches, the run's push of its story branch and the read-back of that
+#: branch's tip -- with git's terminal prompting disabled.
+#: `GIT_TERMINAL_PROMPT=0` is the only thing git reads for this --
 #: there is no configuration equivalent -- so it has to reach the child's
 #: environment, and it reaches it through `env` rather than through a copy of
 #: this process's own. That is not a detour around the standing scan in
@@ -2463,31 +2465,52 @@ def _base_remote(target_root: Path, base: str) -> str:
 #: at the spawn, which the caller reports as a refresh it could not make.
 NO_TERMINAL_PROMPT = ("env", "GIT_TERMINAL_PROMPT=0")
 
-#: The bound in seconds on every fetch this module spawns, and deliberately one
-#: bound rather than one per fetch: the refresh below and `fetch_story_branch`
-#: are the same act against the same remote, so a second constant would be a
-#: second answer that can disagree with this one. It is a real duration rather
-#: than zero, because zero here would mean no bound at all -- which is the
-#: failure a bound exists to prevent -- and twenty seconds is chosen because
-#: every fetch here is one ref into one ref, which is fast on any healthy
+#: The bound in seconds on every *read* this module makes of a remote: the two
+#: fetches -- the refresh below and `fetch_story_branch` -- and the read-back of
+#: a story branch's tip, which the run makes after its push and the two re-run
+#: refusals make to say whether the remote holds a finished branch. Deliberately
+#: one bound for all of them rather than one per site: each is one ref asked of
+#: the same remote, so a second constant would be a second answer that can
+#: disagree with this one. The push is not a read and has a bound of its own,
+#: `PUSH_TIMEOUT_SECONDS` below, for the reasons written there. It is a real
+#: duration rather than zero, because zero here would mean no bound at all --
+#: which is the failure a bound exists to prevent -- and twenty seconds is
+#: chosen because every read here is one ref, which is fast on any healthy
 #: remote: twenty seconds reads as slow rather than as hung.
 #:
 #: It is a constant in harness source rather than a configured key, unlike
 #: `sync_timeout_seconds` and `filed_query_timeout_seconds`, which bound
 #: commands a *target* supplies and whose cost is therefore the target's to
-#: state. Nothing about a pre-flight fetch of one ref is a target's choice, and
-#: a configured key is permanent surface for a knob nobody is expected to turn.
+#: state. Nothing about a read of one ref is a target's choice, and a
+#: configured key is permanent surface for a knob nobody is expected to turn.
 #: Adding the key later, if a real remote proves this wrong, is a small change.
 FETCH_TIMEOUT_SECONDS = 20
 
+#: The bound in seconds on the run's push of its story branch, which is longer
+#: than the read bound above for two reasons, and both are the push's own. A
+#: push carries every commit the story made over the network rather than one
+#: ref's worth of answer, so a slow link takes longer over it. And a push runs
+#: the repository's own pre-push hooks before it sends anything, inside this
+#: same bound: a repository may make those do real work -- a lint, a quick test
+#: pass -- and five minutes leaves room for a hook that does a few minutes of it
+#: while still reading a hook that runs past it, or one waiting on a prompt
+#: nobody is there to answer, as hung rather than slow. Like the read bound it
+#: is a real duration, because zero would be no bound, and it is a constant in
+#: harness source rather than a configured key for the same reason: nothing
+#: about a completed run's push is a target's choice to tune. A push killed at
+#: the bound costs a completed run nothing but a printed command, which is the
+#: whole of what being generous here risks.
+PUSH_TIMEOUT_SECONDS = 300
+
 
 def _kill_group(process: subprocess.Popen) -> None:
-    """Kill the process group the fetch leads, not merely the fetch.
+    """Kill the process group a remote command leads, not merely the command.
 
-    The fetch is spawned in its own session, so a kill delivered to its group
-    reaches the children it spawned -- the ssh the fetch runs for an ssh
-    remote, above all. Killing the process alone would leave that child running
-    past the bound, which is the whole reason the session is new.
+    Every git command this module sends to a remote is spawned in its own
+    session, so a kill delivered to its group reaches the children it spawned
+    -- the ssh git runs for an ssh remote, above all, and a push's pre-push
+    hook. Killing the process alone would leave that child running past the
+    bound, which is the whole reason the session is new.
 
     Three near-identical copies of this live in `orchestration/filed_query.py`,
     `orchestration/command_transport.py` and `orchestration/item_update.py`.
@@ -2515,14 +2538,22 @@ def _kill_group(process: subprocess.Popen) -> None:
 
 
 @dataclass(frozen=True)
-class _FetchOutcome:
-    """What a bounded fetch did, in a shape both fetch sites can consume.
+class _RemoteOutcome:
+    """What one bounded git command against a remote did.
 
-    The three ways a fetch can fail to succeed are reported distinctly, because
-    they are three different things to say to a developer: `spawn_problem` is a
-    fetch the platform would not start at all, `timed_out` is one killed at the
-    bound, and a non-zero `returncode` is a remote that answered with an error.
-    `returncode` is None for the first two, since neither produced one.
+    Every site that sends git to a remote consumes this one shape -- the two
+    fetches, the run's push of its story branch, and the read-back of that
+    branch's tip -- so no site words an outcome its own way. `act` is the git
+    subcommand that was run and `bound` the seconds it was given, both carried
+    so the words describing a failure name the act that failed and the bound it
+    was killed at: a push is never described as a fetch.
+
+    The three ways a command can fail to succeed are reported distinctly,
+    because they are three different things to say to a developer:
+    `spawn_problem` is a command the platform would not start at all,
+    `timed_out` is one killed at the bound, and a non-zero `returncode` is a
+    remote that answered with an error. `returncode` is None for the first two,
+    since neither produced one.
     """
 
     returncode: int | None = None
@@ -2530,40 +2561,61 @@ class _FetchOutcome:
     stderr: str = ""
     timed_out: bool = False
     spawn_problem: str = ""
+    act: str = "fetch"
+    bound: float | None = None
 
     @property
     def succeeded(self) -> bool:
         return self.returncode == 0
 
 
-def _bounded_fetch(argv: list[str]) -> _FetchOutcome:
+def _bounded_fetch(argv: list[str]) -> _RemoteOutcome:
     """Spawn a git fetch, wait on it under FETCH_TIMEOUT_SECONDS, report.
 
+    The fetch is one caller of `_bounded_remote`, the helper every git command
+    this module sends to a remote goes through, rather than a copy of it. It is
+    kept as a name because both fetch sites read as one act against one bound,
+    and `FETCH_TIMEOUT_SECONDS` is read here at call time rather than frozen
+    into a default, so a bound substituted for it is the bound the fetch gets.
+    """
+    return _bounded_remote(argv, act="fetch", bound=FETCH_TIMEOUT_SECONDS)
+
+
+def _bounded_remote(argv: list[str], *, act: str, bound: float) -> _RemoteOutcome:
+    """Spawn one git command against a remote, wait on it under `bound`, report.
+
+    The one bounded, prompt-free way this module runs git against a remote:
+    the two fetches through `_bounded_fetch`, the run's push of its story
+    branch under `PUSH_TIMEOUT_SECONDS`, and the read-back of that branch's tip
+    under `FETCH_TIMEOUT_SECONDS`. `act` names the git subcommand, so a failure
+    is worded as what it was.
+
     It raises on nothing, so a caller can be total: a platform that refuses the
-    spawn, a fetch that exits non-zero and a fetch that never comes back all
-    come back as an outcome. On expiry the process group is killed and the
-    process reaped, so no child of the fetch outlives the bound and no zombie
+    spawn, a command that exits non-zero and a command that never comes back
+    all come back as an outcome. On expiry the process group is killed and the
+    process reaped, so no child of the command outlives the bound and no zombie
     is left behind.
 
-    The bound is what `refresh_base`'s docstring promises and what
-    `fetch_story_branch` needs for the same reason: the ways a fetch stalls
+    The bound is what `refresh_base`'s docstring promises and what every other
+    caller needs for the same reason: the ways git stalls against a remote
     rather than answering -- a host that drops packets instead of refusing
-    them, an unknown ssh host key, a passphrase with no agent -- are not
-    reached by `GIT_TERMINAL_PROMPT`, because the last two ask on `/dev/tty`.
+    them, an unknown ssh host key, a passphrase with no agent, and for a push a
+    pre-push hook waiting on input -- are not reached by `GIT_TERMINAL_PROMPT`,
+    because the middle two ask on `/dev/tty`.
 
-    What is bounded is the fetch *answering*, and that is why the output goes
+    What is bounded is the command *answering*, and that is why the output goes
     to files rather than to pipes. `communicate` waits for the pipes to reach
-    end of file, which is a different event: a fetch that exited zero while
+    end of file, which is a different event: a command that exited zero while
     something it spawned still holds the inherited descriptors -- git's own
     background maintenance is the obvious candidate -- would be killed and
-    reported as a fetch that never answered, which is exactly backwards. It
-    would also make the reap after the kill unbounded, since a descendant that
+    reported as one that never answered, which is exactly backwards. It would
+    also make the reap after the kill unbounded, since a descendant that
     escaped the group by starting a session of its own holds those pipes open
     for as long as it lives. Waiting on the process itself has neither
-    property, and the reap is bounded by the same constant so the kill and its
+    property, and the reap is bounded by the same bound so the kill and its
     aftermath cannot between them outlast twice the bound.
     """
-    with tempfile.TemporaryDirectory(prefix="l5-fetch-") as scratch:
+    with tempfile.TemporaryDirectory(prefix=f"l5-{act}-") as scratch:
         out_path = Path(scratch) / "stdout"
         err_path = Path(scratch) / "stderr"
         try:
@@ -2575,38 +2627,44 @@ def _bounded_fetch(argv: list[str]) -> _FetchOutcome:
                     start_new_session=True,
                 )
         except OSError as problem:
-            return _FetchOutcome(spawn_problem=" ".join(str(problem).split()))
+            return _RemoteOutcome(
+                spawn_problem=" ".join(str(problem).split()), act=act,
+                bound=bound,
+            )
         timed_out = False
         try:
-            process.wait(timeout=FETCH_TIMEOUT_SECONDS)
+            process.wait(timeout=bound)
         except subprocess.TimeoutExpired:
             timed_out = True
             _kill_group(process)
-            # Reaped after the kill so the fetch does not linger as a zombie,
+            # Reaped after the kill so the command does not linger as a zombie,
             # and reaped under a bound because a reap that could wait forever
             # would give back the very guarantee the kill just established.
             try:
-                process.wait(timeout=FETCH_TIMEOUT_SECONDS)
+                process.wait(timeout=bound)
             except subprocess.TimeoutExpired:
                 pass
-        # What the fetch managed to say before it was killed is kept, though a
-        # stalled fetch has usually said nothing.
-        stdout = _read_fetch_output(out_path)
-        stderr = _read_fetch_output(err_path)
+        # What the command managed to say before it was killed is kept, though
+        # a stalled command has usually said nothing.
+        stdout = _read_remote_output(out_path)
+        stderr = _read_remote_output(err_path)
     if timed_out:
-        return _FetchOutcome(stdout=stdout, stderr=stderr, timed_out=True)
-    return _FetchOutcome(
-        returncode=process.returncode, stdout=stdout, stderr=stderr
+        return _RemoteOutcome(stdout=stdout, stderr=stderr, timed_out=True,
+                              act=act, bound=bound)
+    return _RemoteOutcome(
+        returncode=process.returncode, stdout=stdout, stderr=stderr, act=act,
+        bound=bound,
     )
 
 
-def _read_fetch_output(path: Path) -> str:
-    """What a bounded fetch wrote to one of its output files.
+def _read_remote_output(path: Path) -> str:
+    """What a bounded remote command wrote to one of its output files.
 
     A file that was never written, or that carries bytes this platform cannot
-    decode, reports nothing rather than raising: `_bounded_fetch` raises on
-    nothing, and what a fetch said is a detail in a sentence rather than
-    something anything decides from.
+    decode, reports nothing rather than raising: `_bounded_remote` raises on
+    nothing, and what a command said is a detail in a sentence rather than
+    something anything decides from -- except the read-back's answer, which is
+    parsed, and an unreadable answer there reads as one naming no tip.
     """
     try:
         return path.read_text(errors="replace")
@@ -2614,29 +2672,44 @@ def _read_fetch_output(path: Path) -> str:
         return ""
 
 
-def _fetch_detail(fetched: _FetchOutcome) -> str:
-    """How this module words each way a fetch failed to succeed.
+def _remote_detail(outcome: _RemoteOutcome) -> str:
+    """How this module words each way a remote command failed to succeed.
 
-    One wording for both fetches this module spawns, so the refresh and
-    `fetch_story_branch` cannot describe the same outcome two ways: a spawn the
-    platform refused carries what the platform said, an expiry names the bound
-    it was killed at, and a non-zero exit carries what git wrote, or the exit
-    status when git wrote nothing.
+    One wording for every git command this module sends to a remote, so no two
+    sites describe the same outcome two ways, and each names the act that
+    failed: a spawn the platform refused carries what the platform said, an
+    expiry names the bound it was killed at, and a non-zero exit carries what
+    git wrote, or the exit status when git wrote nothing. The two fetches
+    therefore still word one outcome identically, and a push is never
+    described as a fetch.
 
-    It is only asked of an outcome that did not succeed; a successful fetch has
-    no detail to give and its callers do not ask.
+    It is only asked of an outcome that did not succeed; a successful command
+    has no detail to give and its callers do not ask.
     """
-    if fetched.spawn_problem:
-        return fetched.spawn_problem
-    if fetched.timed_out:
+    if outcome.spawn_problem:
+        return f"git {outcome.act} could not be started: {outcome.spawn_problem}"
+    if outcome.timed_out:
         return (
-            f"the fetch did not answer within {FETCH_TIMEOUT_SECONDS}s and was "
+            f"git {outcome.act} did not answer within {outcome.bound}s and was "
             "killed at that bound"
         )
-    said = fetched.stderr.strip() or fetched.stdout.strip()
+    said = _without_hints(outcome.stderr) or _without_hints(outcome.stdout)
     if said:
         return " ".join(said.split())
-    return f"git fetch exited {fetched.returncode}"
+    return f"git {outcome.act} exited {outcome.returncode}"
+
+
+def _without_hints(text: str) -> str:
+    """What git said, less the lines it marks as advice.
+
+    A refused push is followed by `hint:` lines suggesting what to run next,
+    and an account that carried them would be offering commands it did not
+    choose -- including, after a remote that diverged, one this module offers
+    none of on purpose. What happened is in the other lines.
+    """
+    kept = [line for line in text.splitlines()
+            if not line.lstrip().startswith("hint:")]
+    return "\n".join(kept).strip()
 
 
 def refresh_base(target_root: Path, base: str) -> str:
@@ -2704,7 +2777,7 @@ def refresh_base(target_root: Path, base: str) -> str:
     )
     if fetched.succeeded:
         return ""
-    detail = _fetch_detail(fetched)
+    detail = _remote_detail(fetched)
     short = tracking.removeprefix("refs/remotes/")
     return (
         f"the base {base} could not be refreshed from {remote} ({detail}), so "
@@ -3015,11 +3088,486 @@ def fetch_story_branch(
     if not fetched.succeeded:
         problem = (
             f"branch {branch} could not be fetched from {remote} "
-            f"({_fetch_detail(fetched)})"
+            f"({_remote_detail(fetched)})"
         )
     return StoryBranchFetch(
         resolved=branch_exists(target_root, branch), problem=problem
     )
+
+
+#: How many commits an account of a branch the remote does not hold names one by
+#: one. A story branch carries a handful, but a remote this clone has never
+#: fetched from is known to hold nothing, and a list of the whole history would
+#: bury the command beneath it. The rest are not dropped silently: the account
+#: says how many more there are.
+UNPUSHED_LISTED = 10
+
+
+@dataclass(frozen=True)
+class RemoteStanding:
+    """Where a remote's copy of a branch stands against this clone's.
+
+    Read through `_bounded_remote` with `git ls-remote`, so it is bounded and
+    prompt-free like every other git command this module sends to a remote,
+    and it changes nothing anywhere: not the remote, not a local ref, not the
+    tree. The run's push reads it back after pushing, and both re-run refusals
+    read it to say whether a finished branch is on the remote.
+
+    `local_tip` is the branch's commit in this clone. `remote_tip` is what the
+    remote reports for the same branch, and empty where the remote reports no
+    such branch or could not be read. `read_problem` is why it could not be read,
+    and empty where it was. `diverged` is the remote's branch holding commits
+    this clone's branch does not contain -- its tip is not this branch's tip
+    and is not an ancestor of it. `moved_past` is the one case of that in which
+    the remote's branch still holds this branch's tip: its tip is a commit this
+    clone has, and this branch's tip is an ancestor of it, so the remote holds
+    every commit here and has moved on with commits after them -- what an
+    "update branch" merge or a follow-up commit pushed from another clone
+    leaves. It is decidable only where this clone has fetched the remote's
+    tip; a tip this clone has never seen is not taken to contain anything.
+    `missing` names, as "<sha> <subject>", the
+    commits on this clone's branch the remote is not known to hold, at most
+    `UNPUSHED_LISTED` of them, with `missing_beyond` counting the rest.
+
+    "Not known to hold" is the accurate claim and the only one made: where the
+    remote's tip was read and this clone has it, the commits are those between
+    that tip and this branch's; where it could not be read, or names a commit
+    this clone has never seen, they are those no ref this clone keeps for that
+    remote reaches -- which is what this clone knows of the remote, and says
+    nothing about what the remote holds beyond it.
+    """
+
+    remote: str
+    branch: str
+    local_tip: str
+    remote_tip: str = ""
+    read_problem: str = ""
+    diverged: bool = False
+    moved_past: bool = False
+    missing: tuple[str, ...] = ()
+    missing_beyond: int = 0
+
+    @property
+    def holds_tip(self) -> bool:
+        """The remote was read and reports this branch at this clone's tip.
+
+        This is what a push counts as landed: equality, never containment.
+        """
+        return (not self.read_problem and bool(self.local_tip)
+                and self.remote_tip == self.local_tip)
+
+    @property
+    def contains_tip(self) -> bool:
+        """The remote holds this clone's tip: at it, or moved on past it."""
+        return self.holds_tip or (not self.read_problem and self.moved_past)
+
+
+def _branch_tip(target_root: Path, branch: str) -> str:
+    """The commit `branch` names in this clone, or "" where it names none."""
+    result = _git(target_root, "rev-parse", "--verify", "--quiet",
+                  f"refs/heads/{branch}^{{commit}}")
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _listed_commits(target_root: Path, *revisions: str) -> tuple[tuple[str, ...], int]:
+    """The commits `revisions` select, as "<sha> <subject>", and how many more.
+
+    At most `UNPUSHED_LISTED` are named, newest first; the second value counts
+    the rest so an account can say there are more rather than stop silently.
+    A git that cannot answer names nothing, which an account reports as nothing
+    it can name rather than as a branch the remote holds whole.
+    """
+    result = _git(target_root, "log", "--format=%h %s", *revisions)
+    if result.returncode != 0:
+        return (), 0
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    return tuple(lines[:UNPUSHED_LISTED]), max(0, len(lines) - UNPUSHED_LISTED)
+
+
+def _not_known_to_the_remote(
+    target_root: Path, local_tip: str, remote: str
+) -> tuple[tuple[str, ...], int]:
+    """The commits on `local_tip` that no ref this clone keeps for `remote` reaches."""
+    return _listed_commits(target_root, local_tip, "--not", f"--remotes={remote}")
+
+
+def read_remote_standing(
+    target_root: Path,
+    remote: str,
+    branch: str,
+    *,
+    not_known: tuple[tuple[str, ...], int] | None = None,
+) -> RemoteStanding:
+    """Ask `remote` where its `branch` points and compare it with this clone's.
+
+    `not_known` is what to name as not known to the remote where the remote's
+    own tip cannot settle it -- it could not be read, or it names a commit this
+    clone has never seen. The run's push passes the reading it took *before*
+    pushing, because a push that git reports as landed updates the ref this
+    clone keeps for the remote, and a reading taken afterwards would then call
+    commits known that the read-back could not confirm. Omitted, it is taken
+    now.
+
+    What is read is the remote's *push* URL, which git answers with the plain
+    URL where no separate one is set: the question is where a push of this
+    branch lands, and a remote whose fetch URL names somewhere else would
+    otherwise be read at a repository the push never reached. It is the same
+    remote `git_remote.resolve` answered, asked at the address a push to it
+    goes to, so no second rule chooses between remotes.
+
+    Raises on nothing: a remote that cannot be read is a standing whose
+    `read_problem` says why, in the words `_remote_detail` gives every remote
+    command.
+    """
+    local = _branch_tip(target_root, branch)
+    push_url = _git(target_root, "remote", "get-url", "--push", remote)
+    address = push_url.stdout.strip() if push_url.returncode == 0 else ""
+    read = _bounded_remote(
+        [
+            *NO_TERMINAL_PROMPT,
+            "git",
+            "-C",
+            str(target_root),
+            "ls-remote",
+            address or remote,
+            f"refs/heads/{branch}",
+        ],
+        act="ls-remote",
+        bound=FETCH_TIMEOUT_SECONDS,
+    )
+
+    def fallback() -> tuple[tuple[str, ...], int]:
+        if not_known is not None:
+            return not_known
+        return _not_known_to_the_remote(target_root, local, remote) if local else ((), 0)
+
+    if not read.succeeded:
+        missing, beyond = fallback()
+        return RemoteStanding(
+            remote=remote, branch=branch, local_tip=local,
+            read_problem=_remote_detail(read), missing=missing,
+            missing_beyond=beyond,
+        )
+    wanted = f"refs/heads/{branch}"
+    tip = ""
+    for line in read.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == wanted:
+            tip = parts[0]
+            break
+    if not local or tip == local:
+        return RemoteStanding(remote=remote, branch=branch, local_tip=local,
+                              remote_tip=tip)
+    known_here = bool(tip) and _git(
+        target_root, "cat-file", "-e", f"{tip}^{{commit}}").returncode == 0
+    diverged = bool(tip) and not (
+        known_here and _git(target_root, "merge-base", "--is-ancestor",
+                            tip, local).returncode == 0
+    )
+    moved_past = known_here and _git(
+        target_root, "merge-base", "--is-ancestor", local, tip).returncode == 0
+    if known_here:
+        missing, beyond = _listed_commits(target_root, f"{tip}..{local}")
+    else:
+        missing, beyond = fallback()
+    return RemoteStanding(
+        remote=remote, branch=branch, local_tip=local, remote_tip=tip,
+        diverged=diverged, moved_past=moved_past, missing=missing,
+        missing_beyond=beyond,
+    )
+
+
+def push_command(remote: str, branch: str) -> str:
+    """The command that sends `branch` to `remote`, never forcing.
+
+    Spelled once so every account that offers it offers the same command, and
+    so none can offer a forced one: a refspec without `+`, no `--force` and no
+    `--force-with-lease`. An account of a remote that has diverged offers no
+    command at all, because the only push that would make its branch this
+    clone's tip is one that discards the commits the remote holds.
+    """
+    return f"git push {remote} {branch}"
+
+
+def _commits_clause(standing: RemoteStanding) -> str:
+    """The commits on the branch the remote is not known to hold, as a clause."""
+    if not standing.missing:
+        return "none this clone can name"
+    named = "; ".join(standing.missing)
+    if standing.missing_beyond:
+        named += f"; and {standing.missing_beyond} earlier"
+    return named
+
+
+def remote_standing_account(standing: RemoteStanding, run_root: Path) -> str:
+    """What a standing in which the remote is not at the branch tip says, in one line.
+
+    One line, because it is appended to events.log, whose format is one
+    timestamped line per entry, and because the same text is printed and
+    written into the completion report: the three must read identically.
+
+    Where the remote could not be read, it says so, names the commits not
+    known to be there, and gives the command, claiming nothing about what the
+    remote holds. Where the remote's branch has moved on past this branch's
+    tip, it says the remote holds every commit here and commits after them,
+    which were left where they are, and that nothing needs sending. Where the
+    remote's branch has diverged, it says so, says the remote's commits were
+    left where they are, names this branch's commits the remote does not hold,
+    and gives no command, since none that would make the remote hold this tip
+    would keep them. Otherwise it names the commits the remote does not hold
+    and the command that sends them, to be run from `run_root`.
+    """
+    remote, branch = standing.remote, standing.branch
+    if standing.read_problem:
+        return (
+            f"{remote} could not be read back ({standing.read_problem}), so "
+            f"what it holds of {branch} is not known; the commits on {branch} "
+            f"it is not known to hold: {_commits_clause(standing)}. To send "
+            f"them, run {push_command(remote, branch)} from {run_root}."
+        )
+    if standing.moved_past:
+        return (
+            f"{remote}'s {branch} has moved on past this branch's tip "
+            f"{standing.local_tip[:12]} to {standing.remote_tip[:12]}: it holds "
+            f"every commit on {branch} and commits after them that this branch "
+            f"does not contain, which were left where they are. Nothing needs "
+            f"sending."
+        )
+    if standing.diverged:
+        return (
+            f"{remote}'s {branch} has diverged: it holds commits this branch "
+            f"does not contain, and they were left where they are. The commits "
+            f"on {branch} it does not hold: {_commits_clause(standing)}. No "
+            f"command is given that would replace the remote's commits: bring "
+            f"them into this branch first, then send it without forcing."
+        )
+    where = (f"holds {branch} at {standing.remote_tip[:12]}"
+             if standing.remote_tip else f"holds no branch {branch}")
+    return (
+        f"{remote} {where}, not at its tip {standing.local_tip[:12]}; the "
+        f"commits on {branch} it does not hold: {_commits_clause(standing)}. "
+        f"To send them, run {push_command(remote, branch)} from {run_root}."
+    )
+
+
+@dataclass(frozen=True)
+class BranchPush:
+    """What became of a completed run's push of its story branch.
+
+    `remote` is empty where no remote resolves, and then nothing was spawned
+    and nothing else here is filled in. Otherwise `pushed` is the push's own
+    outcome and `standing` is the remote read back afterwards, and the push
+    `landed` only where that read-back reports this branch at this clone's
+    tip: an exit status of zero is not the whole answer, because a push can
+    exit zero without moving the remote's branch.
+
+    A push that did not land is one of two things, and what the run says of
+    it differs between them. Usually something established that the remote
+    does not hold the tip: git refused the push, it was killed at its bound,
+    the platform would not start it, or the remote was read back and is
+    somewhere else. But where git exited zero and the remote then could not be
+    read back, nothing established either way, and the push is `unconfirmed`:
+    it still counts as not landed, and nothing the run says of it may claim
+    the branch did not reach the remote.
+    """
+
+    remote: str = ""
+    branch: str = ""
+    pushed: _RemoteOutcome | None = None
+    standing: RemoteStanding | None = None
+
+    @property
+    def landed(self) -> bool:
+        return self.standing is not None and self.standing.holds_tip
+
+    @property
+    def unconfirmed(self) -> bool:
+        """git exited zero and the remote could not be read back to confirm it."""
+        return (self.pushed is not None and self.pushed.succeeded
+                and self.standing is not None and bool(self.standing.read_problem))
+
+    @property
+    def may_announce(self) -> bool:
+        """Whether the tracker may be told the story is ready to merge.
+
+        Where no remote resolves there is no stale branch to merge from, so it
+        may; otherwise only where the push landed.
+        """
+        return not self.remote or self.landed
+
+
+#: How the run says a push did not reach its remote, in every case but one:
+#: git refused the push, it was killed at its bound, the platform would not
+#: start it, or the remote was read back and is not at the branch's tip. Each
+#: of those established that the remote does not hold the tip.
+PUSH_NOT_REACHED = "{branch} did not reach {remote}"
+
+#: How the run says it could not tell whether a push landed: git exited zero
+#: and the remote then could not be read back. Nothing established what the
+#: remote holds, so nothing said of this case claims the branch did not reach
+#: it -- see `BranchPush.unconfirmed`.
+PUSH_UNCONFIRMED = "the push of {branch} to {remote} could not be confirmed"
+
+
+def push_opening(push: BranchPush) -> str:
+    """What an account of a push that did not land opens with.
+
+    `PUSH_UNCONFIRMED` where git exited zero and the remote could not be read
+    back, and `PUSH_NOT_REACHED` in every other case.
+    """
+    opening = PUSH_UNCONFIRMED if push.unconfirmed else PUSH_NOT_REACHED
+    return opening.format(branch=push.branch, remote=push.remote)
+
+
+def push_story_branch(target_root: Path, branch: str) -> BranchPush:
+    """Push `branch` to the remote that answers for it, and read it back.
+
+    The remote is `git_remote.resolve(target_root, branch)`, the one rule every
+    asker in the harness calls, so no second place in the source decides
+    between remotes. Where it answers nothing, nothing is spawned and the push
+    reports no remote. Otherwise `refs/heads/<branch>` is pushed to the same
+    name on the remote -- never forcing, so a remote branch holding commits this
+    one lacks is refused rather than overwritten, and never with `-u`, so no
+    upstream or other configuration is written into the repository -- through
+    `_bounded_remote` under `PUSH_TIMEOUT_SECONDS`, with the repository's own
+    pre-push hooks running inside that bound. Then the remote's tip is read
+    back under `FETCH_TIMEOUT_SECONDS`, and the push counts as landed only
+    where that tip is this clone's.
+
+    A remote that refuses the push, never answers it or cannot be read back is
+    an outcome this returns rather than raises. It can still raise: its reads
+    of this clone run git with text output, and one of them, the listing of
+    the commits the remote is not known to hold, runs before the push is
+    spawned. What keeps a completed run from failing on its own push is the
+    guard around this call in `_report_push`, which accounts for a push that
+    could not be attempted as it accounts for one that did not land.
+    """
+    remote = git_remote.resolve(target_root, branch)
+    if not remote:
+        return BranchPush(branch=branch)
+    local = _branch_tip(target_root, branch)
+    # What this clone knew of the remote before the push, taken before the push
+    # because a push git reports as landed moves the ref this clone keeps for
+    # the remote -- see `read_remote_standing` for why that matters.
+    before = _not_known_to_the_remote(target_root, local, remote) if local else ((), 0)
+    pushed = _bounded_remote(
+        [
+            *NO_TERMINAL_PROMPT,
+            "git",
+            "-C",
+            str(target_root),
+            "push",
+            remote,
+            f"refs/heads/{branch}:refs/heads/{branch}",
+        ],
+        act="push",
+        bound=PUSH_TIMEOUT_SECONDS,
+    )
+    standing = read_remote_standing(target_root, remote, branch, not_known=before)
+    return BranchPush(remote=remote, branch=branch, pushed=pushed, standing=standing)
+
+
+def push_account(push: BranchPush, run_root: Path) -> str:
+    """The one account of a push that did not land, in one line.
+
+    It opens with `push_opening`: that the branch did not reach the remote,
+    except where git exited zero and the remote could not be read back, where
+    it opens by saying the push could not be confirmed, since nothing then
+    established what the remote holds. What prevented the push comes next:
+    git's own words, the bound it was killed at, or the platform's refusal to
+    start it -- or, where git exited zero, that it did, and, where the remote
+    was read, that it nonetheless does not report the branch at its tip. The
+    standing's own account follows, saying what the remote is not known to
+    hold and the command that sends it, or that the remote could not be read
+    back, or that it diverged. It is only composed for a push that did not
+    land.
+    """
+    standing = push.standing
+    pushed = push.pushed
+    if pushed is not None and not pushed.succeeded:
+        prevented = _remote_detail(pushed)
+    elif push.unconfirmed:
+        prevented = "git push exited 0"
+    else:
+        prevented = "git push exited 0, but the remote's branch is not at this branch's tip"
+    rest = remote_standing_account(standing, run_root) if standing is not None else ""
+    return (
+        f"{push_opening(push)}: {prevented.rstrip('.')}. {rest}"
+    ).strip()
+
+
+def unattempted_push_account(
+    target_root: Path, remote: str, branch: str, problem: BaseException
+) -> str:
+    """The one account of a push that could not be attempted, in one line.
+
+    One line for the reason `push_account` gives: it is printed, appended to
+    events.log and written into the completion report, and the three must read
+    identically. It says `branch` was not pushed because the push could not be
+    attempted, in the exception's own words with its whitespace collapsed, then
+    names the commits on the branch `remote` is not known to hold -- read under
+    a guard of their own, so a read that raises again names none this clone
+    can name -- and gives the command that sends them, to be run from
+    `target_root`. The push was never made, so nothing here claims anything
+    about what the remote holds beyond what this clone knows of it.
+
+    Where no remote resolves there is nothing to send, and it says the branch
+    exists only in this clone instead of giving a command.
+    """
+    detail = " ".join(str(problem).split()) or type(problem).__name__
+    opening = (
+        f"{branch} was not pushed, because the push could not be attempted: "
+        f"{detail.rstrip('.')}"
+    )
+    if not remote:
+        return (
+            f"{opening}. No remote resolves for {branch}, so it exists only in "
+            f"this clone and there is nothing to send."
+        )
+    try:
+        local = _branch_tip(target_root, branch)
+        missing, beyond = (
+            _not_known_to_the_remote(target_root, local, remote) if local
+            else ((), 0)
+        )
+    except Exception:  # noqa: BLE001 - an account may not fail on its own reads
+        local, missing, beyond = "", (), 0
+    standing = RemoteStanding(
+        remote=remote, branch=branch, local_tip=local, missing=missing,
+        missing_beyond=beyond,
+    )
+    return (
+        f"{opening}. The commits on {branch} {remote} is not known to hold: "
+        f"{_commits_clause(standing)}. To send them, run "
+        f"{push_command(remote, branch)} from {target_root}."
+    )
+
+
+def branch_section(remote: str, branch: str, account: str = "") -> str:
+    """The completion report's account of what becomes of the branch.
+
+    Written before the completion commit, so where a remote resolves it says
+    what is about to happen and that this section is rewritten if it does not:
+    left as written, it means the push landed. Where none resolves it says the
+    branch exists only in this clone. `account` is the one account of a push
+    that did not land, which replaces the section's body when there is one;
+    every other section of the report is left byte for byte as it was.
+    """
+    if account:
+        body = account
+    elif remote:
+        body = (
+            f"The coordinator pushes {branch} to {remote} once its last commit "
+            f"is made, and reads {remote}'s tip of {branch} back to confirm the "
+            f"push landed. If it did not land, this section is rewritten to say "
+            f"why; left as written, it means {remote} holds the branch's tip."
+        )
+    else:
+        body = (
+            f"{branch} exists only in this clone: no remote is configured for "
+            f"it, so nothing pushes it."
+        )
+    return f"## Branch\n{body}\n\n"
 
 
 def story_on_branch(target_root: Path, branch: str, relative: str) -> str | None:
@@ -10918,6 +11466,52 @@ def _refuse_finished_branch(branch: str, run_dir: Path, commits: list[str]) -> i
     )
 
 
+def _report_branch_on_remote(target_root: Path, branch: str) -> None:
+    """Say, beneath a re-run refusal, whether the remote holds a finished branch.
+
+    Both refusals of a story that already finished say this: the one meeting
+    the branch's completion commit and the one meeting a completed state. A run
+    killed between its last commit and its push is caught here, and a push that
+    did not land is surfaced again on every re-run until somebody sends it. A
+    remote whose branch has moved on past the finished tip -- a merge of the
+    base into it, or a follow-up commit pushed from another clone, fetched
+    here -- holds the finished work, and the refusal says so rather than
+    calling it missing or diverged. It
+    reads the remote through `read_remote_standing`, bounded and prompt-free
+    like every other git command this module sends to a remote, and it never
+    pushes. Where no remote resolves, or the branch does not resolve in this
+    clone, it says nothing, so each refusal says exactly what it said before.
+
+    It prints and changes nothing: not the refusal's exit status, not any file,
+    not any ref. Guarded whole, because a refusal may not fail on a report
+    about the remote.
+    """
+    try:
+        remote = git_remote.resolve(target_root, branch)
+        if not remote or not _branch_tip(target_root, branch):
+            return
+        standing = read_remote_standing(target_root, remote, branch)
+        if standing.holds_tip:
+            said = (
+                f"{remote} holds {branch} at its tip "
+                f"{standing.local_tip[:12]}, so the finished work is on the "
+                f"remote."
+            )
+        elif standing.contains_tip:
+            said = (
+                f"{remote} holds {branch}'s finished work, and its branch has "
+                f"moved on since: {remote_standing_account(standing, target_root)}"
+            )
+        else:
+            said = (
+                f"{remote} is not known to hold {branch}'s finished work: "
+                f"{remote_standing_account(standing, target_root)}"
+            )
+        print(said, file=sys.stderr)
+    except Exception:  # noqa: BLE001 - a report may not fail a refusal
+        pass
+
+
 def _commits_the_tree_it_ends_on(escalate):
     """Commit the escalated work after the escalation has finished writing.
 
@@ -11168,11 +11762,10 @@ def announce_item_status(
     no branch anywhere in the harness decides anything from which of the three
     was sent, and no status is ever read back out of the command.
     """
-    key = brief_key.key_of(story)
-    if not key or not config.get(item_update.COMMAND_KEY):
+    if not item_status_would_be_sent(story, config):
         return None
     return item_update.publish(
-        key,
+        brief_key.key_of(story),
         state_story_id(story),
         # No document: there is nothing new to publish at either of these
         # moments, and the projection the planning session published is
@@ -11181,6 +11774,20 @@ def announce_item_status(
         config,
         target_root,
         status=status,
+    )
+
+
+def item_status_would_be_sent(story: dict | None, config: dict) -> bool:
+    """Whether `announce_item_status` would invoke anything for this story.
+
+    The one statement of the two things that make it invoke nothing -- a story
+    carrying no brief key, or a target configuring no item-update command -- so
+    a completion that withholds ready_to_merge says it withheld a status only
+    where a status would otherwise have been sent, and never reports a status
+    withheld from a tracker that was never going to be told.
+    """
+    return bool(brief_key.key_of(story)) and bool(
+        config.get(item_update.COMMAND_KEY)
     )
 
 
@@ -11406,6 +12013,14 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # whose workflow declares no inspection gets the section only where it
     # recorded a decision.
     account = story_inspection.account_for_the_report(run_dir, stages or [])
+    # What becomes of the branch, in a section of its own ahead of Next Step.
+    # Written now, before the completion commit, so where a remote resolves it
+    # says what is about to happen and that it is rewritten if that does not
+    # happen; the push itself comes after every commit this run makes. The
+    # remote is the one `push_story_branch` will push to, resolved by the same
+    # rule, so the section cannot name a remote the push does not reach.
+    remote = git_remote.resolve(target_root, state.branch)
+    branch_report = branch_section(remote, state.branch)
     report = (
         f"# {state.story_id} Completion Report\n\n"
         f"## Story\n{title}\n\n"
@@ -11421,6 +12036,7 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
         f"- verification/iteration-{state.verification_iterations}.json (passed)\n"
         f"- documentation-report.md\n\n"
         f"{_findings_account_section(account)}"
+        f"{branch_report}"
         f"## Next Step\n{next_step}\n"
     )
     (run_dir / "completion-report.md").write_text(report, encoding="utf-8")
@@ -11441,13 +12057,25 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # record states an outcome a moment before that outcome is demonstrably
     # committed; the alternative is the untracked record this ordering exists to
     # remove, so it is accepted. append_event is the only writer of the history
-    # logs and nothing later in the run stages anything, so a completion
-    # appended after the commit is a completion whose own record is untracked.
+    # logs and nothing later in the run stages the completion's own record, so
+    # a completion appended after the commit is a completion whose own record
+    # is untracked. (The two record commits below the completion commit — of
+    # what the run directory gained after it, and of a push that did not land —
+    # stage the run directory alone: what the inspection appends to the history
+    # is committed by its own record commit, and the account of a push is a
+    # note, which reaches no history log.)
     #
     # The end-of-run note about records past the retention bound goes first,
     # for the same reason and so the completion entry stays the last thing the
     # history says; it appends nothing when the startup read counted nothing.
     _report_history_past_bound(run_dir)
+    # Beside it, and for the same reason, the line saying the item-update
+    # command moved under the run. It was appended after the completion commit
+    # until story-226, which left a target that tracks its run directory with
+    # that one line uncommitted; written here it is inside the commit with
+    # everything else. Its content and the condition that writes it are
+    # unchanged, and it appends nothing where the command did not move.
+    _report_moved_item_command(run_dir, config or {}, target_root)
     # And, where the account could not be derived, why — where the rest of the
     # inspection machinery reports its failures. The report already says it,
     # and this is what a reader of the run's own record meets; it goes before
@@ -11545,6 +12173,29 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
             run_dir, target_root, config or {}, harness_root, state.story_id,
             stages or [],
         )
+    # Both of those write into the run directory below the completion commit —
+    # lines in events.log and execution-history.json, an entry in cost.json —
+    # and their own record commits stage the cross-run history alone. Where the
+    # run directory is tracked and shows changes, those records are committed
+    # here, before the push, so a target that tracks its run directory is left
+    # with nothing uncommitted whatever becomes of the push, and the tip the
+    # push sends carries them. A target that ignores its run directory gets no
+    # commit. Guarded inside, so nothing below is conditional on it working.
+    _commit_completion_records(run_dir, state, target_root)
+    # The push, after the last commit this run makes before it — the completion
+    # commit above, the record commit the inspection or the completion filing
+    # makes, and the commit of the run directory's records just above — and
+    # before the sweep and the tracker status below, so that when the
+    # item command runs the remote already holds the branch tip. A run that
+    # escalates or pauses never reaches here and pushes nothing: its branch is
+    # the developer's to inspect, not work offered for merging. What the push
+    # did is reported by `_report_push`, which returns the push it made — or
+    # None where the push could not be attempted — so the tracker status below
+    # is decided from it and the withheld line can say which case it met; it
+    # raises on no path and decides no status and no exit code.
+    push = _report_push(
+        run_dir, state, target_root, report, branch_report, remote
+    )
     # The second opportunistic sweep, *after* the completion commit and not
     # before it. A sweep talks to a provider that may be slow or unreachable,
     # and nothing about the durability of the work may wait on that: the work
@@ -11564,13 +12215,21 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     #
     # It is the one sweep that reports into no run directory, and that is the
     # same rule seen from the other side rather than an inconsistency. Every
-    # line this run appends is inside the commit above; a line appended after
-    # it leaves events.log and execution-history.json modified, and in a target
-    # that tracks its run directory the *next* run's clean-tree pre-flight then
-    # refuses — the sweep having become the thing that blocks a run, which is
-    # the one outcome this whole design exists to prevent. So the sweep runs
-    # and reports nowhere. What it did is observable where it can be observed
-    # without writing: at the transport, which is called after the commit.
+    # line this run appends before its push is inside a commit above, where the
+    # run directory is tracked: the completion commit holds what was appended
+    # before it, and the commit of the run directory's records holds what the
+    # inspection or the completion filing appended after it. A push that
+    # landed writes nothing anywhere, so the tip the remote holds is the tip
+    # the run leaves; a push that did not land, or could not be attempted at
+    # all, appends its account and commits it, again only where the run
+    # directory is tracked. A line the sweep appended
+    # would leave events.log and execution-history.json modified, and in a
+    # target that tracks its run directory the *next* run's clean-tree
+    # pre-flight then refuses — the sweep having become the thing that blocks a
+    # run, which is the one outcome this whole design exists to prevent. So the
+    # sweep runs and reports nowhere. What it did is observable where it can be
+    # observed without writing: at the transport, which is called after the
+    # commit.
     outbox_sweep.sweep(target_root, config or {}, harness_root)
     # The third of the three moments, beside that sweep and reported the way it
     # is reported: on stderr, appending nothing to events.log, to
@@ -11581,9 +12240,30 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # finished whether or not its tracker heard, so a status update must not be
     # able to fail the thing it reported on.
     #
-    # Nothing branches on it: the return below is 0 whatever it found, and a
-    # story carrying no brief key or a target configuring no command invokes
-    # nothing and says nothing.
+    # It is asked for only where the push landed or no remote resolved. A push
+    # that did not land is either one established to have left the remote's
+    # branch short of the work, or one git reported as made while the remote
+    # could not be read back to confirm it — and since planning reserves a
+    # story's number by pushing its branch, the remote always holds one,
+    # carrying the plan alone, so a board saying "ready to merge" would invite
+    # exactly the merge that brings in the plan and nothing else unless the
+    # remote is known to hold the tip. So it is withheld, and the terminal says
+    # so and why, in words that claim nothing about the remote where it could
+    # not be read; the account in events.log is what makes the decision
+    # reconstructable afterwards. Without a remote there is no stale branch to
+    # merge from, and it is sent as before.
+    #
+    # Nothing branches on the result: the return below is 0 whatever it found,
+    # and a story carrying no brief key or a target configuring no command
+    # invokes nothing and says nothing.
+    if push is None or not push.may_announce:
+        if item_status_would_be_sent(story, config or {}):
+            print(
+                f"item status {item_update.READY_TO_MERGE} was withheld for "
+                f"{state.story_id}: {_withheld_because(push, state.branch)}",
+                file=sys.stderr,
+            )
+        return 0
     moved = announce_item_status(
         story, config or {}, target_root, item_update.READY_TO_MERGE
     )
@@ -11596,8 +12276,330 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
             f"{state.story_id}: {moved.reason}",
             file=sys.stderr,
         )
-    _report_moved_item_command(run_dir, config or {}, target_root)
     return 0
+
+
+def _withheld_because(push: BranchPush | None, branch: str) -> str:
+    """Why ready_to_merge was withheld, for the line that says it was.
+
+    Where git exited zero and the remote could not be read back, it says the
+    push could not be confirmed and that it is not known whether the remote's
+    branch holds the work, claiming nothing about the remote. In every other
+    case something established that the remote does not hold the tip — or the
+    push was never attempted — and it says the branch did not reach the remote.
+    """
+    if push is not None and push.unconfirmed:
+        return (
+            f"{push_opening(push)}, so the board is not told the story is ready "
+            f"to merge while it is not known whether the remote's branch holds "
+            f"the work"
+        )
+    remote = push.remote if push is not None and push.remote else "its remote"
+    return (
+        f"{PUSH_NOT_REACHED.format(branch=branch, remote=remote)}, so the board "
+        f"is not told the story is ready to merge while the remote's branch "
+        f"lacks the work"
+    )
+
+
+def _report_push(
+    run_dir: Path, state: RunState, target_root: Path, report: str,
+    branch_report: str, remote: str,
+) -> BranchPush | None:
+    """Push the completed run's branch and say what became of it.
+
+    Returns the push it made, so the caller decides the ready_to_merge status
+    from it — `BranchPush.may_announce`, true where the push landed or no
+    remote resolved — and can say which case it met where the status is
+    withheld; or None where the push could not be attempted at all, which
+    withholds the status too.
+
+    Where no remote resolves, nothing is spawned and nothing is written: the
+    terminal says the branch exists only in this clone, which the completion
+    report already says. Where the push landed, the terminal says so and
+    nothing is written to any file, so the tip the remote holds is the tip the
+    run leaves. Where it did not land, one account is composed once and used
+    three times, identically: printed, appended to events.log as a note — a
+    kind that routes to no cross-run history log — and written into the
+    report's branch section with every other section byte for byte as it was.
+    That account opens by saying the branch did not reach the remote, except
+    where git exited zero and the remote could not be read back, where it opens
+    by saying the push could not be confirmed (`push_opening`). Then, where the
+    run directory is tracked and shows changes, those records are committed
+    through `commit_escalated_work` under an "l5 recorded" subject no
+    completion, escalation or pause reader recognises, and the terminal names
+    that commit as one the remote does not hold.
+
+    Where `push_story_branch` raises, the push was never made, and that is
+    accounted for the same way: `unattempted_push_account` composes the one
+    account — the exception's words, the commits on the branch `remote` is not
+    known to hold, and the command that sends them — and it is printed,
+    appended to events.log and written into the report's branch section, so
+    the section no longer says the remote holds the tip. Where the run
+    directory is tracked and shows changes, those records are committed under
+    `PUSH_RECORD_SUBJECT`. `remote` is the one `_complete` resolved for the
+    report's branch section. None is returned, so the status is withheld.
+
+    A completion never fails on any of this. Every write is guarded on its own
+    and a write that fails is said on the terminal; the guard around
+    `push_story_branch` is what keeps a push that raises from failing the
+    completion; and nothing here changes the run's status or exit code.
+    """
+    try:
+        push = push_story_branch(target_root, state.branch)
+    except Exception as problem:  # noqa: BLE001 - a push may not fail a completion
+        try:
+            account = unattempted_push_account(
+                target_root, remote, state.branch, problem
+            )
+        except Exception as composing:  # noqa: BLE001 - reporting may not fail a completion
+            account = (
+                f"{state.branch} was not pushed, because the push could not be "
+                f"attempted: {' '.join(str(problem).split())}; the account of "
+                f"what the remote lacks could not be composed: {composing}"
+            )
+        _record_push_account(
+            run_dir, state, report, branch_report, remote, account
+        )
+        if remote:
+            _commit_push_record(
+                run_dir, state, target_root,
+                BranchPush(remote=remote, branch=state.branch), account,
+            )
+        else:
+            _commit_completion_records(run_dir, state, target_root)
+        return None
+    if not push.remote:
+        print(
+            f"{state.branch} exists only in this clone: no remote is configured "
+            f"for it, so it was not pushed",
+            file=sys.stderr,
+        )
+        return push
+    if push.landed:
+        print(
+            f"pushed {state.branch} to {push.remote}, which now holds its tip "
+            f"{push.standing.local_tip[:12]}",
+            file=sys.stderr,
+        )
+        return push
+    try:
+        account = push_account(push, target_root)
+    except Exception as problem:  # noqa: BLE001 - reporting may not fail a completion
+        account = (
+            f"{push_opening(push)}, and the account of why could not be "
+            f"composed: {problem}"
+        )
+    _record_push_account(
+        run_dir, state, report, branch_report, push.remote, account
+    )
+    _commit_push_record(run_dir, state, target_root, push, account)
+    return push
+
+
+def _record_push_account(
+    run_dir: Path, state: RunState, report: str, branch_report: str,
+    remote: str, account: str,
+) -> None:
+    """Use the one account of a push that did not land, identically, three times.
+
+    Printed on the terminal, appended to events.log as a note — a kind that
+    routes to no cross-run history log — and written into the completion
+    report in place of the branch section `branch_report` was, every other
+    section byte for byte as it was. Each write is guarded on its own and a
+    write that fails is said on the terminal, so nothing here raises.
+    """
+    print(account, file=sys.stderr)
+    try:
+        append_event(run_dir, account)
+    except Exception as problem:  # noqa: BLE001 - reporting may not fail a completion
+        print(
+            f"the account above could not be appended to events.log: {problem}",
+            file=sys.stderr,
+        )
+    try:
+        (run_dir / "completion-report.md").write_text(
+            report.replace(
+                branch_report, branch_section(remote, state.branch, account),
+                1,
+            ),
+            encoding="utf-8",
+        )
+    except Exception as problem:  # noqa: BLE001 - reporting may not fail a completion
+        print(
+            f"the completion report's branch section could not be rewritten "
+            f"with the account above: {problem}",
+            file=sys.stderr,
+        )
+
+
+#: The subject of the commit that records a push which did not land. It leads
+#: with "l5 recorded", the convention the harness's other record commits follow,
+#: and carries neither the completion subject's `<story-id>: ` shape nor the
+#: completion marker, nor the escalation or pause subject's shape, so no reader
+#: that recognises a finished, escalated or paused run recognises it.
+PUSH_RECORD_SUBJECT = (
+    "l5 recorded that {story_id}'s branch did not reach {remote}"
+)
+
+#: The subject of the commit that records a push which could not be confirmed:
+#: git exited zero and the remote then could not be read back, so nothing
+#: established what the remote holds and the subject does not say the branch
+#: did not reach it. It follows the convention `PUSH_RECORD_SUBJECT` above
+#: follows, for the same reason.
+PUSH_UNCONFIRMED_RECORD_SUBJECT = (
+    "l5 recorded that {story_id}'s push to {remote} could not be confirmed"
+)
+
+#: The subject of the commit that records what a completed run wrote into its
+#: run directory after its completion commit and before its push — the lines
+#: the post-story inspection or the completion filing appends to events.log
+#: and execution-history.json, and the entry it adds to cost.json. It follows
+#: the same convention as `PUSH_RECORD_SUBJECT` above, for the same reason: no
+#: reader that recognises a finished, escalated or paused run recognises it.
+COMPLETION_RECORD_SUBJECT = (
+    "l5 recorded what {story_id}'s run wrote after its completion commit"
+)
+
+
+def _commit_tracked_run_directory(
+    run_dir: Path, state: RunState, target_root: Path, reason: str,
+    message: str,
+) -> tuple[bool, str]:
+    """Commit the run directory's changes, where it is tracked and shows any.
+
+    Answers whether the run directory showed changes and the commit made of
+    them, which is "" where none was made: a target that ignores its run
+    directory shows no change there, so it answers (False, "") and gets no
+    commit at all. The commit is made by `commit_escalated_work`, called and
+    not changed, with the run directory as the one path it stages, so nothing
+    outside the run directory is swept into it. Raises whatever git or the
+    filesystem raises; each caller guards it and says what it means.
+    """
+    changed = _git(target_root, "status", "--porcelain", "--", str(run_dir))
+    if changed.returncode != 0 or not changed.stdout.strip():
+        return False, ""
+    return True, commit_escalated_work(
+        target_root, state, reason, run_dir=run_dir, message=message,
+    )
+
+
+def _commit_completion_records(
+    run_dir: Path, state: RunState, target_root: Path,
+) -> None:
+    """Commit what the run wrote after its completion commit, before its push.
+
+    The post-story inspection and the completion filing both run below the
+    completion commit, and both write into the run directory — lines in both
+    renderings of the event stream, an entry in cost.json — while their own
+    record commits stage the cross-run history alone. A target that tracks
+    its run directory would otherwise be left with those records uncommitted
+    after every completion, for its next run's clean-tree pre-flight to refuse
+    on, and the push would carry a tip short of them. So they are committed
+    here, under `COMPLETION_RECORD_SUBJECT`, through the one helper the record
+    of a push that did not land is committed through, and only where the run
+    directory is tracked and shows changes: a target that ignores its run
+    directory gets no commit, and a run whose completion wrote nothing there
+    gets none either.
+
+    Nothing is said on the terminal when the commit is made, since it is
+    bookkeeping the push then carries with the rest. Guarded whole: a commit
+    that could not be made is said on the terminal, and the completion goes on.
+    """
+    subject = COMPLETION_RECORD_SUBJECT.format(story_id=state.story_id)
+    try:
+        changed, sha = _commit_tracked_run_directory(
+            run_dir, state, target_root, subject,
+            f"{subject}\n\n"
+            f"The records the post-story inspection or the completion filing "
+            f"wrote into the run directory after the completion commit, "
+            f"committed before the branch is pushed so the remote's tip "
+            f"carries them and the run directory is left with nothing "
+            f"uncommitted.\n",
+        )
+        if changed and not sha:
+            print(
+                f"the records {state.story_id}'s run wrote after its completion "
+                f"commit could not be committed on {state.branch}, so the run "
+                f"directory is left with them uncommitted",
+                file=sys.stderr,
+            )
+    except Exception as problem:  # noqa: BLE001 - recording may not fail a completion
+        print(
+            f"the records {state.story_id}'s run wrote after its completion "
+            f"commit could not be committed on {state.branch}: {problem}",
+            file=sys.stderr,
+        )
+
+
+def _commit_push_record(
+    run_dir: Path, state: RunState, target_root: Path, push: BranchPush,
+    account: str,
+) -> None:
+    """Commit what a push that did not land wrote, where the run directory is tracked.
+
+    A target that tracks its run directory would otherwise be left with the
+    account in events.log and the rewritten report uncommitted, for its next
+    run's clean-tree pre-flight to refuse on. A target that ignores its run
+    directory shows no change there and gets no commit at all. The commit is
+    made through `_commit_tracked_run_directory`, so by `commit_escalated_work`
+    with the run directory as the one path it stages; its message is the
+    account under `PUSH_RECORD_SUBJECT`, or under
+    `PUSH_UNCONFIRMED_RECORD_SUBJECT` where git exited zero and the remote
+    could not be read back. The terminal then names the commit as one the
+    remote does not hold, which the same command sends — unless the remote
+    diverged, where no command is offered. Where the push was established not
+    to have landed, it is one more the remote does not hold, sent with the
+    rest; where the push could not be confirmed, it says only that the remote
+    does not hold this commit, made after the push, and implies nothing about
+    the rest of the branch.
+
+    Guarded whole: a commit that could not be made is said on the terminal.
+    """
+    try:
+        unconfirmed = push.unconfirmed
+        subject = (
+            PUSH_UNCONFIRMED_RECORD_SUBJECT if unconfirmed
+            else PUSH_RECORD_SUBJECT
+        ).format(story_id=state.story_id, remote=push.remote)
+        changed, sha = _commit_tracked_run_directory(
+            run_dir, state, target_root, account,
+            f"{subject}\n\n{account}\n",
+        )
+        if not changed:
+            return
+        if not sha:
+            print(
+                f"the account above could not be committed on {state.branch}, "
+                f"so the run directory is left with it uncommitted",
+                file=sys.stderr,
+            )
+            return
+        command = push_command(push.remote, state.branch)
+        if unconfirmed:
+            print(
+                f"the account above was committed on {state.branch} as "
+                f"{sha[:12]} ({subject}), a commit made after the push, which "
+                f"{push.remote} does not hold; {command} sends it",
+                file=sys.stderr,
+            )
+            return
+        sends = (
+            "" if push.standing is not None and push.standing.diverged
+            else f"; {command} sends it with the rest"
+        )
+        print(
+            f"the account above was committed on {state.branch} as "
+            f"{sha[:12]} ({subject}), which {push.remote} does not hold "
+            f"either{sends}",
+            file=sys.stderr,
+        )
+    except Exception as problem:  # noqa: BLE001 - recording may not fail a completion
+        print(
+            f"the account above could not be committed on {state.branch}: "
+            f"{problem}",
+            file=sys.stderr,
+        )
 
 
 def _report_moved_item_command(
@@ -11607,10 +12609,11 @@ def _report_moved_item_command(
 
     A run holds the configuration it loaded before the run directory existed,
     so a story whose own work moves the item-update command sends its
-    ready-to-merge status through the path it has just removed. The line sits
-    beside the one reporting whether that status was sent, so a reader meeting
-    "was not sent" learns whether the command is broken or merely the one the
-    tree has moved on from.
+    ready-to-merge status through the path it has just removed. The line is
+    appended with the other end-of-run notes, before the completion commit, so
+    a target that tracks its run directory commits it with everything else; a
+    reader meeting "was not sent" on the terminal learns from it whether the
+    command is broken or merely the one the tree has moved on from.
 
     Nothing routes on it: the status that was sent is the status that was sent,
     the run's exit code is unchanged, and a completion may not fail on a report
@@ -11919,7 +12922,14 @@ def run_story(
         branch = state.branch if state else story_branch(config, story_id)
         finished = completion_commits(target_root, branch, story_id)
         if finished:
-            return _refuse_finished_branch(branch, run_dir, finished)
+            # Beneath the refusal, whether the remote holds what the branch
+            # finished: read, never pushed, and said only where a remote
+            # resolves. A `finally` so it follows the refusal's own lines while
+            # the refusal keeps its exit status.
+            try:
+                return _refuse_finished_branch(branch, run_dir, finished)
+            finally:
+                _report_branch_on_remote(target_root, branch)
 
     # Pre-flight: a story branch is cut from something, and until this check
     # that something was whatever happened to be checked out. The base is
@@ -12013,6 +13023,10 @@ def run_story(
             f"first if the run is worth keeping — {run_dir} is gitignored.",
             file=sys.stderr,
         )
+        # And whether the remote holds the branch tip, read and never pushed,
+        # as the finished-branch refusal above says it: a run that completed
+        # and whose push did not land is told so on every re-run.
+        _report_branch_on_remote(target_root, state.branch)
         return 1
     # A resume is handled in two passes, and the checkout goes between them.
     # This is the first: the decisions, every one of which is a refusal, made

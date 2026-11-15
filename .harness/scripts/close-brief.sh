@@ -13,7 +13,9 @@
 # because nothing about it is installed anywhere.
 #
 # THE HARNESS LEARNS NOTHING FROM THIS. Its last tracker moment is
-# ready_to_merge, sent when the run completes; a merge happens afterwards,
+# ready_to_merge, sent when the run completes and its branch has reached the
+# remote, or completes where no remote is configured -- a run whose push did
+# not land withholds it; a merge happens afterwards,
 # where the harness is not watching, and nothing here gives it a fourth status
 # token, a configuration key or any knowledge of what a merge is. What is here
 # is a branch name, two values read out of this target's own configuration, one

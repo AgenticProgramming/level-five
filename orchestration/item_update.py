@@ -109,7 +109,10 @@ PLANNED = "planned"
 #: the item on since.
 IN_PROGRESS = "in_progress"
 
-#: The run completed, so there is a branch to review.
+#: The run completed and its branch reached the remote, or no remote resolved,
+#: so there is a branch to review. A completed run whose push did not land
+#: withholds it, because the remote's branch then lacks the work or is not
+#: known to hold it.
 READY_TO_MERGE = "ready_to_merge"
 
 #: The three, in the order the work reaches them. Written once so a reader —
