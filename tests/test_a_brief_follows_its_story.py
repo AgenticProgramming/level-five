@@ -5,9 +5,14 @@ A brief filed in a tracker is what a human looks at to know what is happening,
 and before this story its status never moved. This story records the brief's
 key on the story artifact and has three moments say where the work has got to:
 `planned`, on the invocation a planning session already makes; `in_progress`,
-at the start of a fresh run; and `ready_to_merge`, at the completion. What a
-token *means* stays the invoked command's business — the harness knows a key
-and which moment was reached, and reads no status back.
+at the start of a fresh run; and `ready_to_merge`, at the completion — since
+story-226 only once the completed run's push of its branch has landed, or
+where no remote resolves for it, and withheld where the push did not land,
+which `tests/test_a_completed_run_pushes_its_branch.py` holds. The targets
+this module runs have no remote, so each of its completions sends the status
+as it always has. What a token *means* stays the invoked command's business —
+the harness knows a key and which moment was reached, and reads no status
+back.
 
 Written from the acceptance criteria rather than from the implementation, at
 three altitudes:

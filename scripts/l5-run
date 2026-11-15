@@ -40,6 +40,18 @@ attempt was spent, so no counter is reset and nothing is archived.
 repository's own default branch, and the coordinator refuses a run that
 would cut the branch from somewhere else.
 
+A run that completes pushes its story branch once its last commit is made,
+to the remote the repository resolves for that branch, never forcing and
+setting no upstream, and then reads the remote's tip back so it knows the
+push landed rather than assuming it did. A push that did not land leaves the
+run completed with exit status 0, but the run says so on the terminal, in its
+events.log and in its completion report, naming the commits the remote does
+not hold and the command that sends them, and it does not tell the tracker
+the story is ready to merge. A repository with no remote is told its branch
+exists only in this clone. An escalated or paused run pushes nothing, and a
+re-run of a story that already finished says whether its branch is on the
+remote without pushing it.
+
 A story whose plan was written and never approved — rejected at planning, or
 approved there and then refused by planning's checks and repaired since — is
 offered for approval here before anything runs. Its plan is found uncommitted
