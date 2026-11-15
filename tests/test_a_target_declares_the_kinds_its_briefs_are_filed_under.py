@@ -948,7 +948,7 @@ def a_run_that_left(target: Path, *entries: dict) -> Path:
 def test_a_checking_stages_own_findings_are_classified_against_the_targets_list(
         listing, tmp_path):
     """The completion account sends the finding of the listed kind on and
-    discards the other as unclassified; the filing beside it, reading the same
+    names the other as unclassified; the filing beside it, reading the same
     run directory, files exactly the first."""
     target, config = kinds_target(tmp_path, listing)
     conftest.init_repository(target)
@@ -960,10 +960,10 @@ def test_a_checking_stages_own_findings_are_classified_against_the_targets_list(
         run_dir, INSPECTING_STAGES, target_root=target, config=config)
     assert account.problem == "", account.problem
     assert [one.slug for one in account.to_the_backlog] == [listed["slug"]]
-    (discarded,) = account.discarded
-    assert discarded.slug == unlisted["slug"]
-    assert story_inspection.UNCLASSIFIED_OWN_FINDING in discarded.ground
-    assert FIELD in discarded.ground, discarded.ground
+    assert account.discarded == ()
+    (unclassified,) = account.unclassified
+    assert unclassified.slug == unlisted["slug"]
+    assert FIELD in unclassified.ground, unclassified.ground
 
     story_inspection.file_at_completion(run_dir, target, config, REPO_ROOT,
                                         STORY_ID, INSPECTING_STAGES)
