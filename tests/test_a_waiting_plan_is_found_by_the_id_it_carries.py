@@ -19,7 +19,9 @@ What is validated here is the behaviour the story's acceptance criteria state:
     as the id the worktree holds, and only then gives back the reserved claim,
     all before anything is asked — so the approval later pushes onto a ref
     planning itself made;
-  * the rejection names the command for the id the plan carries;
+  * the rejection names the command for the id the plan carries, and where a
+    session wrote several plans, the command for the id they are offered under
+    — the reserved id, where one of them carries it;
   * a plan is looked for only in worktrees planning created, never in the
     developer's checkout or any other tree;
   * a plan is offered only under the id its worktree holds, and one id waiting
@@ -47,7 +49,9 @@ Every absence asserted here sits beside the same reading reporting a presence:
 is asked; "the reserved id's command is not printed" beside the carried id's
 command found by the same search; "nothing was claimed" beside the claim the
 same search finds where there is a remote; "not found in the checkout" beside
-the plan the same lookup finds in a planning worktree.
+the plan the same lookup finds in a planning worktree; "no rename advice" for
+a plan beside its worktree's held-id plan beside the same declared advice
+found for a plan in a worktree holding none.
 """
 from __future__ import annotations
 
@@ -266,6 +270,69 @@ def test_the_rejection_names_the_command_for_the_id_the_plan_carries_and_it_asks
     assert later.stdout.count(RUN_QUESTION) == 1, later.stdout + later.stderr
 
 
+def test_a_session_writing_several_plans_names_the_reserved_id_where_one_carries_it(
+        tmp_path: Path):
+    """A session writes two plans, one under the id it reserved and one under
+    an id that sorts before it. The worktree holds the reserved id, so running
+    that id is what offers the plans: the rejection names its command, and that
+    command, run from a terminal, asks. The first plan's id — the one the
+    session would branch as — is the control: its command is printed nowhere,
+    and running it from a terminal refuses rather than asks.
+
+    That refusal names the first plan, the worktree and the reserved id, and
+    sends the developer to the reserved id's command. It does not advise
+    renaming the plan to the reserved id: that id's plan is already in the
+    worktree, so a rename would overwrite it, and running the reserved id
+    offers both as they are."""
+    planning = a_target(tmp_path)
+    reserved = next_reserved_id(planning)
+    first = f"story-{int(reserved.rsplit('-', 1)[1]) - 1:03d}"
+    assert sorted([reserved, first]) == [first, reserved], (first, reserved)
+    with conftest.a_terminal_for_stdin(reply=REJECTS) as stdin:
+        planned = subprocess.run(
+            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
+             "a story request"],
+            cwd=planning.root,
+            env=planning.env(L5_STUB_WRITE=writes(
+                (stories_relative(planning, first), artifact(first)),
+                (stories_relative(planning, reserved), artifact(reserved)))),
+            stdin=stdin, capture_output=True, text=True)
+    assert planned.returncode == 1, planned.stdout + planned.stderr
+    printed = planned.stdout
+    worktree = kept_worktree(planned)
+    # Nothing was claimed in the reserved id's place: one artifact carries it.
+    assert "released the claim" not in printed, printed
+    assert branch_ref(planning, first) not in remote_refs(planning.remote)
+
+    assert f"l5-plan: {sentence_for(planning, reserved)}" in printed.splitlines()
+    assert command_for(planning, reserved) in printed
+    assert command_for(planning, first) not in printed
+
+    later = run_l5_run(planning, reserved, REJECTS)
+    assert later.stdout.count(RUN_QUESTION) == 1, later.stdout + later.stderr
+
+    by_first = run_l5_run(planning, first, REJECTS)
+    assert RUN_QUESTION not in by_first.stdout, by_first.stdout
+    assert by_first.returncode != 0, by_first.stdout + by_first.stderr
+    refusal = by_first.stderr
+    assert str(worktree / stories_relative(planning, first)) in refusal, refusal
+    assert str(worktree) in refusal, refusal
+    # The reserved id is named in its own right, and not only inside the
+    # worktree's path, the reserved plan's path or the command, each of which
+    # carries it too.
+    held_plan = worktree / stories_relative(planning, reserved)
+    stripped = refusal
+    for carrying_it in (str(held_plan), str(worktree), command_for(planning, reserved)):
+        stripped = stripped.replace(carrying_it, "")
+    assert reserved in stripped, refusal
+    assert command_for(planning, reserved) in refusal, refusal
+    # Not the rename advice. Its control is the refusal of a plan in a worktree
+    # holding no plan under its held id, in
+    # test_a_plan_carrying_an_id_its_worktree_does_not_hold_is_refused_before_asking,
+    # where the same constant is found.
+    assert plan_approval.RENAME_ADVICE not in refusal, refusal
+
+
 # --------------------------------------------------------------------------
 # Only planning's worktrees are looked in
 # --------------------------------------------------------------------------
@@ -326,8 +393,8 @@ def test_a_plan_carrying_an_id_its_worktree_does_not_hold_is_refused_before_aski
         tmp_path: Path, held_by: str):
     """A plan moved in its worktree to carry a third id is refused when that id
     is run: before anything is asked, naming the plan, the worktree and the id
-    the plan must carry, and changing nothing. Moved back, the same run of the
-    held id asks."""
+    the plan must carry, advising the rename, and changing nothing. Moved back,
+    the same run of the held id asks."""
     unapproved = leave_unapproved(tmp_path, carrying=HELD[held_by])
     held = unapproved.story_id
     moved = renamed(unapproved, OTHER)
@@ -343,6 +410,16 @@ def test_a_plan_carrying_an_id_its_worktree_does_not_hold_is_refused_before_aski
     # The id the plan must carry is named in its own right, and not only as
     # the last part of the worktree's path, which can be the same id.
     assert held in result.stderr.replace(str(moved.worktree), ""), result.stderr
+    # The advice is to rename the plan and run the held id, whose command is
+    # the one that asks below — not the id run here, which can only refuse.
+    # This worktree holds no plan under its held id, so the rename advice is
+    # given: this is the control for its absence from the refusal of a plan
+    # sitting beside its worktree's held-id plan, in
+    # test_a_session_writing_several_plans_names_the_reserved_id_where_one_carries_it.
+    planning = moved.planning
+    assert plan_approval.RENAME_ADVICE in result.stderr, result.stderr
+    assert command_for(planning, held) in result.stderr, result.stderr
+    assert command_for(planning, OTHER) not in result.stderr, result.stderr
     assert state_of(moved) == before
 
     back = renamed(moved, held)
@@ -368,6 +445,8 @@ def test_one_id_waiting_in_two_planning_worktrees_is_refused_naming_each(
     assert UNDEFINED_STAGE not in result.stderr
     assert str(first.worktree) in result.stderr, result.stderr
     assert str(second.worktree) in result.stderr, result.stderr
+    # The advice for copies is to move or remove them and run this id again.
+    assert command_for(first.planning, CARRIED) in result.stderr, result.stderr
     assert (state_of(first), state_of(second)) == before
 
     second.path.unlink()

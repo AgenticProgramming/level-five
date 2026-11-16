@@ -20,11 +20,15 @@ invoked from:
     failed after placing the plan leaves — and approved and not yet run
     otherwise;
   * a tree standing on no branch that planning created
-    (`plan_approval.planning_trees`) is a planning tree. What is waiting in it
-    is read through `plan_approval.plans_in`, the reading the run-time lookup
-    makes, and each plan waiting there is listed under the id it carries,
-    whichever id the tree was reserved for; a tree holding no plan yet is being
-    planned, under the id it holds;
+    (`plan_approval.planning_trees`) is a planning tree. Each plan it holds is
+    put to `plan_approval.waiting_among`, the decision the run-time lookup
+    makes, so a plan is listed as waiting for approval, under the id it
+    carries, only where running that id would offer it; a plan the lookup
+    would refuse is not listed as waiting, and the listing's notes say why,
+    naming the plan, the tree, and either the id it must carry or, where the
+    tree also holds that id's own plan, the id whose run offers it; or else
+    each tree holding the id. The id the tree holds is listed as being planned
+    wherever no plan in the tree is offered under it;
   * a story branch no tree stands on that carries commits the base does not
     have is the story's work too: finished and waiting to be merged where it
     carries the story's completion commit, approved and not yet run otherwise.
@@ -76,6 +80,11 @@ MERGED = "merged"
 NO_RECORDED_RUN = "no recorded run"
 UNREADABLE = "unreadable"
 TREE_MISSING = "tree missing from disk"
+
+#: What a note says of a plan in a planning tree that running its id would
+#: refuse, between the id and the refusal; worded once here and read by the
+#: tests rather than spelled again.
+NOT_OFFERED = "is not listed as waiting for approval, because running it refuses the plan"
 
 #: The listing's columns, in order.
 COLUMNS = ("STORY", "STATE", "STAGE", "RETRIES", "AGE", "QUIET FOR", "WHERE")
@@ -400,23 +409,51 @@ def _run_row(
     )
 
 
-def _planning_rows(planning: plan_approval.PlanningTree, now: float) -> list[Row]:
-    """A planning tree's rows: one per plan waiting in it, under the id the
-    plan carries, or, where it holds none yet, being planned under the id the
-    tree holds. What is waiting comes from the one reading the run-time lookup
-    makes. No planning lock is taken or probed."""
+def _planning_rows(
+    planning: plan_approval.PlanningTree,
+    every_planning_tree: list[plan_approval.PlanningTree],
+    target_root: Path,
+    config: dict,
+    now: float,
+) -> tuple[list[Row], dict[str, str]]:
+    """A planning tree's rows, and the notes saying why a plan in it is not
+    listed as waiting.
+
+    Each plan the tree holds is put to `plan_approval.waiting_among`, the
+    decision the run-time lookup makes, over every tree planning created: a
+    plan the lookup would offer from this tree is listed as waiting for
+    approval under the id it carries, and a plan it would refuse is not listed
+    as waiting — the refusal, naming the plan, the tree, and either the id it
+    must carry or, where the tree also holds that id's own plan, the id whose
+    run offers it; or else each tree holding the id, is returned as a note
+    keyed by the id it is about. The text is the lookup's own, read from
+    `waiting.refused`. The id the tree holds is listed as being planned
+    wherever no plan in the tree is offered under it. No planning lock is
+    taken or probed.
+    """
     tree = planning.worktree
     if not tree.exists():
-        return [Row(planning.held_id, TREE_MISSING, where=str(tree))]
-    if planning.plans:
-        return [
-            Row(carried, WAITING_FOR_APPROVAL,
-                age=_since(_mtime(path), now), where=str(tree))
-            for carried, path in sorted(planning.plans.items())
-        ]
-    record, _ = plan_approval._git_path(tree, plan_approval.PLANNING_RECORD)
-    return [Row(planning.held_id, BEING_PLANNED,
-                age=_since(_mtime(record), now), where=str(tree))]
+        return [Row(planning.held_id, TREE_MISSING, where=str(tree))], {}
+    rows: list[Row] = []
+    notes: dict[str, str] = {}
+    for carried, path in sorted(planning.plans.items()):
+        waiting = plan_approval.waiting_among(
+            every_planning_tree, target_root, config, carried)
+        if waiting is None:
+            continue
+        if waiting.refused:
+            notes[carried] = (
+                f"{carried} {NOT_OFFERED}: {'; '.join(waiting.refused)}"
+            )
+            continue
+        if _same(waiting.worktree, tree):
+            rows.append(Row(carried, WAITING_FOR_APPROVAL,
+                            age=_since(_mtime(path), now), where=str(tree)))
+    if planning.held_id not in {row.story_id for row in rows}:
+        record, _ = plan_approval._git_path(tree, plan_approval.PLANNING_RECORD)
+        rows.append(Row(planning.held_id, BEING_PLANNED,
+                        age=_since(_mtime(record), now), where=str(tree)))
+    return rows, notes
 
 
 def _branch_tree_row(
@@ -522,13 +559,23 @@ def in_flight(target_root: Path, config: dict, now: float) -> Listing:
             rows[story_id] = _branch_tree_row(
                 story_id, tree, branch, config, trees, now, kinds)
 
-    for planning in plan_approval.planning_trees(target_root, config):
+    # The trees planning created are read once, and every plan in them is put
+    # to the run-time lookup's own decision over that same reading.
+    planning_trees = plan_approval.planning_trees(target_root, config)
+    refusals: dict[str, str] = {}
+    for planning in planning_trees:
         if planning.branch:
             continue
-        for row in _planning_rows(planning, now):
+        found, refused = _planning_rows(
+            planning, planning_trees, target_root, config, now)
+        for row in found:
             if row.story_id in rows or row.story_id in base.merged:
                 continue
             rows[row.story_id] = row
+        for story_id, note in refused.items():
+            if story_id not in base.merged:
+                refusals.setdefault(story_id, note)
+    notes += [refusals[story_id] for story_id in sorted(refusals)]
 
     for ref in story_ids.story_branch_refs(target_root, config):
         story_id, short = _story_of_ref(config, ref)

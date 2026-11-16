@@ -104,6 +104,20 @@ PLANNING_RECORD_SCHEMA = "planning-record"
 #: The planning lock's file name, beside the record.
 PLANNING_LOCK = "l5-planning.lock"
 
+#: The fixed opening of the advice a run-time refusal gives for a plan
+#: carrying an id other than the one its planning worktree holds, where that
+#: worktree holds no plan under its held id: the advice goes on to name the
+#: held id, to say to give the plan that id, and to name the command that then
+#: offers it. Worded once here, so the advice is composed from it and a test
+#: can find it, or find it absent, without spelling it again. It is not given
+#: where the worktree already holds a plan carrying its held id, because
+#: renaming onto that plan's file would overwrite a plan nothing has
+#: committed, and running the held id offers both already.
+RENAME_ADVICE = (
+    "A plan is offered only under the id its planning worktree holds; rename "
+    "the plan to"
+)
+
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
@@ -250,7 +264,8 @@ def offer_sentence(harness_root: Path, story_id: str, base: str | None = None) -
     sentence at planning and at the run-time approval. The command is
     `plan_run_offer.run_command`'s, so what is printed is what the run offer
     would have started, and the wording is the one the rejection has always
-    used. `story_id` is the id the plan carries.
+    used. `story_id` is the id the plan is offered under: the id its planning
+    worktree holds, which is the id the plan carries wherever it is offered.
     """
     return (
         f"to approve the plan later, run "
@@ -843,10 +858,20 @@ class Waiting:
     a session that wrote several has them approved together, as planning
     approves them.
 
-    `refused` is non-empty where the plan was found and may not be offered:
-    it carries an id other than the one its worktree holds, or more than one
-    planning worktree holds a plan for the id. Each entry names what was found,
-    and a run refuses on them before anything is asked.
+    `refused` is non-empty where the plan was found and may not be offered
+    under this id: it carries an id other than the one its worktree holds, or
+    more than one planning worktree holds a plan for the id. Each entry names
+    what was found, and a run refuses on them before anything is asked.
+
+    Where the refusal is the first of those, one of two fields names the id
+    the worktree holds, and which one says what the developer is to do.
+    `offered_under` is set where the worktree also holds an uncommitted plan
+    carrying its held id: running the held id already offers this plan
+    together with that one, so this plan needs no new id, and renaming it to
+    the held id would overwrite the plan already carrying it. `must_carry` is
+    set where the worktree holds no plan under its held id: the plan has to
+    carry the held id, and that is the id to run once it does. Both are empty
+    otherwise, including where copies sit in more than one worktree.
     """
 
     story_id: str
@@ -854,6 +879,8 @@ class Waiting:
     worktree: Path
     artifacts: tuple[Path, ...]
     refused: tuple[str, ...] = ()
+    must_carry: str = ""
+    offered_under: str = ""
 
 
 @dataclass(frozen=True)
@@ -879,8 +906,13 @@ def plans_in(tree: Path, config: dict) -> dict[str, Path]:
     """What is waiting in `tree`: the uncommitted story artifacts it holds, by
     the id each carries.
 
-    The one reading of a tree, made by the lookup below and by the status
-    listing, so the two cannot disagree about what is waiting where. The id an
+    The one reading of what a tree holds, made by the lookup below and by the
+    status listing. What it reports is every plan in the tree, offered or not:
+    whether a run offers one is `waiting_among`'s decision, and the listing
+    asks that too for the plans in planning trees standing on no branch. A
+    tree standing on a story's branch is listed as waiting wherever this
+    reading finds that story's plan uncommitted in it, without asking
+    `waiting_among`. The id an
     artifact carries is its file's stem, which is what planning names a branch
     from and what a run reads a story by.
     """
@@ -968,11 +1000,50 @@ def find_waiting_plan(
     A plan is offered only when it carries the id its worktree holds — the id
     the planning record names as claimed, or, where it names none, the id the
     worktree's path was derived for. A plan carrying any other id comes back
-    with `refused` naming the plan, the worktree and the id the plan must
-    carry, and more than one worktree holding a plan for the id comes back
-    with `refused` naming each; a run refuses on either before asking. A
+    with `refused` naming the plan, the worktree and the held id: where that
+    worktree also holds a plan carrying the held id, as the id whose run
+    already offers this plan together with that one (`offered_under`), and
+    otherwise as the id the plan must carry (`must_carry`). More than one
+    worktree holding a plan for the id comes back with `refused` naming each.
+    A run refuses on any of these before asking. A
     record that cannot be read decides no id here: the plan comes back
     unrefused, and the approval refuses on the record, as it always has.
+
+    The decision is `waiting_among`'s, asked of every tree planning created.
+    The status listing asks that same function about the plans in planning
+    trees standing on no branch, so for those trees what it lists as waiting
+    is exactly what this offers. A tree standing on a story's branch is
+    listed as waiting by `plans_in` alone, and this decision is not asked of
+    it there.
+    """
+    return waiting_among(
+        planning_trees(invoked_root, config), invoked_root, config, story_id
+    )
+
+
+def waiting_among(
+    trees: Sequence[PlanningTree], invoked_root: Path, config: dict, story_id: str
+) -> Waiting | None:
+    """`find_waiting_plan`'s decision, asked of planning trees already read.
+
+    The one statement of which plan a run offers for `story_id` and which it
+    refuses: `find_waiting_plan` hands it every tree planning created, and the
+    status listing hands it the trees it has read once for every row, asking
+    about each plan in a planning tree standing on no branch. For those trees
+    the listing calls a plan waiting for approval exactly where running the
+    story would offer it, and names a refusal exactly where running it would
+    refuse. A tree standing on a story's branch is decided by `plans_in`
+    alone: the listing calls it waiting wherever that story's plan is
+    uncommitted in it, and does not ask this function.
+
+    A plan carrying an id other than the one its worktree holds is refused in
+    one of two ways. Where the worktree also holds an uncommitted plan
+    carrying its held id, a session left several plans there, and running the
+    held id offers them all together: the refusal says so and sets
+    `offered_under`, and does not tell the developer to give this plan the
+    held id, because that id's file is already in the worktree. Where it holds
+    no plan under its held id, the refusal says the plan must carry the held
+    id and sets `must_carry`.
     """
     branch = story_coordinator.story_branch(config, story_id)
     stories = config.get("stories_dir", ".harness/stories")
@@ -983,7 +1054,7 @@ def find_waiting_plan(
         return None
     holding = [
         tree
-        for tree in planning_trees(invoked_root, config)
+        for tree in trees
         if story_id in tree.plans and not _committed_at_head(tree.worktree, relative)
     ]
     if not holding:
@@ -999,11 +1070,18 @@ def find_waiting_plan(
             for other in holding
         ))
     if not tree.record.problems and tree.held_id != story_id:
+        if tree.held_id in tree.plans:
+            return Waiting(story_id, branch, tree.worktree, artifacts, (
+                f"{tree.plans[story_id]} carries {story_id}, and the planning "
+                f"worktree {tree.worktree} holds {tree.held_id}, beside the plan "
+                f"{tree.plans[tree.held_id]} carrying it, so running "
+                f"{tree.held_id} offers this plan together with that one",
+            ), offered_under=tree.held_id)
         return Waiting(story_id, branch, tree.worktree, artifacts, (
             f"{tree.plans[story_id]} carries {story_id}, and the planning "
             f"worktree {tree.worktree} holds {tree.held_id}, so the plan must "
             f"carry {tree.held_id} to be offered",
-        ))
+        ), must_carry=tree.held_id)
     return Waiting(story_id, branch, tree.worktree, artifacts)
 
 
@@ -1102,7 +1180,11 @@ def approve_waiting_plan(
     anything but the session's artifacts, when the planning record cannot be
     used, when the workflow cannot be loaded, when the base or the remote
     cannot be used, or when the story branch carries a commit the base does
-    not. Then it shows the plan and asks.
+    not. Then it shows the plan and asks. A refusal for a plan carrying
+    another id ends with the command that offers it: where its worktree also
+    holds a plan under the held id, the held id's, which offers both together
+    and needs no renaming; otherwise `RENAME_ADVICE`, naming the held id, and
+    then that id's command.
 
     On y the acts run in a fixed order: the planning worktree is stood on the
     story branch at the tip of the base, the mandate is stamped naming
@@ -1134,13 +1216,34 @@ def approve_waiting_plan(
         refusing = f"l5-run will not offer the plan for {story_id} for approval:"
         nothing = "Nothing was written, committed or pushed, and no run was started."
         if waiting.refused:
+            # A plan beside its worktree's own held-id plan is already offered,
+            # together with that one, by running the held id. A plan in a
+            # worktree holding no plan under its held id is offered only once
+            # it carries that id, and then by running it, not the one run here.
+            # Copies in several worktrees are offered by running this id again
+            # once only one is left.
+            if waiting.offered_under:
+                advice = (
+                    f"Running {waiting.offered_under} offers this plan together "
+                    f"with the plan carrying {waiting.offered_under}, so nothing "
+                    f"needs renaming; "
+                    f"{offer_sentence(harness_root, waiting.offered_under, base)}"
+                )
+            elif waiting.must_carry:
+                advice = (
+                    f"{RENAME_ADVICE} {waiting.must_carry} and give it "
+                    f"that id, and then, "
+                    f"{offer_sentence(harness_root, waiting.must_carry, base)}"
+                )
+            else:
+                advice = (
+                    f"A plan is offered from exactly one planning worktree; move "
+                    f"or remove the other copies, and run {command} again."
+                )
             return Outcome(False, story_coordinator.refuse(
                 refusing,
                 list(waiting.refused),
-                f"A plan is offered only under the id its planning worktree "
-                f"holds, from exactly one planning worktree; rename the plan, "
-                f"or move or remove the other copies, and run {command} again. "
-                f"{nothing}",
+                f"{advice} {nothing}",
             ))
         if not plan_run_offer.can_prompt(stream):
             return Outcome(False, story_coordinator.refuse(

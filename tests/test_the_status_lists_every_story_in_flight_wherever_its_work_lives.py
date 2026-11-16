@@ -454,6 +454,85 @@ def test_a_plan_waiting_under_another_id_is_listed_under_the_id_it_carries(
     assert names(row(listing, WAITING), beside)
     found = plan_approval.find_waiting_plan(repository, config, CARRIED)
     assert found is not None and found.worktree.resolve() == tree.resolve()
+    assert found.refused == ()
+
+
+def notes_about(listing: str, story_id: str) -> list[str]:
+    """The listing's lines saying `story_id`'s plan is not listed as waiting,
+    found by the wording the module states once."""
+    return [line for line in listing.splitlines()
+            if line.startswith(f"{story_id} {run_status.NOT_OFFERED}")]
+
+
+def names_in(line: str, path: Path) -> bool:
+    """Whether a note names `path`, in either spelling of it."""
+    return str(path) in line or str(path.resolve()) in line
+
+
+def a_plan_in(tree: Path, story_id: str) -> Path:
+    """A plan carrying `story_id` written in `tree` and not committed."""
+    plan = plan_of(tree, story_id)
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text(f"story:\n  id: {story_id}\n", encoding="utf-8")
+    return plan
+
+
+def test_a_plan_the_lookup_refuses_for_the_id_it_carries_is_not_listed_as_waiting(
+        repository):
+    """A planning tree reserved for one id holds a plan carrying another, and
+    its record names no claim — which is what a refused claim leaves. Running
+    the carried id refuses the plan, so the listing has no waiting row for it:
+    a note names the plan, the tree and the id the plan must carry, and the
+    tree's own id is listed as being planned there. The control is the same
+    tree with the claim recorded, which the same reading lists as waiting."""
+    config = config_of(repository)
+    tree = a_planning_tree(repository, GIVEN_BACK)
+    plan = a_plan_in(tree, CARRIED)
+
+    refused = plan_approval.find_waiting_plan(repository, config, CARRIED)
+    assert refused is not None and refused.refused != ()
+    listing = listing_from(repository)
+
+    assert CARRIED not in table(listing), listing
+    (note,) = notes_about(listing, CARRIED)
+    assert names_in(note, plan) and names_in(note, tree), note
+    assert GIVEN_BACK in note.split(run_status.NOT_OFFERED, 1)[1], note
+    cells = row(listing, GIVEN_BACK)
+    assert run_status.BEING_PLANNED in cells
+    assert names(cells, tree)
+
+    assert plan_approval.write_planning_record(
+        tree, config.get("workflow", ""), None, claimed_id=CARRIED) == ""
+    claimed = listing_from(repository)
+    assert run_status.WAITING_FOR_APPROVAL in row(claimed, CARRIED)
+    assert notes_about(claimed, CARRIED) == []
+    assert GIVEN_BACK not in table(claimed), claimed
+
+
+def test_one_id_waiting_in_two_planning_trees_is_not_listed_as_waiting(repository):
+    """Two planning trees each hold a plan for one id. Running that id
+    refuses, so the listing has no waiting row for it, and one note names both
+    trees. The control is the same repository with the second copy removed,
+    where the same reading lists the plan as waiting."""
+    config = config_of(repository)
+    first = a_planning_tree(repository, WAITING, plan=True)
+    second = a_planning_tree(repository, GIVEN_BACK)
+    copy = a_plan_in(second, WAITING)
+
+    refused = plan_approval.find_waiting_plan(repository, config, WAITING)
+    assert refused is not None and len(refused.refused) == 2
+    listing = listing_from(repository)
+
+    assert all(run_status.WAITING_FOR_APPROVAL not in cells
+               for cells in table(listing).get(WAITING, [])), listing
+    (note,) = notes_about(listing, WAITING)
+    assert names_in(note, first) and names_in(note, second), note
+
+    copy.unlink()
+    alone = listing_from(repository)
+    assert run_status.WAITING_FOR_APPROVAL in row(alone, WAITING)
+    assert names(row(alone, WAITING), first)
+    assert notes_about(alone, WAITING) == []
 
 
 # --------------------------------------------------------------------------

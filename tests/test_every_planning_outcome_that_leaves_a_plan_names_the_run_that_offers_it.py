@@ -16,7 +16,10 @@ one sentence the run-time approval prints too; that where the outcome left
 something in the worktree or on its branch that would stop that command from
 asking, it says what; that the commit failure names the worktree and the
 branch; and that no outcome tells the developer to plan from a terminal or
-calls a stamped plan unstamped.
+calls a stamped plan unstamped. And where a session wrote several plans, one
+of them under the id it reserved, the plans are offered under that reserved
+id, so each outcome's sentence names it, and not the first plan's id, which
+the session would be branched as and whose command would refuse.
 
 How it is driven. The real `scripts/l5-plan`, against a throwaway target with a
 bare remote and the stub session, through the fixtures
@@ -25,7 +28,11 @@ bare remote and the stub session, through the fixtures
 session writes its plan under an id other than the one it reserved, so a
 sentence naming the reserved id is told apart from one naming the carried id;
 the claim refusal is the one outcome whose plan must carry the reserved id, and
-its sentence names that one. The sentence is composed by
+its sentence names that one. The several-plans section drives the outcomes
+again with a session writing two plans, the reserved id's sorting second; the
+rejection of such a session is held in
+`tests/test_a_waiting_plan_is_found_by_the_id_it_carries.py`, together with the
+run its command starts. The sentence is composed by
 `plan_approval.offer_sentence` from the directory l5-plan was run in, rather
 than spelled here.
 
@@ -64,6 +71,7 @@ from test_plan_commit import (
     artifact,
     conferring_paths,
     kept_worktree,
+    remote_refs,
     writes,
 )
 
@@ -309,6 +317,113 @@ def test_a_claim_that_cannot_be_made_names_the_run_for_the_reserved_id(
     assert sentence_for(planning, reserved) in result.stdout, result.stdout
     assert RETIRED not in result.stdout + result.stderr
     assert not stamped(kept_worktree(result), planning)
+
+
+# --------------------------------------------------------------------------
+# A session that wrote several plans
+# --------------------------------------------------------------------------
+
+
+def two_plans(planning, first: str, reserved: str, first_text: str | None = None,
+              *more: tuple[str, str]) -> str:
+    """What the stub session writes: a plan under `first`, which sorts before
+    the reserved id and so is the one the session would be branched as, a plan
+    under the reserved id, and `more`."""
+    return writing(planning, first_text or artifact(first),
+                   (stories_relative(planning, reserved), artifact(reserved)),
+                   *more, story_id=first)
+
+
+def headless_with_a_block_the_session_wrote(planning, tmp_path, first, reserved):
+    return plan(planning,
+                two_plans(planning, first, reserved,
+                          artifact(first) + conftest.MANDATE_BLOCK),
+                reply=None)
+
+
+def a_stamp_that_fails(planning, tmp_path, first, reserved):
+    for key in ("user.name", "user.email"):
+        assert planning.git("config", "--unset", key).returncode == 0
+    nobody = tmp_path / "an-empty-git-config"
+    nobody.write_text("", encoding="utf-8")
+    return plan(planning, two_plans(planning, first, reserved),
+                reply=conftest.APPROVES, GIT_CONFIG_GLOBAL=str(nobody),
+                GIT_CONFIG_NOSYSTEM="1")
+
+
+def a_validation_refusal_at_a_terminal(planning, tmp_path, first, reserved):
+    broken = artifact(first).replace("tasks:\n  - do the sample work\n", "")
+    assert broken != artifact(first)
+    return plan(planning, two_plans(planning, first, reserved, broken),
+                reply=conftest.APPROVES)
+
+
+def a_validation_refusal_with_no_terminal(planning, tmp_path, first, reserved):
+    return plan(planning, two_plans(planning, first, reserved), reply=None)
+
+
+def a_conferring_record_that_cannot_be_written(planning, tmp_path, first, reserved):
+    return plan(planning,
+                two_plans(planning, first, reserved, None,
+                          (".harness/history", "a file where a directory goes\n")),
+                reply=conftest.APPROVES)
+
+
+def a_branch_that_cannot_be_named(planning, tmp_path, first, reserved):
+    assert planning.git("branch", planning.planned_branch(first), "main").returncode == 0
+    return plan(planning, two_plans(planning, first, reserved),
+                reply=conftest.APPROVES)
+
+
+def a_commit_that_fails(planning, tmp_path, first, reserved):
+    refuse_commits_of_story_artifacts(planning, tmp_path / "hooks")
+    return plan(planning, two_plans(planning, first, reserved),
+                reply=conftest.APPROVES)
+
+
+#: Each outcome above that ends with the sentence, driven by a session that
+#: wrote two plans; set up exactly as the single-plan case of the same outcome.
+OUTCOMES_OF_SEVERAL_PLANS = (
+    headless_with_a_block_the_session_wrote,
+    a_stamp_that_fails,
+    a_validation_refusal_at_a_terminal,
+    a_validation_refusal_with_no_terminal,
+    a_conferring_record_that_cannot_be_written,
+    a_branch_that_cannot_be_named,
+    a_commit_that_fails,
+)
+
+
+@pytest.mark.parametrize("outcome", OUTCOMES_OF_SEVERAL_PLANS,
+                         ids=lambda outcome: outcome.__name__)
+def test_a_session_writing_several_plans_names_the_run_for_the_reserved_id_at_every_outcome(
+        tmp_path: Path, outcome):
+    """A session writes two plans: one under the id it reserved, and one under
+    an id sorting before it, which is the id the session would be branched as.
+    The planning worktree holds the reserved id, so running that id is what
+    offers the plans, and every outcome that leaves them uncommitted names its
+    command. The first plan's command is printed nowhere: running it would
+    refuse rather than ask. That absence sits beside the reserved id's command,
+    found by the same search in the same output."""
+    planning = a_target(tmp_path)
+    reserved = next_reserved_id(planning)
+    first = f"story-{int(reserved.rsplit('-', 1)[1]) - 1:03d}"
+    assert sorted([reserved, first]) == [first, reserved], (first, reserved)
+
+    result = outcome(planning, tmp_path, first, reserved)
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    # The case is the one it is about: one plan carries the reserved id, so
+    # nothing was claimed in its place, and its reservation is what the remote
+    # holds.
+    refs = remote_refs(planning.remote)
+    assert f"refs/heads/{planning.planned_branch(reserved)}" in refs, refs
+    assert f"refs/heads/{planning.planned_branch(first)}" not in refs, refs
+    holds_the_hint(result, planning, reserved)
+    printed = result.stdout + result.stderr
+    assert run_command_as_the_script_types_it(reserved, planning.root) in printed
+    assert run_command_as_the_script_types_it(first, planning.root) not in printed, \
+        printed
 
 
 # --------------------------------------------------------------------------

@@ -871,8 +871,10 @@ def report(
     other than the reserved one is made to hold the carried id, through
     `plan_approval.hold_carried_id`, before anything is asked. Every outcome
     below that leaves the plan uncommitted ends with `plan_approval.offer_lines`:
-    the sentence naming the command that offers the plan, for the id it
-    carries, and whatever this outcome left that would stop that command.
+    the sentence naming the command that offers the plan, for the id the
+    run-time lookup will offer the session's plans under — the reserved id
+    where any artifact carries it, and otherwise the id the first carries —
+    and whatever this outcome left that would stop that command.
 
     Cleanup is conditional on the push having landed, and nothing here removes
     a worktree there is any reason to keep. A push that landed and a run offer
@@ -921,10 +923,22 @@ def report(
         path: story_coordinator.story_title(parsed)
         for path, parsed in parses.items()
     }
-    # The id the plan carries, which every outcome below that leaves the plan
-    # uncommitted names in the command that offers it for approval later. A
-    # session that wrote several is branched and offered as the first.
+    # The id the first artifact carries, which an approved session's branch is
+    # named for. A session that wrote several plans is branched as the first.
     carried = artifacts[0].stem
+    # The id running the story from a terminal offers this session's plans
+    # under, which every outcome below that leaves them uncommitted names in the
+    # command it gives. The run-time lookup offers a planning worktree's plans
+    # under the id that worktree holds: the reserved id where any artifact
+    # carries it, and otherwise the id the first artifact carries, which is
+    # claimed for it below. Naming the first artifact's id where the reserved
+    # id is among several would name a command that refuses rather than asks.
+    offered = (
+        reservation.story_id
+        if reservation is not None
+        and reservation.story_id in {artifact.stem for artifact in artifacts}
+        else carried
+    )
     # Where no artifact carries the id this invocation reserved, the worktree is
     # made to hold the id the plan carries, here, before anything is asked and
     # whatever the outcome below: the carried id is claimed on the remote and
@@ -985,7 +999,7 @@ def report(
     if written and not stamping:
         status = refuse_session_block(written, artifacts)
         print("\n".join(plan_approval.offer_lines(
-            PROCESS, HARNESS_ROOT, carried, base, target_root, artifacts
+            PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
         )))
         keep_worktree(target_root, "the artifacts are in it, unstamped")
         return status
@@ -998,7 +1012,7 @@ def report(
         # everything in the tree to re-run from, and is cheaper than validating
         # against a second, relaxed spelling of the schema.
         if not plan_approval.approve(PROCESS, plans):
-            status = reject(artifacts, written, carried, base)
+            status = reject(artifacts, written, offered, base)
             keep_worktree(target_root, "the artifacts are in it, unstamped")
             return status
         # Read after the answer rather than before the question, so conferred_at
@@ -1018,7 +1032,7 @@ def report(
                 "remain in the working tree."
             )
             print("\n".join(plan_approval.offer_lines(
-                PROCESS, HARNESS_ROOT, carried, base, target_root, artifacts
+                PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
             )))
             keep_worktree(target_root, "the artifacts are in it")
             return 1
@@ -1072,7 +1086,7 @@ def report(
             "remain in the working tree."
         )
         print("\n".join(plan_approval.offer_lines(
-            PROCESS, HARNESS_ROOT, carried, base, target_root, artifacts
+            PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
         )))
         keep_worktree(target_root, "the artifacts are in it, waiting on repair")
         return 1
@@ -1087,7 +1101,7 @@ def report(
             "remain in the working tree, stamped."
         )
         print("\n".join(plan_approval.offer_lines(
-            PROCESS, HARNESS_ROOT, carried, base, target_root, artifacts
+            PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
         )))
         keep_worktree(target_root, "the artifacts are in it")
         return 1
@@ -1119,7 +1133,7 @@ def report(
             "written, in that worktree; committed nothing and pushed nothing.",
         )
         print("\n".join(plan_approval.offer_lines(
-            PROCESS, HARNESS_ROOT, carried, base, target_root, artifacts
+            PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
         )))
         keep_worktree(target_root, "the artifacts are in it, stamped")
         return 1
@@ -1135,7 +1149,7 @@ def report(
             f"{target_root}, and the plan is there uncommitted."
         )
         print("\n".join(plan_approval.offer_lines(
-            PROCESS, HARNESS_ROOT, carried, base, target_root, artifacts, cut_at
+            PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts, cut_at
         )))
         keep_worktree(target_root, "the artifacts are in it")
         return 1
@@ -1246,8 +1260,9 @@ def reject(
     Nothing is stamped, written, committed or pushed, and nothing is removed —
     including a session-written block, because leave-and-warn leaves
     everything. The plan stays in the planning worktree, where running the
-    story from a terminal finds it by the id it carries — `story_id` — and
-    offers it for approval again; the sentence naming that command is
+    story from a terminal finds it by the id the worktree holds — `story_id`,
+    the id the session's plans are offered under — and offers it for approval
+    again; the sentence naming that command is
     orchestration's `offer_sentence`, the one the run-time approval prints, so
     what is printed is what the offer would have started. The command that removes the artifacts
     is handed over rather than run, following the PAUSE_UNDO_COMMAND idiom: a
