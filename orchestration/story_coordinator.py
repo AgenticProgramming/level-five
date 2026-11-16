@@ -11901,17 +11901,34 @@ def announce_item_status(
     run's clean-tree pre-flight to refuse on.
 
     `status` is a token composed into the question and read by nothing here:
-    no branch anywhere in the harness decides anything from which of the three
-    was sent, and no status is ever read back out of the command.
+    no branch anywhere in the harness decides anything from which token was
+    sent, and no status is ever read back out of the command.
     """
-    if not item_status_would_be_sent(story, config):
+    return announce_status_of(
+        brief_key.key_of(story), state_story_id(story), config, target_root, status
+    )
+
+
+def announce_status_of(
+    key: str | None, story_id: str, config: dict, target_root: Path, status: str
+) -> item_update.Published | None:
+    """The status move itself, given the item's key and the story's id.
+
+    `announce_item_status` reads both off a parsed story for the run's moments;
+    a moment that has no story artifact yet — a planning session about to
+    start, which has a brief key and a reserved id and nothing else — gives
+    them here. One status move, so every moment reaches the item-update seam
+    the same way. Returns `None` where nothing was invoked, as
+    `announce_item_status` does, and raises, refuses and prints nothing.
+    """
+    if not status_would_be_sent(key, config):
         return None
     return item_update.publish(
-        brief_key.key_of(story),
-        state_story_id(story),
-        # No document: there is nothing new to publish at either of these
-        # moments, and the projection the planning session published is
-        # already on the item.
+        key,
+        story_id,
+        # No document: there is nothing new to publish at a status move, and
+        # the projection, where there is one, is published by the invocation
+        # that carries planned.
         None,
         config,
         target_root,
@@ -11928,9 +11945,14 @@ def item_status_would_be_sent(story: dict | None, config: dict) -> bool:
     where a status would otherwise have been sent, and never reports a status
     withheld from a tracker that was never going to be told.
     """
-    return bool(brief_key.key_of(story)) and bool(
-        config.get(item_update.COMMAND_KEY)
-    )
+    return status_would_be_sent(brief_key.key_of(story), config)
+
+
+def status_would_be_sent(key: str | None, config: dict) -> bool:
+    """Whether a status move for `key` would invoke anything: there is a key,
+    and the target configures an item-update command.
+    """
+    return bool(key) and bool(config.get(item_update.COMMAND_KEY))
 
 
 def state_story_id(story: dict | None) -> str:
@@ -12392,7 +12414,7 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # observed without writing: at the transport, which is called after the
     # commit.
     outbox_sweep.sweep(target_root, config or {}, harness_root)
-    # The third of the three moments, beside that sweep and reported the way it
+    # The run's completion moment, beside that sweep and reported the way it
     # is reported: on stderr, appending nothing to events.log, to
     # execution-history.json or to any other file. A line appended after the
     # completion commit leaves the tree dirty for the next run's clean-tree
@@ -13685,7 +13707,7 @@ def run_story(
     # completion commit — see the sweep at the end of `_complete`.
     outbox_sweep.sweep(target_root, config, harness_root, run_dir=run_dir)
 
-    # The second of the three moments, beside that sweep and on a fresh run
+    # The run's start moment, beside that sweep and on a fresh run
     # only. A resumed run has already been announced, and nothing here knows
     # whether the tracker moved the item on since, so re-announcing on every
     # escalated, crashed and capacity resume would make the harness the author

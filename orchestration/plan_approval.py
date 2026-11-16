@@ -26,12 +26,33 @@ what lets a later approval check the plan on the terms it was planned under;
 the lock is what keeps a run from offering a plan whose session is still open,
 and two runs from approving one plan at the same moment.
 
-**Finding a plan waiting for approval** asks only local questions — whether the
-planning worktree derived for the story's branch is registered, whether it
-holds the story's artifact uncommitted, and whether a committed artifact for
-the story exists anywhere a run would read one — so a story with no planning
-worktree costs nothing extra, and in every other case a run takes the path it
-always took.
+**Finding a plan waiting for approval** asks only local questions. One reading
+of what is waiting in a tree — the uncommitted story artifacts it holds, by the
+id each carries — is made of every worktree planning created, and the status
+listing makes the same reading. A plan is found by the id it carries, in
+whichever planning worktree holds it, and is offered only when that is the id
+the worktree holds: the id the planning record names as claimed, or, where the
+record names none, the id the worktree's path was derived for. A plan carrying
+another id, and one id held in more than one worktree, are refused before
+anything is asked. A story with no plan waiting costs nothing extra, and a run
+takes the path it always took.
+
+**A claim on the id a plan carries.** Where a session wrote no artifact
+carrying the id planning reserved, planning claims the id the first artifact
+carries before anything is asked, records it in the planning record, and only
+then gives the reserved id back, so the plan can later be approved without
+taking over an id another planning session holds. `hold_carried_id` is that
+claim.
+
+**The sentence naming the command that offers a plan** is composed once, by
+`offer_sentence`, and printed by both places for every outcome that leaves a
+plan uncommitted; `offer_lines` adds what the outcome left that would stop that
+command from asking.
+
+**The publish and the planning move.** An approved plan is published onto the
+item its committed artifact names, at either place, through one `publish`
+called the same way. A session planned from a brief moves that brief's item to
+planning just before it opens, through the coordinator's own status move.
 
 **The question still needs a person.** A stream that is not a terminal is
 never read, the end of input is never an approval, and no default, flag or
@@ -222,6 +243,67 @@ def approve(
     )
 
 
+def offer_sentence(harness_root: Path, story_id: str, base: str | None = None) -> str:
+    """The sentence naming the command that offers a plan for approval.
+
+    Composed here and nowhere else, so for the same id and base it is the same
+    sentence at planning and at the run-time approval. The command is
+    `plan_run_offer.run_command`'s, so what is printed is what the run offer
+    would have started, and the wording is the one the rejection has always
+    used. `story_id` is the id the plan carries.
+    """
+    return (
+        f"to approve the plan later, run "
+        f"{plan_run_offer.run_command(harness_root, story_id, base)} from a "
+        f"terminal; it shows the plan again and asks."
+    )
+
+
+def offer_lines(
+    process: str,
+    harness_root: Path,
+    story_id: str,
+    base: str | None,
+    worktree: Path,
+    artifacts: Sequence[Path],
+    cut_at: str = "",
+) -> list[str]:
+    """The lines an outcome that leaves a plan uncommitted ends with.
+
+    The shared sentence, and beneath it each thing the outcome left that would
+    stop that command from asking: a path changed in the planning worktree
+    beside the plan's own artifacts — a conferring record under the history
+    directory, say — and, where `cut_at` names the commit the worktree was cut
+    from, every commit on top of it. Each is named, because a developer told
+    to run a command that then refuses needs to know what to clear first.
+    """
+    lines = [f"{process}: {offer_sentence(harness_root, story_id, base)}"]
+    own = {Path(path).resolve() for path in artifacts}
+    for path in _changed_paths(worktree):
+        if (worktree / path).resolve() not in own:
+            lines.append(
+                f"{process}: {path} is changed in {worktree} beside the plan, and "
+                f"that command refuses to offer it until {path} is committed, "
+                f"moved or removed."
+            )
+    if cut_at:
+        for line in _commits_not_on(worktree, cut_at, "HEAD"):
+            lines.append(
+                f"{process}: the branch in {worktree} carries {line}, which is "
+                f"not on the base, and that command refuses to offer the plan "
+                f"until that commit is gone."
+            )
+    return lines
+
+
+def head_of(worktree: Path) -> str:
+    """The commit the worktree stands at, or the empty string where git cannot
+    say. Taken before anything is committed, it is what the worktree was cut
+    from."""
+    result = _git(worktree, "rev-parse", "--verify", "HEAD")
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
 # --------------------------------------------------------------------------
 # What each approval act did, said the same way at both places
 # --------------------------------------------------------------------------
@@ -391,38 +473,40 @@ def push(process: str, target_root: Path, remote: str) -> bool:
 
 def publish(
     process: str,
-    brief_key: str | None,
     artifacts: Sequence[Path],
     config: dict,
     worktree: Path,
 ) -> None:
-    """Publish each committed artifact onto the item `brief_key` names.
+    """Publish each committed artifact onto the item its own brief key names.
 
-    Only where there is a key: a plan with no item behind it invokes the
-    command on no path. What is published is the artifact as committed, read
-    from disk after the stamp and the commit, so the projection carries what
-    the run will read. The same invocation tells the tracker the story is
-    planned.
+    The key is read off the committed artifact, through the same reading of it
+    the projection is taken from, so a plan is published onto the item it
+    names and onto no other — whichever place approved it, and whatever key
+    --brief gave the session. An artifact carrying no key publishes nothing.
+    What is published is the artifact as committed, read from disk after the
+    stamp and the commit, so the projection carries what the run will read.
+    The same invocation tells the tracker the story is planned.
 
     Returns nothing, deliberately: there is no value a caller could read as a
     reason to stop. A failure prints one line naming the story and the reason,
     and the commit and the push are untouched by it.
     """
-    if brief_key is None:
-        return
     for artifact in artifacts:
         story_id = artifact.stem
         try:
             committed = artifact.read_text(encoding="utf-8")
         except OSError as error:
             print(
-                f"{process}: did not publish {story_id} onto {brief_key}: the "
-                f"committed artifact could not be read: {error}"
+                f"{process}: did not publish {story_id}: the committed artifact "
+                f"could not be read: {error}"
             )
             continue
-        # The first of the three moments rides on the invocation that already
-        # publishes the projection rather than being a second one: one item
-        # edit happens where one happened before. The cost that arrangement
+        brief_key = brief_key_field.key_of(story_coordinator.read_story(committed).parsed)
+        if not brief_key:
+            continue
+        # planned rides on the invocation that already publishes the projection
+        # rather than being a second one: one item edit happens where one
+        # happened before. The cost that arrangement
         # turned out to have runs the other way from the one first recorded
         # here: it is not that a failed publish moves no status, it is that a
         # status half that cannot be honoured decides the whole invocation. So
@@ -453,6 +537,41 @@ def publish(
             )
 
 
+def move_to_planning(
+    process: str,
+    brief_key: str | None,
+    story_id: str,
+    config: dict,
+    worktree: Path,
+) -> None:
+    """Tell the tracker the brief's item is being planned, as the session opens.
+
+    One status-only question, through the coordinator's own status move, so
+    this moment reaches the item-update seam the way the run's moments do. It
+    carries the id the session was reserved. Where there is no key — a session
+    planned from request text — or no item-update command, nothing is invoked
+    and nothing is said. A move that does not succeed prints one line naming
+    the item, the story and the reason, and planning goes on exactly as it
+    would have: nothing refuses on it, and an abandoned session leaves its item
+    in planning.
+    """
+    moved = story_coordinator.announce_status_of(
+        brief_key, story_id, config, worktree, item_update.PLANNING
+    )
+    if moved is None:
+        return
+    if moved.published:
+        print(
+            f"{process}: told the tracker {brief_key} is {item_update.PLANNING} "
+            f"as {story_id}."
+        )
+    else:
+        print(
+            f"{process}: moving {brief_key} to {item_update.PLANNING} for "
+            f"{story_id} did not succeed: {moved.reason}; planning goes on."
+        )
+
+
 # --------------------------------------------------------------------------
 # The planning record and the planning lock
 # --------------------------------------------------------------------------
@@ -475,15 +594,25 @@ def _git_path(worktree: Path, name: str) -> tuple[Path | None, str]:
     return path, ""
 
 
+#: The planning record's property naming the id planning claimed for the plan
+#: its worktree holds.
+CLAIMED_ID = "claimed_id"
+
+
 def write_planning_record(
-    worktree: Path, workflow: str, brief_key: str | None
+    worktree: Path,
+    workflow: str,
+    brief_key: str | None,
+    claimed_id: str | None = None,
 ) -> str:
     """Leave the record of what a planning session was started for.
 
     Returns the empty string when it was written, and otherwise one sentence
     saying why not, for the caller to print: planning carries on without it,
     and a plan with no record is approved later on the workflow it names and
-    the key it carries.
+    the key it carries. `claimed_id` is written where the session's plan
+    carries an id other than the reserved one and planning claimed it; the
+    record is then rewritten whole, so it names the id the worktree holds.
     """
     path, problem = _git_path(worktree, PLANNING_RECORD)
     if path is None:
@@ -491,6 +620,8 @@ def write_planning_record(
     record: dict[str, str] = {"workflow": workflow}
     if brief_key is not None:
         record[brief_key_field.FIELD] = brief_key
+    if claimed_id is not None:
+        record[CLAIMED_ID] = claimed_id
     try:
         path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     except OSError as error:
@@ -506,13 +637,15 @@ class PlanningRecord:
     record existed, or one whose record could not be written. `problems` is
     non-empty for a record that is there and cannot be used: unreadable, not
     JSON, or not the declared shape. Only a present record with no problems
-    carries a workflow and, where --brief gave one, a brief key.
+    carries a workflow and, where --brief gave one, a brief key, and, where
+    planning claimed the id the plan carries, that id.
     """
 
     present: bool
     workflow: str = ""
     brief_key: str | None = None
     problems: tuple[str, ...] = ()
+    claimed_id: str = ""
 
 
 def read_planning_record(worktree: Path) -> PlanningRecord:
@@ -534,7 +667,12 @@ def read_planning_record(worktree: Path) -> PlanningRecord:
     found = schema_validator.validate(data, schema)
     if found:
         return PlanningRecord(True, problems=tuple(f"{path}: {one}" for one in found))
-    return PlanningRecord(True, data["workflow"], data.get(brief_key_field.FIELD))
+    return PlanningRecord(
+        True,
+        data["workflow"],
+        data.get(brief_key_field.FIELD),
+        claimed_id=data.get(CLAIMED_ID, ""),
+    )
 
 
 @dataclass
@@ -587,29 +725,202 @@ def take_planning_lock(worktree: Path) -> PlanningLock:
 
 
 # --------------------------------------------------------------------------
+# Claiming the id a plan carries
+# --------------------------------------------------------------------------
+
+
+def give_back(
+    process: str, invoked_root: Path, remote: str, story_id: str, branch: str, why: str
+) -> bool:
+    """Release a claim nothing will consume, and say what happened.
+
+    With no remote there was no claim to give back, and nothing is said. A
+    release that could not be made is reported rather than passed over: an
+    unreleased claim is a silently burnt id. Returns whether the claim is gone.
+    """
+    if not remote:
+        return True
+    released = story_ids.release(invoked_root, remote, branch)
+    if released.released:
+        print(
+            f"{process}: released the claim on {story_id} "
+            f"({released.branch} on {released.remote}); {why}."
+        )
+        return True
+    print(
+        f"{process}: could not release the claim on {story_id} "
+        f"({released.branch} on {released.remote}): {released.detail}. "
+        f"That id is reserved and unused until the ref is deleted."
+    )
+    return False
+
+
+def hold_carried_id(
+    process: str,
+    invoked_root: Path,
+    worktree: Path,
+    config: dict,
+    remote: str,
+    reserved_id: str,
+    carried_id: str,
+    workflow: str,
+    brief_key: str | None,
+) -> bool:
+    """Make the planning worktree hold the id its plan carries, not the reserved one.
+
+    Called as soon as a session's artifacts are known and none carries the
+    reserved id, before anything is asked. In order: the carried id is claimed
+    on the remote with `story_ids.claim`, at the commit the worktree was cut
+    from — the claim a reservation already makes — so the plan can be approved
+    later without taking over a ref another planning session holds; the
+    planning record is rewritten to name it as the id this worktree holds; and
+    only then is the reserved claim given back. With no remote nothing is
+    claimed or given back, and the record still names the carried id.
+
+    Returns whether the worktree now holds the carried id. Where the claim or
+    the record cannot be made, whatever this claimed is given back, the
+    reserved claim is kept, and it returns False for the caller to refuse:
+    the plan then has to carry the reserved id before running that id offers it.
+    """
+    reserved_branch = story_coordinator.story_branch(config, reserved_id)
+    carried_branch = story_coordinator.story_branch(config, carried_id)
+    if not remote:
+        unrecorded = write_planning_record(worktree, workflow, brief_key, claimed_id=carried_id)
+        if unrecorded:
+            print(f"{process}: {unrecorded}.")
+            return False
+        print(
+            f"{process}: the plan carries {carried_id}, not {reserved_id}; no "
+            f"remote is configured, so nothing was claimed, and the planning "
+            f"record names {carried_id} as the id this worktree holds."
+        )
+        return True
+    start = head_of(worktree)
+    if not start:
+        print(
+            f"{process}: could not claim {carried_id}: git could not say which "
+            f"commit {worktree} stands at."
+        )
+        return False
+    made, detail = story_ids.claim(invoked_root, remote, carried_branch, start)
+    if not made:
+        print(
+            f"{process}: could not claim {carried_id} on {remote} as "
+            f"{carried_branch}: {detail}. Another planning session may hold it."
+        )
+        return False
+    print(
+        f"{process}: the plan carries {carried_id}, not the reserved "
+        f"{reserved_id}; claimed {carried_id} on {remote} as {carried_branch}."
+    )
+    unrecorded = write_planning_record(worktree, workflow, brief_key, claimed_id=carried_id)
+    if unrecorded:
+        print(f"{process}: {unrecorded}.")
+        give_back(
+            process, invoked_root, remote, carried_id, carried_branch,
+            "it could not be recorded as the id this worktree holds",
+        )
+        return False
+    print(f"{process}: the planning record names {carried_id} as the id this worktree holds.")
+    give_back(
+        process, invoked_root, remote, reserved_id, reserved_branch,
+        f"the plan carries {carried_id}, which is claimed in its place",
+    )
+    return True
+
+
+# --------------------------------------------------------------------------
 # Finding a plan waiting for approval
 # --------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Waiting:
-    """A plan sitting uncommitted in its planning worktree.
+    """A plan sitting uncommitted in a planning worktree, found by the id it carries.
 
     `artifacts` is every file under the stories directory the worktree holds
     uncommitted — untracked, or staged as added — the story's own among them:
     a session that wrote several has them approved together, as planning
     approves them.
+
+    `refused` is non-empty where the plan was found and may not be offered:
+    it carries an id other than the one its worktree holds, or more than one
+    planning worktree holds a plan for the id. Each entry names what was found,
+    and a run refuses on them before anything is asked.
     """
 
     story_id: str
     branch: str
     worktree: Path
     artifacts: tuple[Path, ...]
+    refused: tuple[str, ...] = ()
 
 
-def _registered(invoked_root: Path, worktree: Path) -> bool:
-    wanted = worktree.resolve()
-    return any(path.resolve() == wanted for path, _ in worktrees.working_trees(invoked_root))
+@dataclass(frozen=True)
+class PlanningTree:
+    """One worktree planning created, and what is waiting in it.
+
+    `reserved_id` is the id the worktree's path was derived for; `held_id` is
+    the id the worktree holds — the one the planning record names as claimed
+    where it names one, and `reserved_id` otherwise. `plans` maps the id each
+    uncommitted story artifact carries to its path. `branch` is the branch the
+    worktree stands on, empty while it is detached as planning leaves it.
+    """
+
+    worktree: Path
+    branch: str
+    reserved_id: str
+    held_id: str
+    record: PlanningRecord
+    plans: dict[str, Path]
+
+
+def plans_in(tree: Path, config: dict) -> dict[str, Path]:
+    """What is waiting in `tree`: the uncommitted story artifacts it holds, by
+    the id each carries.
+
+    The one reading of a tree, made by the lookup below and by the status
+    listing, so the two cannot disagree about what is waiting where. The id an
+    artifact carries is its file's stem, which is what planning names a branch
+    from and what a run reads a story by.
+    """
+    stories = config.get("stories_dir", ".harness/stories")
+    return {
+        Path(entry).stem: tree / entry
+        for entry in _uncommitted(tree, stories)
+        if (tree / entry).is_file()
+    }
+
+
+def planning_trees(invoked_root: Path, config: dict) -> list[PlanningTree]:
+    """Every worktree planning created, in the order git lists them.
+
+    One is a registered worktree standing where `worktrees.worktree_path`
+    derives for the story branch of the id its directory names — which is
+    where planning creates one, and where it still is after a run-time
+    approval stood it on a story branch. The developer's own checkout is
+    never one of them, wherever it is.
+    """
+    primary = worktrees.primary_root(invoked_root).resolve()
+    found = []
+    for tree, branch in worktrees.working_trees(invoked_root):
+        if tree.resolve() == primary:
+            continue
+        match = story_ids.STORY_NUMBER.search(tree.name)
+        if match is None:
+            continue
+        reserved = match.group(0)
+        derived = worktrees.worktree_path(
+            invoked_root, config, story_coordinator.story_branch(config, reserved)
+        )
+        if derived.resolve() != tree.resolve():
+            continue
+        record = read_planning_record(tree)
+        held = record.claimed_id if record.present and record.claimed_id else reserved
+        found.append(
+            PlanningTree(tree, branch, reserved, held, record, plans_in(tree, config))
+        )
+    return found
 
 
 def _committed_at_head(root: Path, relative: str) -> bool:
@@ -644,31 +955,56 @@ def find_waiting_plan(
 ) -> Waiting | None:
     """The plan waiting for approval for `story_id`, or None when there is none.
 
-    Every question here is local. The planning worktree is the one
-    `worktrees.worktree_path` derives for the story's branch, which is the
-    derivation planning used to create it, so the answer is the same from any
-    tree of the repository. A plan is waiting when that worktree is registered,
-    holds the story's artifact uncommitted, and no committed artifact
-    for the story exists at that worktree's HEAD, at the HEAD of the tree the
-    run was invoked from, or on the local story branch — which are the places a
-    run reads a committed artifact from before it asks the remote.
+    Every question here is local. The plan is looked for by the id it carries,
+    in every worktree planning created (`planning_trees`), through the one
+    reading of a tree (`plans_in`), so the answer is the same from any tree of
+    the repository and a plan saved under an id other than the one its session
+    reserved is found by the id it carries. The conditions about committed
+    copies are unchanged: no committed artifact for the story may exist at the
+    worktree's HEAD, at the HEAD of the tree the run was invoked from, or on
+    the local story branch — the places a run reads a committed artifact from
+    before it asks the remote.
+
+    A plan is offered only when it carries the id its worktree holds — the id
+    the planning record names as claimed, or, where it names none, the id the
+    worktree's path was derived for. A plan carrying any other id comes back
+    with `refused` naming the plan, the worktree and the id the plan must
+    carry, and more than one worktree holding a plan for the id comes back
+    with `refused` naming each; a run refuses on either before asking. A
+    record that cannot be read decides no id here: the plan comes back
+    unrefused, and the approval refuses on the record, as it always has.
     """
     branch = story_coordinator.story_branch(config, story_id)
-    worktree = worktrees.worktree_path(invoked_root, config, branch)
-    if not _registered(invoked_root, worktree):
-        return None
     stories = config.get("stories_dir", ".harness/stories")
     relative = f"{stories}/{story_id}.yaml"
-    if not (worktree / relative).is_file():
-        return None
-    if relative not in _uncommitted(worktree, relative):
-        return None
-    if _committed_at_head(worktree, relative) or _committed_at_head(invoked_root, relative):
+    if _committed_at_head(invoked_root, relative):
         return None
     if story_coordinator.story_on_branch(invoked_root, branch, relative) is not None:
         return None
-    artifacts = tuple(worktree / entry for entry in _uncommitted(worktree, stories))
-    return Waiting(story_id, branch, worktree, artifacts)
+    holding = [
+        tree
+        for tree in planning_trees(invoked_root, config)
+        if story_id in tree.plans and not _committed_at_head(tree.worktree, relative)
+    ]
+    if not holding:
+        return None
+    tree = holding[0]
+    artifacts = tuple(
+        tree.worktree / entry for entry in _uncommitted(tree.worktree, stories)
+    )
+    if len(holding) > 1:
+        return Waiting(story_id, branch, tree.worktree, artifacts, tuple(
+            f"{other.plans[story_id]} is waiting in the planning worktree "
+            f"{other.worktree}"
+            for other in holding
+        ))
+    if not tree.record.problems and tree.held_id != story_id:
+        return Waiting(story_id, branch, tree.worktree, artifacts, (
+            f"{tree.plans[story_id]} carries {story_id}, and the planning "
+            f"worktree {tree.worktree} holds {tree.held_id}, so the plan must "
+            f"carry {tree.held_id} to be offered",
+        ))
+    return Waiting(story_id, branch, tree.worktree, artifacts)
 
 
 def _changed_paths(root: Path) -> list[str]:
@@ -759,7 +1095,9 @@ def approve_waiting_plan(
 
     Called by `l5-run` before the run. A story with no plan waiting goes on to
     the run exactly as it always did. Otherwise the run refuses before asking,
-    asks nothing and starts nothing when there is no terminal, when a planning
+    asks nothing and starts nothing when the plan carries an id other than the
+    one its planning worktree holds, when more than one planning worktree
+    holds a plan for the story, when there is no terminal, when a planning
     session for the story is still open, when the planning worktree holds
     anything but the session's artifacts, when the planning record cannot be
     used, when the workflow cannot be loaded, when the base or the remote
@@ -770,10 +1108,13 @@ def approve_waiting_plan(
     story branch at the tip of the base, the mandate is stamped naming
     `l5-run`, the brief key is recorded, the plan is held to every plan-time
     check against that tree, the conferring record is written, the records
-    and then the artifacts are committed, the branch is pushed and the plan is
-    published. The lock is released and the run goes on, finding the planning
-    worktree on the story branch.
+    and then the artifacts are committed, the branch is pushed and each plan is
+    published onto the item its committed artifact names. The lock is
+    released and the run goes on, finding the planning worktree on the story
+    branch. Nothing here claims an id: the story branch's ref on the remote is
+    the claim planning made, for the id the plan carries.
 
+    Every outcome that leaves the plan uncommitted says `offer_sentence`.
     A failure stops and starts no run. Before the commits the plan is left
     uncommitted on the story branch, where the next run offers it again; after
     a failed push the commits stay on the local branch, as planning leaves
@@ -789,8 +1130,18 @@ def approve_waiting_plan(
         if waiting is None:
             return Outcome(True)
         command = plan_run_offer.run_command(harness_root, story_id, base)
+        sentence = offer_sentence(harness_root, story_id, base)
         refusing = f"l5-run will not offer the plan for {story_id} for approval:"
         nothing = "Nothing was written, committed or pushed, and no run was started."
+        if waiting.refused:
+            return Outcome(False, story_coordinator.refuse(
+                refusing,
+                list(waiting.refused),
+                f"A plan is offered only under the id its planning worktree "
+                f"holds, from exactly one planning worktree; rename the plan, "
+                f"or move or remove the other copies, and run {command} again. "
+                f"{nothing}",
+            ))
         if not plan_run_offer.can_prompt(stream):
             return Outcome(False, story_coordinator.refuse(
                 f"l5-run found the plan for {story_id} waiting for approval, and "
@@ -800,8 +1151,8 @@ def approve_waiting_plan(
                     f"uncommitted"
                     for path in waiting.artifacts
                 ],
-                f"Only a person at a terminal can approve a plan. Run {command} "
-                f"from a terminal to read it and approve it. {nothing}",
+                f"Only a person at a terminal can approve a plan, so {sentence} "
+                f"{nothing}",
             ))
         lock = take_planning_lock(waiting.worktree)
         if lock.handle is None:
@@ -902,16 +1253,13 @@ def approve_waiting_plan(
                 f"{process}: rejected; stamped nothing, committed nothing, "
                 f"pushed nothing and started no run."
             )
-            print(
-                f"{process}: the plan is still in {waiting.worktree}; to approve "
-                f"it later, run: {command}"
-            )
+            print(f"{process}: the plan is still in {waiting.worktree}; {sentence}")
             return Outcome(False, 1)
         approved_at = time.time()
         artifacts = list(waiting.artifacts)
         left = (
             f"{process}: committed nothing, pushed nothing and started no run; "
-            f"the plan is in {waiting.worktree}, and {command} offers it again."
+            f"the plan is in {waiting.worktree}; {sentence}"
         )
         moved = worktrees.stand_on_branch(waiting.worktree, waiting.branch, resolved_base)
         if moved:
@@ -919,8 +1267,7 @@ def approve_waiting_plan(
                 f"l5-run could not place the plan for {story_id} on "
                 f"{waiting.branch} at {resolved_base}:",
                 moved,
-                f"The plan is still in {waiting.worktree}, and {command} offers "
-                f"it again. {nothing}",
+                f"The plan is still in {waiting.worktree}; {sentence} {nothing}",
             ))
         conferred: list = []
         if not stamp(
@@ -952,8 +1299,7 @@ def approve_waiting_plan(
         if not push(process, waiting.worktree, remote):
             print(f"{process}: started no run.")
             return Outcome(False, 1)
-        for plan in read_plans(artifacts):
-            publish(process, plan.brief_key or None, [plan.path], config, waiting.worktree)
+        publish(process, artifacts, config, waiting.worktree)
         return Outcome(True)
     except KeyboardInterrupt:
         print(

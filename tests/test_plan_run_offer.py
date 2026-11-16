@@ -56,6 +56,7 @@ import pytest
 import conftest
 import context_assembler
 import harness_config
+import plan_approval
 import plan_run_offer
 import worktrees
 
@@ -269,6 +270,29 @@ def command_for(harness: Harness, planning: Planning, story_id: str,
         return plan_run_offer.run_command(harness.root, story_id, base)
     finally:
         os.chdir(cwd)
+
+
+def sentence_for(harness: Harness, planning: Planning, story_id: str,
+                 base: str | None = None) -> str:
+    """The sentence naming the command that offers a plan for approval later,
+    as l5-plan prints it from the directory it was run in.
+
+    Since story-231 every outcome that leaves a plan uncommitted ends with it,
+    so the command is printed on those paths too — inside this sentence, as
+    the way to approve the plan later, and never as an offer to run it now.
+    """
+    cwd = Path.cwd()
+    os.chdir(planning.root)
+    try:
+        return plan_approval.offer_sentence(harness.root, story_id, base)
+    finally:
+        os.chdir(cwd)
+
+
+def offered_now(printed: str, story_id: str) -> bool:
+    """Whether the offer to run `story_id` now was asked: the question names
+    the story, and its title after it, before asking whether to run it now."""
+    return re.search(rf"run {re.escape(story_id)}\b[^\n]* now\?", printed) is not None
 
 
 # --------------------------------------------------------------------------
@@ -486,6 +510,14 @@ def test_stdin_that_is_not_a_terminal_is_never_prompted_and_exits(
     session ran in and the worktree kept for the artifacts to be repaired in;
     each is subtracted by what it says and required to be on exactly one line,
     so every byte written is still accounted for.
+
+    Since story-231 three more are the claim on the id the plan carries, which
+    is not the id the session reserved: the carried id claimed, named in the
+    planning record, and the reserved claim given back. They are subtracted the
+    same way. And the refusal now ends by naming the command that offers the
+    plan for approval later, under the id it carries, in the sentence the
+    run-time approval prints too: that command is printed, on the last line
+    and only there, and the offer to run the story now is still never made.
     """
     result = plan_without_a_terminal(harness, planning, "add a thing",
                                      L5_STUB_WRITE=wrote())
@@ -495,11 +527,15 @@ def test_stdin_that_is_not_a_terminal_is_never_prompted_and_exits(
     lines = result.stdout.splitlines()
     said_since_117 = ("l5-plan: reserved ", "l5-plan: planning in ",
                       "l5-plan: kept the worktree ")
-    for marker in said_since_117:
+    said_since_231 = ("l5-plan: the plan carries story-900, not the reserved ",
+                      "l5-plan: the planning record names story-900 ",
+                      "l5-plan: released the claim on ")
+    subtracted = said_since_117 + said_since_231
+    for marker in subtracted:
         assert sum(line.startswith(marker) for line in lines) == 1, result.stdout
     lines = [line for line in lines
-             if not any(line.startswith(marker) for marker in said_since_117)]
-    assert len(lines) == 3, result.stdout
+             if not any(line.startswith(marker) for marker in subtracted)]
+    assert len(lines) == 4, result.stdout
     assert lines[0] == "stub session"
     # The middle line's wording belongs to the story that added it; what this
     # module holds is that it is one line and that it is the reason.
@@ -509,9 +545,11 @@ def test_stdin_that_is_not_a_terminal_is_never_prompted_and_exits(
     assert lines[2].startswith("l5-plan: committed nothing;")
     assert lines[2].endswith(
         "story-900.yaml remain in the working tree.")
+    assert lines[3] == "l5-plan: " + sentence_for(harness, planning, "story-900")
     assert result.stdout.endswith("\n")
-    assert command_for(harness, planning, "story-900") not in result.stdout
+    assert result.stdout.count(command_for(harness, planning, "story-900")) == 1
     assert "story-900 now?" not in result.stdout
+    assert not offered_now(result.stdout, "story-900")
 
 
 def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
@@ -605,15 +643,22 @@ def test_a_commit_that_fails_returns_1_and_offers_nothing(harness: Harness,
     assert planning.head() == before
     assert "could not commit" in output
     assert not harness.log.exists()
-    assert command_for(harness, planning, "story-900") not in output
+    # Since story-231 a commit that fails names the command that offers the
+    # plan for approval later, in the sentence every such outcome ends with;
+    # what this holds is that the offer to run the story now is not made, and
+    # that the command is printed in that sentence and nowhere else.
+    assert not offered_now(output, "story-900"), output
+    assert output.count(sentence_for(harness, planning, "story-900")) == 1, output
+    assert output.count(command_for(harness, planning, "story-900")) == 1
 
     # Control: the same repository with the hook removed. The commit succeeds,
-    # the offer is made, and the command this test asserts the absence of is
-    # printed — so the absence above is the failure's doing.
+    # the offer is made, and the question this test asserts the absence of is
+    # asked — so the absence above is the failure's doing.
     planning.root.joinpath(".git", "hooks", "pre-commit").unlink()
     _, control = plan_on_a_terminal(harness, planning, "add another thing",
                                     reply=b"n\n", L5_STUB_WRITE=wrote("story-901"))
     assert command_for(harness, planning, "story-901") in control
+    assert offered_now(control, "story-901"), control
 
 
 def test_a_push_that_fails_returns_1_and_offers_nothing(tmp_path: Path,

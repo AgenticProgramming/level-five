@@ -1,0 +1,6 @@
+{"story_id": "story-231", "operation": "implementer", "duration_seconds": 1437.515, "timestamp": "2026-11-15 21:13:19"}
+{"story_id": "story-231", "operation": "suite-run", "duration_seconds": 1106.293, "timestamp": "2026-11-15 22:05:35"}
+{"story_id": "story-231", "operation": "tester", "duration_seconds": 3135.883, "timestamp": "2026-11-15 22:05:35"}
+{"story_id": "story-231", "operation": "documenter", "duration_seconds": 298.406, "timestamp": "2026-11-15 22:10:33"}
+{"story_id": "story-231", "operation": "inspection", "duration_seconds": 490.15, "timestamp": "2026-11-15 22:18:43"}
+{"story_id": "story-231", "operation": "verifier", "duration_seconds": 1244.173, "timestamp": "2026-11-15 22:31:17"}
