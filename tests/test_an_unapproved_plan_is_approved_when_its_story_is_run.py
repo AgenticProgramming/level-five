@@ -84,6 +84,7 @@ from test_plan_commit import (
     make_planning,
     remote_refs,
     run_plan,
+    start_on_a_pty,
     wait_for_the_pty_to_say,
     writes,
 )
@@ -1162,16 +1163,16 @@ def test_a_key_the_artifact_already_carries_is_kept_and_published_instead(
 def test_an_interrupt_at_the_question_exits_with_the_interrupted_status_and_changes_nothing(
         tmp_path: Path):
     """Nothing is in the terminal, so the run waits at the question; the
-    question being printed is the run saying it is there."""
+    question being printed is the run saying it is there.
+
+    Started through the same helper the planning script's interrupt cases use,
+    so the run has SIGINT at its default however this suite was launched."""
     unapproved = leave_unapproved(tmp_path)
     before = state_of(unapproved)
-    master, slave = os.openpty()
-    process = subprocess.Popen(
+    process, master = start_on_a_pty(
         [sys.executable, str(L5_RUN), unapproved.story_id,
          "--stage", UNDEFINED_STAGE],
-        cwd=unapproved.planning.root, env=unapproved.planning.env(),
-        stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
-    os.close(slave)
+        cwd=unapproved.planning.root, env=unapproved.planning.env())
 
     heard = wait_for_the_pty_to_say(master, RUN_QUESTION)
     os.killpg(os.getpgid(process.pid), signal.SIGINT)

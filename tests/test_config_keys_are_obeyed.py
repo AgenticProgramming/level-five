@@ -3286,8 +3286,8 @@ def test_allowed_tools_reaches_both_the_runner_and_the_rendered_prompt(tmp_path)
 #: must land in the copy's own script rather than in this repository's.
 COPIED_TREES = ("orchestration", "schemas", "workflows", "prompts", "rules",
                 "scripts")
-#: `machine_load.py` among them because `conftest.py` imports the ceiling's
-#: two hooks from it and this module reports through it, so a copy without it
+#: `machine_load.py` among them because `conftest.py` installs the ceiling's
+#: hooks from it and this module reports through it, so a copy without it
 #: cannot import either file.
 COPIED_TESTS = ("conftest.py", "machine_load.py", MODULE_NAME)
 

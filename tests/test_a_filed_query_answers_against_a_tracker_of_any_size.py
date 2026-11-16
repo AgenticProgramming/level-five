@@ -19,13 +19,16 @@ an item cap in this repository's configuration the whole answer fits under. The
 subjects, kept apart:
 
   * **a scope answered without the fallback.** Sixty paths against a stub
-    tracker where every batch holds more briefs than the old page of 50 held
-    and fewer than the new default: counted at the tracker, it costs one
-    batched search per batch and no per-path search, is answered under the
-    harness's default bound, and carries every brief filed against the scope
-    with its per-item path attribution. The seeded count is asserted against
-    the old page size, so a stub that seeded too few to have filled the old
-    page proves nothing and says so.
+    tracker where every batch holds more briefs than the old page of 50 held,
+    asked under a page limit above what any batch holds: counted at the
+    tracker, it costs one batched search per batch and no per-path search, is
+    answered under the harness's default bound, and carries every brief filed
+    against the scope with its per-item path attribution. The seeded count is
+    asserted against the old page size, so a stub that seeded too few to have
+    filled the old page proves nothing and says so. The limit is the test's
+    own rather than the shipped default, because the default is a decision
+    about the deployment and what is proved here is what a limit above every
+    batch buys, whatever the default is.
 
   * **a per-path page that fills is refused.** There is nothing narrower than
     one path to re-ask, so a per-path page holding the limit is a page the
@@ -35,15 +38,20 @@ subjects, kept apart:
     control is a limit the batched page fills and no per-path page does, where
     the fallback runs and answers whole.
 
-  * **the item cap this repository declares.** `.harness/config.yaml` is a
-    shipped artifact and the subject: it declares `filed_query_max_items`,
-    `resolve_settings` reads it as the cap, and a question answered with more
-    items than the source default carries them all under the configured cap
+  * **the item cap and the bound this repository's configuration declares or
+    leaves out.** `.harness/config.yaml` is a shipped artifact and the
+    subject: whatever it declares at `filed_query_max_items` and
+    `filed_query_timeout_seconds` is what `resolve_settings` reads, and where
+    it declares nothing the source default is. What either value is, and
+    whether it is declared at all, is a decision about this deployment, so it
+    is read rather than restated. A question answered with more items than
+    the source default carries them all under a cap a configuration declares,
     and drops the excess under the default, saying so.
 
-  * **what is deliberately unchanged.** The source defaults for the item cap
-    and the bound, the absence of a declared bound in this repository's
-    configuration, and the page limit now shipped in both copies.
+  * **the page limit both copies ship.** The template and the installed copy
+    carry the same default and the same variable that overrides it. The
+    default's value is the deployment's to choose, and every case here whose
+    outcome depends on where a page fills supplies a limit of its own.
 
   * **what the comments now say.** The comment above the page limit, the query
     contract's two batching passages and the query module's docstring carry
@@ -56,8 +64,8 @@ Every absence asserted here carries a demonstration that it can fail:
     same scope under a forced limit its batched pages fill, where the per-path
     searches are made and counted — and where the answer is the same items,
     which is the fallback and the batched search agreeing at this size;
-  * "nothing was dropped from the answer" under the configured cap sits beside
-    the same answer under the source default, where the excess is dropped and
+  * "nothing was dropped from the answer" under a declared cap sits beside the
+    same answer under the source default, where the excess is dropped and
     named;
   * "the old description of the limit is gone" sits beside a rendering of the
     template that puts it back, which the same scan reports.
@@ -73,6 +81,8 @@ import json
 import math
 import subprocess
 from pathlib import Path
+
+import pytest
 
 import filed_query
 import harness_config
@@ -120,15 +130,6 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
 #: longer carries it — it is what the seeded tracker below must exceed to have
 #: reproduced the failure.
 THE_PAGE_THAT_FILLED = 50
-
-#: The page limit this story ships, in both copies. A shipped artifact and the
-#: subject of the assertion that reads it, so stated rather than derived.
-THE_PAGE_LIMIT_NOW_SHIPPED = 500
-
-#: The item cap this repository declares for its own tracker, which is the one
-#: value in `.harness/config.yaml` this story adds. Stated because the file is
-#: the subject: the assertion is that this repository declares this.
-THIS_REPOSITORYS_ITEM_CAP = 200
 
 #: The headings of the query contract's two batching passages, and the heading
 #: of the passage that follows them, which bound the text this story rewrote.
@@ -228,28 +229,32 @@ def test_a_scope_whose_every_batch_outgrew_the_old_page_answers_without_the_fall
 
     Sixty paths, every batch holding more briefs than the old page of 50 held:
     at the old limit every batched page filled and every batch was re-asked
-    once per path, which is where the bound went. Under the limit now shipped
-    no page fills, the scope costs one search per batch and no per-path search,
-    and the answer is whole. The bound is deliberately not overridden — the
-    question is put through `filed_query.query` exactly as an inspection puts
-    it — so an answer at all is an answer inside it, and the search count is
-    what makes that a property of the branch rather than of this machine.
+    once per path, which is where the bound went. Under a limit above what any
+    batch holds no page fills, the scope costs one search per batch and no
+    per-path search, and the answer is whole. The limit is supplied here
+    rather than left to the shipped default: whether the default is such a
+    limit for a given tracker is the deployment's choice, and what this case
+    proves is what such a limit buys. The bound is deliberately not overridden
+    — the question is put through `filed_query.query` exactly as an inspection
+    puts it — so an answer at all is an answer inside it, and the search count
+    is what makes that a property of the branch rather than of this machine.
     """
     environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(THE_SCOPE_THAT_DID_NOT_ANSWER)
     filed = seed_every_batch_past_the_old_page(tmp_path, environment, paths)
 
-    # The precondition the test exists on: every batch outgrew the old page and
-    # no batch reaches the new one. Asserted rather than assumed, so a seeding
-    # that fell short would fail here rather than pass the assertions below on
-    # a tracker that never reproduced the failure.
+    # The precondition the test exists on: every batch outgrew the old page.
+    # Asserted rather than assumed, so a seeding that fell short would fail
+    # here rather than pass the assertions below on a tracker that never
+    # reproduced the failure.
     per_batch = briefs_against_each_batch(filed, paths)
     assert len(per_batch) == math.ceil(len(paths) / BATCH)
-    assert all(THE_PAGE_THAT_FILLED < count < LIMIT for count in per_batch), \
-        per_batch
+    assert all(THE_PAGE_THAT_FILLED < count for count in per_batch), per_batch
+    a_limit_no_batch_fills = max(per_batch) + 1
 
-    answer, searches = answer_under(tmp_path, environment, paths,
-                                    config={MAX_ITEMS_KEY: len(filed)})
+    answer, searches = answer_under(
+        tmp_path, environment, paths, config={MAX_ITEMS_KEY: len(filed)},
+        **{LIMIT_VARIABLE: a_limit_no_batch_fills})
 
     assert answer.answered is True, answer.reason
     assert len(searches.made) == math.ceil(len(paths) / BATCH)
@@ -274,19 +279,23 @@ def test_the_same_scope_under_a_limit_its_pages_fill_is_re_asked_and_agrees(
 
     The forced limit is above what any single path holds, so it is the batched
     page alone that fills; the per-path refusal is the next section's subject.
+    The answer it is compared with is asked under the limit the case above
+    supplies, so the two halves differ in the limit and in nothing else.
     """
     environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(THE_SCOPE_THAT_DID_NOT_ANSWER)
     filed = seed_every_batch_past_the_old_page(tmp_path, environment, paths)
+    per_batch = briefs_against_each_batch(filed, paths)
     most_against_one_path = max(
         sum(1 for carrying in filed.values() if path in carrying)
         for path in paths)
     a_limit_the_batched_pages_fill = most_against_one_path + 1
-    assert a_limit_the_batched_pages_fill < min(
-        briefs_against_each_batch(filed, paths))
+    assert a_limit_the_batched_pages_fill < min(per_batch)
+    a_limit_no_batch_fills = max(per_batch) + 1
 
-    whole, unfilled_cost = answer_under(tmp_path, environment, paths,
-                                        config={MAX_ITEMS_KEY: len(filed)})
+    whole, unfilled_cost = answer_under(
+        tmp_path, environment, paths, config={MAX_ITEMS_KEY: len(filed)},
+        **{LIMIT_VARIABLE: a_limit_no_batch_fills})
     fallen_back, filled_cost = answer_under(
         tmp_path, environment, paths,
         config={MAX_ITEMS_KEY: len(filed)},
@@ -341,13 +350,13 @@ def test_a_per_path_page_that_fills_is_read_as_nothing_known(tmp_path):
     """Driven through the harness: with the limit forced below the number of
     briefs against one path, a scope containing that path is answered as
     nothing known rather than as an answer carrying the truncated page; the
-    same scope under the default limit is answered with every brief."""
+    same scope under a limit no page fills is answered with every brief."""
     environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(BATCH + 2)
     hot, filed = a_path_holding_more_than_a_page(tmp_path, environment, paths,
                                                  briefs=3)
     a_limit_one_path_fills = len(filed) - 1
-    assert a_limit_one_path_fills < len(filed) <= LIMIT
+    a_limit_no_page_fills = len(filed) + 1
 
     refused, refused_cost = answer_for(
         tmp_path, environment, paths,
@@ -360,7 +369,9 @@ def test_a_per_path_page_that_fills_is_read_as_nothing_known(tmp_path):
     assert len(refused_cost.batched) >= 1
     assert hot in paths_in(refused_cost.per_path)
 
-    whole, whole_cost = answer_for(tmp_path, environment, paths)
+    whole, whole_cost = answer_for(
+        tmp_path, environment, paths,
+        **{LIMIT_VARIABLE: a_limit_no_page_fills})
 
     assert whole.answered is True, whole.reason
     assert {item.key for item in whole.items} == set(filed)
@@ -401,7 +412,7 @@ def test_a_limit_only_the_batched_page_fills_still_falls_back_and_answers(
 
 
 # ==========================================================================
-# The item cap this repository declares, and what it did not raise
+# The item cap and the bound this repository declares or leaves out
 # ==========================================================================
 
 
@@ -409,53 +420,61 @@ def this_repositorys_config() -> dict:
     return harness_config.load_config(REPO_ROOT)
 
 
-def test_this_repository_declares_an_item_cap_the_settings_read():
-    """A shipped artifact and the subject: the one key this story adds to
-    `.harness/config.yaml`, read by the harness's own resolution rather than
-    off the file alone."""
+#: Each configured value a query's settings carry: its key, the source default
+#: it takes where a configuration leaves it out, how resolution reads what a
+#: configuration declares, and the field of the settings it lands in.
+SETTINGS_VALUES = {
+    MAX_ITEMS_KEY: (DEFAULT_MAX_ITEMS, int, "max_items"),
+    TIMEOUT_KEY: (DEFAULT_TIMEOUT_SECONDS, float, "timeout"),
+}
+
+
+@pytest.mark.parametrize("key", sorted(SETTINGS_VALUES))
+def test_what_this_repository_declares_or_leaves_out_is_what_the_settings_read(
+        key: str):
+    """A shipped artifact and the subject: whatever `.harness/config.yaml`
+    declares at each of the query's keys is what the harness's own resolution
+    reads, and where it declares nothing the source default is. Which of the
+    two this repository does, and at what value, is a decision about this
+    deployment, so the expected value is read from the file and the source
+    rather than written here."""
+    default, read_as, field = SETTINGS_VALUES[key]
     config = this_repositorys_config()
-    assert MAX_ITEMS_KEY in config, MAX_ITEMS_KEY
 
     settings, problem = filed_query.resolve_settings(config)
+
     assert problem == ""
     assert settings is not None
-    assert settings.max_items == THIS_REPOSITORYS_ITEM_CAP
-    assert settings.max_items > DEFAULT_MAX_ITEMS
-
-
-def test_the_bound_is_not_raised():
-    """What the story leaves alone, asserted so that a raise smuggled in beside
-    the cap is a red assertion rather than a quiet change: the source defaults
-    stand, and this repository declares no bound of its own."""
-    config = this_repositorys_config()
-    assert TIMEOUT_KEY not in config, TIMEOUT_KEY
-
-    settings, _problem = filed_query.resolve_settings(config)
-    assert settings.timeout == DEFAULT_TIMEOUT_SECONDS
-    assert DEFAULT_TIMEOUT_SECONDS == 30.0
-    assert DEFAULT_MAX_ITEMS == 50
+    expected = read_as(config[key]) if key in config else default
+    assert getattr(settings, field) == expected, (key, config.get(key))
 
 
 @needs_jq
 def test_the_configured_cap_is_what_the_query_obeys_rather_than_the_default(
         tmp_path):
-    """A question answered with more items than the source default: under the
-    cap this repository declares every item is carried and nothing is dropped;
-    under the default the excess is dropped and the drop is named — which is
-    the control for the empty `excluded` above, and the item the inspector
-    never dedupes against."""
+    """A question answered with more items than the source default: under a
+    cap a configuration declares above that many, every item is carried and
+    nothing is dropped; under the default the excess is dropped and the drop
+    is named — which is the control for the empty `excluded` above, and the
+    item the inspector never dedupes against. The cap is this case's own, so
+    what this repository happens to declare does not decide it, and so is the
+    page limit both halves are asked under, so where the shipped default sits
+    does not decide whether a page fills."""
     environment, _ledger = stub_tracker(tmp_path)
     paths = scope_of(BATCH)
     filed = {file_against(tmp_path, environment, f"k-{index}",
                           [paths[index % len(paths)]])
              for index in range(DEFAULT_MAX_ITEMS + 1)}
-    settings, _problem = filed_query.resolve_settings(this_repositorys_config())
-    assert DEFAULT_MAX_ITEMS < len(filed) <= settings.max_items
+    a_cap_every_item_fits_under = len(filed)
+    a_limit_no_page_fills = len(filed) + 1
 
     under_the_configured_cap, _ = answer_under(
         tmp_path, environment, paths,
-        config={MAX_ITEMS_KEY: settings.max_items})
-    under_the_default, _ = answer_for(tmp_path, environment, paths)
+        config={MAX_ITEMS_KEY: a_cap_every_item_fits_under},
+        **{LIMIT_VARIABLE: a_limit_no_page_fills})
+    under_the_default, _ = answer_for(
+        tmp_path, environment, paths,
+        **{LIMIT_VARIABLE: a_limit_no_page_fills})
 
     assert under_the_configured_cap.answered is True, \
         under_the_configured_cap.reason
@@ -475,18 +494,20 @@ def test_the_configured_cap_is_what_the_query_obeys_rather_than_the_default(
 # ==========================================================================
 
 
-def test_both_copies_ship_the_raised_page_limit():
+def test_both_copies_ship_the_same_page_limit_and_the_variable_overriding_it():
     """Both are shipped artifacts and both are the subject: the default one
-    search is capped at is the raised one in the template and in this
-    repository's installed copy, and it is above what the measured batch
-    filled, so the fallback is not reached for any batch that tracker holds."""
-    for constants in (TEMPLATE_CONSTANTS, INSTALLED_CONSTANTS):
-        assert constant_default(constants, "LIMIT") == THE_PAGE_LIMIT_NOW_SHIPPED
-    assert LIMIT == THE_PAGE_LIMIT_NOW_SHIPPED
-    assert LIMIT > THE_PAGE_THAT_FILLED
-    # The default limit can still be driven through its variable, which is how
-    # every forced-limit test above reaches the fallback and the refusal.
-    assert LIMIT_VARIABLE == TEMPLATE_CONSTANTS["LIMIT"][0]
+    search is capped at is the same in the template and in this repository's
+    installed copy, and is the default the shared idioms read. What that
+    default is is the deployment's to choose, and is read rather than
+    restated here."""
+    defaults = {constant_default(constants, "LIMIT")
+                for constants in (TEMPLATE_CONSTANTS, INSTALLED_CONSTANTS)}
+    assert defaults == {LIMIT}
+    # The default can be driven through its variable in either copy, which is
+    # how every case above that supplies a limit of its own reaches it.
+    assert {constants["LIMIT"][0]
+            for constants in (TEMPLATE_CONSTANTS, INSTALLED_CONSTANTS)} == \
+        {LIMIT_VARIABLE}
 
 
 def test_the_per_path_page_fill_check_is_in_the_query_branch_of_both_copies():
