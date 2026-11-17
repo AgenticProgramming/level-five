@@ -1,0 +1,409 @@
+story:
+  id: story-235
+  title: Every commit merged to main has a passing whole-suite run on its exact tree, made once: CI runs the suite only for a tree nothing trusted has already passed
+  description: |
+    Before a story's branch can be merged, the harness has already run the
+    whole test suite on it, in a fresh copy of the repository with the story
+    committed. GitHub's CI then runs the whole suite again on the pull
+    request, on three Python versions, and runs it again after the merge,
+    usually on exactly the same files. On story-234 that came to about 47 CI
+    minutes on the pull request, 47 more after the merge, and an 18-minute
+    wait before it could be merged. What matters is that every commit
+    landing on main has had one passing whole-suite run on exactly its
+    files, somewhere, before or as it lands. Today that is true only by
+    repetition.
+
+    This story makes one passing run count wherever it happened. When the
+    harness's fresh-copy run passes, it now writes down git's fingerprint of
+    exactly the files it tested. After it pushes the branch, it checks that
+    the pushed files are those files, apart from its own record-keeping
+    folders, which it writes after the test and which no test reads, and
+    posts the fingerprint on the pushed commit as a GitHub status. CI works
+    out the fingerprint of the files it would test. If a trusted pass names
+    exactly that fingerprint and was made on the oldest Python the project
+    supports, 3.10, CI reports success without running anything. Otherwise
+    it runs the suite once, on 3.10, and records its own pass the same way,
+    so the run after a merge it has already tested is skipped too. A file
+    changed by one character changes the fingerprint, so a needed run is
+    never skipped. A pass counts only when it was recorded in this
+    repository by the owner's account or GitHub's own Actions bot, which a
+    contributor's fork cannot do. CI's 3.13 and 3.14 jobs go. A new test
+    fails the suite if any test reads this repository's history folder,
+    which is what makes leaving that folder out of the comparison safe, and
+    the README tells a stranger how to set all of this up.
+
+    It leaves alone which operating system the suite runs on, and how the
+    harness's own checks decide anything during a run: the fresh-copy check
+    still gates completion exactly as it does now, and only writes down more
+    about what it tested. The harness's other suite runs, the one after the
+    tester and the revert check's, are never published, because neither
+    runs on the final files in a fresh copy. Whether GitHub's merge button
+    waits for the CI check is left to each repository's owner: the README
+    describes that setting as optional, and without it whoever merges is
+    trusted to wait for a green check.
+
+    This story was planned from the brief filed under 444.
+
+    THE RECORD. When the clean-clone check's suite ran,
+    clean-clone-result.json also carries tree (git's tree hash of the commit
+    the suite ran against in the clone), fingerprint (that tree with the
+    harness's record directories left out), and runner_version (the first
+    line the runner printed when asked --version in the clone under a short
+    bound, recorded verbatim only where it answered in time and exited
+    zero). All three are absent when the check did not run. The revert check
+    and the declared suite run go through the same clone builder, and their
+    records keep the shape they have: the revert check embeds
+    CleanCloneResult's record in its own, so the three are carried on the
+    clean-clone check's record alone. schemas/clean-clone-result.schema.json
+    gains the three fields, and its statements that the check runs "before
+    the documenter" and that a zero exit "advances the run to the
+    documenter" are corrected; they have been untrue since story-045 made
+    the verifier the last stage.
+
+    THE FINGERPRINT. One function, in a new module orchestration/suite_pass.py,
+    computes git's tree hash of a tree with the history, run and log
+    directories the target's configuration names (or their defaults)
+    removed, each only where it lies strictly beneath the target root; a
+    directory configured at the root or outside it leaves nothing out. It
+    runs in the clone at check time and on the pushed tip at publish time,
+    and leaves the working tree and its index as they were. In this
+    repository only the history directory is tracked; the run and log
+    directories are gitignored, so they are in no tree.
+
+    THE PUBLISH. A new configured command, suite_pass_command, with its
+    bound suite_pass_timeout_seconds (unset: 60 seconds, like the item
+    command's). _complete invokes it once, after _report_push, only where
+    the push landed and the clean-clone record shows the configured command
+    ran unnarrowed (an empty scope) and exited zero with a fingerprint equal
+    to the pushed tip's. The question on stdin names the pushed commit, its
+    tree, the tested tree, the runner's version where one was recorded, the
+    story id and the remote the push landed on. Exit zero means published;
+    any other means not, with a bounded tail of stderr as the reason.
+    Nothing retries it, it refuses nothing, it changes no exit status, and
+    it writes to no file, because after the push the tree must stay as the
+    push left it. Its outcome is reported on stderr only: one line saying it
+    published, or, where a command is configured and nothing was published,
+    why; an unconfigured command invokes nothing and says nothing. It runs
+    through item_update's invocation code, made callable for both commands,
+    rather than through a copy of it.
+
+    THE REFERENCE SCRIPT. templates/scripts/github.sh and this repository's
+    installed .harness/scripts/github.sh gain a publishing job, which puts a
+    commit status on the commit it is given, in the repository the push
+    landed on, whose text names the tree and the runner's version, and a
+    lookup job, which is handed a tree, an optional required version prefix
+    and some commits, and answers whether a trusted pass names that tree. A
+    pass is trusted only if it is a status in the repository the lookup
+    asks, with the pass context, in the success state, created by the
+    repository's owner, GitHub's Actions bot (github-actions[bot]) or an
+    account the script's configuration names through a variable, for
+    organisation-owned repositories, and if its text names exactly the tree
+    and, where a version is required, a version beginning with it. Anything
+    else, and any failure to read, is no pass. The status context and the
+    text's shape are declared once in the script and used by both jobs,
+    which follow the script's rule that a read is asked again a bounded
+    number of times and a write is made once. The template stays free of
+    target-stack words. The texts that counted the script's jobs (its header
+    and its dispatcher's messages, the comment in
+    orchestration/target_init.py, templates/config.yaml and
+    .harness/config.yaml) are rewritten without a count, and this
+    repository's .harness/config.yaml configures suite_pass_command to the
+    publishing job.
+
+    CI. .github/workflows/tests.yml becomes one job on Python 3.10 under one
+    stable check name, on ubuntu as now. It computes the tree it would test
+    (the merge commit's for a pull request, the pushed commit's for a push)
+    and asks the lookup job about it, requiring a version line beginning
+    with its own interpreter's major and minor version: for a pull request
+    on its head commit, for a push on the commit, its parents and the heads
+    of pull requests associated with it, which covers squash and rebase
+    merges. On a trusted pass it succeeds without installing or running
+    anything and names the record it trusted. Otherwise it installs from
+    requirements-dev.txt and runs the suite with the existing one-retry
+    step; only a first-attempt pass is recorded, through the publishing job,
+    on the pull request's head commit or the pushed commit, and a pass that
+    needed the retry records nothing. A record that cannot be posted, as
+    with the read-only token a contributor's fork gets, is a warning and
+    changes nothing. Any failure to look runs the suite. Permissions are
+    what those calls need and no more.
+
+    README. Step 8 of "How a story runs" says what a completed run publishes
+    after its push. A new section tells a stranger how to configure the
+    command and the GitHub permission the posting account needs, how to make
+    CI honour a pass (with this repository's workflow as the reference), how
+    to name trusted accounts, that a pass counts only on the interpreter
+    version CI runs, and what a pass vouches for, including why their suite
+    must not read the harness's record directories. It presents making the
+    CI check required before merging as an optional setting the owner
+    decides on: what it adds (the merge button waits for a green check), how
+    to turn it on by branch protection or a ruleset with the command, that a
+    private repository needs a paid GitHub plan for it, and that without it
+    whoever merges is responsible for waiting for a green check.
+    scripts/l5-run's account of a completed run gains the same sentence.
+
+    THE GUARD. A standing test fails the suite when a test reads this
+    repository's own copy of a harness record directory it tracks (the
+    history directory today), as opposed to one under a target the test
+    builds; copying the whole repository is not such a read. It passes on
+    the suite as it stands and, like every absence assertion here, carries a
+    demonstration that it can fail. If it is a source scan it reuses the
+    suite's existing recognition of a path joined onto this repository's
+    root (REPOSITORY_ROOT_NAMES and the path-join reading in the sixth rule
+    of tests/test_baseline_honesty.py) rather than a second one.
+
+    THE ARCHITECTURE DOCUMENT is brought into line with the record, the
+    publish, CI's rule and the reference script's jobs. Its statement that
+    the clean-clone check "does not replace CI, which remains the final
+    word" is replaced, and its claim that tests.yml's comment still names
+    test_story_011_validation.py is corrected; the comment no longer does.
+
+    WHAT THE SWEEP FOUND. The rule changed is that CI is the final word on
+    every commit and that the clean-clone record says nothing about what it
+    tested. The sweep searched the source directories, tests/,
+    .harness/docs/ARCHITECTURE.md, README.md, .github/, .harness/config.yaml,
+    .harness/scripts/, .harness/standards/ and plugin/. Landed in scope:
+    tests.yml and its matrix comments; README.md; scripts/l5-run's docstring;
+    story_coordinator.py's record fields, publish call and the comments
+    listing what follows the push; the new suite_pass.py; item_update.py's
+    invocation; target_init.py's "all three jobs" comment; the clean-clone
+    and harness-config schemas; both configuration files; both copies of
+    github.sh; the architecture document; tests/. Left alone, each with its
+    reason under scope: workflows/, the revert-check and suite-run schemas,
+    command_transport.py and filed_query.py, context_assembler.py, prompts/,
+    close-brief-on-merge.yml, and the tests that hold the configuration
+    files, harness source, CI's install step and the item contract's
+    wording. Each left-alone file was read for a statement this change makes
+    untrue, and none was found.
+
+    WHAT THE CHANGE COULD BREAK.
+
+    A second implementation: running a configured command with a JSON
+    question already exists in item_update, and the new command goes through
+    it; the copies in command_transport and filed_query are kept
+    deliberately parallel with contracts of their own, and this story adds
+    no third. The fingerprint is one function called at check time and at
+    publish time, and a pass record's shape is declared once in the script,
+    which CI calls rather than spelling the shape again. In the machinery
+    that validates the system, the tests reuse the suite's stub tracker
+    (stub_tracker and STUB_GH in tests/test_filed_query.py, extended to
+    answer status calls), the config-key proofs and their mutation control
+    in tests/test_config_keys_are_obeyed.py, the clean-clone fixtures in
+    tests/test_clean_clone_check.py and the repository-root recognition in
+    tests/test_baseline_honesty.py, rather than writing their own.
+
+    Another path doing the same job: the revert check builds the same kind
+    of clone with the stage's edits reverted, so it is never published and
+    its record keeps its shape; the run after the tester is made in the
+    working tree on 3.14, not on the final tree in a fresh clone, so it is
+    never published either. The item-status move after the push is the
+    publish's sibling and the publish obeys its rules (after a landed push,
+    stderr only, refuses nothing), and CI's own pass goes through the same
+    publishing job. Beyond the places the sweep covered, the CI run lists of
+    both remotes were read: the public mirror (jerodw/level-five) runs the
+    same workflow on its own pushes and cannot see statuses posted in
+    level-five-private, so it keeps running the suite, which is correct
+    because nothing passed in that repository.
+
+    Right the second time through: a run can make several clean-clone
+    checks, each overwriting the record, and an older one is published only
+    where its fingerprint equals the pushed tip's, which is a statement
+    about content, so staleness cannot publish a wrong pass. A resumed run
+    runs the check again before completing. A CI re-run finds its own
+    record, and a failed run never records. Merging main into a story branch
+    after the run makes a new head and tree, so CI runs once and records it,
+    and the push after the merge finds that record; main moving after a pull
+    request passed changes the merge's tree, so the push after the merge
+    runs.
+
+    Validation that can fail: the publish decision is driven with a fake
+    command that records what it was handed, each refusing condition tried
+    on its own; the lookup's trust conditions are driven one at a time
+    against the stub tracker; the guard carries its demonstration. The suite
+    does not execute the CI workflow, so the verifier judges it by reading,
+    and this story's own pull request runs it for real: its harness run uses
+    the code it was started from, which does not publish, so CI must run and
+    record, and the push after its merge should skip.
+
+    A value absent, unwritable or unreadable: no command, nothing invoked
+    and nothing said; a push that did not land or no remote, nothing
+    published, because a status can only go on a commit the remote holds,
+    so a branch pushed later by hand carries no record and CI runs it; a
+    record missing, unreadable, not an unnarrowed pass, without a
+    fingerprint, or with a fingerprint that does not match, nothing
+    published and one stderr line saying why; a runner version that cannot
+    be read, recorded absent and published without, which this repository's
+    CI does not honour; a record directory at or outside the root, not left
+    out; a command that fails or times out, one stderr line and nothing else
+    changed; CI's lookup failing, the suite runs; CI's record post failing,
+    a warning.
+
+    Written statements made untrue: the architecture document's "CI remains
+    the final word" sentence and its stale account of tests.yml's comment;
+    tests.yml's matrix comments; the clean-clone schema's stage-order
+    statements; the job counts in both copies of the script, target_init.py
+    and both configuration files; README step 8 and scripts/l5-run's
+    account of a completed run; _complete's comments listing what follows
+    the push. All are in scope. Searched in the places the sweep covered,
+    plus prompts/.
+  workflow: story-workflow
+
+tasks:
+  - Record on clean-clone-result.json, when the clean-clone check's suite ran, the tree hash of the commit the suite ran against in the clone, that tree's fingerprint, and the first line the runner prints when asked its version in the clone under a short bound, leaving the revert check's and the declared suite run's records as they are.
+  - Write orchestration/suite_pass.py holding the one fingerprint function, git's tree hash of a tree with the history, run and log directories the configuration names left out, each only where it lies strictly beneath the target root, used in the clone at check time and on the pushed tip at publish time.
+  - In _complete, after the push and only where it landed, decide through suite_pass whether to publish, and invoke suite_pass_command once where the clean-clone record shows the configured command ran unnarrowed and exited zero with a fingerprint equal to the pushed tip's, reporting the outcome on stderr only.
+  - Make item_update's command invocation callable for both commands and run suite_pass_command through it, leaving the item-update command's behaviour and stated contract unchanged.
+  - Declare suite_pass_command and suite_pass_timeout_seconds in schemas/harness-config.schema.json, offer them commented out with their contract in templates/config.yaml, and configure suite_pass_command in this repository's .harness/config.yaml to the reference script's publishing job.
+  - Add a publishing job and a lookup job to templates/scripts/github.sh and the installed .harness/scripts/github.sh, sharing one declaration of a pass record's status context and text and applying the trust rule, and rewrite the texts that counted the script's jobs without a count - the script's header and dispatcher, orchestration/target_init.py, templates/config.yaml and .harness/config.yaml.
+  - Rewrite .github/workflows/tests.yml as one job on Python 3.10 under one check name that succeeds without running when a trusted pass names the tree it would test, and otherwise runs the suite and records a first-attempt pass.
+  - Add the three fields to schemas/clean-clone-result.schema.json and correct its statements that the check runs before the documenter and that a zero exit advances the run to the documenter.
+  - Update README.md - step 8 of "How a story runs" and a section telling a stranger how to set this up, with the required check presented as optional - and add the publish to scripts/l5-run's account of a completed run.
+  - Write the tests - the record's new fields, the fingerprint, each publish and no-publish condition, the shared invocation, proofs for the two keys, the reference script's two jobs against the suite's stub tracker, and the standing test that no test reads this repository's own copy of a harness record directory it tracks.
+  - Bring the architecture document into line with the record, the publish, CI's rule and the reference script's jobs, replacing its statement that CI remains the final word and correcting its account of the CI workflow's comment.
+
+acceptance_criteria:
+  - When the clean-clone check's suite ran, clean-clone-result.json records the tree hash of the commit the suite ran against in the clone, a fingerprint of that tree, and the first line the runner printed when asked its version where it answered within a short bound and exited zero; a check whose suite did not run records none of the three, and the revert check's records and the declared suite run's record gain no field.
+  - The fingerprint of two trees differs whenever any file outside the harness's record directories differs between them, and is equal when they differ only inside those directories, which are the history, run and log directories the target's configuration names or their defaults; a record directory configured at the target root or outside it leaves nothing out.
+  - After a completed run's push has landed, the configured pass command is invoked exactly once, handed the pushed commit, that commit's tree, the tested tree, the runner's version where one was recorded, the story id and the remote the push landed on, exactly when the run's clean-clone record shows the configured command ran unnarrowed and exited zero and carries a fingerprint equal to the pushed tip's.
+  - No pass command is invoked where none is configured, where the push did not land or no remote resolved, where the clean-clone record is missing or unreadable or records a check that did not run, failed or was narrowed or carries no fingerprint, or where the pushed tip's fingerprint differs from the recorded one; where a command is configured and nothing is published, one line on stderr says why.
+  - A pass command that cannot be launched, exits non-zero or runs past its bound is reported on stderr with the reason and changes neither the run's exit status nor anything the run recorded, and publishing or declining to publish writes to no file, so the tree is left exactly as the push left it.
+  - The pass command runs through the same invocation code the item-update command runs through, and the item-update command's behaviour and its stated contract are unchanged.
+  - The pass command's key and its time bound are declared in the harness-config schema, offered commented out with their contract in the starter configuration l5-init installs, and each has a proof that goes red when the key stops being read; this repository's own configuration names the reference script's publishing job as its pass command.
+  - The reference script's publishing job puts a commit status on the commit it is handed, in the repository the push landed on, whose text names the tree and the runner's version; its lookup job reports a pass only for a status in the repository it asks, carrying the pass context, in the success state, created by the repository's owner, GitHub's Actions bot or an account the script's configuration names, whose text names exactly the tree asked about and, where a version is required, a version beginning with it, and it reports no pass for anything else or for any failure to read; both jobs take a record's context and text from one declaration in the script.
+  - The CI workflow is one job on Python 3.10 under one check name; it computes the tree it would test, the merge commit's for a pull request and the pushed commit's for a push, and asks the lookup job whether a trusted pass made on its own interpreter's major and minor version names that tree, on the pull request's head commit, or on the pushed commit, its parents and the heads of pull requests associated with it; when one is found the job succeeds without installing or running the suite and says which record it trusted.
+  - When the CI job finds no trusted pass, or its lookup fails in any way, it installs from requirements-dev.txt and runs the suite with its one retry of failures; only a pass on the first attempt is recorded, through the publishing job, on the pull request's head commit or on the pushed commit, and a record that cannot be posted is a warning that does not change the job's result.
+  - The README tells a stranger what a completed run publishes after its push and what that pass vouches for, including that their suite must not read the harness's record directories; how to configure the command and the GitHub permission the posting account needs; how to make CI honour a pass, pointing at this repository's workflow; how to name trusted accounts; and that a pass counts only on the interpreter version CI runs.
+  - The README presents making the CI check required before merging as an optional setting each repository's owner decides on - it says what the setting adds, how to turn it on, that a private repository needs a paid GitHub plan for it, and that without it whoever merges is responsible for waiting for a green check.
+  - A standing test fails the suite when a test reads this repository's own copy of a harness record directory the repository tracks, the history directory today, as opposed to one under a target the test builds, and copying the whole repository is not such a read; it passes on the suite as it stands and carries a demonstration that it can fail.
+  - The texts that stated the old rule say what is now true - the architecture document no longer says CI remains the final word on a story the clean-clone check passed, and describes the record, the publish, CI's rule and the reference script's jobs; its claim that the CI workflow's comment names test_story_011_validation.py is corrected; the clean-clone result schema places the check after the verifier's passing verdict; README step 8 and scripts/l5-run's account of a completed run mention the publish; and none of the texts that counted the reference script's jobs states a count.
+
+technical_plan:
+  implementation_steps:
+    - In clean_clone_check, after run_clean_clone returns and before the scratch directory is removed, read the clone commit's tree, compute its fingerprint through suite_pass, and ask the runner its version in the clone under a short bound with stdin closed; carry the three on the clean-clone check's record only, since the revert check embeds CleanCloneResult's record in its own.
+    - In suite_pass, compute the fingerprint from a temporary index (read the tree, remove the record directories, write the tree) or from the tree's listing, whichever leaves the working tree and its index untouched, taking the record directories from the configuration through harness_config.
+    - In _complete, after _report_push and only where the push landed, read clean-clone-result.json from the run directory, compare its fingerprint with the pushed tip's, invoke the command through the shared invocation and print one line on stderr; place it before the sweep and the item status, and update the comments that list what follows the push.
+    - Extract item_update.publish's launch, bound, kill and stderr tail into a function both commands call, each reading its own key and bound, so the config-key proofs' mutations can target each read.
+    - In github.sh, declare the pass context and the text's shape once in the configuration block beside a variable naming further trusted accounts, add the two jobs to the dispatcher, read statuses through retry_read and post with a single attempt, and make the same change in the installed copy.
+    - In tests.yml, grant only the permissions those calls need, set GH_TOKEN for the script, derive the version prefix from the job's own interpreter, and make the install, test and record steps conditional on no trusted pass being found, keeping fetch-depth 0 for the history-reading modules.
+    - Write the README section after "How a story runs", naming the CI check a repository may choose to require.
+    - Extend the stub tracker in tests/test_filed_query.py to answer status reads and writes, add the key proofs and their mutations to tests/test_config_keys_are_obeyed.py, and write the new modules.
+    - Update .harness/docs/ARCHITECTURE.md.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The clean-clone check's record gains the tested tree, its fingerprint and the runner's version; _complete publishes after a landed push; the comments listing what follows the push.
+    - file: orchestration/suite_pass.py
+      stage: implementer
+      reason: New - the one fingerprint function, the publish decision and the question handed to the command.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: Its command invocation made callable for both commands, with its contract and behaviour unchanged.
+    - file: orchestration/target_init.py
+      stage: implementer
+      reason: The comment that counted the reference script's jobs and named the commands a target opts in by.
+    - file: schemas/clean-clone-result.schema.json
+      stage: implementer
+      reason: The three new fields, and the corrected statements about where the check runs.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The two new keys and their contract.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The two keys offered commented out with their contract, and the comment that counted the script's jobs.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: suite_pass_command configured to the publishing job, and the comment that counted the script's jobs.
+    - file: templates/scripts/github.sh
+      stage: implementer
+      reason: The publishing and lookup jobs, the one declaration of a record's shape, the trust rule, and the header and dispatcher without counts.
+    - file: .harness/scripts/github.sh
+      stage: implementer
+      reason: The same change as its template, keeping only its configured values different.
+    - file: .github/workflows/tests.yml
+      stage: implementer
+      reason: One 3.10 job that skips when a trusted pass names its tree and otherwise runs the suite and records a first-attempt pass.
+    - file: README.md
+      stage: implementer
+      reason: Step 8 and the section telling a stranger how to set this up, with the required check presented as optional.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Its account of a completed run mentions the publish.
+    - file: tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py
+      stage: tester
+      reason: New - the record's fields, the fingerprint, each publish and no-publish condition, the shared invocation and the stderr-only report.
+    - file: tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py
+      stage: tester
+      reason: New - both script jobs driven against the suite's stub tracker, one trust condition at a time.
+    - file: tests/test_no_test_reads_the_harness_records_this_repository_tracks.py
+      stage: tester
+      reason: New - the standing test and its demonstration.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: Proofs and mutations for the two keys.
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: The stub tracker answers status reads and writes.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The record, the publish, CI's rule, the reference script's jobs, and the corrected statements.
+
+scope:
+  modify:
+    - .github/workflows/tests.yml
+    - README.md
+    - scripts/l5-run
+    - orchestration/story_coordinator.py
+    - orchestration/suite_pass.py
+    - orchestration/item_update.py
+    - orchestration/target_init.py
+    - schemas/clean-clone-result.schema.json
+    - schemas/harness-config.schema.json
+    - templates/config.yaml
+    - templates/scripts/github.sh
+    - .harness/config.yaml
+    - .harness/scripts/github.sh
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - workflows/ (the clean-clone check's declaration says where the check runs, which record it writes and where a failure routes, which is how the harness decides during a run and stays as it is; publishing is configuration rather than a stage behaviour)
+    - schemas/revert-check-result.schema.json (the revert check's clone holds the stage's edits reverted, so its run must never be read as a pass of the story's tree; its record keeps the shape it has)
+    - schemas/suite-run-result.schema.json (the run after the tester is made in the working tree on the developer's interpreter, not on the final tree in a fresh clone, so it is never published; its record keeps the shape it has)
+    - orchestration/command_transport.py and orchestration/filed_query.py (their command runners carry contracts of their own - a retry exit code, a reference on stdout, a JSON answer - so the pass command shares item_update's invocation and these keep their contracts as they are)
+    - orchestration/context_assembler.py (it hands the clean-clone record to a retried stage whole, so the new fields reach that stage with nothing changed; what a retry is told must stay exactly what the record says)
+    - prompts/ (they say when the clean-clone check runs and hand its record to a retried stage, and say nothing about its fields or about CI; what each stage is told about the check must not move)
+    - .github/workflows/close-brief-on-merge.yml (it closes the brief a merged story was planned from and runs no suite; when and how it fires must not change)
+    - tests/test_the_starter_config_offers_every_declared_key.py (it holds the starter configuration to offering every declared key; offering the new keys satisfies it, and it is not changed to fit)
+    - tests/test_undeclared_config_keys.py (it holds that neither configuration file carries an undeclared key, which declaring the new keys satisfies; it is not changed to fit)
+    - tests/test_no_target_stack_in_harness_source.py (it holds harness source to naming no target's language or toolchain; the new code and the script's template add no such word, and its lists are not changed to fit)
+    - tests/test_suite_parallelism.py (it holds that CI installs the tracked dependency declaration and hand-lists nothing, which the rewritten workflow keeps true; it is not changed to fit)
+    - tests/test_a_brief_follows_its_story.py (it holds that the item-update contract's descriptions say a failure may follow a document already published, which sharing item_update's invocation keeps true; it is not changed to fit)
+
+verification_requirements:
+  - Confirm that each publish and no-publish condition in the criteria is driven by a test that hands the decision that condition alone and would fail if the decision ignored it.
+  - Confirm that each of the lookup job's trust conditions - the repository, the context, the state, the creator, the tree and the version - is driven against the suite's stub tracker by a case differing from a trusted record in that condition alone.
+  - Read .github/workflows/tests.yml against the CI criteria, since the suite does not execute it - it never reports success without either a trusted pass naming exactly its tree or a passing run of its own, it installs from the tracked declaration alone, it keeps its one retry and its operating system, and it asks for no permission it does not use.
+  - Confirm the standing test passes on the suite as it stands and that its demonstration drives the same check over a planted read.
+  - Confirm by reading that the README and the architecture document say what the criteria require, and that every text the description lists as made untrue was corrected.
+  - Confirm that no test the story added or changed holds a configured value or a shipped vocabulary to a literal - the keys' names, the status context, a record's text, the trusted accounts - except values a test supplies in its own fixture.
+
+constraints:
+  - The clean-clone check decides exactly as it does now - where it runs, the command and runner it uses, and where a failure routes are unchanged - and only its record gains fields.
+  - The CI job runs on the operating system it runs on now, installs only from the tracked requirements-dev.txt and hand-lists nothing, and keeps its one retry of failures.
+  - CI never reports success without either a trusted pass naming exactly its tree or a passing run of its own; any failure to look runs the suite.
+  - After its push, a completed run writes to no file; the publish's outcome is reported on stderr only.
+  - The publish refuses nothing and changes no exit status, and nothing retries it.
+  - The coordinator reaches GitHub only through the configured command and makes no model call.
+  - No target-stack word enters harness source - the runner's version is recorded as printed and interpreted nowhere in the harness, and the reference script's template names no language or toolchain.
+  - No test pins a configured value or a shipped vocabulary; a test reads the declared value or supplies its own in a fixture it builds.
+  - The installed .harness/scripts/github.sh keeps differing from its template only in its configured values, and the new jobs follow the script's rule that a read is asked again a bounded number of times and a write is made once.
+  - Computing a fingerprint leaves the working tree and its index as they were.
+  - The item-update command's contract, as its module docstring and its schema description state it, stays stated, and its behaviour is unchanged.
+  - The suite's existing stub tracker, config-key proof machinery, clean-clone fixtures and repository-root recognition are reused rather than copied.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 20:27:59
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 444
