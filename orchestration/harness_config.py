@@ -370,6 +370,34 @@ def interactive_permission_mode(config: dict) -> InteractivePermissionMode:
     return InteractivePermissionMode(str(configured), named=True)
 
 
+#: The directory, beside orchestration/ in the harness, holding the skills the
+#: harness ships to the two sessions it opens at the developer's terminal: the
+#: planning interview l5-plan runs and the session l5-assist starts. Each loads
+#: it for the session with --plugin-dir, so nothing is installed into the target
+#: and a session started in any target has them. Named once, here, rather than
+#: once in each launcher.
+PLUGIN_DIR_NAME = "plugin"
+
+
+def plugin_dir(harness_root: Path) -> Path:
+    """The plugin directory of the harness at `harness_root`.
+
+    Derived from the root a launcher resolves from its own location rather than
+    from this module's, so a harness copied whole answers with its own copy.
+    Both terminal sessions are started with what this returns.
+    """
+    return Path(harness_root) / PLUGIN_DIR_NAME
+
+
+#: The variable each of those two sessions is started with holding the root of
+#: the harness that started it, so a skill can name an entry point without a
+#: path relative to wherever the developer happened to be standing. The skills
+#: under the plugin directory read it, and fall back to a path relative to
+#: themselves where it is unset. It is put into those sessions' environments and
+#: no other: the short classifying turn l5-plan runs first is given no skill.
+HARNESS_ROOT_VARIABLE = "L5_HARNESS_ROOT"
+
+
 #: Where a target keeps the raw output of the agents a run invokes when it says
 #: nothing about it, spelled the way runs_dir's and history_dir's own fallbacks
 #: are spelled at the sites that read them.

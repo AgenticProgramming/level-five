@@ -1,0 +1,636 @@
+story:
+  id: story-239
+  title: A gap a plan leaves is filed as a brief of its own during planning, and every writer of a story or a brief is told a known defect it leaves alone becomes one
+  description: |
+    When planning a story turns up a problem the story will not fix —
+    because it lies in another part of the system, the story's workflow
+    cannot do it, or it waits on a decision the developer is putting off —
+    the plan records it in a list of "gaps left", each with the developer's
+    reason. The planner's instructions and the story format both say such a
+    gap "comes back as a brief" (a filed backlog item), but nothing makes
+    that happen. Nothing files it, nothing later reads the list, and the
+    gap is shown once at approval and then forgotten unless someone files
+    it by hand. Separately, every agent that writes a brief is told that a
+    known defect the work leaves alone goes in "a gap left, with the reason
+    it is left". Only a story has that list, so a brief writer gets an
+    instruction it cannot follow, and the brief format says nothing on the
+    point.
+
+    This story makes one rule true for both: a known defect that a piece of
+    work leaves alone becomes a brief of its own. For a plan, once the
+    developer approves the draft and before the plan is written, the
+    planner files each gap as its own brief. It uses the brief-filing step
+    an assist session already uses: it writes the brief, shows it, and
+    files it on the developer's word. Each gap's entry then names the brief
+    that carries it, or the brief already filed that covers it. For a
+    brief, the shared writing rules, the brief format, the assist agent's
+    instructions and the brief-filing skill all say that a known defect a
+    brief does not take on is written as a separate brief. It does not go
+    in the brief's list of things to leave alone.
+
+    It leaves alone the rule that a problem in the part of the system a
+    story changes is fixed rather than left, the grounds a gap may be left
+    on, the check that each gap carries a reason, and what a run's own
+    review looks for and files. Whether a gap was in fact filed is left to
+    the developer's reading: they see each brief before it is filed and
+    every gap again at the approval question. A harness check for it was
+    weighed and set aside at planning.
+
+    Where the work lands. This story was planned from the brief filed under
+    key 408, which carries the work of the briefs filed under keys 402 and
+    403. Both were closed as superseded by 408 before planning began.
+
+    prompts/planner.md is where the planner meets the rule. Step 3, the
+    consequence step, stops saying a gap the plan leaves "comes back as a
+    brief". It says the gap becomes a brief of its own, filed during
+    planning. The cost comparison and the conclusion that size is never a
+    reason stay. Step 5 gains the filing instruction:
+    - when: once the developer approves the draft, and before the artifact
+      is written;
+    - how: through the file-a-brief skill, writing the brief, showing it to
+      the developer whole and filing it only on their word, with the
+      brief's document kept outside the planning worktree;
+    - a gap a brief already filed covers is not filed again;
+    - each gap's entry says, in its reason, which brief carries it, or that
+      none was filed and why.
+    The paragraph beside the skeleton that says what a gaps_left entry is
+    gains that the reason names that brief.
+
+    scripts/l5-plan starts the planning interview with the harness's plugin
+    directory and with the harness root in the variable the skill reads,
+    L5_HARNESS_ROOT. This is what scripts/l5-assist already does for the
+    assist session, and it puts the skill and its entry point,
+    orchestration/brief_filing.py, within reach of a planning session in
+    any target. The workflow-selection turn is started exactly as before.
+    The plugin directory and the variable's name get one definition in
+    orchestration/harness_config.py, which both launchers already import.
+    scripts/l5-assist reads them from there and passes exactly what it
+    passes today. The l5-plan docstring and the comment above the session
+    say what the session carries.
+
+    schemas/story.schema.json: the description of gaps_left says what
+    becomes of an entry. Each gap left becomes a brief of its own, filed
+    during planning or named as one already filed, and the entry's reason
+    names it. That replaces its "comes back as a brief", and every other
+    statement it makes stays.
+
+    prompts/prose-layer.md: the sentence about a known defect is made true
+    for both kinds of text. Such a defect is fixed by the work or becomes a
+    brief of its own, and a story also records it as a gap left with its
+    reason. The sentence names no agent by role.
+
+    schemas/story-brief.schema.json:
+    - The description of body gains the same rule: what a brief
+      deliberately leaves alone stays correct as it is, never a defect its
+      writer knows of, and such a defect is written as a brief of its own.
+    - The description of not_in_scope says an entry is never a defect the
+      writer knows of. It also corrects two claims found false in the
+      sweep. Its "in the Inspector's own words" is wrong because any writer
+      fills the field. Its "nothing reads it" is wrong because
+      orchestration/brief_fetch.py renders it into the request a planning
+      session is given, though no check reads it.
+
+    prompts/assist.md:
+    - Its account of a brief's opening gains the rule in its own words:
+      such a defect is offered to the developer as a separate brief.
+    - Its claim that it is one of the harness's two producers of briefs
+      stops counting them, since a planning session now files briefs too.
+
+    plugin/skills/file-a-brief/SKILL.md: its section on the body gains the
+    rule.
+
+    orchestration/plan_validation.py: comments and docstring only.
+    - The comment beside the grounds says a gap left becomes a brief of its
+      own, filed during planning.
+    - The module docstring stops claiming that no committed artifact
+      carries gaps_left. That has been false since story-223, and
+      story-224, story-229 and story-231 carry the list too. The claim
+      appears in the opening account and in the gap class's section. The
+      reason the class is plan-time only, what the reason is for, stays.
+    No check changes.
+
+    .harness/docs/ARCHITECTURE.md records the story and corrects:
+    - its own copy of the false claim, in the entry for the eighth
+      plan-time class;
+    - its account of the shipped skills, which names l5-assist alone as
+      passing the plugin directory;
+    - its account of l5-plan's session.
+
+    The tests:
+    - tests/test_planner_receives_the_standards.py: the assertions holding
+      "comes back as a brief", in the consequence step and in the schema's
+      gaps_left, are rewritten to the new wording. New statement tables
+      cover the filing instruction and the entry paragraph.
+    - tests/test_every_story_and_brief_opens_in_plain_english.py: the
+      layer's qualification is rewritten, and the body, not_in_scope,
+      assist and skill statements are added.
+    - A new module, named for the behaviour, holds the interview's launch.
+    - The shared stub session in tests/test_workflow_proposal.py also
+      records the variable it inherited, so that assertion reads the
+      existing stub rather than a second one.
+
+    What the sweep found. The rules this story changes are what becomes of
+    a gap a plan leaves and what a story or a brief may say it leaves
+    alone. They are stated or consumed by these texts, each brought into
+    scope or left alone with a reason:
+    - prompts/planner.md: step 3, step 5 and the gaps paragraph, in scope.
+      The blocked-paths paragraph's "recorded in gaps_left on that ground"
+      stays true.
+    - prompts/prose-layer.md, in scope.
+    - schemas/story.schema.json: gaps_left, in scope. The descriptions of
+      story.description and scope.do_not_modify stay true.
+    - schemas/story-brief.schema.json: body and not_in_scope, in scope.
+    - prompts/assist.md and plugin/skills/file-a-brief/SKILL.md, in scope.
+    - prompts/inspector.md, left alone.
+    - orchestration/plan_validation.py, in scope for comments and its
+      docstring.
+    - orchestration/story_coordinator.py: GAPS_LEFT, gaps_left and
+      carries_a_reason, left alone. Their accounts stay true.
+    - The approval screen, orchestration/plan_approval.py and
+      scripts/l5-run, left alone.
+    - The filing machinery, orchestration/brief_filing.py, story_brief.py,
+      inspection.py, story_inspection.py, outbox.py and outbox_sweep.py,
+      left alone.
+    - orchestration/brief_fetch.py, which renders not_in_scope, left alone.
+    - scripts/l5-plan, scripts/l5-assist and
+      orchestration/harness_config.py, in scope.
+    - The verifier prompts and the writing-stage prompts, left alone.
+    - The test modules that pin the changed sentences, in scope, and the
+      rest left alone with reasons.
+    - .harness/docs/ARCHITECTURE.md, in scope.
+    - Outside the places the sweep covers:
+      - README.md's account of planning becomes incomplete rather than
+        untrue, and is recorded by hand after the merge, as each story's
+        is.
+      - plugin/.claude-plugin/plugin.json already says its skills ship to
+        the sessions the harness starts.
+      - .harness/scripts/github.sh records a brief's whole payload, so
+        not_in_scope round-trips.
+
+    A second implementation. None is added.
+    - Filing is the skill and entry point an assist session already uses,
+      and no filing code is written.
+    - The plugin directory and the variable's name get one definition both
+      launchers read, rather than a copy in l5-plan.
+    - The brief's shape, kinds and workflow names are read where they are
+      declared, because the skill sends the agent there. The planner's
+      prompt gains no placeholder.
+    In the machinery that validates the system, the new assertions reuse
+    what exists rather than copying it:
+    - the two-invocation planning fixtures and probe of
+      tests/test_planning_declares_how_hard_it_thinks.py;
+    - the stub session and invocation log of tests/test_workflow_proposal.py;
+    - the assist launch assertions' idiom;
+    - the statement tables, step readers and cut controls of the two
+      statement modules.
+
+    Another path doing the same job.
+    - scripts/l5-assist launches the other interactive session given the
+      skill, and it moves in step through the shared definition.
+    - The run-time approval in scripts/l5-run shows the same screen as
+      planning and files nothing, because a plan's gaps were filed in its
+      session.
+    - A run's filing of a finding it leaves unfixed, and an inspection's
+      filing, are run-time paths this story leaves alone.
+    - The workflow-selection turn is headless and gets no skill.
+    Where the planner looked, beyond the places the sweep covers:
+    - README.md, plugin/, .harness/scripts/, .harness/standards/ and
+      rules/;
+    - the committed stories that carry gaps_left;
+    - the open briefs on the tracker.
+
+    The second time through.
+    - Re-planning the same brief: the filing step's duplicate check reports
+      a brief already filed under the same identity, and the entry names
+      it.
+    - A plan rejected at the approval question leaves its gaps' briefs
+      filed. That is right, because each is a real defect whatever becomes
+      of the plan.
+    - Approving a waiting plan later files nothing.
+    - Retries and resumes are untouched, since nothing in a run reads
+      gaps_left.
+
+    Validation that can fail.
+    - The launch assertions sit beside the workflow-selection turn, which
+      is started with neither the plugin directory nor the variable, and
+      beside a probe copy of the script that launches the interview without
+      them.
+    - Each new statement sits beside a copy of its text with the statement
+      cut out, and beside text that never carried it. As those modules say
+      of themselves, this establishes the wording and where it stands, not
+      its meaning.
+    - The docstring and comment corrections are judged by the stage that
+      reviews the run, and no test is written to check them.
+
+    A value that is absent or unwritable.
+    - A filing that fails, because it is refused, dropped or the queue
+      cannot be judged, is reported by the entry point. The planner tells
+      the developer, and the entry says no brief was filed and why.
+    - Where no tracker command is configured, the brief waits in the queue,
+      and the entry point says nothing has reached a tracker.
+    - Where the variable is unset, the skill falls back to its
+      plugin-relative path.
+
+    Written statements made untrue, each corrected here:
+    - step 3 and the gaps paragraph of the planner prompt;
+    - the story schema's gaps_left;
+    - plan_validation's comment beside the grounds;
+    - the prose layer's story-only sentence;
+    - the brief schema's body and not_in_scope;
+    - the assist prompt's account of the opening and its count of
+      producers;
+    - the skill's body section;
+    - l5-plan's docstring and its comment above the session;
+    - the architecture document's accounts of the shipped skills, of
+      l5-plan's session and of the gap class.
+    Found false while sweeping, and folded in:
+    - the claim in plan_validation's docstring, and in the architecture
+      document, that no committed artifact carries gaps_left;
+    - not_in_scope's claims about who writes it and that nothing reads it.
+
+    Every question above found something, so none is answered as finding
+    nothing.
+
+    Decided at planning.
+    - The planner files only after the draft is approved in conversation,
+      so a gap folded in during iteration is never filed.
+    - A gap a filed brief already covers is named, not refiled.
+    - The developer may decline a brief, and the entry then says none was
+      filed and that the developer chose that.
+    - The Inspector's prompt is left alone. It already writes every defect
+      it finds as a brief of its own, and the layer and the brief schema it
+      renders carry the new statement.
+    - No check confirms that a gap was filed. The developer's reading holds
+      it. The alternative, the harness filing each gap's brief when the plan
+      is committed from a brief the planner wrote, was weighed and set
+      aside: it would cost a story the size of story-222.
+    - The brief filed under key 54 is not folded. It asks for a session
+      planned from typed text to file a brief for itself, and its hard part
+      is which key the story records before the tracker has answered.
+
+    Entries read against what the work needs. None of the do_not_modify
+    entries blocks it. Every file the work changes is in scope. The new
+    tests import the fixtures they need from the modules left alone rather
+    than editing them, and the one shared helper they extend, the stub
+    session, is in scope.
+
+    This plan leaves no gap.
+  workflow: story-workflow
+
+tasks:
+  - In prompts/planner.md, say in the consequence step that a gap the plan
+    leaves becomes a brief of its own, filed during planning, keeping the
+    cost comparison and the conclusion that size is never a reason.
+  - In the step that presents the draft, add the filing instruction. Once
+    the developer approves the draft, and before the artifact is written,
+    each gap is filed as a brief of its own through the file-a-brief skill:
+    written, shown whole, filed only on the developer's word, its document
+    kept outside the planning worktree. A gap a filed brief already covers
+    is not filed again. Each gap's entry says in its reason which brief
+    carries it, or that none was filed and why.
+  - In the paragraph beside the skeleton saying what a gaps_left entry is,
+    say that the reason names the brief that carries the gap.
+  - Give the plugin directory and the harness-root variable's name one
+    definition in orchestration/harness_config.py, and have scripts/l5-assist
+    read them from there while passing exactly what it passes today.
+  - Start the planning interview in scripts/l5-plan with that plugin
+    directory and with the harness root in that variable, leaving the
+    workflow-selection turn as it is; update the script's docstring and the
+    comment above the session.
+  - In schemas/story.schema.json, make the description of gaps_left say
+    what becomes of an entry, in place of "comes back as a brief".
+  - In prompts/prose-layer.md, make the sentence about a known defect true
+    for a story and for a brief alike.
+  - In schemas/story-brief.schema.json, qualify the descriptions of body and
+    not_in_scope, and correct not_in_scope's claims about who writes it and
+    what reads it.
+  - In prompts/assist.md and plugin/skills/file-a-brief/SKILL.md, state the
+    rule in each document's own words, and stop the assist prompt counting
+    the producers of briefs.
+  - In orchestration/plan_validation.py, correct the comment beside the
+    grounds and the docstring's claim that no committed artifact carries
+    gaps_left.
+  - Hold the new statements and the interview's launch with tests; rewrite
+    the existing assertions that hold "comes back as a brief"; have the
+    shared stub session record the variable it inherited.
+  - Record the story in .harness/docs/ARCHITECTURE.md, correcting the
+    accounts it makes untrue and the architecture document's copy of the
+    false claim.
+
+acceptance_criteria:
+  - The prompt a planning session receives tells the planner what happens
+    once the developer approves the draft and before the artifact is
+    written. Each gap the plan leaves is filed as a brief of its own through
+    the brief-filing skill, written, shown to the developer whole and filed
+    only on their word, with the brief's document kept outside the planning
+    worktree. A gap a brief already filed covers is not filed again. Each
+    gap's entry says in its reason which brief carries it, or that none was
+    filed and why.
+  - Its consequence step says a gap the plan leaves becomes a brief of its
+    own, filed during planning. It still says what a brief costs against a
+    task and a criterion, that size is never a reason to leave a gap, the
+    grounds a gap may be left on, that every problem found is fixed in the
+    plan, and that a gap is recorded in gaps_left and nowhere else.
+  - Its paragraph saying what a gaps_left entry is says the entry's reason
+    names the brief that carries the gap, and keeps everything it says now.
+  - The planning interview is started with the same plugin directory the
+    assist session is started with, and with the harness root in the
+    variable the skill reads, while the workflow-selection turn is started
+    with neither. Both launchers take the directory and the variable's name
+    from one definition in orchestration/, and the assist session is started
+    with exactly what it is started with today.
+  - The story schema's description of gaps_left says each gap left becomes
+    a brief of its own, filed during planning or named as one already filed,
+    and that the entry's reason names it. Every statement it made before is
+    still made, except that a gap left comes back as a brief, which this
+    replaces.
+  - The prose layer says, for a story and for a brief alike and naming no
+    agent by role, that a known defect the work leaves alone is fixed by it
+    or becomes a brief of its own, a story also recording it as a gap left
+    with its reason. Every other statement of its opening entry is still
+    made.
+  - The brief schema's description of body says what a brief deliberately
+    leaves alone stays correct as it is, never a defect its writer knows of,
+    and that such a defect is written as a brief of its own. It keeps its
+    evidence rule and every statement it made.
+  - The brief schema's description of not_in_scope says an entry is never a
+    defect the writer knows of, attributes its entries to whoever writes the
+    brief, says truly what reads it, and keeps the field optional and
+    advisory.
+  - The assist prompt's account of a brief's opening and the skill's account
+    of a brief's body each state the same rule in their own words. The
+    assist prompt no longer counts the producers of briefs as two.
+  - The account plan_validation gives of the gap class no longer claims that
+    no committed artifact carries gaps_left, and still gives the reason the
+    class is plan-time only. Beside the grounds it says a gap left becomes a
+    brief of its own. No check refuses or passes anything it did not before.
+  - No reader of gaps_left exists outside plan validation, the approval
+    screen and the coordinator's own reader.
+  - Each new statement of the prompt, the prose layer, the two schemas, the
+    assist prompt and the skill, and the interview's launch, is held by
+    assertions that report it missing or wrong where it is. Each sits beside
+    a control where it is present, or a text that never carried it.
+  - .harness/docs/ARCHITECTURE.md records the story. It corrects the
+    accounts the story makes untrue, of the shipped skills, l5-plan's
+    session and the gap class, and its own copy of the claim that no
+    committed artifact carries gaps_left.
+
+technical_plan:
+  implementation_steps:
+    - The consequence step of prompts/planner.md. Rewrite only the sentence
+      saying a gap the plan leaves comes back as a brief, so it says the gap
+      becomes a brief of its own filed during planning. Keep the cost
+      comparison and the size conclusion in place, outside the found-nothing
+      rule, as prose rather than dashed items, naming no file.
+    - The step of prompts/planner.md that presents the draft. Append the
+      filing instruction after its existing text. The step still opens with
+      the words it opens with now, and names the skill rather than its entry
+      point's path.
+    - The paragraph of prompts/planner.md beside the reason-rule paragraphs
+      that says what a gaps_left entry is. Add that the reason names the
+      brief carrying the gap. Leave the skeleton's gaps_left item as it is.
+    - orchestration/harness_config.py. Declare the plugin directory, derived
+      from the harness root, and the variable's name, each once.
+      scripts/l5-assist binds the names it has today to those declarations,
+      so every reader of its PLUGIN_DIR and HARNESS_ROOT_VARIABLE resolves to
+      the one definition.
+    - scripts/l5-plan. Add the plugin-directory option to the interview's
+      argument list, and the variable to the interview's environment alone,
+      so the workflow-selection turn, launched earlier, sees neither.
+    - schemas/story.schema.json and schemas/story-brief.schema.json. Edit
+      descriptions only, adding to each rather than rewording what stays.
+    - prompts/prose-layer.md. Rewrite the one sentence after "never a defect
+      it knows of", keeping the entry where it is.
+    - prompts/assist.md and plugin/skills/file-a-brief/SKILL.md. Add one
+      clause or sentence beside each document's account of the opening,
+      leaving the phrases the existing tables hold contiguous. Rewrite the
+      assist prompt's sentence counting producers.
+    - orchestration/plan_validation.py. In the opening account, drop the
+      clause giving the false claim as the gap class's reason. In the gap
+      class's section, drop the sentence stating it, keeping every phrase
+      the account test reads. Reword the comment above _GAP_GROUNDS.
+    - Tests. Rewrite the GAP_FIX_STATES and GAPS_LEFT_FIXED_STATES phrases
+      that hold "comes back as a brief", and add tables for the filing
+      instruction and the entry paragraph, with cut and never-carried
+      controls. Rewrite LAYER_LEAVES_ALONE_STATES and add the brief-side
+      statements beside the opening's other statements. Write the launch
+      module on the two-invocation fixtures, reading the plugin directory
+      and the variable's name from their definition. Add the variable to
+      what the shared stub session records.
+    - .harness/docs/ARCHITECTURE.md. Add the story's account, and correct
+      the current-state accounts it makes untrue and the false claim's copy.
+      Leave the records of earlier stories as written.
+  likely_file_changes:
+    - file: prompts/planner.md
+      stage: implementer
+      reason: The consequence step's account of a left gap, the filing
+        instruction after the draft's approval, and the entry paragraph.
+    - file: prompts/prose-layer.md
+      stage: implementer
+      reason: The known-defect sentence, made true for a story and a brief.
+    - file: prompts/assist.md
+      stage: implementer
+      reason: The rule beside its account of a brief's opening, and its count
+        of the producers of briefs.
+    - file: plugin/skills/file-a-brief/SKILL.md
+      stage: implementer
+      reason: The rule in its section on the body.
+    - file: schemas/story.schema.json
+      stage: implementer
+      reason: What becomes of a gaps_left entry.
+    - file: schemas/story-brief.schema.json
+      stage: implementer
+      reason: The rule in the descriptions of body and not_in_scope, and the
+        corrected claims about who writes not_in_scope and what reads it.
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: One definition of the plugin directory and the harness-root
+        variable's name, read by both launchers.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The interview started with the plugin directory and the
+        variable, and the docstring and comment saying so.
+    - file: scripts/l5-assist
+      stage: implementer
+      reason: Reads the plugin directory and the variable's name from the
+        shared definition, passing exactly what it passes today.
+    - file: orchestration/plan_validation.py
+      stage: implementer
+      reason: The comment beside the grounds and the docstring's false claim,
+        corrected with no check changed.
+    - file: tests/test_planner_receives_the_standards.py
+      stage: tester
+      reason: The assertions holding "comes back as a brief" rewritten, and
+        the filing instruction and entry paragraph held.
+    - file: tests/test_every_story_and_brief_opens_in_plain_english.py
+      stage: tester
+      reason: The layer's rewritten qualification, and the body,
+        not_in_scope, assist and skill statements.
+    - file: tests/test_the_planning_interview_is_given_the_brief_filing_skill.py
+      stage: tester
+      reason: A new module holding the interview's launch beside the
+        workflow-selection turn's.
+    - file: tests/test_workflow_proposal.py
+      stage: tester
+      reason: The shared stub session records the harness-root variable it
+        inherited, beside what it records now.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: Any declaration a new read of history or shipped files needs.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The story's account, the current-state accounts it makes
+        untrue, and the copy of the false claim corrected.
+
+scope:
+  modify:
+    - prompts/planner.md
+    - prompts/prose-layer.md
+    - prompts/assist.md
+    - plugin/skills/file-a-brief/SKILL.md
+    - schemas/story.schema.json
+    - schemas/story-brief.schema.json
+    - orchestration/harness_config.py
+    - scripts/l5-plan
+    - scripts/l5-assist
+    - orchestration/plan_validation.py
+    - tests/test_planner_receives_the_standards.py
+    - tests/test_every_story_and_brief_opens_in_plain_english.py
+    - tests/test_the_planning_interview_is_given_the_brief_filing_skill.py
+    - tests/test_workflow_proposal.py
+    - tests/test_baseline_honesty.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - prompts/inspector.md (the Inspector already writes every defect it
+      finds as a brief of its own, and what an inspection looks for and
+      files stays as it is; the shared layer and the brief schema it renders
+      carry the new statement)
+    - orchestration/story_inspection.py and orchestration/inspection.py
+      (what a run's inspection scopes, looks for and files is unchanged; a
+      gap reaches the backlog through planning, not through the inspection)
+    - orchestration/brief_filing.py, orchestration/story_brief.py,
+      orchestration/outbox.py and orchestration/outbox_sweep.py (the filing
+      step a planning session now uses is the one an assist session uses,
+      and its validation, filing identity, duplicate check, queue and sweeps
+      stay exactly as they are)
+    - orchestration/plan_approval.py and scripts/l5-run (the approval screen
+      keeps showing each gap whole beneath its story's line at both places
+      it is asked, and approving a waiting plan files nothing)
+    - orchestration/story_coordinator.py (the gaps reader, its constant and
+      the reason predicate keep their behaviour, and their accounts stay
+      true: nothing in a run reads the list)
+    - orchestration/brief_fetch.py (it keeps rendering a brief's not_in_scope
+      into the request a planning session is given, which the corrected
+      schema sentence describes)
+    - orchestration/context_assembler.py (the planner's context gains no
+      placeholder: the skill sends the planner to the brief's shape, kinds
+      and workflows where they are declared)
+    - prompts/story-verifier.md and prompts/refactor-verifier.md (how a run's
+      checking stage handles what it finds stays as it is, and a recorded
+      gap is still read as something the plan says)
+    - prompts/story-implementer.md, prompts/story-tester.md,
+      prompts/documenter.md, prompts/refactor-implementer.md,
+      prompts/harness-layer.md and prompts/workflow-selector.md (nothing in a
+      run reads gaps_left, and the workflow-selection turn is launched as
+      before)
+    - workflows/ (both definitions keep their stages, restrictions and
+      budgets)
+    - plugin/.claude-plugin/plugin.json (it already says the plugin's skills
+      ship to the sessions the harness starts, which the planning session now
+      is one of)
+    - README.md (its account of planning is recorded by hand after the merge,
+      as each story's is)
+    - templates/ (what l5-init installs into a target is unchanged; the
+      planning session loads the skill from the harness, not the target)
+    - tests/test_plan_time_validation.py (the gap reason check, its
+      plan-time-only standing and the scan that nothing in a run reads
+      gaps_left keep holding as they stand: no reader of the list is added,
+      and the docstring phrases it reads are kept)
+    - tests/test_the_approval_shows_the_gaps_a_plan_leaves.py,
+      tests/test_a_run_says_which_story_it_is.py and
+      tests/test_the_approval_is_observed.py (the approval screen is
+      unchanged, and their passing unchanged is the evidence)
+    - tests/test_planner_injection.py and
+      tests/test_planning_declares_how_hard_it_thinks.py (their checks on the
+      planner template and the session's effort keep holding beside the
+      added launch arguments; the new module imports the latter's fixtures
+      rather than editing them)
+    - tests/test_the_assist_agent_files_a_brief.py,
+      tests/test_the_assist_agent_receives_the_brief_schema_and_the_workflows.py
+      and tests/test_a_question_to_the_developer_is_about_consequences.py
+      (what they hold about the assist launch and the layer's form stays
+      true: the assist session is launched with exactly what it is launched
+      with today)
+
+verification_requirements:
+  - The prompt scripts/l5-plan renders for a planning session carries each
+    new statement. The consequence step's "comes back as a brief" is
+    replaced, and every other statement the prompt made still stands.
+  - The interview's arguments and environment carry the plugin directory and
+    the harness-root variable from their one definition. The
+    workflow-selection turn's carry neither. The assist session's launch is
+    unchanged.
+  - Both schemas carry their new statements, keep every one they made, and
+    change no type, required entry or enum. Every committed story artifact
+    still parses and validates.
+  - The prose layer, the assist prompt and the skill carry the rule in their
+    own words. The layer names no agent by role, no document quotes a whole
+    sentence of either schema's descriptions, and the skill carries no stack
+    token and no target layout path.
+  - Plan validation refuses and passes exactly what it did before, and the
+    scan for readers of gaps_left still finds only the permitted ones.
+  - The docstring and comment corrections in orchestration/plan_validation.py
+    say what is true of the committed artifacts and of the gap class, judged
+    by reading them, since a change of words alone is not held by a test.
+  - The whole suite passes.
+  - The account .harness/docs/ARCHITECTURE.md gives matches what the prompt,
+    the schemas, scripts/l5-plan and scripts/l5-assist now do.
+
+constraints:
+  - The gaps_left field, its form, its grounds and the plan-time reason
+    check are unchanged in behaviour. Changes to
+    orchestration/plan_validation.py are to comments and its docstring
+    alone, and keep every phrase its account test reads.
+  - Nothing in a run reads gaps_left, and no reader of it is added
+    anywhere.
+  - No filing code is added. A planning session files through the skill and
+    entry point exactly as an assist session does.
+  - scripts/l5-plan stays a thin entry point. The plugin directory and the
+    variable's name have one definition in orchestration/harness_config.py.
+    The names scripts/l5-assist exposes today keep resolving to it, and it
+    passes exactly what it passes today. The workflow-selection turn is
+    launched as before.
+  - The planner template names no workflow stage, no restricted path and no
+    brief category of its own. No sentence naming a story-schema field uses
+    required, optional or mandatory. The do_not_modify key with its colon
+    appears once, in the skeleton.
+  - In the planner template, every numbered step is still found by the words
+    it opens with now. In the consequence step the questions read as they do
+    and every dashed item is still one of them, and the found-nothing rule is
+    unchanged. The new words sit outside that rule and name no file. The
+    template gains no placeholder.
+  - The prose layer's change names no agent by role and adds no example
+    block. No document quotes a whole sentence of either schema's
+    descriptions, and each document states the rule in its own words.
+  - Both schemas keep every type, required entry and enum they have, and only
+    descriptions change.
+  - The skill carries no stack token and no target layout path.
+  - The records the architecture document keeps of earlier stories stay as
+    they were written. Only its accounts of how the system works now are
+    corrected.
+  - No test invokes a model, bounds how long the machine takes, or pins a
+    configurable value. The plugin directory and the variable's name are
+    read from their definition. A new test module is named for the behaviour
+    it holds, and helpers are imported from the modules that define them
+    rather than copied. A module that starts reading this repository's
+    history or its shipped files declares it in tests/test_baseline_honesty.py
+    in the same change.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 20:31:11
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 408

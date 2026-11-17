@@ -160,14 +160,15 @@ THE_CLASSIFYING_LEVEL = "medium"
 # Every argument is named here, once, and both expectations below are built from
 # these — so "every other argument is unchanged" is an equality over the whole
 # list rather than a membership test that cannot see an argument that went
-# missing. The permission modes are the exception: each is read rather than
-# named, by the readings below, because each is a value something else
-# declares.
+# missing. The permission modes and the interview's plugin directory are the
+# exception: each is read rather than named, by the readings below, because
+# each is a value something else declares.
 # --------------------------------------------------------------------------
 
 EFFORT_ARGUMENT = "--effort"
 PROMPT_ARGUMENT = "--append-system-prompt"
 PERMISSION_ARGUMENT = "--permission-mode"
+PLUGIN_ARGUMENT = "--plugin-dir"
 PRINT_ARGUMENT = "-p"
 TOOL_GRANT_ARGUMENT = "--allowedTools"
 WRITE_TOOL = "Write"
@@ -226,18 +227,29 @@ def declared_string(source: str, name: str) -> str:
     raise AssertionError(f"{name} is not declared at module level as a string")
 
 
-def interview_arguments(mode: str, level: str, prompt: str) -> list[str]:
+def interview_arguments(mode: str, level: str, prompt: str, *,
+                        plugin_dir: str) -> list[str]:
     """The whole argument list the planning interview is expected to carry.
 
     The rendered prompt is taken from what was captured rather than rendered a
     second time here: what it *contains* is another module's subject, and this
     one is about the arguments around it. The mode is the caller's, read by
-    `interview_mode_for` above.
+    `interview_mode_for` above. So is the plugin directory the interview has
+    carried since story-239, read by `plugin_dir_for` below off its one
+    definition rather than written here.
     """
     return [PERMISSION_ARGUMENT, mode,
+            PLUGIN_ARGUMENT, plugin_dir,
             EFFORT_ARGUMENT, level,
             PROMPT_ARGUMENT, prompt,
             REQUEST_ARGUMENT]
+
+
+def plugin_dir_for(script: Path) -> str:
+    """The plugin directory the interview is expected to be started with: the
+    one harness_config's definition gives for the harness the script that ran
+    lives in, resolved as the script resolves its own location."""
+    return str(harness_config.plugin_dir(script.resolve().parents[1]))
 
 
 def classifying_arguments(mode: str, level: str, prompt: str) -> list[str]:
@@ -656,7 +668,8 @@ def test_the_planning_interview_is_launched_at_the_ceiling(session):
     assert Path(session.interview["argv"][0]).name == "claude"
     assert level_carried_by(session.interview) == THE_CEILING
     assert arguments_of(session.interview) == interview_arguments(
-        session.interview_mode, THE_CEILING, prompt_of(session.interview))
+        session.interview_mode, THE_CEILING, prompt_of(session.interview),
+        plugin_dir=plugin_dir_for(session.script))
 
 
 def test_the_classifying_turn_is_launched_below_the_interview(session):
@@ -747,7 +760,8 @@ def test_the_same_reading_reports_a_session_launched_without_the_flag(probe):
     assert level_carried_by(without.interview) is None
     assert level_carried_by(without.classifying) is None
     assert arguments_of(without.interview) != interview_arguments(
-        without.interview_mode, THE_CEILING, prompt_of(without.interview))
+        without.interview_mode, THE_CEILING, prompt_of(without.interview),
+        plugin_dir=plugin_dir_for(without.script))
     assert arguments_of(without.classifying) != classifying_arguments(
         without.classifying_mode, THE_CLASSIFYING_LEVEL,
         prompt_of(without.classifying))

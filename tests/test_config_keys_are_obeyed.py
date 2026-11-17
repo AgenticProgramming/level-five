@@ -3579,8 +3579,8 @@ def test_interactive_permission_mode_is_the_mode_both_terminal_sessions_start_in
 #: carry a mutation in the copy's modules to the proof.
 COPIED_TREES = ("orchestration", "schemas", "workflows", "prompts", "rules",
                 "scripts")
-#: `machine_load.py` among them because `conftest.py` imports the ceiling's
-#: two hooks from it and this module reports through it, so a copy without it
+#: `machine_load.py` among them because `conftest.py` installs the ceiling's
+#: hooks from it and this module reports through it, so a copy without it
 #: cannot import either file. `test_workflow_proposal.py` and
 #: `test_plan_commit.py` among them because the terminal-session proof imports
 #: the stub `claude`, the throwaway planning target and the planning harness

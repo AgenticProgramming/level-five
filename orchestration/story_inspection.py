@@ -84,6 +84,9 @@ finding stays correct; declining no longer deletes it.
 
 **Nothing an inspection finds during a run reaches the queue until the run
 completes.** A run of several attempts inspects once per attempt, and a
+second time within one attempt only where a paused run that paused at, or is
+resumed at, the stage the inspection precedes is continued, the earlier
+reading being set aside; and a
 defect re-found on a later attempt is the Inspector's second reading of it —
 under a slug, a category and a path set rephrased the way a title is — so a
 brief filed per attempt was filed once per attempt under keys nothing could
@@ -578,12 +581,16 @@ def _announce(run_dir: Path, story_id: str, scope_files: int, *,
               retrying: bool = False) -> None:
     """Say the inspection has started and what the wait is worth.
 
-    A run says "story completed" and then goes quiet for about as long as a
-    stage, which is the one moment a developer has been told they may stop
-    watching — so the silence reads as a hang rather than as work. This is the
-    idiom the suite reruns already use, reached through the coordinator's own
-    announcer so the announcement convention has one home and this module
-    spells no event kind of its own.
+    An inspection is as long as a stage, and it runs outside every stage in
+    both of its positions: before the start line of the stage that declares
+    it, after the previous stage completed, and — where no stage declares one —
+    after the run has said "story completed", the one moment a developer has
+    been told they may stop watching. Either way a silence there reads as a
+    hang rather than as work. This is the idiom the suite reruns already use,
+    reached through the coordinator's own announcer so the announcement
+    convention has one home and this module spells no event kind of its own;
+    the announcer's estimate says the inspection's time comes on top of the
+    stages, since no stage's clock is running while it does.
 
     `retrying` says this is the second invocation for one inspection, made
     because the first produced no findings artifact. A retry that said nothing
@@ -863,10 +870,15 @@ def findings_artifact_file(artifact: str, attempt: int) -> str:
     already establish, and it is keyed for their reason turned to this
     mechanism's: an attempt is inspected once, and a retry means the code
     changed, so the two readings must not land on one name. The presence of
-    this file is also the whole of the once-per-attempt rule — a re-entry into
-    the declaring stage within one attempt finds it and renders it rather than
-    inspecting again — so nothing counts invocations and no state field is
-    added for it.
+    this file is also the whole of the once-per-attempt rule — a self-route or
+    a correction pass re-entering the declaring stage within one attempt finds
+    it and renders it rather than inspecting again — so nothing counts
+    invocations and no state field is added for it. The one re-entry within an
+    attempt that does not find it is a paused run that paused at, or is
+    resumed at, the declaring stage: the coordinator sets the attempt's records
+    aside on that resume, by their names and never by what they say, because a
+    pause can land during the inspection's own call, and the stage's next
+    entry inspects again.
     """
     stem, _, suffix = str(artifact).rpartition(".")
     if not stem:
@@ -1548,7 +1560,11 @@ def inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
     inspection is entered, and once per attempt — the artifact this writes is
     what says the attempt has been inspected, so a self-route or a correction
     pass re-entering that stage within the attempt renders what is already
-    there and a retry, which means the code changed, inspects again.
+    there and a retry, which means the code changed, inspects again. A paused
+    run that paused at, or is resumed at, that stage inspects again too: the
+    coordinator sets the attempt's records aside on that resume, by their names
+    and never by what they say, so this is called once more for the same
+    attempt.
 
     What it does with what it finds is the whole of the difference from the
     post-story mode. A finding whose subject is among the files the story

@@ -77,6 +77,11 @@ the check names and the field names for the paragraphs after the opening,
 where the file:line evidence also belongs; a reader who wants them finds
 them there, and a reader who does not is not stopped by them.
 
+What the body says the work leaves alone must be something that is right as
+it stands. A defect you know of that this brief does not take on is not
+listed among the things to leave alone; it is written up as a brief of its
+own, shown to the developer and filed on their word like this one.
+
 ### The area
 
 A brief may name the `area` of the system the work concerns. The vocabulary of

@@ -68,6 +68,34 @@ CAPACITY_SIGNALS = (
 #: every epoch second since 1973 does.
 RESET_AT = re.compile(r"\|\s*(\d{9,})")
 
+#: The flag the CLI puts on the assistant message that ended an invocation
+#: which stopped because it could not log in. The flag is read rather than the
+#: wording because the wording varies and the flag does not: an expired session
+#: that could not be refreshed ("Failed to authenticate: OAuth session expired
+#: and could not be refreshed"), an invalid long-lived token ("Failed to
+#: authenticate. API Error: 401 OAuth access token is invalid.") and an invalid
+#: API key ("Invalid API key · Fix external API key") each carry this same flag,
+#: and the CLI's own strings hold further wordings under it. A refresh that
+#: failed only because another CLI process held the refresh lock is flagged
+#: differently, as a server error, and is not a login failure. Spelled here and
+#: nowhere else, for the reason `CAPACITY_SIGNALS` is: this is the one module
+#: that may know what the CLI says, and the coordinator routes on the field
+#: below rather than on this string.
+AUTHENTICATION_FAILED = "authentication_failed"
+
+
+@dataclass(frozen=True)
+class LoginStop:
+    """Why an invocation stopped because its agent could not log in.
+
+    `message` is what the CLI said, carried so a paused run can repeat it to
+    the developer rather than paraphrase it. A login stop carries no reset
+    time: nothing about a lapsed login clears by waiting, so a run paused for
+    one never waits in place.
+    """
+
+    message: str
+
 
 @dataclass(frozen=True)
 class CapacityStop:
@@ -106,6 +134,36 @@ def capacity_stop(event: dict) -> CapacityStop | None:
     return None
 
 
+def _message_text(event: dict) -> str:
+    """The text an assistant event's message carries, joined."""
+    message = event.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return ""
+    return " ".join(
+        str(block.get("text") or "")
+        for block in content
+        if isinstance(block, dict) and block.get("type") == "text"
+    ).strip()
+
+
+def login_stop(result_event: dict, ending: dict | None) -> LoginStop | None:
+    """Classify an invocation as a login stop, or not at all.
+
+    `ending` is the assistant event that ended the invocation, which is the
+    one the CLI flags, and `result_event` is the result event that followed
+    it. A login stop is recognised by the flag on `ending` alone and never by
+    the wording of either: an invocation the CLI did not flag is not a login
+    stop, whatever its text says about logging in. What the CLI said is taken
+    from the result event's text where it carries one, and from the flagged
+    message's own text otherwise.
+    """
+    if not isinstance(ending, dict) or ending.get("error") != AUTHENTICATION_FAILED:
+        return None
+    said = str(result_event.get("result") or "").strip() or _message_text(ending)
+    return LoginStop(message=said or AUTHENTICATION_FAILED)
+
+
 @dataclass
 class AgentResult:
     ok: bool
@@ -122,6 +180,11 @@ class AgentResult:
     #: and None keeps meaning "nothing was said" rather than "nothing was
     #: wrong". The coordinator routes on this field and on no string.
     capacity: CapacityStop | None = None
+    #: Why this invocation stopped, when it stopped because its agent could not
+    #: log in. Defaulted to None for the reason `capacity` is, so every fake
+    #: runner in the suite stays valid without one. The coordinator routes on
+    #: this field and on no string.
+    login: LoginStop | None = None
 
 
 def hooks_dir(harness_root: Path | None = None) -> Path:
@@ -227,8 +290,18 @@ def run_agent(
     Raw stream-json output is appended to log_path so every run remains
     inspectable after the fact. The agent's final result message is
     returned to the coordinator, along with what the invocation reported
-    spending and whether it stopped because capacity ran out. All three come
-    off the one result event the loop below already reads.
+    spending, whether it stopped because capacity ran out, and whether it
+    stopped because its agent could not log in. The first three come off the
+    one result event the loop below already reads. The last comes off the
+    assistant event that ended the invocation — the one the CLI flags when a
+    login fails — read as the loop passes it and classified at the result event
+    that follows, so nothing here reads the log back either.
+
+    Nothing here sets an environment for the CLI: it is started with no `env`,
+    so it inherits the environment the harness was started from unchanged.
+    That is how a long-lived token a developer exported before running
+    `l5-run` reaches each agent, and why the harness never reads, stores or
+    passes one itself.
 
     `effort` is how hard this invocation thinks, one of `EFFORT_LEVELS`. It is
     appended to the command beside the model, because it is the same kind of
@@ -297,6 +370,10 @@ def run_agent(
     result_text = ""
     cost_usd: float | None = None
     capacity: CapacityStop | None = None
+    login: LoginStop | None = None
+    # The most recent assistant event, kept so the result event that follows
+    # can be classified against the message that ended the invocation.
+    ending: dict | None = None
     with open(log_path, "a", encoding="utf-8") as log:
         log.write(f"\n===== stage: {stage} =====\n")
         proc = subprocess.Popen(
@@ -322,6 +399,10 @@ def run_agent(
                 event = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "assistant":
+                ending = event
             if event.get("type") == "result":
                 result_text = event.get("result") or ""
                 # The cost is carried, not computed. It is read off the same
@@ -337,6 +418,9 @@ def run_agent(
                 # classified from the same event beside the cost rather than
                 # from a later read of anything.
                 capacity = capacity_stop(event)
+                # And whether its agent could not log in, from the flag on the
+                # assistant message that ended it rather than from any wording.
+                login = login_stop(event, ending)
         writer.join()
         code = proc.wait()
 
@@ -345,4 +429,5 @@ def run_agent(
         result_text=result_text,
         cost_usd=cost_usd,
         capacity=capacity,
+        login=login,
     )
