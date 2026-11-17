@@ -1,0 +1,281 @@
+story:
+  id: story-236
+  title: l5-status says a plan is waiting for approval only where running its story would offer it, in every folder, and labels a story with no run folder from what its branch carries
+  description: |
+    l5-status lists every story in progress and says what stage each one is
+    at, and it gets some of those stages wrong in some folders. One is
+    "waiting for approval": a plan nobody has approved yet sits uncommitted
+    in a folder, and running the story is meant to find it, show it and ask.
+    For a planning folder that stands on no branch the listing asks the same
+    question running the story asks, so it is right. For a folder that has
+    the story's branch checked out it only checks that the plan file is
+    there, so it calls a plan waiting where running the story would never
+    look in that folder (the developer's own checkout, say), or would refuse
+    because another folder holds a copy, and in that second case the same
+    listing also prints a note saying the plan is not waiting. Another is
+    the label for a story whose run folder can't be found. The listing
+    guesses from the branch how far the story got, and the guess changes
+    with whether some folder has the branch checked out: a finished branch
+    reads "approved, not yet run" once a reviewer checks it out, and a
+    branch whose run stopped or paused reads "approved, not yet run" either
+    way.
+
+    This story makes the listing ask the question running the story asks,
+    for every folder. A plan is listed as waiting exactly where running its
+    story would find it and offer it, in the folder it would be offered
+    from, and a plan running the story would refuse gets the same note
+    wherever it sits. And a story with no run folder is labelled by one
+    rule, from what its branch carries, whether or not the branch is checked
+    out: finished, stopped, paused, approved (its plan is committed there),
+    or no plan on its branch.
+
+    It leaves the run-time approval alone: how a waiting plan is found, the
+    checks the approval makes when it is asked, and every message it prints.
+    The listing makes none of those checks, and that is the meaning this
+    story writes down: "waiting for approval" means running the story would
+    find the plan and offer it, not that whatever the approval checks at
+    that moment (an open planning session, a terminal, a reachable remote)
+    would pass. The rows for planning folders standing on no branch and the
+    wording of the notes are unchanged, and the listing stays read-only and
+    offline.
+
+    This story was planned from the brief filed under 440. It also covers
+    the brief filed under 432, which it supersedes. The brief filed under
+    441, which has planning rename a mismatched plan, also edits the
+    waiting_among docstring and would retire the status test's carried-id
+    case, so whichever of the two merges second takes a small text merge;
+    neither waits on the other.
+
+    Waiting for approval, in the code's terms. In
+    orchestration/run_status.py, _branch_tree_row decides the row of a tree
+    standing on a story branch with no run folder by
+    plan_approval.plans_in(tree, config).get(story_id) alone, while
+    _planning_rows puts each plan in a planning tree standing on no branch to
+    plan_approval.waiting_among, the decision find_waiting_plan makes for
+    l5-run. After this story the tree-on-branch row puts its story to
+    waiting_among over the planning trees in_flight has already read, and
+    lists the story as waiting for approval in the tree that decision offers
+    the plan from, wherever that is; today a plan offered from another tree
+    hides behind approved-and-not-yet-run in the tree on the branch. The
+    planning pass reads every tree plan_approval.planning_trees returns,
+    standing on a branch or not, so every plan the lookup can see is either
+    listed as waiting where it is offered or noted where it is refused;
+    today a refused plan in a planning tree standing on a branch, such as a
+    second plan a session wrote, is never mentioned. A planning tree
+    standing on a branch is never listed as being planned: its story's row
+    is the branch's. Where no plan is offered, the row comes from the branch
+    rule below.
+
+    The branch rule, from the brief filed under 432. Today _branch_tree_row
+    says approved and not yet run without reading the branch, and
+    _branch_row, for a branch no tree stands on, says finished where
+    story_coordinator.completion_commits finds the story's completion and
+    approved otherwise. Both paths now use one rule: finished, waiting to
+    merge, where the branch carries the story's completion commit; otherwise
+    stopped or paused, by whether the newest of the story's escalation and
+    pause commits on the branch is an escalation (a subject
+    story_coordinator.escalated_story reads as naming the story) or a pause
+    (story_coordinator.paused_story); otherwise approved, not yet run, where
+    the branch carries the story's plan committed
+    (story_coordinator.story_on_branch); otherwise no plan on its branch. The
+    new labels are module constants beside BEING_PLANNED and the others,
+    stages of a story's life no run state records, proposed as "stopped, no
+    run folder found", "paused, no run folder found" and "no plan on its
+    branch"; none is a run status, so the scan in tests/test_capacity_pause.py
+    holding run_status.py to naming no status keeps holding. These rows are
+    aged from the branch's tip commit, as approved and finished rows are
+    today, and the run folder still comes first for a story with a tree on
+    its branch. The no-plan label is what keeps the rule from calling a
+    branch with nothing committed approved: the developer's own checkout
+    standing on a story branch, or a folder a failed approval left with its
+    plan deleted.
+
+    What waiting for approval means. The listing calls a plan waiting for
+    approval exactly where the run-time lookup, find_waiting_plan, offers it.
+    The checks approve_waiting_plan then makes when it is asked are the
+    approval's and not the listing's: a terminal to ask at, the planning
+    lock, nothing else changed in the planning worktree, a readable planning
+    record, a loadable workflow, a usable base and remote, and a story branch
+    carrying nothing the base lacks. The lock is never taken or probed and
+    the network is never reached, and the developer chose in planning to
+    keep the rest out of the listing as well and to say so wherever the
+    agreement is stated.
+
+    The sweep. The rule this story changes is what the listing calls waiting
+    for approval for a tree standing on a story branch, and what it calls a
+    story with no run folder. The search covered the source directories
+    (orchestration/, scripts/, prompts/, schemas/, workflows/, hooks/,
+    templates/), .harness/docs/ARCHITECTURE.md and tests/, and beyond them
+    README.md and the installed scripts under .harness/scripts/. In
+    orchestration/run_status.py, modified: the module docstring's bullets for
+    a tree on a story branch, a planning tree and a branch no tree stands on;
+    the comment in _branch_tree_row saying the next run offers the plan
+    again; and the docstrings of _planning_rows, _branch_tree_row,
+    _branch_row and in_flight. In orchestration/plan_approval.py, modified in
+    its docstrings only: plans_in, find_waiting_plan and waiting_among, which
+    say the listing's agreement with the lookup holds only for planning trees
+    standing on no branch and that a tree on a story branch is decided by
+    plans_in alone. In .harness/docs/ARCHITECTURE.md, modified: the
+    run_status.py entry in the module list, the table of where the work is
+    and what the row says, the AGE table's branch row, and the paragraph
+    opening "Since story-231 a waiting plan is listed under the id it
+    carries". In tests/test_the_status_lists_every_story_in_flight_wherever_its_work_lives.py
+    and tests/test_the_status_says_how_long_each_story_has_been_where_it_is.py,
+    modified: the cases expecting approved and not yet run for a branch the
+    new rule labels otherwise, an escalated branch or a branch carrying no
+    plan, are adapted, and new cases are added beside them. README.md,
+    schemas/planning-record.schema.json, scripts/l5-status and
+    tests/test_a_waiting_plan_is_found_by_the_id_it_carries.py are left
+    alone because what each says stays true, and
+    orchestration/story_coordinator.py and tests/conftest.py, which the trace
+    rather than the search turned up, are reused as they stand. The
+    architecture document's paragraphs on the approval's own failure path,
+    saying the next l5-run finds the plan waiting and offers it again, stay
+    true: they say what a failed approval leaves, which this story does not
+    change.
+
+    What the change could break. Does it add a second implementation of
+    something that exists: it is written not to. The listing asks the
+    lookup's own decision rather than writing one, reads trees through
+    planning_trees and plans_in, which every listing already reads once,
+    keeps the refusal note as _planning_rows composes it from
+    Waiting.refused, and recognises a completion, an escalation, a pause and
+    a committed plan only through the coordinator's readers; the branch rule
+    replaces two separate fallbacks with one. In the machinery that
+    validates the system, tests/conftest.py's worktree_a_run_left already
+    builds a tree at the derived path standing on the story branch, which
+    the lookup counts as a planning tree, and the status module's
+    a_story_branch, a_planning_tree and a_plan_in build the rest, so the new
+    cases use and extend those rather than writing second builders. Is there
+    another path doing the same job: yes, two pairs, each made to move
+    together. The planning-folder rows and the branch-folder row both say
+    waiting, and now ask one decision; the tree-on-branch path and the
+    no-tree path both label a story with no run folder, and now use one
+    rule. The run-time approval, the other consumer of waiting_among, is
+    unchanged, and the finished label reads the completion commits the run's
+    finished-branch refusal reads. Can the validation fail if the change is
+    wrong: each new case is built so the code before this story fails it,
+    namely copies with one in a tree on the branch (today a waiting row and a
+    note), a plan in the developer's own checkout on its branch (today
+    waiting), a plan offered from another tree (today approved, in the wrong
+    tree), a refused plan in a planning tree on a branch (today no note), and
+    each label on a checked-out finished, stopped or paused branch (today
+    approved); and an agreement case compares the listing with
+    find_waiting_plan for every plan across every kind of tree, so it fails
+    wherever the two disagree. Each absence sits beside a control the same
+    reading reports present. What it does when a value it depends on is
+    absent or unreadable: the decision reads nothing the planning-folder rows
+    do not already read; an unreadable planning record decides no id, by the
+    lookup's own rule, so the plan is listed as waiting and the approval
+    refuses on the record when it is asked, which is inside the meaning
+    above; a tree gone from disk is still listed as gone, and git failing to
+    list the trees keeps its note. What written statement it makes untrue:
+    the ones the sweep names. The question about a retry, a resume or a later
+    entry found nothing: the listing is a read-only snapshot recomputed from
+    the trees and branches as they stand, and the planning trees are read
+    once per listing and handed to every decision, so every row of one
+    listing is decided over the same reading. The questions about another
+    path and about written statements looked in the places the sweep covered
+    and, beyond them, in README.md and the installed scripts under
+    .harness/scripts/.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) In orchestration/run_status.py read the planning trees once before the tree-on-branch rows, and decide the row of a tree standing on a story branch with no run folder by plan_approval.waiting_among over them - where it offers the story's plan unrefused, list the story as waiting for approval in the tree it offers the plan from, aged from when that plan file was last written; otherwise label the story by the branch rule.
+  - (implementer) Have the planning pass read every planning tree, standing on a branch or not, so each plan it holds is put to waiting_among and listed as waiting where offered or noted where refused through _planning_rows' existing composition, and never list a planning tree standing on a branch as being planned.
+  - (implementer) Write one branch rule for a story with no run folder and use it from both _branch_tree_row and _branch_row - finished where the branch carries the story's completion commit; otherwise stopped or paused by the newest of the story's escalation and pause commits on the branch; otherwise approved where the branch carries the story's plan committed; otherwise no plan on its branch - aged from the branch's tip commit, with the new labels as module constants beside the existing ones.
+  - (implementer) Adapt the existing status cases the change breaks, those expecting approved and not yet run for an escalated branch or for a branch carrying no plan, so each builds the branch its name describes or asserts the label the new rule gives it, losing no assertion.
+  - (implementer) Rewrite the run_status.py module docstring, the comment in _branch_tree_row and the docstrings of _planning_rows, _branch_tree_row, _branch_row and in_flight, and the docstrings of plan_approval.plans_in, find_waiting_plan and waiting_among, to state that the listing asks the lookup's decision for every tree, what waiting for approval means and does not mean, and the branch rule.
+  - (tester) Write the validation in modules named for the behaviour - the agreement case, the cases for each kind of tree, the branch rule asked from both paths, the newest-commit rule and the ages of the rows the branch rule labels - reusing conftest's run-tree builders and the status module's fixtures.
+  - (documenter) In .harness/docs/ARCHITECTURE.md bring the run_status.py entry, the table of where the work is, the AGE table and the "Since story-231" paragraph in line, and record what waiting for approval means, where the approval's own checks begin, and the branch rule.
+
+acceptance_criteria:
+  - Wherever the listing shows a story as waiting for approval, plan_approval.find_waiting_plan offers that story's plan, unrefused, from the tree the row names; and for every plan held uncommitted in a tree planning created, standing on a branch or not, and for the story of every tree standing on a story branch with no run folder, where the lookup offers the plan the listing shows it as waiting for approval in the tree it is offered from.
+  - Wherever the lookup refuses a plan held in a tree planning created, standing on a branch or not, the listing shows no waiting row for that id and prints one note for it carrying the lookup's own refusal, and it prints no such note for an id the lookup does not refuse.
+  - A plan held uncommitted in the developer's own checkout, or in a tree planning did not create, standing on its story's branch, is not listed as waiting for approval.
+  - A story with a tree on its branch and no run folder, whose plan the lookup offers from another tree, is listed as waiting for approval in that other tree.
+  - A planning tree standing on a story branch is never listed as being planned, and planning trees standing on no branch keep their rows and notes exactly as before this story.
+  - A story with no run folder gets the same label whether or not a tree is checked out on its branch - finished, waiting to merge where the branch carries its completion commit; otherwise stopped where the newest of its escalation and pause commits on the branch is an escalation, and paused where it is a pause; otherwise approved, not yet run where its plan is committed on the branch; otherwise no plan on its branch.
+  - An escalation followed by a pause reads paused, a pause followed by an escalation reads stopped, and an escalation followed by a commit of neither kind reads stopped.
+  - Each row the branch rule labels is aged from the branch's tip commit, and each waiting-for-approval row from when its plan file was last written.
+  - The listing still writes no file, ref or lock in any tree or git directory, fetches nothing, contacts no remote, and takes or probes no planning lock.
+  - The docstrings of run_status.py and of plan_approval.plans_in, find_waiting_plan and waiting_among, and the architecture document, state that the listing asks the lookup's decision for every tree, that waiting for approval means the lookup offers the plan while the approval's own checks are not the listing's, and the branch rule; none still says the agreement holds only for trees standing on no branch, that a tree on a story branch is decided by the plan file alone, or that a story with a tree on its branch and no run folder is approved without its branch being read.
+
+technical_plan:
+  implementation_steps:
+    - In in_flight, call plan_approval.planning_trees once before the tree-on-branch loop and hand that reading to every decision the listing makes, the branch rows' and the planning pass's alike.
+    - In _branch_tree_row, after the missing-tree check and the run folder, ask waiting_among for the story over that reading; where it offers the plan unrefused, return a waiting row naming the tree it offers the plan from, aged from that plan file; otherwise return the branch rule's row for the tree.
+    - Drop the planning pass's skip of trees standing on a branch, so every planning tree's plans reach _planning_rows' decision and notes, and keep the being-planned row for planning trees standing on no branch only.
+    - Write the branch rule once - completion_commits for finished, the newest commit on the branch that escalated_story or paused_story reads as naming the story for stopped or paused, story_on_branch for approved, and no plan on its branch otherwise - and call it from _branch_tree_row and _branch_row, each aging its row from the branch's tip as it does today.
+    - Add the new label constants beside BEING_PLANNED and the others, with no run status spelled among them.
+    - Adapt the existing status cases that assert approved and not yet run for an escalated branch or for a branch carrying no plan, and the a_story_branch helper they build branches with, to the new rule.
+    - Rewrite the docstrings and the comment the sweep names in run_status.py and plan_approval.py.
+  likely_file_changes:
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: The tree-on-branch row asks waiting_among over the planning trees read once, the planning pass reads every planning tree, one branch rule labels a story with no run folder on both paths with the new label constants, and the module docstring, the _branch_tree_row comment and the docstrings of _planning_rows, _branch_tree_row, _branch_row and in_flight say so.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: The docstrings of plans_in, find_waiting_plan and waiting_among state that the listing asks this decision for every tree and what waiting for approval means; nothing else in the module changes.
+    - file: tests/test_the_status_lists_every_story_in_flight_wherever_its_work_lives.py
+      stage: implementer
+      reason: Adapts the cases expecting approved and not yet run for a branch the new rule labels otherwise - test_a_story_branch_no_tree_stands_on_is_finished_or_approved_by_its_commits and test_every_value_the_listing_reads_comes_from_the_targets_configuration build the approved story's branch as an escalation, test_a_tree_on_a_story_branch_with_no_run_folder_anywhere_is_approved_not_yet_run and the control in test_a_tree_on_its_story_s_branch_holding_that_story_s_plan_uncommitted_is_waiting build a branch carrying no plan - and the a_story_branch helper they build branches with.
+      reverting_breaks_the_suite: Each of these cases asserts approved and not yet run for a branch that the deliberate change to orchestration/run_status.py in this same story labels stopped or no plan on its branch, so they go red the moment that change lands, and reverting their adaptation restores a red suite rather than a green one.
+    - file: tests/test_the_status_says_how_long_each_story_has_been_where_it_is.py
+      stage: implementer
+      reason: Adapts test_a_branch_with_no_run_is_aged_from_its_tip_commit, which asserts approved and not yet run for an escalated branch with a tree on it, to the label the new rule gives that branch, keeping its age assertions.
+      reverting_breaks_the_suite: The case asserts approved and not yet run for an escalated branch under a tree, which the deliberate change to orchestration/run_status.py in this same story labels stopped, so it goes red when that change lands and reverting the adaptation leaves the suite red.
+    - file: tests/test_the_status_says_waiting_only_where_running_the_story_offers_the_plan.py
+      stage: tester
+      reason: The agreement case across every kind of tree, and the cases for copies with one in a tree on the branch, a plan in the developer's own checkout and in a tree planning did not create on its branch, a plan offered from another tree, a refused plan in a planning tree on a branch, and the being-planned row kept to trees standing on no branch.
+    - file: tests/test_a_story_with_no_run_folder_is_labelled_from_what_its_branch_carries.py
+      stage: tester
+      reason: Each label asked with a tree checked out on the branch and with none, the newest-commit rule for escalations and pauses, and the ages of the rows the branch rule labels.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The run_status.py entry, the table of where the work is and what the row says, the AGE table's branch row and the "Since story-231" paragraph brought in line, with what waiting for approval means, where the approval's own checks begin, and the branch rule recorded.
+
+scope:
+  modify:
+    - orchestration/run_status.py
+    - orchestration/plan_approval.py
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_the_status_lists_every_story_in_flight_wherever_its_work_lives.py
+    - tests/test_the_status_says_how_long_each_story_has_been_where_it_is.py
+    - tests/test_the_status_says_waiting_only_where_running_the_story_offers_the_plan.py
+    - tests/test_a_story_with_no_run_folder_is_labelled_from_what_its_branch_carries.py
+  do_not_modify:
+    - orchestration/story_coordinator.py (its readers of what a branch carries - completion_commits, escalated_story, paused_story, story_on_branch and the history read behind them - are reused as they stand, because the run's finished-branch refusal, the resume and the run-time lookup read the same commits, and what they recognise must not move)
+    - tests/conftest.py (its shared run-tree builders, worktree_a_run_left and run_root_for, serve every module that builds a run's tree, and worktree_a_run_left already builds the planning tree standing on its branch that the new cases need)
+    - tests/test_a_waiting_plan_is_found_by_the_id_it_carries.py (it holds the run-time lookup's own decision, which this story uses and does not change; the listing's agreement with that decision is asserted beside the listing)
+    - README.md (its one-line summary of what l5-status lists names states the listing still shows, written for a stranger rather than as the list of labels, which the architecture document carries)
+    - schemas/planning-record.schema.json (the planning record's contract, whose sentence that l5-status reads the record for the id a worktree holds stays true)
+    - scripts/l5-status (a thin entry point whose usage text describes the listing in terms that stay true)
+
+verification_requirements:
+  - Confirm the suite passes in the tree the tester left and in the clean clone.
+  - Confirm each acceptance criterion against the code and the validation, and that each new case would fail against the code at the story's starting revision, with the absence it asserts sitting beside a control the same reading reports present.
+  - Confirm, by comparing the story's starting and finishing revisions, that orchestration/plan_approval.py changed in its docstrings only, so the lookup, the run-time approval and everything they print are as they were.
+  - Confirm the rows and notes for planning trees standing on no branch are unchanged, and that the existing cases asserting them pass with their assertions as they were.
+  - Confirm each existing case adapted for the branch rule asserts the new rule for the branch it builds, and that no test function or assertion was removed or weakened.
+  - Confirm the new labels are module constants the tests read rather than spell, and that run_status.py still names no run status.
+  - Confirm by reading that each statement the description names as made untrue was corrected, and that the files it leaves alone still say nothing the change made untrue.
+
+constraints:
+  - orchestration/plan_approval.py changes in its docstrings only, so the lookup, the run-time approval and everything they print decide and say exactly what they did.
+  - The listing stays read-only and offline - no file, ref or lock written in any tree or git directory, no fetch, no remote, no tracker command, no transport, and no planning lock taken or probed.
+  - A note keeps the lookup's own refusal text, composed once as _planning_rows composes it, and no second wording of a refusal is written.
+  - A completion commit, an escalation commit, a pause commit and a committed plan are recognised only through the coordinator's readers (completion_commits, escalated_story, paused_story and story_on_branch), and no second pattern for any of them is written.
+  - One rule labels a story with no run folder, used from both the tree-on-branch path and the no-tree path, and the run folder still comes first for a story with a tree on its branch.
+  - The new labels are module constants read by the tests, no run status value is spelled in run_status.py, and no test pins a label, a configured value or a branch prefix.
+  - Existing tests are adapted to the new rule and never weakened, skipped or deleted.
+  - Every place the listing reads - the stories directory, the branch prefix, where worktrees live, the base and its remote - comes from the target's configuration or git, as before.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 20:28:14
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 440
