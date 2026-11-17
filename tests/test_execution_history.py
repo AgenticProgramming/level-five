@@ -671,6 +671,11 @@ OPTIONAL_FIELDS = {
     # decision's own words, which the decision log keeps.
     "finding", "question", "answer", "source", "rationale", "confidence",
     "blast_radius", "rejection",
+    # What a verification made of one finding the run left, on the entry
+    # appended for it at completion, which the judgement log keeps: the
+    # finding's slug, which way it went, the verification's words, any
+    # restatement and the finding as written.
+    "slug", "judgement", "judgement_words", "restatement", "finding_as_written",
 }
 
 

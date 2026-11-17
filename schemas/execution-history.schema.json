@@ -51,6 +51,7 @@
           "decision-refused",
           "decision-recorded",
           "decision-rejected",
+          "finding-judged",
           "self-routed",
           "budget-stopped",
           "capacity-paused",
@@ -187,6 +188,26 @@
       "rejection": {
         "type": "string",
         "description": "Why the verification a decided repair returned to rejected the decision, in that verification's own words. Present on the decision-rejected entry alone, which is a record of its own: the decision's entry is never rewritten."
+      },
+      "slug": {
+        "type": "string",
+        "description": "The slug of a finding the run's verifications left, on the finding-judged entry appended for it at completion, as the inspection or the checking stage wrote it. Present on that entry alone."
+      },
+      "judgement": {
+        "type": "string",
+        "description": "Which way the verification decided that left finding — left to be filed, abandoned and left to be filed, dropped as not worth filing, dropped as wrong on the evidence, or left unclassified, the last being one of the checking stage's own findings left without a classification a brief can be filed from. It is the verification's decision and not the filing's outcome: the entry is appended before the completion commit and the filing runs after it, and whether a left finding's brief reached the queue is recorded by the completion filing's own inspection-filed entry. Present on the finding-judged entry alone, and routed on by nothing."
+      },
+      "judgement_words": {
+        "type": "string",
+        "description": "What the verification said of that finding, in its own words — the latest declining verdict's reason or drop, or the coordinator's ground for an abandonment, a refusal, a rejected decision or a fix never started — or that it recorded none. Present on the finding-judged entry alone; kept because once the run directory is gone nothing else holds these words."
+      },
+      "restatement": {
+        "type": "object",
+        "description": "The finding restated in the verification's own words — a body, and a title where one was given — which the brief filed for it carries in place of the inspection's. Present on a finding-judged entry only where the latest declining verdict restated the finding."
+      },
+      "finding_as_written": {
+        "type": "object",
+        "description": "The finding as the inspection or the checking stage wrote it, on a finding-judged entry wherever nothing else will hold it: a finding dropped either way, one of the checking stage's own left without a usable classification, and one whose words a restatement replaced. Absent where the filed brief carries the finding's own words."
       }
     }
   }
