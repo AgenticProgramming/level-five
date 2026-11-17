@@ -114,6 +114,13 @@ from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
 from test_a_small_finding_is_repaired_or_dropped_never_filed import (
     sentence_carrying,
 )
+from test_a_test_copying_a_declared_value_fails_verification import (
+    COPY_RULE_OPENING,
+    DECLARATIONS,
+    DECLARED_VALUE,
+    GUIDANCE,
+    repository_testing_standard,
+)
 from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures used by name
     filings,
     no_model,
@@ -1803,15 +1810,30 @@ def test_the_checking_stage_declares_a_send_back_budget_of_its_own(name):
 
 
 def test_the_testing_standard_says_no_test_pins_a_configurable_value():
-    standard = flowed((REPO_ROOT / ".harness" / "standards" / "testing.md")
-                      .read_text(encoding="utf-8"))
-    rule = sentence_carrying(standard, "No test pins a configurable value")
+    """The rule covers every value declared outside a test and not
+    configuration alone — a configurable value is one declared value among
+    the rest — and keeps the guidance it carried before story-237 widened it,
+    with the sentence that widening added: read the value where it is
+    declared or supply one's own in a fixture and assert the behaviour it
+    governs, hold a comparison against an older revision to the story that
+    made the change rather than to the current file, and rewrite a copy a
+    change breaks to accept any value rather than retyping it. The standard is
+    read as the stages receive it, from the directory the configuration names,
+    and the guidance is the guidance the module stating story-237's criteria
+    declares, so rewording it is one edit. The rule as it stood before opened
+    "No test pins a configurable value" and named configuration alone, so a
+    standard reading that way has no sentence carrying the widened opening and
+    no sentence saying what a declared value is."""
+    standard = flowed(repository_testing_standard())
+    rule = sentence_carrying(standard, COPY_RULE_OPENING)
     assert rule
-    reads = sentence_carrying(standard, "reads the value from where it is declared")
-    assert "supplies its own in a fixture" in reads
-    held = sentence_carrying(standard, "against an older revision of itself")
-    assert "the revisions of the story that made it" in held
-    assert "never to the current file" in held
+    declared = sentence_carrying(standard, DECLARED_VALUE)
+    for declaration in DECLARATIONS:
+        assert declaration in declared, (declaration, declared)
+    for opening, claims in GUIDANCE.items():
+        carrying = sentence_carrying(standard, opening)
+        for claim in claims:
+            assert claim in carrying, (opening, claim, carrying)
 
 
 # ==========================================================================

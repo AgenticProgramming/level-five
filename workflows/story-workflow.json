@@ -121,7 +121,7 @@
           },
           "validation": {
             "stage": "tester",
-            "when": "the defect is in the tests themselves: a wrong, missing or fragile assertion, an assertion that cannot fail, or coverage that does not exercise what it claims"
+            "when": "the defect is in the tests themselves: a wrong, missing or fragile assertion, an assertion that cannot fail, a test that holds a value declared outside it to a typed copy, or coverage that does not exercise what it claims"
           },
           "documentation": {
             "stage": "documenter",

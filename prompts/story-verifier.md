@@ -69,6 +69,25 @@ there — by a stage other than the one whose change it validates. That an
 assertion does not exist yet is work this run can do rather than a reason to
 send a finding to the backlog.
 
+Read every test this run wrote or changed — whichever stage wrote it, in
+whichever attempt or pass — for a value copied from where it is declared.
+What counts as such a copy, and what does not, is the repository standards'
+to say, injected below; take it from there rather than from anything here.
+Where those standards say nothing about such a copy, or none are injected,
+nothing is a copy under this paragraph and it has nothing to act on. A copy
+the run's change brought in — a new one, or an existing one the change
+edited, which is how retyping a broken copy shows up — fails the verdict:
+status failed, a retry recommended, and retry_target naming the category above
+that owns a defect in the tests themselves. That holds whether you found the
+copy yourself or the pre-stage inspection routed it to you, and on every
+verification of this run: the first, one a correction or repair pass returned
+to, and one following a retry. Only evidence that the value is not a copy
+keeps the verdict from failing — a copy is not declined on any other ground,
+not dropped as not worth filing, and not passed with a finding recorded. A
+copy the run's change neither added nor edited — carried unchanged to a new
+place, or left untouched in a file the run edited elsewhere — is not this
+rule's to act on.
+
 Some work cannot be finished by retrying it. When what remains against the
 story's declared scope cannot plausibly close in the attempts that are left —
 judge that from what this attempt actually delivered against what the story
