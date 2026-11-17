@@ -382,12 +382,16 @@ CLASSIFICATION = {
     "test_a_failed_board_read_is_tried_again.py": ONLY_STOPS_A_HANG,
     "test_a_kind_missing_from_the_list_is_tried_as_an_old_name.py":
         ONLY_STOPS_A_HANG,
+    "test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py":
+        ONLY_STOPS_A_HANG,
     "test_inspection.py": ONLY_STOPS_A_HANG,
     "test_opportunistic_sweep.py": ONLY_STOPS_A_HANG,
     "test_outbox.py": ONLY_STOPS_A_HANG,
     "test_planner_injection.py": ONLY_STOPS_A_HANG,
     "test_planner_receives_the_standards.py": ONLY_STOPS_A_HANG,
     "test_stage_output_ownership.py": ONLY_STOPS_A_HANG,
+    "test_terminal_sessions_start_in_the_declared_permission_mode.py":
+        ONLY_STOPS_A_HANG,
     "test_the_queue_holds_work_and_the_index_holds_receipts.py":
         ONLY_STOPS_A_HANG,
     "test_workflow_proposal.py": ONLY_STOPS_A_HANG,
