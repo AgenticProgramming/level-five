@@ -150,6 +150,7 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import harness_config  # noqa: E402
+import plan_approval  # noqa: E402
 import plan_commit  # noqa: E402
 import plan_validation  # noqa: E402
 import story_coordinator  # noqa: E402
@@ -1993,7 +1994,15 @@ def test_report_prints_and_returns_on_the_refusing_path_exactly_as_today(
     summary = f"l5-plan: committed nothing; {path} remain in the working tree.\n"
     kept = (f"l5-plan: kept the worktree {empty}; "
             "the artifacts are in it, waiting on repair.\n")
-    assert printed.out.endswith(summary + kept)
+    # Since story-231 a refusal that leaves the plan uncommitted names, between
+    # the two, the command that offers it for approval later, for the id it
+    # carries, in the one sentence both approval places compose the same way.
+    # Nothing beside the plan is changed in this root, so that sentence is the
+    # whole of what is said there.
+    offer = (f"l5-plan: "
+             f"{plan_approval.offer_sentence(L5_PLAN_SCRIPT.HARNESS_ROOT, path.stem)}\n")
+    assert printed.out.endswith(summary + offer + kept)
+    summary += offer
     # Since story-087 the refusing path says one more thing when nothing
     # stamped a mandate, and since story-088 that is the headless case rather
     # than this one: this call approves at a terminal, so a mandate *was*

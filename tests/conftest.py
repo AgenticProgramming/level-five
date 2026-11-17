@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,15 +32,18 @@ import worktrees  # noqa: E402
 # --------------------------------------------------------------------------
 # The ceiling on inconclusive results.
 #
-# Imported by name rather than re-declared here, because pytest finds a hook by
-# looking for it as an attribute of this module and the bodies belong beside
-# the helper whose reports they count. Both are read on the controller: the
-# first accumulates every worker's report, the second decides the count once.
+# Installed from the one statement of its hooks in `tests/machine_load.py`
+# rather than imported or re-declared here hook by hook: pytest finds a hook by
+# looking for it as an attribute of this module, the bodies belong beside the
+# helper whose reports they count, and the suites
+# `tests/test_no_test_bounds_the_machine.py` builds install the same set the
+# same way, so a hook added there reaches this file and those suites alike.
 # `tests/machine_load.py` says what the distinction is and why the ceiling is
 # not advisory; `tests/test_no_test_bounds_the_machine.py` shows it firing.
 # --------------------------------------------------------------------------
-from machine_load import (pytest_runtest_logreport,  # noqa: E402,F401
-                          pytest_sessionfinish)
+import machine_load  # noqa: E402
+
+machine_load.install_the_ceiling(globals())
 
 
 # --------------------------------------------------------------------------
@@ -1641,6 +1645,28 @@ def answering_guidance(verdict: dict, run_dir: Path, *,
     if not entries or verdict.get("status") != "failed":
         return verdict
     return {**verdict, "guidance_outcomes": echo_guidance(entries, unmet=unmet)}
+
+
+class TimeModuleWith:
+    """The time module as one orchestration module reads it, with the
+    functions named here replaced and every other one the real module's.
+
+    Installed with `monkeypatch.setattr(module, "time", ...)`, so only that
+    module's reads move: a stage clock read off a counter a test advances, or
+    the moment a claim is judged against, without anything here waiting and
+    without reaching into the clock every other module in the process reads.
+    It replaces readings rather than reading anything itself, which is what
+    keeps a module using it off `tests/test_no_test_bounds_the_machine.py`'s
+    list of modules that read a clock.
+    """
+
+    def __init__(self, **replaced):
+        self._replaced = dict(replaced)
+
+    def __getattr__(self, name: str):
+        if name in self._replaced:
+            return self._replaced[name]
+        return getattr(time, name)
 
 
 @pytest.fixture

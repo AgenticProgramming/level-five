@@ -20,8 +20,8 @@ asserted:
     different one. The teardown is the only difference between the two runs,
     so the teardown is what substitutes the status.
   * **the deadline.** A child that never exits is reported as a failure naming
-    the deadline that expired, and its process group is killed rather than
-    left running.
+    the deadline that expired -- never as a skip -- and its process group is
+    killed rather than left running.
   * **silence is not end of output.** A child that says nothing for longer
     than a window of silence and then exits is drained to its true status and
     its whole output, where the same child through a windowed teardown is cut
@@ -45,20 +45,40 @@ reports the violation it exists to catch:
     module has stopped reading.
 
 The children driven here are of this module's making: short scripts run under
-`sys.executable` on a pty this module opens. One precondition below does depend
-on the machine: every case needs its child to have announced itself before the
+`sys.executable` on a pty this module opens. One precondition below depends on
+the machine: every case needs its child to have announced itself before the
 parent signals it, and `start_child` waits `ANNOUNCE_DEADLINE` for that
 announcement. A child that has not spoken by then is killed and reaped exactly
 as before, and what is reported is `machine_load.inconclusive` rather than a
 failure -- the test never reached the teardown it exists to be about, so a
 failure would say the teardown is broken when what happened is that the run
-could not be conducted. Nothing else here depends on machine load, on the rest
-of the suite, or on any timing a test cannot control: `HANDLER_DELAY` and
-`WINDOWED_TEARDOWN_SILENCE` order two events by construction rather than by
-winning a race, `before_announcing` orders a child's own setup ahead of the
-signal the same way and the control beside it puts that setup behind a sleep no
-signalled child returns from, and the deadline case drives `drain` against a
-child that never exits at all.
+could not be conducted.
+
+How slowly a child runs decides nothing else about it. Every child whose case
+depends on something has it in place before it announces itself: the signalled
+children's exit-time callback registered and their output held unflushed in
+stdout's buffer, and the windowed control's child's first line written. The
+announcement goes to stderr, whose buffer is separate from stdout's, so
+announcing flushes nothing a case holds, and `start_child` keeps what a child
+said before its announcement as well as after it. A child the parent acts on
+the instant it announces is therefore acted on with its setup done, however
+slowly it got there. The control beside the registration case puts that
+registration behind a sleep no signalled child returns from, and the deadline
+case drives `drain` against a child that never exits at all, so neither
+depends on how quickly a child runs either.
+
+What remains are two margins on the parent's side rather than the child's. A
+signalled child waits `HANDLER_DELAY` before it exits, and the early-close
+control closes the master in the statement after it sends the signal. The
+windowed control's child goes silent once it has announced itself, with its
+first line already written; the control gives up after
+`WINDOWED_TEARDOWN_SILENCE`, a quarter of that silence, and reads its status
+with the rest of the silence to spare. A child slow to get there only
+lengthens the silence, so that margin is the parent's alone. A parent
+descheduled for longer than its margin at that point would see its control
+fail. No arrangement of one child closes that, because each pair exists to
+show the same child behaving differently under two teardowns, and when the
+teardown acts is the difference being shown.
 """
 import ast
 import inspect
@@ -130,27 +150,33 @@ def _appended(fragment: str) -> str:
 def child_source(body: str, *, before_announcing: str = "") -> str:
     """A child that announces itself, then runs `body`.
 
-    The announcement is flushed so the parent can wait for the child to be
-    running before it signals; anything the body writes afterwards has no
-    newline and so stays in the interpreter's own buffer, which is the
-    condition the substitution needs -- output that has left the buffer for
-    the kernel is already written and there is nothing left to fail at exit.
+    The announcement goes to stderr and is flushed there, so the parent can
+    wait for the child to be running before it acts on it. It goes to stderr
+    because that stream's buffer is separate from stdout's: announcing flushes
+    nothing a child holds in stdout's buffer, so output written there with no
+    newline stays in the interpreter's own buffer across the announcement,
+    which is the condition the substitution needs -- output that has left the
+    buffer for the kernel is already written and there is nothing left to fail
+    at exit. Both streams are the same pty, so the parent reads the
+    announcement wherever it went.
 
     `before_announcing` is where a case puts whatever its child must already
-    have in place to be signalled at all -- an exit-time callback registered,
-    say. The announcement is the child's claim to be *ready for the signal*
-    rather than merely to have started, because the parent signals the instant
-    it reads "ready": setup left in `body` is setup a child descheduled
-    between the flush and its first line has not reached when the signal
-    arrives, and the case then observes a child signalled too early rather
-    than the teardown it exists to be about. That is not hypothetical -- a
-    registration in `body` cost a clean-clone run of this suite one failure,
-    the child taking the signal with nothing registered, exiting with the
-    signal's own status and writing nothing at all. The window is a couple of
-    bytecodes wide and an `import` sits inside it, which is enough under a
-    loaded machine; closing it is cheaper than tolerating it, and a bound
-    would only have moved the load at which it reopens. A case with nothing to
-    set up passes nothing and gets exactly the child it got before.
+    have in place when the parent acts on it -- an exit-time callback
+    registered, output held unflushed, or a line written before the window a
+    control opens on the announcement. The announcement is the child's claim to
+    be *ready for what the parent does next* -- the signal, or the window --
+    rather than merely to have started, because the parent acts the instant it
+    reads "ready": setup left in `body` is setup a child descheduled between
+    the flush and its first line has not reached when the parent acts, and the
+    case then observes a child acted on too early rather than the teardown it
+    exists to be about. That is not
+    hypothetical -- a registration in `body` cost a clean-clone run of this
+    suite one failure, the child taking the signal with nothing registered,
+    exiting with the signal's own status and writing nothing at all. The
+    window is a couple of bytecodes wide and an `import` sits inside it, which
+    is enough under a loaded machine; closing it is cheaper than tolerating
+    it, and a bound would only have moved the load at which it reopens. A case
+    with nothing to set up passes nothing.
     """
     setting_up = textwrap.dedent(f"""\
         import signal, sys, time
@@ -167,32 +193,44 @@ def child_source(body: str, *, before_announcing: str = "") -> str:
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
         """)
     announcing = textwrap.dedent("""\
-        sys.stdout.write("ready\\n")
-        sys.stdout.flush()
+        sys.stderr.write("ready\\n")
+        sys.stderr.flush()
         """)
     return (setting_up + _appended(before_announcing)
             + announcing + _appended(body))
 
 
-#: Buffers a short line and waits for the signal.
+#: What the child below holds in stdout's buffer when it is signalled.
+PENDING_OUTPUT = "pending output with no newline"
+
+#: Holds a short line unflushed in stdout's buffer before it announces itself,
+#: so a signal that reaches it at all finds the line there, and then waits for
+#: the signal.
 CHILD_HOLDING_UNFLUSHED_OUTPUT = child_source(
-    'sys.stdout.write("pending output with no newline")\n'
-    'time.sleep(30)')
+    'time.sleep(30)',
+    before_announcing=f'sys.stdout.write("{PENDING_OUTPUT}")')
 
-#: Never exits and never says anything more, so only a deadline ends it.
+#: Never exits and never says anything more, so only a deadline ends it. It
+#: ignores the interrupt from before it announces, so nothing a parent sends
+#: once it has heard the announcement ends it either.
 CHILD_THAT_NEVER_EXITS = child_source(
-    'signal.signal(signal.SIGINT, signal.SIG_IGN)\n'
-    'time.sleep(600)')
+    'time.sleep(600)',
+    before_announcing='signal.signal(signal.SIGINT, signal.SIG_IGN)')
 
-#: Says something, says nothing for longer than a window of silence, then says
-#: the rest and exits of its own accord.
+#: Says something before it announces itself, says nothing after announcing for
+#: longer than a window of silence, then says the rest and exits of its own
+#: accord. The first line goes ahead of the announcement because the windowed
+#: control opens its window the instant it reads "ready": a line written after
+#: it is a line a child descheduled at that point has not written when the
+#: window closes, and the control would then fail on the child's speed rather
+#: than on the teardown.
 CHILD_SILENT_THEN_EXITING = child_source(
-    'sys.stdout.write("before the silence\\n")\n'
-    'sys.stdout.flush()\n'
     f'time.sleep({WINDOWED_TEARDOWN_SILENCE * 4})\n'
     'sys.stdout.write("after the silence\\n")\n'
     'sys.stdout.flush()\n'
-    'sys.exit(7)')
+    'sys.exit(7)',
+    before_announcing=('sys.stdout.write("before the silence\\n")\n'
+                       'sys.stdout.flush()'))
 
 #: What a child writes at interpreter shutdown, after its status is settled.
 #: Named once because two cases below read for it and a third asserts where in
@@ -208,7 +246,7 @@ REGISTERS_AT_EXIT = (
 #: The two markers the pair is told apart by. Substrings of `child_source`'s
 #: own output rather than of any body, so a reader can say which side of the
 #: announcement a child's registration fell on.
-ANNOUNCEMENT = 'sys.stdout.write("ready'
+ANNOUNCEMENT = 'sys.stderr.write("ready'
 REGISTRATION = "atexit.register("
 
 #: Registers its exit-time callback *before* announcing itself, so a signal
@@ -243,11 +281,15 @@ def without_the_registration(source: str) -> str:
 def start_child(source: str):
     """Start a child on a pty of this module's making, running once it is.
 
-    Returns the child, its pty master, and whatever the child had already said
-    by the time it announced itself. That third value is returned rather than
-    discarded because a single read of the pty can carry the announcement and
-    the child's next line together, and a test that asserts on what a teardown
-    read would otherwise be missing a line this helper swallowed.
+    Returns the child, its pty master, and everything this helper read while
+    waiting for the announcement, with the announcement itself taken out: what
+    the child said before "ready" as well as whatever followed it in the same
+    read. That third value is returned rather than discarded because a child
+    can write a line ahead of its announcement -- a case's `before_announcing`
+    is where it goes when the parent depends on it -- and a single read of the
+    pty can carry the announcement and the child's next line together, so a
+    test that asserts on what a teardown read would otherwise be missing a line
+    this helper swallowed.
     """
     master, slave = pty.openpty()
     process = subprocess.Popen(
@@ -295,8 +337,8 @@ def start_child(source: str):
     # Split on the announcement alone, not on the newline after it: a pty
     # translates the child's "\n" into "\r\n" on its way out, so a separator
     # carrying the newline matches nothing and would silently return "".
-    _, _, spoken = announcement.decode(errors="replace").partition("ready")
-    return process, master, spoken
+    before, _, after = announcement.decode(errors="replace").partition("ready")
+    return process, master, before + after
 
 
 def teardown_that_closes_the_master_early(process, master: int) -> int:
@@ -354,7 +396,7 @@ def test_the_shipped_teardown_reads_back_the_signals_own_status():
     # `drain` still returns the child's status *and* its decoded output, so
     # every existing call site's unpacking is unchanged. The buffered line the
     # child was holding reaches the parent because the master outlives it.
-    assert "pending output with no newline" in output
+    assert PENDING_OUTPUT in output
 
 
 def test_a_teardown_that_closes_the_master_early_substitutes_the_status():
@@ -481,14 +523,17 @@ def test_a_child_that_never_exits_fails_naming_the_deadline():
     # that has stopped seeing anything.
     assert process_group_is_alive(pgid)
 
-    # `expiry_is_the_claim` because here it is: the child is one that never
-    # exits, driven against a deadline chosen to expire, so the expiry is what
-    # this test asserts rather than a precondition it failed to reach. Every
-    # other caller of `drain` means the opposite by an expiry and gets the
-    # inconclusive report instead.
-    with pytest.raises(AssertionError) as raised:
-        drain(process, master, deadline=1.0, expiry_is_the_claim=True)
+    # The child is one that never exits, driven against a deadline chosen to
+    # expire. An expiry is a failure for every caller of `drain` -- the
+    # deadline is the floor under a hang, and nothing a caller passes makes it
+    # a skip. A skip is caught beside the failure so that one reddens this case
+    # rather than being reported as a skip of it.
+    with pytest.raises((AssertionError, pytest.skip.Exception)) as raised:
+        drain(process, master, deadline=1.0)
 
+    assert raised.type is AssertionError, (
+        f"the expiry was reported as something other than a failure: "
+        f"{raised.type.__name__}: {raised.value}")
     assert "1s" in str(raised.value), (
         f"the failure did not name the deadline that expired: {raised.value}")
     assert not process_group_is_alive(pgid)

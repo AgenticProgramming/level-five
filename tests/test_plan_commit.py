@@ -469,6 +469,56 @@ def remote_refs(remote: Path) -> dict:
     return dict(line.split() for line in listed.stdout.splitlines() if line.strip())
 
 
+def refuse_updates_of(remote: Path, branch: str) -> Path:
+    """A pre-receive hook refusing any push that moves `branch` once it exists,
+    and accepting its creation and everything else.
+
+    Since story-231 a session whose plan carries an id other than the one it
+    reserved claims that id before anything is asked, by creating the branch's
+    ref at the base, so a hook refusing every push to the branch refuses the
+    claim and ends the session before the plan push a caller is asking about.
+    A ref whose old value is all zeros is being created — the claim — and
+    anything else is the plan push onto it.
+    """
+    hook = remote / "hooks" / "pre-receive"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\n"
+        "while read old new ref; do\n"
+        f'  if [ "$ref" = "refs/heads/{branch}" ]; then\n'
+        '    case "$old" in\n'
+        '      *[!0]*) echo "refusing $ref" >&2; exit 1 ;;\n'
+        "    esac\n"
+        "  fi\n"
+        "done\n"
+        "exit 0\n",
+        encoding="utf-8")
+    hook.chmod(0o755)
+    return hook
+
+
+def give_back_a_kept_session(planning: "Planning", printed: str,
+                             story_id: str = "story-900") -> None:
+    """Remove the worktree a refused session kept, and delete the claim on
+    `story_id` it holds on the remote.
+
+    Since story-231 a session whose plan carries an id other than the one it
+    reserved claims the carried id, and a refusal keeps that claim with the
+    worktree, so a later session writing the same id is refused the claim:
+    that id is held by the plan waiting in the kept worktree. A control that
+    wants the state the first session started from, rather than the one it
+    left, gives both back first. The deletion is asserted to succeed, which it
+    does only where the ref was there to delete.
+    """
+    tree = kept_worktree_in(printed)
+    removed = planning.git("worktree", "remove", "--force", str(tree))
+    assert removed.returncode == 0, removed.stderr
+    (remote,) = planning.git("remote").stdout.split()
+    deleted = planning.git("push", "-q", remote, "--delete",
+                           planning.planned_branch(story_id))
+    assert deleted.returncode == 0, deleted.stderr
+
+
 def refs_carrying_a_new_commit(planning: "Planning", before: dict) -> dict:
     """The refs the remote gained or moved that hold a commit this run made.
 
@@ -715,43 +765,44 @@ def test_a_rejected_push_leaves_the_commit_intact_and_unamended(
     Since story-117 the plan is committed on a story branch of its own rather
     than on `main`, so a diverged `main` is no longer a push this could be
     rejected by. What rejects it here is the remote itself: a hook that refuses
-    the branch this plan is committed to and accepts everything else, so the
-    reservation still lands and the plan push is what comes back rejected. The
-    subject is unchanged: a rejected push leaves the commit where it is.
+    an update of the branch this plan is committed to and accepts everything
+    else, so the reservation still lands and the plan push is what comes back
+    rejected. Since story-231 the session's plan carries an id other than the
+    one it reserved, so that branch's ref is created first, as the claim on the
+    carried id, and the hook lets the creation through. The subject is
+    unchanged: a rejected push leaves the commit where it is.
     """
     remote = planning.remote
     refused_branch = story_coordinator.story_branch(
         harness_config.load_config(planning.root), "story-900")
-    hook = remote / "hooks" / "pre-receive"
-    hook.parent.mkdir(parents=True, exist_ok=True)
-    hook.write_text(
-        "#!/bin/sh\n"
-        "while read old new ref; do\n"
-        f"  if [ \"$ref\" = \"refs/heads/{refused_branch}\" ]; then\n"
-        "    echo \"refusing $ref\" >&2; exit 1\n"
-        "  fi\n"
-        "done\n"
-        "exit 0\n",
-        encoding="utf-8")
-    hook.chmod(0o755)
+    refuse_updates_of(remote, refused_branch)
     refs_before = remote_refs(remote)
 
     result = run_plan(planning, L5_STUB_WRITE=writes(
         (".harness/stories/story-900.yaml", artifact())))
 
     assert result.returncode != 0
-    assert planning.planned_paths() == [".harness/stories/story-900.yaml"]
-    assert planning.planned_subject().startswith("Plan story-900")
+    # Read off the local story branch by name: the remote holds a ref of that
+    # name too now, the claim, which is where `planned_paths` would look.
+    local = planning.planned_branch()
+    assert committed_paths(planning.root, local) == [".harness/stories/story-900.yaml"]
+    assert planning.subject(local).startswith("Plan story-900")
     assert "origin" in result.stdout \
         and planning.planned_branch() in result.stdout
     # Nothing was rolled back, amended or reset: the artifact is still in the
     # tree the session wrote it in, that tree is otherwise clean, and the only
-    # ref the remote gained is the reservation the claim created.
+    # ref the remote gained is the claim on the carried id, still at the base
+    # it was claimed at rather than at the plan commit the push carried.
     worktree = worktrees.find(planning.root, planning.planned_branch())
     assert worktree is not None, "the worktree was removed after a failed push"
     assert (worktree / ".harness" / "stories" / "story-900.yaml").is_file()
     assert planning.git("-C", str(worktree), "status", "--porcelain").stdout == ""
-    assert f"refs/heads/{planning.planned_branch()}" not in remote_refs(remote)
+    claim = f"refs/heads/{planning.planned_branch()}"
+    after = remote_refs(remote)
+    assert set(after) - set(refs_before) == {claim}, after
+    assert after[claim] == refs_before["refs/heads/main"]
+    assert after[claim] != planning.git(
+        "rev-parse", planning.planned_branch()).stdout.strip()
 
 
 # --------------------------------------------------------------------------
@@ -831,36 +882,80 @@ def test_more_than_one_new_artifact_is_one_commit_naming_each(planning: Planning
 # --------------------------------------------------------------------------
 
 
-def run_plan_on_a_pty(planning: Planning, *, reply: str = "", **stub):
-    """Run l5-plan with a pty for stdin, stdout and stderr.
+#: What every program a pty case may interrupt is started through: a short
+#: interpreter that puts SIGINT back at its default disposition, unblocks it,
+#: and then becomes the program by exec, keeping its pid. The disposition
+#: survives the exec, and an interpreter that starts with SIGINT at its default
+#: installs the handler that turns it into `KeyboardInterrupt`.
+#:
+#: It exists because of how a suite is often started. A command run with `&`
+#: from a non-interactive shell script starts with SIGINT ignored; a Python
+#: interpreter that starts that way leaves it ignored rather than installing
+#: its handler, and the disposition passes through fork and exec to everything
+#: beneath it. An l5 script started straight from such a pytest never hears
+#: the interrupt its case sends, waits at its question until `drain`'s
+#: deadline, and the case fails for a reason that has nothing to do with the
+#: script. Through this, the script starts with interrupts as a developer's
+#: terminal gives them, whatever this process inherited, so how the suite was
+#: launched decides nothing.
+#:
+#: An exec rather than `preexec_fn`: Python documents `preexec_fn` as unsafe in
+#: a process with threads, and an xdist worker has threads.
+WITH_INTERRUPTS_AT_THEIR_DEFAULT = (
+    "import os, signal, sys\n"
+    "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+    "signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})\n"
+    "os.execv(sys.argv[1], sys.argv[1:])\n")
+
+
+def start_on_a_pty(command: list[str], *, cwd: Path, env: dict,
+                   reply: str = ""):
+    """Start `command` on a pty, in a session of its own, with SIGINT at its
+    default disposition, and return the child and the pty master.
+
+    The one way a case starts a program it means to interrupt. `command[0]` is
+    the program to become, by path, since an exec searches nothing. The child
+    leads a session and so a process group of its own, which is what lets a
+    case signal the group and lets `drain` kill it.
 
     `reply` is written into the master *before* the child is started, which is
     the arrangement `tests/conftest.py`'s `a_terminal_for_stdin` already makes
-    for every module that drives this script through a terminal, and for its
+    for every module that drives a script through a terminal, and for its
     reason: an answer written behind a running child arrives when the
     scheduler lets it, so a test whose outcome depends on the child having the
     answer depends on winning a race it does not run. An answer already in the
     terminal is there whenever the child looks, and nothing about when it
     looks can change what it finds.
-
-    It defaults to writing nothing, so a caller that says nothing about it
-    starts a child with an empty terminal exactly as before -- including the
-    caller in `tests/test_the_approval_is_observed.py`, which writes its
-    answers behind the child on purpose because the gap it opens by doing so
-    is what that test measures.
     """
     master, slave = pty.openpty()
     if reply:
         os.write(master, reply.encode())
     process = subprocess.Popen(
-        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
-         "add a thing"],
-        cwd=planning.root, env=planning.env(**stub),
+        [sys.executable, "-c", WITH_INTERRUPTS_AT_THEIR_DEFAULT, *command],
+        cwd=cwd, env=env,
         stdin=slave, stdout=slave, stderr=slave,
         start_new_session=True,
     )
     os.close(slave)
     return process, master
+
+
+def run_plan_on_a_pty(planning: Planning, *, reply: str = "", **stub):
+    """Run l5-plan with a pty for stdin, stdout and stderr.
+
+    Started through `start_on_a_pty`, so the script has SIGINT at its default
+    and the interrupt cases below reach their verdict however this suite was
+    launched. `reply` is what that helper writes into the terminal before the
+    child starts. It defaults to writing nothing, so a caller that says nothing
+    about it starts a child with an empty terminal exactly as before --
+    including the caller in `tests/test_the_approval_is_observed.py`, which
+    writes its answers behind the child on purpose because the gap it opens by
+    doing so is what that test measures.
+    """
+    return start_on_a_pty(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
+         "add a thing"],
+        cwd=planning.root, env=planning.env(**stub), reply=reply)
 
 
 #: The whole time `drain` will wait for a child to finish and its output to
@@ -870,8 +965,8 @@ def run_plan_on_a_pty(planning: Planning, *, reply: str = "", **stub):
 DRAIN_DEADLINE = 120.0
 
 
-def drain(process, master: int, deadline: float = DRAIN_DEADLINE, *,
-          expiry_is_the_claim: bool = False) -> tuple[int, str]:
+def drain(process, master: int,
+          deadline: float = DRAIN_DEADLINE) -> tuple[int, str]:
     """Read the pty to end of output, reap the child, close the master last.
 
     The order is the whole of it. A teardown that closes the master while the
@@ -884,20 +979,19 @@ def drain(process, master: int, deadline: float = DRAIN_DEADLINE, *,
 
     A child that never exits is bounded by `deadline` rather than by a window
     of silence: silence is not end of output, and a child that says nothing for
-    a while and then exits must be drained to its true status. On expiry the
-    process group is killed and the report names the deadline, so a hang is
-    reported as a hang rather than as whatever status the teardown left behind.
+    a while and then exits must be drained to its true status. The deadline is
+    the floor under a hang and nothing else, so reaching it is a failure and
+    never a skip, whoever the caller is: a program that never ended is a defect
+    or a hang, and a busy machine is not what it says. On expiry the child's
+    process group is killed, the child is reaped, and the failure names the
+    deadline and says which of two things it found -- the child still running,
+    or the child exited while something else still held its terminal, which is
+    typically a descendant it left behind. Both look alike from here, because
+    "its output never reached end of file" is what either produces, so the
+    failure says which rather than leaving a reader to guess.
 
-    What an expiry *means* is the caller's to say, because the two kinds of
-    caller here mean opposite things by it. For nearly every caller the child
-    is a session that was expected to finish and the expiry says only that it
-    did not get there on this machine, which is a precondition the run failed
-    to meet rather than a defect in what the caller was asking about -- so the
-    default report is `machine_load.inconclusive`. For a caller that drives a
-    child which never exits against a deliberately tiny deadline the expiry is
-    the assertion itself, and that caller passes `expiry_is_the_claim=True` to
-    get a failure. The two are told apart by the caller rather than guessed at
-    here, and both kill the group and name the deadline identically.
+    Every caller starts its child in a session of its own, as `start_on_a_pty`
+    does, so the child leads a process group of its own, named by its pid.
     """
     output, selector = b"", selectors.DefaultSelector()
     selector.register(master, selectors.EVENT_READ)
@@ -906,8 +1000,8 @@ def drain(process, master: int, deadline: float = DRAIN_DEADLINE, *,
         while True:
             remaining = expires - time.monotonic()
             if remaining <= 0 or not selector.select(timeout=remaining):
-                raise _expired(process, deadline, "its output never reached "
-                               "end of file", expiry_is_the_claim)
+                # Read before the kill, after which every child has exited.
+                raise _expired(process, deadline, process.poll())
             try:
                 chunk = os.read(master, 4096)
             except OSError:
@@ -918,27 +1012,37 @@ def drain(process, master: int, deadline: float = DRAIN_DEADLINE, *,
         try:
             status = process.wait(timeout=max(expires - time.monotonic(), 0))
         except subprocess.TimeoutExpired:
-            raise _expired(process, deadline, "it never exited",
-                           expiry_is_the_claim) from None
+            # The wait that timed out is itself the reading: still running.
+            raise _expired(process, deadline, None) from None
     finally:
         selector.close()
         os.close(master)
     return status, output.decode(errors="replace")
 
 
-def _expired(process, deadline: float, what: str,
-             expiry_is_the_claim: bool) -> BaseException:
-    """Kill the child's process group and say which deadline expired."""
+def _expired(process, deadline: float, exited: int | None) -> AssertionError:
+    """Kill the child's process group, reap the child, and say what expired.
+
+    `exited` is the child's status as it stood when the deadline expired, or
+    None if it was still running then.
+    """
+    # Named by the child's pid rather than asked of the child: a child that has
+    # already exited cannot be asked its group on every platform, and that is
+    # exactly the case where something it left behind still holds the
+    # terminal, in the group the child led, and has to be killed.
     try:
-        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        os.killpg(process.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
     process.wait(timeout=30)
-    said = (f"the child under the pty was killed after the {deadline:g}s drain "
-            f"deadline expired: {what}")
-    if expiry_is_the_claim:
-        return AssertionError(said)
-    return machine_load.inconclusive_error(said)
+    if exited is None:
+        found = "the child was still running"
+    else:
+        found = (f"the child had exited {exited} while something else still "
+                 f"held its terminal, typically a descendant it left behind")
+    return AssertionError(
+        f"the {deadline:g}s drain deadline expired and {found}; its process "
+        f"group was killed and the child reaped")
 
 
 #: How long a test waits for the session under the pty to write the artifact it
@@ -1053,8 +1157,8 @@ def test_an_interrupt_still_commits_what_was_written_and_exits_130(
     is written into it after the signal. What story-150 observed of this case,
     in the transcript rather than from the assertion that failed:
 
-      * The stub does not sleep its thirty seconds out. The signal goes to the
-        process group, so it reaches the stub too, and the stub dies of it
+      * The stub does not sleep out the sleep it is given. The signal goes to
+        the process group, so it reaches the stub too, and the stub dies of it
         immediately -- its own `KeyboardInterrupt` out of `time.sleep` is in
         the transcript. The sleep is here to keep the session alive long
         enough to be interrupted, and that is all it does.
@@ -1064,8 +1168,13 @@ def test_an_interrupt_still_commits_what_was_written_and_exits_130(
         worktree, the build-state link, the workflow load, the prompt render
         and the stub's own start. Measured at the signal, everything after it
         was a fraction of a second on every machine story-150 ran it on, quiet
-        and loaded. A reader wondering where thirty seconds went should look
+        and loaded. A reader wondering where this case's time went should look
         above this line rather than at the sleep.
+      * The script is started through `start_on_a_pty`, so it hears the
+        signal however this suite was launched. A suite started with `&` from
+        a script hands everything it starts SIGINT ignored; a script started
+        straight from it would never hear the signal, and the case would run
+        to `drain`'s deadline over a script that was simply waiting.
       * The answers never decide the status. `l5-plan` ends with
         `sys.exit(status or committing)`, and an interrupt sets that status to
         130 whatever the answers did. What they decide is whether there is a

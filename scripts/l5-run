@@ -62,16 +62,20 @@ remote without pushing it.
 
 A story whose plan was written and never approved — rejected at planning, or
 approved there and then refused by planning's checks and repaired since — is
-offered for approval here before anything runs. Its plan is found uncommitted
-in the planning worktree l5-plan created for it, shown the way planning shows
-it, and put to the developer with the same question: only a typed y or yes
-approves, an empty answer asks again, and anything else changes nothing and
-exits non-zero. On y the plan is stamped, checked, committed onto the story
-branch at the tip of the base and pushed exactly as planning would have done
-it, and then the run starts there. With no terminal nothing is asked: the run
-is refused, naming where the plan is and saying to run this command from a
-terminal to approve it. A story with no such plan runs exactly as it did
-before. All of that lives in orchestration; this script makes one call into
+offered for approval here before anything runs. Its plan is found by the id
+it carries, uncommitted in whichever worktree l5-plan created holds it — never
+in the developer's own checkout — and is offered only where that is the id the
+worktree holds; a plan carrying another id, or one id held in more than one
+planning worktree, is refused before anything is asked, naming each. An
+offered plan is shown the way planning shows it and put to the developer with
+the same question: only a typed y or yes approves, an empty answer asks again,
+and anything else changes nothing and exits non-zero. On y the plan is
+stamped, checked, committed onto the story branch at the tip of the base and
+pushed exactly as planning would have done it, published onto the item its
+committed artifact names, and then the run starts there. With no terminal
+nothing is asked: the run is refused, naming where the plan is and saying, in
+the sentence planning prints too, the command that offers it from a terminal.
+A story with no such plan runs exactly as it did before. All of that lives in orchestration; this script makes one call into
 it, passing --base through, before the run.
 """
 import sys

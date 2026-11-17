@@ -9,6 +9,17 @@ most recent observations — so the line says how long rather than only that
 the step is long. Where too few observations exist the step says exactly what
 it said before, so a fresh target announces nothing invented.
 
+story-233 tells a stage's passes apart — its first completion in a story
+from its later ones, each estimated from its own kind — and has every
+announced figure say whether its time is part of the stage around it or comes
+on top of the stages. Those two are held in
+`tests/test_a_stage_is_estimated_from_passes_of_its_own_kind.py` and
+`tests/test_an_estimate_says_whether_it_is_part_of_the_stage_around_it.py`;
+what changes here is that the seeded stage observations below are each in a
+story of their own, so each is the first completion the first entry to a
+stage is estimated from, and that a check's clause carries the words saying
+where its time falls.
+
 This module holds the standing assertion in both halves and the properties
 around it:
 
@@ -16,7 +27,8 @@ around it:
     window, the ordering by record timestamp, the minimum, and the records
     that are not observations;
   * the rendered clause, and the composer rendering it in place of the cost
-    clause and rendering the unchanged line without one;
+    clause, with the words saying where its time falls, and rendering the
+    unchanged line without one;
   * runs driven with the fake runner over a seeded duration log and over
     none: a figure derived from the history, today's wording where the
     history is absent or too thin, the window bounded at ten by timestamp
@@ -112,11 +124,20 @@ STAGE_STARTED = "stage-started"
 #: The clause, as the story states it and as a reader meets it. Written here
 #: rather than derived from the renderer, because the claim below is that the
 #: renderer produces this form and a pattern read out of it would agree with
-#: itself whatever it rendered.
-CLAUSE = re.compile(r" \(Estimated run time: (\d+) (seconds?|minutes?)\)$")
+#: itself whatever it rendered. Since story-233 a step's clause may carry,
+#: after a semicolon inside the parentheses, the words saying whether its
+#: time is part of a stage or on top of the stages; a stage's own start line
+#: carries none. Those words are read from where the coordinator declares
+#: them wherever they are asserted, so the pattern takes whatever they are.
+CLAUSE = re.compile(
+    r" \(Estimated run time: (\d+) (seconds?|minutes?)(?:; ([^()]*))?\)$")
 
 WINDOW = story_coordinator.DURATION_ESTIMATE_WINDOW
 MINIMUM = story_coordinator.DURATION_ESTIMATE_MINIMUM
+
+#: The words an estimate carries when no stage's clock is running, read from
+#: where the coordinator declares them.
+ON_TOP = story_coordinator.ON_TOP_OF_STAGES
 
 
 def without_clause(message: str) -> str:
@@ -124,18 +145,46 @@ def without_clause(message: str) -> str:
 
 
 def clause_of(message: str) -> str | None:
+    """The whole clause as rendered, the words on where its time falls
+    included."""
     found = CLAUSE.search(message)
     return found.group(0).strip() if found else None
+
+
+def figure_of(message: str) -> str | None:
+    """The figure the clause carries, in the words it is written in — "12
+    minutes", "40 seconds"."""
+    found = CLAUSE.search(message)
+    return f"{found.group(1)} {found.group(2)}" if found else None
+
+
+def figure_clause_of(message: str) -> str | None:
+    """The clause with the words on where its time falls left out: the form
+    a stage's start line carries, and the form every check carried before
+    story-233."""
+    figure = figure_of(message)
+    return f"(Estimated run time: {figure})" if figure else None
+
+
+def nesting_of(message: str) -> str | None:
+    """The words a clause carries on whether its time is part of a stage or
+    on top of the stages, or None where it carries none."""
+    found = CLAUSE.search(message)
+    return found.group(3) if found else None
 
 
 @pytest.fixture(autouse=True)
 def no_estimates_held_over():
     """The estimates are module state, established once per run and left in
     place when the run ends. A direct call below reads whatever the last run
-    in this worker established, so each test starts and ends with none."""
+    in this worker established, so each test starts and ends with none — and
+    with no stage's clock recorded as running, since a run that escalated
+    inside a stage leaves that record behind for the next direct call too."""
     story_coordinator.set_duration_estimates({})
+    story_coordinator._stage_clock_stopped()
     yield
     story_coordinator.set_duration_estimates({})
+    story_coordinator._stage_clock_stopped()
 
 
 # ==========================================================================
@@ -160,11 +209,47 @@ def observation(operation: str, seconds, when: str,
     return record
 
 
+def story_of(index: int, year: int = 2026) -> str:
+    """A story of the seeded history's own, one per index and year, and never
+    the story a run below executes."""
+    story = f"story-seeded-{year}-{index:03d}"
+    assert story != STORY_ID
+    return story
+
+
 def observations(operation: str, values: list, first: int = 0,
                  year: int = 2026) -> list[dict]:
-    """`values` observed in order, each one hour after the last."""
-    return [observation(operation, seconds, stamp(first + index, year))
+    """`values` observed in order, each one hour after the last and each in a
+    story of its own.
+
+    A story of its own makes a stage's observation that stage's first
+    completion in its story, which is the kind a run's first entry to the
+    stage is estimated from; a check's observations are one kind whatever
+    story they are in, so for a check the stories change nothing.
+    """
+    return [observation(operation, seconds, stamp(first + index, year),
+                        story_of(first + index, year))
             for index, seconds in enumerate(values)]
+
+
+def passes_of(stage: str, firsts: list, laters: list, *, first: int = 0,
+              year: int = 2026) -> list[dict]:
+    """A stage's first completions and then its later ones, as a history
+    records them.
+
+    Each of `firsts` is the first completion of `stage` in a story of its
+    own; each of `laters` comes after every one of them, in one of those
+    stories in turn, so it is a later completion in a story that already
+    holds one. Stamped an hour apart from `first` on, so the window and the
+    ordering read them in the order given.
+    """
+    assert firsts or not laters, "a later pass needs a first before it"
+    records = observations(stage, firsts, first, year)
+    for index, seconds in enumerate(laters):
+        story = story_of(first + index % len(firsts), year)
+        records.append(observation(
+            stage, seconds, stamp(first + len(firsts) + index, year), story))
+    return records
 
 
 def test_the_estimate_is_the_median_of_the_operations_observations():
@@ -284,9 +369,14 @@ def test_the_clause_says_whole_minutes_or_whole_seconds_under_a_minute(
 
 
 def test_a_composed_line_with_an_estimate_carries_the_clause_in_place_of_the_cost():
+    """The figure in the story's form, and inside its parentheses the words
+    saying where its time falls — here on top of the stages, since no stage's
+    clock is running for a direct call. Whether those words are right where a
+    run stands is `tests/test_an_estimate_says_whether_it_is_part_of_the_
+    stage_around_it.py`'s question; here it is the form of the line."""
     assert story_coordinator._announcement(
         "doing the long thing", "this takes a while", estimate=240) == \
-        "doing the long thing (Estimated run time: 4 minutes)"
+        f"doing the long thing (Estimated run time: 4 minutes; {ON_TOP})"
 
 
 def test_a_composed_line_without_an_estimate_is_what_it_was():
@@ -328,7 +418,7 @@ def test_the_suite_rerun_announcer_reads_the_estimate_under_its_operation(
         [lines[label]] = messages_in(run_dir)
 
     assert lines["named"] == \
-        f"re-running the suite {phrase} (Estimated run time: 4 minutes)"
+        f"re-running the suite {phrase} (Estimated run time: 4 minutes; {ON_TOP})"
     assert lines["other"] == lines["none"]
     assert clause_of(lines["none"]) is None
     assert lines["none"].startswith(f"re-running the suite {phrase}; ")
@@ -479,8 +569,10 @@ def test_a_run_over_no_history_announces_every_stage_bare(
     assert [line for line in messages_in(run_dir) if clause_of(line)] == []
 
 
-#: Three observations of the writing stage whose median is twelve minutes.
-#: Seeded under a segment of the history named for an earlier story.
+#: Three observations of the writing stage whose median is twelve minutes,
+#: each the first completion in a story of its own — the kind the run's first
+#: entry to the stage is estimated from. Seeded under a segment of the history
+#: named for an earlier story.
 SEEDED = [600, 900, 720]
 SEEDED_CLAUSE = "(Estimated run time: 12 minutes)"
 
@@ -793,7 +885,11 @@ def test_a_check_with_enough_history_announces_the_figure_and_the_others_do_not(
     """The standing claim at the checks: the clean-clone check, seeded with
     enough observations, announces the figure in place of its clause; the
     three checks with none announce with the clause they had; the inspection,
-    seeded under a minute, says seconds."""
+    seeded under a minute, says seconds.
+
+    Both figures are announced after the verdict that completed the last
+    stage, so each says its time comes on top of the stages — the words read
+    from where the coordinator declares them."""
     _, run_dir = every_timed
     reruns = [e for e in history_in(run_dir) if e["event"] == SUITE_RERUN_KIND]
     assert len(reruns) == 4, [e["message"] for e in reruns]
@@ -801,15 +897,19 @@ def test_a_check_with_enough_history_announces_the_figure_and_the_others_do_not(
     others = [e for e in reruns if e["artifacts"] != [CLEAN_CLONE_ARTIFACT]]
     assert len(clean) == 1 and len(others) == 3
 
-    assert clause_of(clean[0]["message"]) == "(Estimated run time: 4 minutes)"
-    assert "; " not in clean[0]["message"]
+    assert figure_clause_of(clean[0]["message"]) == \
+        "(Estimated run time: 4 minutes)"
+    assert nesting_of(clean[0]["message"]) == ON_TOP
+    assert "; this takes " not in clean[0]["message"]
     for entry in others:
         assert clause_of(entry["message"]) is None, entry["message"]
         assert "; this takes " in entry["message"], entry["message"]
 
     [inspecting] = [e for e in history_in(run_dir)
                     if e["event"] == INSPECTION_KIND]
-    assert clause_of(inspecting["message"]) == "(Estimated run time: 40 seconds)"
+    assert figure_clause_of(inspecting["message"]) == \
+        "(Estimated run time: 40 seconds)"
+    assert nesting_of(inspecting["message"]) == ON_TOP
     assert story_coordinator.INSPECTION_COST not in inspecting["message"]
 
 
@@ -893,7 +993,9 @@ def test_the_pre_stage_inspection_announces_with_the_figure_its_history_holds(
     """The same announcer in the other position: seeded with enough
     observations of the inspection, the pre-stage announcement carries the
     figure in place of its cost clause, and the same run over no history — the
-    test above — announces it with the clause it had."""
+    test above — announces it with the clause it had. Since story-233 the
+    inspection runs before its stage's start line, so the figure says its
+    time comes on top of the stages."""
     seed(pre_stage_target, {"story-000": observations(
         story_coordinator.INSPECTION_OPERATION, [30, 45, 40])})
     run = pre_stage.drive(pre_stage_target, pre_stage_harness, tmp_path)
@@ -902,7 +1004,9 @@ def test_the_pre_stage_inspection_announces_with_the_figure_its_history_holds(
     inspecting = [e for e in history_in(run.run_dir)
                   if e["event"] == INSPECTION_KIND]
     assert len(inspecting) == 1
-    assert clause_of(inspecting[0]["message"]) == "(Estimated run time: 40 seconds)"
+    assert figure_clause_of(inspecting[0]["message"]) == \
+        "(Estimated run time: 40 seconds)"
+    assert nesting_of(inspecting[0]["message"]) == ON_TOP
     assert story_coordinator.INSPECTION_COST not in inspecting[0]["message"]
     assert len(inspection_records(pre_stage_target)) == 1
 
@@ -1039,9 +1143,16 @@ def test_the_one_sanctioned_reader_is_the_suite_turn_wait_and_it_says_why():
     assert every_read == sanctioned_reads
 
 
-#: The two renderers an estimate may be handed to. The composer, and the
-#: renderer the stage-started line uses because it carries no cost clause.
-RENDERERS = {"_announcement", "_with_estimate"}
+#: The renderers an estimate may be handed to. The composer; the clause the
+#: composer and the start line share; and, since story-233, the stage's start
+#: line itself, which carries no cost clause and records the estimate it
+#: rendered so an announcement inside the stage can repeat exactly that one.
+#: Each of them other than the shared clause is held below to render through
+#: that clause, so a name on this list cannot be a reader under another name.
+RENDERERS = {"_announcement", "_with_estimate", "_stage_started_line"}
+
+#: The one clause every renderer renders an estimate through.
+SHARED_CLAUSE = "_with_estimate"
 
 #: The one function outside the renderers that may read an estimate: the
 #: bound on waiting for a turn at the suite, since story-190 a configured
@@ -1092,6 +1203,42 @@ def estimate_reads_outside_announcements(
         if not handed_to_a_renderer:
             loose.append(ast.unparse(read))
     return loose
+
+
+def renderers_not_rendering_through_the_clause(source: str) -> list[str]:
+    """Each renderer other than the shared clause whose body hands the
+    clause none of its parameters — which is what a function admitted as a
+    renderer while reading the estimate for something else would look like."""
+    functions = {node.name: node for node in ast.walk(ast.parse(source))
+                 if isinstance(node, ast.FunctionDef)}
+    loose = []
+    for name in sorted(RENDERERS - {SHARED_CLAUSE}):
+        function = functions[name]
+        parameters = {argument.arg for argument in
+                      function.args.args + function.args.kwonlyargs}
+        handed = any(
+            isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+            and call.func.id == SHARED_CLAUSE
+            and parameters & {node.id for argument in call.args
+                              for node in ast.walk(argument)
+                              if isinstance(node, ast.Name)}
+            for call in ast.walk(function))
+        if not handed:
+            loose.append(name)
+    return loose
+
+
+def test_every_renderer_an_estimate_may_be_handed_to_renders_it_through_the_one_clause():
+    """The list of renderers is what the scan above trusts, so a name on it is
+    held to being one: its body hands the estimate it was given to the shared
+    clause. The control is a renderer planted under the same name that does
+    something else with its argument, which the same reading reports."""
+    assert renderers_not_rendering_through_the_clause(COORDINATOR_SOURCE) == []
+
+    planted = ('\n\ndef _stage_started_line(name, estimate):\n'
+               '    return "escalate" if estimate else name\n')
+    assert renderers_not_rendering_through_the_clause(
+        COORDINATOR_SOURCE + planted) == ["_stage_started_line"]
 
 
 def test_the_estimates_table_is_touched_only_by_its_own_two_functions():

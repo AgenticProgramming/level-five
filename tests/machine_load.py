@@ -32,8 +32,10 @@ made expensive to hide:
     proved nothing because the machine was too loaded is a failure rather than
     a pass;
   * `tests/test_no_test_bounds_the_machine.py` holds the standing rule that no
-    module under `tests/` skips for a machine-load reason by any other route,
-    and the enumeration of which modules read a clock at all.
+    module under `tests/` skips a test, or marks it as expected to fail, for a
+    machine-load reason by any other route, however that route is spelled; and
+    the enumeration of which modules read a clock, sleep, or put a time limit
+    on a wait for a child process at all.
 
 A call here means the test never got as far as its own assertions. It is not
 the skipping-to-pass the testing standard forbids, which is a test that reached
@@ -82,10 +84,9 @@ def inconclusive(reason: str) -> NoReturn:
 def inconclusive_error(reason: str) -> BaseException:
     """The same report as an exception object rather than a raise.
 
-    A caller that has to choose between reporting inconclusive and failing --
-    `drain` in `tests/test_plan_commit.py` is the one, because one of its
-    callers drives it with a deliberately tiny deadline and there the expiry
-    *is* the assertion -- builds the exception and raises it itself.
+    `inconclusive` above raises it. The only other caller is the case in
+    `tests/test_no_test_bounds_the_machine.py` that shows this file is where
+    the route is, which reads the report's text without raising it.
     """
     return pytest.skip.Exception(INCONCLUSIVE_PREFIX + reason)
 
@@ -115,10 +116,12 @@ def inconclusive_reason(report) -> str | None:
 # --------------------------------------------------------------------------
 # The ceiling
 #
-# Installed by `tests/conftest.py`, which imports both hooks below by name so
-# that pytest finds them on the conftest module. A suite that this repository's
-# validation builds under a temporary directory installs them the same way, so
-# what the demonstrations run is this code rather than a copy of it.
+# The hooks it is made of are stated once, in `CEILING_HOOKS` at the foot of
+# this section, and installed by `install_the_ceiling`. `tests/conftest.py`
+# installs them that way, and so does every suite this repository's validation
+# builds under a temporary directory, so what the demonstrations run is this
+# code rather than a copy of it, and a hook added to the set reaches both
+# without either conftest changing.
 # --------------------------------------------------------------------------
 
 #: Accumulated by node id, so a report seen twice -- a setup skip and its
@@ -159,3 +162,18 @@ def pytest_sessionfinish(session, exitstatus) -> None:
             reporter.write_line(line)
     if not exitstatus:
         session.exitstatus = CEILING_EXIT_STATUS
+
+
+#: Every hook the ceiling installs: the statement both conftests read.
+CEILING_HOOKS = (pytest_runtest_logreport, pytest_sessionfinish)
+
+
+def install_the_ceiling(namespace: dict) -> None:
+    """Bind every hook in `CEILING_HOOKS` into a conftest's namespace.
+
+    pytest finds a hook by looking for it as an attribute of the conftest
+    module, so a conftest installs the ceiling by handing this its own
+    `globals()`, and the bodies stay here beside the helper whose reports they
+    count.
+    """
+    namespace.update({hook.__name__: hook for hook in CEILING_HOOKS})

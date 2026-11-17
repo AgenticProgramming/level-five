@@ -23,8 +23,15 @@ it, no agent and no run directory, is reached.
 
 The id a session writes is the id planning reserved for it, read off the same
 derivation the reservation makes and confirmed against the reservation ref
-the remote holds, because the run-time approval looks for the plan of the
-story it is asked to run and planning reserves the id before the session.
+the remote holds. That is the case this module is about: a plan carrying the
+id its worktree was reserved for, which story-231 leaves exactly as it was.
+Since story-231 the run-time approval finds a plan by the id it carries in
+whichever planning worktree holds it, and a plan saved under another id is
+`tests/test_a_waiting_plan_is_found_by_the_id_it_carries.py`'s subject.
+
+The brief-driven sessions here also move their item to planning as they open,
+a status-only question carrying no document; what is read below is the
+publish, which is told apart from that move by the document it carries.
 
 Every absence asserted here sits beside a case in the same fixture where the
 same reading reports a presence: "changed nothing" beside an approval that
@@ -59,7 +66,7 @@ import worktrees
 import conftest
 from test_a_planned_story_is_published_onto_its_item import (
     a_publishing_target,
-    one_question,
+    one_publish,
 )
 from test_a_run_says_which_story_it_is import run_command_as_the_script_types_it
 from test_plan_from_a_brief import KEY
@@ -84,6 +91,7 @@ from test_plan_commit import (
     make_planning,
     remote_refs,
     run_plan,
+    start_on_a_pty,
     wait_for_the_pty_to_say,
     writes,
 )
@@ -214,16 +222,23 @@ def a_target(tmp_path: Path) -> Planning:
 
 def leave_unapproved(tmp_path: Path, text_for=artifact, *,
                      reply: str = REJECTS,
-                     planning: Planning | None = None) -> Unapproved:
+                     planning: Planning | None = None,
+                     carrying: str | None = None) -> Unapproved:
     """Plan a story on a terminal and answer the approval with `reply`.
 
     The default rejects. A caller passing an approval gets a plan approved and
     then refused by planning's own checks, which is the other way a plan is
     left uncommitted in its worktree. Either way planning exits non-zero and
     keeps the worktree, and the reservation ref is on the remote at the base.
+
+    `carrying` is the id the session writes its plan under where that is not
+    the id planning reserves. Since story-231 planning claims that id in the
+    reserved one's place before anything is asked, so the ref on the remote at
+    the base is that claim; where another session already holds the id, the
+    claim is refused and planning exits non-zero keeping its worktree too.
     """
     planning = planning or a_target(tmp_path)
-    story_id = next_reserved_id(planning)
+    story_id = carrying or next_reserved_id(planning)
     relative = stories_relative(planning, story_id)
     text = text_for(story_id)
     with conftest.a_terminal_for_stdin(reply=reply) as stdin:
@@ -1124,7 +1139,7 @@ def test_the_key_the_planning_record_names_is_carried_and_published(
     assert KEY in screen, result.stdout + result.stderr
     committed = planning.planned_file(stories_relative(planning, story_id), story_id)
     assert f"{brief_key_field.FIELD}: {KEY}\n" in committed
-    question = one_question(session.questions)
+    question = one_publish(session.questions)
     assert question["environment_key"] == KEY
     assert question["document"] == {
         "key": KEY,
@@ -1149,7 +1164,7 @@ def test_a_key_the_artifact_already_carries_is_kept_and_published_instead(
     committed = planning.planned_file(stories_relative(planning, story_id), story_id)
     assert f"{brief_key_field.FIELD}: {OWN_KEY}\n" in committed
     assert f"{brief_key_field.FIELD}: {KEY}\n" not in committed
-    question = one_question(session.questions)
+    question = one_publish(session.questions)
     assert question["document"]["key"] == OWN_KEY
     assert question["environment_key"] == OWN_KEY
 
@@ -1162,16 +1177,16 @@ def test_a_key_the_artifact_already_carries_is_kept_and_published_instead(
 def test_an_interrupt_at_the_question_exits_with_the_interrupted_status_and_changes_nothing(
         tmp_path: Path):
     """Nothing is in the terminal, so the run waits at the question; the
-    question being printed is the run saying it is there."""
+    question being printed is the run saying it is there.
+
+    Started through the same helper the planning script's interrupt cases use,
+    so the run has SIGINT at its default however this suite was launched."""
     unapproved = leave_unapproved(tmp_path)
     before = state_of(unapproved)
-    master, slave = os.openpty()
-    process = subprocess.Popen(
+    process, master = start_on_a_pty(
         [sys.executable, str(L5_RUN), unapproved.story_id,
          "--stage", UNDEFINED_STAGE],
-        cwd=unapproved.planning.root, env=unapproved.planning.env(),
-        stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
-    os.close(slave)
+        cwd=unapproved.planning.root, env=unapproved.planning.env())
 
     heard = wait_for_the_pty_to_say(master, RUN_QUESTION)
     os.killpg(os.getpgid(process.pid), signal.SIGINT)
