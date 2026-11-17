@@ -2491,6 +2491,25 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "this module's own — a target's file differing from the harness's in "
         "both directions — and every run it drives executes a workflow it "
         "builds",
+    "test_a_test_copying_a_declared_value_fails_verification.py":
+        "what it resolves live is what its criteria are about and nothing "
+        "else. It loads each shipped workflow through conftest.shipped_workflow "
+        "because the claims are about the routing table each workflow under "
+        "workflows/ ships — that the when of the category routing to the stage "
+        "owning the tests names a test holding a declared value to a typed "
+        "copy, and no other when does — and about the verifier prompt each of "
+        "those workflows names, which must tell the verifier that such a copy "
+        "fails the verdict and name the category its own workflow routes it "
+        "to. Which stage owns the tests, which category routes to it and which "
+        "prompt is the verifier's are read off those same shipped definitions, "
+        "because that is exactly what each prompt's statement says about its "
+        "own workflow. It also reads this repository's testing standard "
+        "through the assembler, and the starter standard l5-init installs into "
+        "a target it builds, because the claims are that those two texts state "
+        "the rule. A fixture workflow, prompt or standard would only say back "
+        "what the module had just written into it. Every absence it asserts of "
+        "those texts is controlled against a copy with the violation planted "
+        "and put back through the same reading",
     "test_a_worktree_is_named_for_its_story.py":
         "the one thing it resolves live is the subject of one criterion and "
         "could be nothing else: schemas/harness-config.schema.json's "

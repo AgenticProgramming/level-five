@@ -91,7 +91,7 @@
         "retry_routing": {
           "implementation": {
             "stage": "implementer",
-            "when": "the defect is in the change itself: behaviour the refactor was meant to preserve is not preserved, the restructuring the story asked for is missing or incomplete, or an edit to the existing validation weakened what it checks rather than carrying it across"
+            "when": "the defect is in the change itself: behaviour the refactor was meant to preserve is not preserved, the restructuring the story asked for is missing or incomplete, an edit to the existing validation weakened what it checks rather than carrying it across, or a test the change wrote or edited holds a value declared outside it to a typed copy"
           },
           "documentation": {
             "stage": "documenter",
