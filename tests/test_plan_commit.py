@@ -1344,6 +1344,16 @@ def test_the_argument_list_handed_to_claude_is_what_the_exec_passed(
         "l5-plan", name="l5_plan_for_the_effort_argument"
     ).PLANNING_INTERVIEW_EFFORT
     del without_prose[effort_at:effort_at + 2]
+    # story-239 starts the interview with the harness's plugin directory, which
+    # the old script did not pass either, so the session could not reach the
+    # brief-filing skill. Removed from the copy of the list in the shape the
+    # effort argument is, with the directory read off its one definition
+    # rather than written down, so what is removed is the directory the
+    # harness declares and not whatever happens to follow the flag.
+    plugin_at = without_prose.index("--plugin-dir")
+    assert without_prose[plugin_at + 1] == str(
+        harness_config.plugin_dir(HARNESS_ROOT))
+    del without_prose[plugin_at:plugin_at + 2]
     assert without_prose == before["argv"]
     assert after["argv"] != before["argv"]  # the partial really did reach it
     # The working directory is the planning worktree since story-117, which is
