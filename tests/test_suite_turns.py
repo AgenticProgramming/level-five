@@ -70,6 +70,16 @@ subjects, kept apart:
     limits their queueing, which story-196 made false, but what it measures
     and when it starts over.
 
+  * **the wait is in no estimate (story-233).** How long a run waited says
+    which other runs were in flight, not how long the work takes. The turn
+    reports the wait it measured on its own clock, every line announcing a
+    wait says its time is counted in no estimate, and a stage that waited
+    records — on its completion and on its escalation — its own work alone,
+    observed on one fake clock that the turn and the stage clock both read.
+    The entry completing a stage that waited carries the wait it left out,
+    in the run's history and in the duration log, so the whole-run total can
+    rebuild the stage's span from its start line.
+
   * **what the turn does not touch.** The configured command runs exactly as
     configured on every path, no module under `orchestration/` names the
     worker-count option, and the selector runs of a nomination and the census
@@ -86,6 +96,9 @@ Every absence asserted here sits beside a demonstration that it can fail:
     pair that does, which it reports;
   * "an uncontended run writes no wait event" sits beside a contended run of
     the same fixture, which writes exactly one per whole-suite run;
+  * "the completion of a stage that waited for nothing carries no wait"
+    sits beside the completion of the stage that waited in the same run,
+    which carries one;
   * "a run of an unrelated repository does not wait" sits beside the same run
     with its own lock held, which does;
   * "a killed holder's lock is free" sits beside the same holder alive, under
@@ -159,9 +172,11 @@ import schema_validator
 import story_coordinator
 import worktrees
 from test_coordinator_runs_the_suite import (
-    DECLARING, SUITE_ARTIFACT, VERIFYING, WORKFLOW, build_suite_target, drive,
-    history_of, materialize, record_of, run_dir_of,
+    DECLARING, SUITE_ARTIFACT, UNRUNNABLE_COMMAND, VERIFYING, WORKFLOW,
+    build_suite_target, drive, history_of, materialize, record_of, run_dir_of,
 )
+from test_coordinator_runs_the_suite import Runner as SuiteRunner
+from test_coordinator_runs_the_suite import STORY_ID as SUITE_STORY_ID
 from test_self_routing_retry import build_target, write
 from test_suite_parallelism import worker_count
 
@@ -175,6 +190,7 @@ COORDINATOR_SOURCE = Path(story_coordinator.__file__).read_text(encoding="utf-8"
 WAITED = "suite-turn-waited"
 RERUN_STARTED = "suite-rerun-started"
 NOTE = "note"
+ESCALATED = "escalated"
 
 #: The key story-190 replaced the minute bound with: a count of suite runs,
 #: and the key it retired, which the shipped schema must no longer declare.
@@ -903,6 +919,9 @@ def test_the_wait_ends_at_the_count_times_the_estimate_and_names_both(
     assert FROM_THE_ESTIMATE in waited["message"]
     assert FROM_THE_FALLBACK not in waited["message"]
     assert str(lock_of(target)) in waited["message"]
+    # Since story-233 the wait's line says its time is in no estimate, the
+    # words read from where the coordinator declares them.
+    assert story_coordinator.COUNTED_IN_NO_ESTIMATE in waited["message"]
     [note] = notes_about_the_turn(tmp_path / "run")
     assert f"{bound / 60:g} minutes" in note
 
@@ -1034,6 +1053,204 @@ def test_an_absent_key_waits_five_suite_runs_worth_or_the_fallback(
     assert sum(clock.slept) == pytest.approx(bound_of("5"), abs=POLL)
     [waited] = entries_of_kind(tmp_path / "estimated", WAITED)
     assert "5 suite run" in waited["message"] and FROM_THE_ESTIMATE in waited["message"]
+
+
+# --------------------------------------------------------------------------
+# A wait for the turn is counted in no estimate (story-233)
+#
+# How long a run waits for its turn says which other runs were in flight, not
+# how long the work takes, so the wait is left out of the duration a stage
+# records. Observed on one FakeClock that the turn's bound, its sleeps and the
+# coordinator's stage clock all read — the one clock both are measured on in
+# a run — so what is left out can be told to the second, and nothing waits.
+# --------------------------------------------------------------------------
+
+
+def test_the_turn_reports_how_long_it_waited_and_an_uncontended_one_nothing(
+        make_target, tmp_path):
+    """The context yields the wait it measured on its own clock: from the
+    refusal to the grant, which is every sleep a holder letting go inside the
+    bound cost. The control is the same turn uncontended, which sleeps and
+    reports nothing."""
+    target = make_target("reported")
+    config = {**config_of(target), KEY: "2"}
+    let_go_after = 30.0
+    clock = FakeClock()
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    with held_for(lock_of(target), clock, let_go_after):
+        with story_coordinator.suite_turn(run_dir, target, config, DECLARING,
+                                          SUITE_ARTIFACT, sleep=clock.sleep,
+                                          clock=clock.now) as waited:
+            pass
+    assert sum(clock.slept) >= let_go_after
+    assert waited == pytest.approx(sum(clock.slept))
+
+    free = FakeClock()
+    (tmp_path / "free").mkdir()
+    with story_coordinator.suite_turn(tmp_path / "free", target, config,
+                                      DECLARING, SUITE_ARTIFACT,
+                                      sleep=free.sleep, clock=free.now) as nothing:
+        pass
+    assert free.slept == [] and nothing == 0.0
+
+
+@contextlib.contextmanager
+def held_for(lock_path: Path, clock: FakeClock, seconds: float):
+    """Hold the turn at `lock_path` until `clock` has slept `seconds`, then
+    let it go as a holder finishing normally does."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    holder = open(lock_path, "a", encoding="utf-8")
+    fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def let_go(_now: float) -> None:
+        if sum(clock.slept) >= seconds and not holder.closed:
+            holder.close()
+
+    clock.on_advance = let_go
+    try:
+        yield
+    finally:
+        holder.close()
+
+
+def on_one_clock(monkeypatch, clock: FakeClock) -> None:
+    """The coordinator's stage clock, and every turn's clock and sleep, read
+    off `clock`. The stage clock is the coordinator's reading of the time
+    module, replaced there alone; the turn is the coordinator's own, handed
+    the clock it takes as a parameter at every call."""
+    monkeypatch.setattr(story_coordinator, "time",
+                        conftest.TimeModuleWith(monotonic=clock.now))
+    turn = story_coordinator.suite_turn
+
+    def on_the_clock(*args, **kwargs):
+        return turn(*args, sleep=clock.sleep, clock=clock.now, **kwargs)
+
+    monkeypatch.setattr(story_coordinator, "suite_turn", on_the_clock)
+
+
+#: What the declaring stage's own work takes on the clock, and how long its
+#: turn at the suite is held by another run. The wait is the longer, so a
+#: duration that kept it could not be mistaken for one that left it out.
+STAGE_WORK_SECONDS = 120.0
+HELD_FOR_SECONDS = 600.0
+
+
+class TimedRunner(SuiteRunner):
+    """The suite-run module's fake runner, with the declaring stage's work
+    taking `takes` seconds on `clock` and every other stage's none."""
+
+    def __init__(self, target_root: Path, clock: FakeClock, takes: float):
+        super().__init__(target_root)
+        self.clock = clock
+        self.takes = takes
+
+    def __call__(self, prompt, **kwargs):
+        if kwargs.get("stage") == DECLARING:
+            self.clock.now_at += self.takes
+        return super().__call__(prompt, **kwargs)
+
+
+def waited_on_one_clock(target: Path, harness_root: Path, monkeypatch) -> tuple[int, Path, FakeClock]:
+    """One run whose declaring stage works for `STAGE_WORK_SECONDS` and then
+    waits `HELD_FOR_SECONDS` for its turn, everything on one clock."""
+    clock = FakeClock()
+    on_one_clock(monkeypatch, clock)
+    runner = TimedRunner(target, clock, STAGE_WORK_SECONDS)
+    with held_for(lock_of(target), clock, HELD_FOR_SECONDS):
+        code = story_coordinator.run_story(SUITE_STORY_ID, harness_root, target,
+                                           runner)
+    return code, run_dir_of(target), clock
+
+
+def assert_the_stage_waited(run_dir: Path, clock: FakeClock) -> None:
+    """The premise of both cases below: the declaring stage really did wait,
+    on the clock its duration is measured on, and its wait's line says the
+    time is in no estimate."""
+    assert sum(clock.slept) >= HELD_FOR_SECONDS
+    [waited] = [entry for entry in entries_of_kind(run_dir, WAITED)
+                if entry["stage"] == DECLARING]
+    assert story_coordinator.COUNTED_IN_NO_ESTIMATE in waited["message"]
+
+
+def test_a_completed_stages_recorded_duration_leaves_out_its_wait_for_the_suite(
+        make_target, harness_root, monkeypatch):
+    """The stage worked, and then waited longer than it had worked for its
+    turn: its completion records the work alone. Exactly, because nothing
+    else moves the clock — and the wait is visible in the same run, which is
+    what makes the duration a fact about leaving it out rather than about a
+    wait that never happened."""
+    code, run_dir, clock = waited_on_one_clock(
+        make_target("waited-then-completed"), harness_root, monkeypatch)
+    assert code == 0
+    assert_the_stage_waited(run_dir, clock)
+
+    [completed] = [entry for entry in entries_of(run_dir)
+                   if entry.get("operation") == DECLARING]
+    assert completed["duration_seconds"] == pytest.approx(STAGE_WORK_SECONDS)
+
+
+#: The field the entry completing a stage carries the wait its duration left
+#: out in, read from where the coordinator declares it.
+SUITE_WAIT = story_coordinator.SUITE_WAIT_FIELD
+
+
+def completion_of(entries: list[dict], stage: str) -> dict:
+    """The one entry or record among `entries` completing `stage`: the one
+    carrying the stage's own name as its operation."""
+    [completed] = [entry for entry in entries if entry.get("operation") == stage]
+    return completed
+
+
+def test_the_entry_completing_a_stage_that_waited_carries_the_wait_it_left_out(
+        make_target, harness_root, monkeypatch):
+    """The whole-run total rebuilds a stage's span from its start line by
+    adding back the wait the stage's duration left out, so the run has to
+    write that wait where the total reads it: on the entry completing the
+    stage, equal to what the clock slept for the turn, and on the duration
+    log's record of that completion.
+
+    The judging stage in the same run waited for nothing, and its completion
+    carries no such field, in the run's history or in the log — so an
+    uncontended stage's entry is what it was. Controlled by the waited
+    stage's entry and record beside it: the same check, against what the
+    same run wrote, finds the field there.
+    """
+    # Imported here rather than at the top: the estimate module imports the
+    # pre-stage inspection's module, which imports this one, so an import at
+    # the top would close the cycle before this module had finished loading.
+    from test_an_operation_announces_what_it_has_taken_before import (
+        duration_records)
+
+    target = make_target("waited-then-carried")
+    code, run_dir, clock = waited_on_one_clock(target, harness_root, monkeypatch)
+    assert code == 0
+    assert_the_stage_waited(run_dir, clock)
+
+    entries = entries_of(run_dir)
+    logged = duration_records(target, SUITE_STORY_ID)
+    waited = completion_of(entries, DECLARING)
+    assert waited[SUITE_WAIT] == pytest.approx(sum(clock.slept), abs=0.001)
+    assert completion_of(logged, DECLARING)[SUITE_WAIT] == waited[SUITE_WAIT]
+
+    assert SUITE_WAIT not in completion_of(entries, VERIFYING)
+    assert SUITE_WAIT not in completion_of(logged, VERIFYING)
+
+
+def test_an_escalated_stages_recorded_duration_leaves_out_its_wait_for_the_suite(
+        make_target, harness_root, monkeypatch):
+    """The same stage escalating after its wait, because the configured
+    command cannot be started: the escalation carries the stage's elapsed
+    time, and that leaves the wait out too."""
+    code, run_dir, clock = waited_on_one_clock(
+        make_target("waited-then-escalated", test_command=UNRUNNABLE_COMMAND),
+        harness_root, monkeypatch)
+    assert code == 2
+    assert_the_stage_waited(run_dir, clock)
+
+    [escalated] = entries_of_kind(run_dir, ESCALATED)
+    assert escalated["stage"] == DECLARING
+    assert escalated["duration_seconds"] == pytest.approx(STAGE_WORK_SECONDS)
 
 
 # --------------------------------------------------------------------------
@@ -1819,6 +2036,9 @@ def test_a_waiter_behind_a_normal_handoff_announces_the_restart_and_measures_the
         first_wait, restart = entries_of_kind(waiters.run_dir("behind"), WAITED)
         assert CHANGED_HANDS not in first_wait["message"]
         assert CHANGED_HANDS in restart["message"]
+        # Both lines of the wait say its time is in no estimate (story-233).
+        for line in (first_wait["message"], restart["message"]):
+            assert story_coordinator.COUNTED_IN_NO_ESTIMATE in line
         assert restart["message"] == story_coordinator._announcement(
             *restart["message"].split("; ", 1))
         assert str(lock) in restart["message"]
