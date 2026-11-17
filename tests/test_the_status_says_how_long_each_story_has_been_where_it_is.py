@@ -42,8 +42,8 @@ import story_coordinator
 
 from test_the_status_lists_every_story_in_flight_wherever_its_work_lives import (
     APPROVED, FINISHED, L5_STATUS, NOW, PLANNING, STORY, WAITING, a_planning_tree,
-    a_run, a_story_branch, config_of, git_path, listing_from, plan_of, repository,
-    row)
+    a_run, a_story_branch, an_approved_branch, config_of, git_path, listing_from,
+    plan_of, repository, row)
 
 MINUTE = 60
 HOUR = 60 * MINUTE
@@ -253,10 +253,12 @@ ON_A_TREE = "story-015"
 
 def test_a_branch_with_no_run_is_aged_from_its_tip_commit(repository):
     """Approved or finished on a branch no tree stands on, and approved with a
-    tree on its branch: each since the branch's tip was committed."""
+    tree on its branch: each since the branch's tip was committed. An approved
+    branch carries the story's plan committed, which is what the branch rule
+    reads approved off (story-236)."""
     a_story_branch(repository, FINISHED, finished=True, when=NOW - 26 * HOUR)
-    a_story_branch(repository, APPROVED, finished=False, when=NOW - 50 * MINUTE)
-    a_story_branch(repository, ON_A_TREE, finished=False, when=NOW - 4 * DAY)
+    an_approved_branch(repository, APPROVED, when=NOW - 50 * MINUTE)
+    an_approved_branch(repository, ON_A_TREE, when=NOW - 4 * DAY)
     conftest.worktree_a_run_left(repository, ON_A_TREE)
 
     found = rows_of(repository)
