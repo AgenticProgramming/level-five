@@ -44,7 +44,10 @@ implementation. The subjects are kept apart deliberately:
     finished its sleep also leaves the table and leaves the marker behind. A
     run whose leader was killed before it had backgrounded the child reports
     through the same borrowed `spawned_child_pid` rather than passing on
-    nothing.
+    nothing, and a run whose fetch came back no sooner than the child's sleep
+    reports through the borrowed `the_kill_landed_before_the_child_could_write`,
+    because a kill that may have landed after the child had written leaves a
+    marker that says nothing about the group.
 
   * **the query's own totality.** `filed_query.query` is driven over the same
     failing commands and required to return an answer on every one, so the
@@ -142,6 +145,7 @@ from test_filed_query import (  # noqa: F401 - shared fixtures and idioms
     spawned_child_pid,
     spawns_a_child,
     stub_tracker,
+    the_kill_landed_before_the_child_could_write,
     unlaunchable,
     wait_until,
     waited_for,
@@ -683,6 +687,15 @@ def test_the_fetchs_kill_reaches_the_children_the_command_spawned(tmp_path,
     the kill arrives, and a run in which it had not reports inconclusive
     through the borrowed `spawned_child_pid` rather than deciding on nothing.
 
+    The marker means something only where the kill landed before the child's
+    sleep could end, and the fetch is timed so that can be known: a fetch
+    that came back inside the sleep killed the group inside it, since the
+    child starts after the fetch is asked and the kill is sent before it
+    returns. A fetch the machine held past the sleep reports inconclusive
+    through the borrowed `the_kill_landed_before_the_child_could_write`
+    rather than reading a marker the child may have written before the kill
+    arrived.
+
     The absence is controlled below rather than beside itself: the same child,
     spawned by a command that is not killed, is seen still running once its
     leader has answered, and does write its marker -- so a pid that is gone
@@ -695,11 +708,14 @@ def test_the_fetchs_kill_reaches_the_children_the_command_spawned(tmp_path,
         tmp_path / "killed", marker, name="killed-leader.sh",
         then=f"sleep {LONGER_THAN_ANY_BOUND}\n", child_pid=child_pid)
 
+    started = time.monotonic()
     answer = fetched(command, tmp_path, harness,
                      **{TIMEOUT_KEY: str(SPAWN_BOUND_SECONDS)})
+    came_back_after = time.monotonic() - started
 
     assert refused(answer)
     pid = spawned_child_pid(child_pid)
+    the_kill_landed_before_the_child_could_write(came_back_after)
     assert wait_until(lambda: not alive(pid)), (
         f"the child {pid} of the killed command was still running once the "
         f"fetch had come back")

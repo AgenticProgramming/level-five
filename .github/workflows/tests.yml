@@ -5,50 +5,95 @@ on:
     branches: [main]
   pull_request:
 
+# What the calls below need and no more: reading the repository to check it
+# out, reading and writing commit statuses to look for a pass and to record
+# one, and reading which pull requests a pushed commit belongs to. A fork's
+# pull request runs with a read-only token whatever this says, so its record
+# cannot be posted — which is a warning, and changes nothing.
+permissions:
+  contents: read
+  statuses: write
+  pull-requests: read
+
 jobs:
+  # One job, under one stable check name, on the oldest interpreter the
+  # project supports. Every commit merged to main needs one passing
+  # whole-suite run on exactly its files, made once, somewhere: before a
+  # story's branch can be merged the harness has already run the whole suite
+  # on it in a fresh clone, on this same interpreter, and records that pass as
+  # a commit status naming the tree it tested. So this job first works out the
+  # tree it would test and asks whether a trusted pass names exactly that tree
+  # on this interpreter's version; where one does, it succeeds without
+  # installing or running anything and says which record it trusted.
+  # Otherwise it runs the suite once and, on a first-attempt pass, records its
+  # own pass the same way, so the push after a merge it has already tested is
+  # skipped too. Any failure to look runs the suite.
+  #
+  # The versions above the floor were run here until story-235 and are not any
+  # more: a pass on the floor is what the harness's clean-clone check makes,
+  # and an incompatibility with a newer interpreter is a defect the developer,
+  # who runs the suite on the newest one all day, meets first.
   test:
+    name: tests
     runs-on: ubuntu-latest
-    strategy:
-      # One failing version must not cancel the others. Twice now a single
-      # transient `git clone` failure inside the clean-clone check has taken
-      # the whole matrix down, and on the first occurrence a job that had
-      # already reported "1257 passed" was marked failed because it was
-      # cancelled mid-cleanup — which made one flake read as three. Letting
-      # every version finish is what distinguishes an environment failure
-      # from a real one, and that distinction is the reason to run three.
-      fail-fast: false
-      matrix:
-        # The floor, and the two the developer actually works on. 3.10 is what
-        # the clean-clone check runs, deliberately older than the working
-        # environment so an incompatibility is found before CI rather than by
-        # it; 3.14 is the interpreter every local suite run uses, and until
-        # 2026-09-09 nothing in CI covered it or the release below it. The
-        # versions between the floor and the ceiling are dropped rather than
-        # kept: a defect present in one of them and in neither end is rarer
-        # than a defect in the version the developer runs all day and CI never
-        # saw.
-        python-version: ['3.10', '3.13', '3.14']
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EVENT_NAME: ${{ github.event_name }}
+      REPOSITORY: ${{ github.repository }}
+      PUSHED_SHA: ${{ github.sha }}
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # Full history, not the default shallow clone. story-053 converted
-          # every module that resolved this repository's history for an *input*
-          # onto committed fixtures under tests/history-fixtures/, so this is no
-          # longer load-bearing for those. It still is for the modules whose
-          # subject genuinely is what a past commit did — the entries
-          # tests/test_baseline_honesty.py declares as history readers rather
-          # than pending conversion, currently test_baseline_honesty.py,
-          # test_baseline_resolution_is_single.py, test_git_history_loading_retired.py
-          # and test_validation_module_naming.py. A one-commit checkout has no
-          # revision older than the change under test, so those go red.
+          # Full history, not the default shallow clone. The modules whose
+          # subject is what a past commit did — the entries
+          # tests/test_baseline_honesty.py declares in DECLARED_HISTORY_READERS
+          # — go red in a one-commit checkout, which has no revision older than
+          # the change under test. The lookup below also reads the pushed
+          # commit's parents.
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: '3.10'
+      # The tree this job would test: the merge commit's for a pull request,
+      # which is what actions/checkout stands on, and the pushed commit's for a
+      # push. A trusted pass is looked for on the pull request's head commit,
+      # or on the pushed commit, its parents and the heads of the pull requests
+      # associated with it — which covers a merge commit, a squash and a
+      # rebase. The pass must have been made on this interpreter's major and
+      # minor version. This step never fails: anything it cannot work out is
+      # no pass, and the suite runs.
+      - name: look for a trusted pass of this tree
+        id: lookup
+        run: |
+          set -uo pipefail
+          found=false
+          tree="$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" || tree=""
+          prefix="$(python -c 'import sys; print("Python %d.%d." % sys.version_info[:2])' 2>/dev/null)" || prefix=""
+          if [ "$EVENT_NAME" = pull_request ]; then
+            commits="$PR_HEAD_SHA"
+          else
+            commits="$(git rev-list --parents -n 1 HEAD 2>/dev/null)" || commits="$PUSHED_SHA"
+            heads="$(gh api "repos/${REPOSITORY}/commits/${PUSHED_SHA}/pulls" --jq '.[].head.sha' 2>/dev/null)" || heads=""
+            commits="$commits $heads"
+          fi
+          if [ -n "$tree" ] && [ -n "$prefix" ]; then
+            question="$(jq -n --arg repo "$REPOSITORY" --arg tree "$tree" \
+              --arg prefix "$prefix" --arg commits "$commits" \
+              '{repo: $repo, tree: $tree, version_prefix: $prefix,
+                commits: ($commits | split(" ") | map(select(. != "")))}')" || question=""
+            if [ -n "$question" ] && trusted="$(printf '%s' "$question" | bash .harness/scripts/github.sh lookup)"; then
+              found=true
+              echo "::notice title=Suite pass trusted::Tree ${tree} already passed the whole suite on ${prefix%.}; trusted record: ${trusted}"
+            fi
+          fi
+          echo "found=${found}" >> "$GITHUB_OUTPUT"
+          echo "tree=${tree}" >> "$GITHUB_OUTPUT"
       # Install from the tracked declaration rather than a hand-listed set, so
       # the plugin the configured test_command needs cannot be missing here
       # while present locally.
-      - run: pip install -r requirements-dev.txt
+      - if: steps.lookup.outputs.found != 'true'
+        run: pip install -r requirements-dev.txt
       # One retry, of the failures only, and only here. It was added while the
       # clean-clone and revert checks still cloned with `--no-hardlinks`, which
       # copies .git/objects as a directory tree: git enumerates the tree, then
@@ -64,23 +109,43 @@ jobs:
       #
       # The step stays anyway, for the reason it always named as its second
       # purpose: the next unknown. It is not evidence of a known flake, and a
-      # green job that used it still says so below.
+      # green job that used it still says so below — and records no pass,
+      # because a pass that needed a second attempt is not one to trust.
       #
       # The retry lives here rather than in orchestration/ deliberately. A
       # harness that retries its own clone behaves differently depending on
       # where it runs, and a developer running the suite locally should see
       # the failure rather than a green run that quietly needed two attempts.
-      # So the harness is unchanged and the environment that produces the
-      # flake is the one that absorbs it.
       #
       # `--last-failed` re-runs only what failed, so the log names exactly
       # what needed a second attempt, and the warning puts it in the run
-      # summary. A job that is green *because* of this step says so.
-      # `-n auto`, as .harness/config.yaml's test_command runs it: the suite
-      # has grown well past what one worker finishes in a reasonable time.
+      # summary. `-n auto`, as .harness/config.yaml's test_command runs it.
       - name: tests (one retry of failures on a second attempt)
+        id: suite
+        if: steps.lookup.outputs.found != 'true'
         run: |
           set -o pipefail
-          if python -m pytest tests/ -q -n auto; then exit 0; fi
+          if python -m pytest tests/ -q -n auto; then
+            echo "first=pass" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "::warning title=Suite retried::The first attempt failed; re-running only the failed tests once. If this job is green, it needed two attempts — check the list below before trusting it."
           python -m pytest tests/ -q -n auto --last-failed
+      # A first-attempt pass is recorded, through the same publishing job the
+      # harness uses, on the pull request's head commit or the pushed commit,
+      # naming the tree this job tested and this interpreter's version line. A
+      # record that cannot be posted is a warning and changes nothing.
+      - name: record this pass
+        if: steps.suite.outputs.first == 'pass'
+        env:
+          TREE: ${{ steps.lookup.outputs.tree }}
+        run: |
+          set -uo pipefail
+          if [ "$EVENT_NAME" = pull_request ]; then commit="$PR_HEAD_SHA"; else commit="$PUSHED_SHA"; fi
+          version="$(python --version 2>&1 | head -n 1)" || version=""
+          question="$(jq -n --arg commit "$commit" --arg tree "$TREE" \
+            --arg runner "$version" --arg repo "$REPOSITORY" \
+            '{commit: $commit, tree: $tree, runner_version: $runner, repo: $repo}')" || question=""
+          if [ -z "$TREE" ] || [ -z "$question" ] || ! printf '%s' "$question" | bash .harness/scripts/github.sh pass; then
+            echo "::warning title=Pass not recorded::This first-attempt pass of tree ${TREE} could not be recorded on ${commit}, so a later run of the same tree will run the suite again."
+          fi

@@ -66,6 +66,7 @@ import outbox_sweep
 import story_inspection
 import schema_validator
 import story_parser
+import suite_pass
 import worktrees
 
 
@@ -2512,6 +2513,11 @@ def _kill_group(process: subprocess.Popen) -> None:
     hook. Killing the process alone would leave that child running past the
     bound, which is the whole reason the session is new.
 
+    `suite_pass.runner_version` kills through this too, when the runner the
+    clean-clone check asks for its version runs past its bound: that runner is
+    spawned in its own session for the same reason, and the kill is reused
+    rather than written a fifth time.
+
     Three near-identical copies of this live in `orchestration/filed_query.py`,
     `orchestration/command_transport.py` and `orchestration/item_update.py`.
     That is known; extracting them into one home is a separate story and not
@@ -4532,6 +4538,15 @@ class CleanCloneResult:
     site added later cannot omit it and have an unnarrowed run recorded by
     accident.
 
+    `tree`, `fingerprint` and `runner_version` are what the clean-clone check
+    tested: git's tree hash of the commit the suite ran against in the clone,
+    that tree with the harness's record directories left out (see
+    `suite_pass.fingerprint`), and the first line the runner printed when asked
+    its version there. Only `clean_clone_check` fills them in, and only where
+    the suite ran, so the revert check's record — which embeds this one — and
+    the declared suite run's record keep the shape they have. Each is absent
+    where it could not be read.
+
     `duration_seconds` is the one field the written record does not carry. It
     is how long the run took, measured by the check around the work its
     announcement precedes, and it travels on the result to the completion
@@ -4551,6 +4566,9 @@ class CleanCloneResult:
     output_path: str | None = None
     reason: str | None = None
     duration_seconds: float | None = None
+    tree: str | None = None
+    fingerprint: str | None = None
+    runner_version: str | None = None
 
     def as_record(self) -> dict:
         record: dict = {
@@ -4565,6 +4583,9 @@ class CleanCloneResult:
             "output_tail": self.output_tail,
             "output_path": self.output_path,
             "reason": self.reason,
+            "tree": self.tree,
+            "fingerprint": self.fingerprint,
+            "runner_version": self.runner_version,
         }
         record.update({key: value for key, value in optional.items() if value is not None})
         return record
@@ -5733,6 +5754,13 @@ def clean_clone_check(
                 # narrows it by nothing here.
                 scope=(),
             )
+            # What was tested, read while the clone still exists: this check's
+            # record alone carries it, so a completed run can publish the pass
+            # for exactly these files and no other check's record changes.
+            if result.ran and result.clone_path:
+                result = _with_what_was_tested(
+                    result, Path(result.clone_path), target_root, config
+                )
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         if result.ran:
@@ -5741,6 +5769,31 @@ def clean_clone_check(
         json.dumps(result.as_record(), indent=2) + "\n", encoding="utf-8"
     )
     return result
+
+
+def _with_what_was_tested(
+    result: CleanCloneResult, clone: Path, target_root: Path, config: dict
+) -> CleanCloneResult:
+    """The result carrying the tree it tested, its fingerprint and the runner's version.
+
+    The tree is the clone's commit, which is the story's working tree committed
+    for the check; the fingerprint is that tree with the record directories the
+    configuration names left out, resolved against the target root; the
+    version is what the runner the suite ran under printed when asked, in the
+    clone, under a short bound. None of the three can stop the check: each is
+    left absent where it could not be read.
+    """
+    tree = suite_pass.tree_of(clone, "HEAD")
+    return replace(
+        result,
+        tree=tree,
+        fingerprint=(
+            suite_pass.fingerprint(clone, tree, target_root=target_root,
+                                   config=config)
+            if tree else None
+        ),
+        runner_version=suite_pass.runner_version(clone, result.runner),
+    )
 
 
 def _clean_clone_passed(
@@ -12368,8 +12421,9 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # The push, after the last commit this run makes before it — the completion
     # commit above, the record commit the inspection or the completion filing
     # makes, and the commit of the run directory's records just above — and
-    # before the sweep and the tracker status below, so that when the
-    # item command runs the remote already holds the branch tip. A run that
+    # before the suite-pass publish, the sweep and the tracker status below, so
+    # that when the publishing command and the item command run the remote
+    # already holds the branch tip. A run that
     # escalates or pauses never reaches here and pushes nothing: its branch is
     # the developer's to inspect, not work offered for merging. What the push
     # did is reported by `_report_push`, which returns the push it made — or
@@ -12379,6 +12433,17 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     push = _report_push(
         run_dir, state, target_root, report, branch_report, remote
     )
+    # The suite-pass publish, the push's sibling and on the item status's
+    # terms: only after a push that landed, said on stderr alone, refusing
+    # nothing and changing no exit status, with nothing retrying it. It writes
+    # to no file, because after the push the tree must stay as the push left
+    # it. Where the clean-clone record shows the configured test command ran
+    # unnarrowed, exited zero and tested exactly the files the pushed tip holds
+    # outside the record directories, the configured command is handed the
+    # pushed commit to record the pass on; an unconfigured command invokes
+    # nothing and says nothing.
+    _publish_suite_pass(state, target_root, config or {}, stages or [], push,
+                        remote, run_dir)
     # The second opportunistic sweep, *after* the completion commit and not
     # before it. A sweep talks to a provider that may be slow or unreachable,
     # and nothing about the durability of the work may wait on that: the work
@@ -12405,7 +12470,8 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # landed writes nothing anywhere, so the tip the remote holds is the tip
     # the run leaves; a push that did not land, or could not be attempted at
     # all, appends its account and commits it, again only where the run
-    # directory is tracked. A line the sweep appended
+    # directory is tracked. The suite-pass publish just above writes to no
+    # file either, and says what it did on stderr. A line the sweep appended
     # would leave events.log and execution-history.json modified, and in a
     # target that tracks its run directory the *next* run's clean-tree
     # pre-flight then refuses — the sweep having become the thing that blocks a
@@ -12460,6 +12526,71 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
             file=sys.stderr,
         )
     return 0
+
+
+def clean_clone_artifact(stages: list[dict]) -> str:
+    """The record the workflow's clean-clone check writes, or empty where none is declared."""
+    for stage in stages:
+        declaration = stage.get("clean_clone")
+        if isinstance(declaration, dict) and isinstance(declaration.get("result"), str):
+            return declaration["result"]
+    return ""
+
+
+def _publish_suite_pass(
+    state: RunState, target_root: Path, config: dict, stages: list[dict],
+    push: BranchPush | None, remote: str, run_dir: Path,
+) -> None:
+    """Hand the configured suite-pass command the pushed commit, or say why not.
+
+    Invoked once, after `_report_push`. Nothing is invoked and nothing is said
+    where no command is configured. Otherwise `suite_pass.decide` says whether
+    the push landed and whether the clean-clone record is an unnarrowed pass of
+    exactly the files the pushed tip holds outside the record directories, and
+    either the command is run through `item_update.invoke` — the one invocation
+    the item-update command runs through too — or one line says why nothing
+    was published. Every outcome is one line on stderr: nothing here writes to
+    a file, retries, refuses or changes the run's exit status, and a failure
+    anywhere in it is that one line rather than a raise.
+    """
+    try:
+        command, declared = suite_pass.settings(config)
+        if not command:
+            return
+        timeout, problem = item_update.bound_from(
+            declared, suite_pass.TIMEOUT_KEY, suite_pass.DEFAULT_TIMEOUT_SECONDS,
+            "a suite-pass command",
+        )
+        if problem:
+            print(f"no suite pass was published for {state.story_id}: the "
+                  f"configuration it runs under was refused: {problem}",
+                  file=sys.stderr)
+            return
+        artifact = clean_clone_artifact(stages)
+        landed = push is not None and push.landed
+        decision = suite_pass.decide(
+            run_dir / artifact if artifact else None, target_root, config,
+            story_id=state.story_id,
+            remote=push.remote if push is not None else remote,
+            commit=push.standing.local_tip if landed else "",
+        )
+        if decision.question is None:
+            print(f"no suite pass was published for {state.story_id}: "
+                  f"{decision.reason}", file=sys.stderr)
+            return
+        answer = item_update.invoke(command, timeout, decision.question,
+                                    target_root)
+        question = decision.question
+        if answer.published:
+            print(f"published the suite pass for {state.story_id} on "
+                  f"{question['commit'][:12]} at {question['remote']}, naming "
+                  f"tree {question['tree']}", file=sys.stderr)
+        else:
+            print(f"no suite pass was published for {state.story_id}: "
+                  f"{answer.reason}", file=sys.stderr)
+    except Exception as problem:  # noqa: BLE001 - a publish may not fail a completion
+        print(f"no suite pass was published for {state.story_id}: {problem}",
+              file=sys.stderr)
 
 
 def _withheld_because(push: BranchPush | None, branch: str) -> str:

@@ -24,10 +24,12 @@ than merely be written down:
   * **each converted site, missed deliberately.** A command that never
     backgrounds a child — at the transport, and at the two seams whose kill
     cases took the transport's pid-based form and whose helper the fetch
-    module borrows — a child whose source never announces itself, a session
-    that exits without writing, a drain against a child that never exits, and
-    the two configured-bound landing halves driven with a command that sleeps
-    past the bound. Each is constructed here and each is shown reporting
+    module borrows — a kill that came back no sooner than the child's sleep,
+    at every pid-based kill case that reads its child's marker, a child
+    whose source never announces itself, a session that exits without
+    writing, a drain against a child that never exits, and the two
+    configured-bound landing halves driven with a command that sleeps past
+    the bound. Each is constructed here and each is shown reporting
     inconclusive. None of them waits for load to produce one.
 
   * **the ceiling, firing and not firing.** Suites this module writes under
@@ -55,6 +57,8 @@ import pytest
 
 import machine_load
 import outbox
+import test_a_completed_run_pushes_its_branch as push_module
+import test_a_passing_fresh_clone_is_published_for_the_pushed_tree as publish_module
 import test_a_planned_story_is_published_onto_its_item as item_module
 import test_brief_fetch as fetch_module
 import test_command_transport as transport_module
@@ -107,6 +111,24 @@ CARRIES_PRECONDITIONS = "carries a precondition reported through the helper"
 #: than inferred, so that a module which quietly acquires a wall-clock claim is
 #: a module whose classification a human had to write down.
 CLASSIFICATION = {
+    # The push's kill case takes the dedupe query's pid-based form through the
+    # helpers it borrows from test_filed_query.py: the pre-push hook's child
+    # polled out of the process table and its marker read once. A hook killed
+    # before it had backgrounded the child is reported through the borrowed
+    # `spawned_child_pid`, and a push that came back no sooner than the child's
+    # sleep through the borrowed `the_kill_landed_before_the_child_could_write`.
+    # The control waits for a marker to appear, which is what a poll is for.
+    "test_a_completed_run_pushes_its_branch.py": CARRIES_PRECONDITIONS,
+    # The version question's kill case takes the dedupe query's pid-based form
+    # through the fixture and helpers it borrows from test_filed_query.py: the
+    # runner's child polled out of the process table and its marker read once.
+    # A runner killed before it had backgrounded the child, and a question that
+    # came back no sooner than the child's sleep, are the preconditions it
+    # reports through the borrowed helpers. Its elapsed is otherwise compared
+    # only with the bound it was given, as a floor, and with the runner's own
+    # sleep, as a ceiling only a kill explains -- load makes both more true.
+    "test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py":
+        CARRIES_PRECONDITIONS,
     # Elapsed after a kill, for the timing cases: the command was asked to run
     # far longer than the bound, so a return inside the ceiling can only be the
     # kill, and a loaded machine makes that more true rather than less. The
@@ -118,7 +140,12 @@ CLASSIFICATION = {
     # decide is a run whose leader was killed before it had backgrounded the
     # child at all: no pid was recorded, and that is the precondition reported
     # through the helper under the spawn bound rather than passed on nothing.
-    # The control waits for a marker to appear, which is what a poll is for.
+    # Nor a run whose publish came back no sooner than the child's sleep: the
+    # kill may have landed after the child had written, so the marker says
+    # nothing, and that is reported through this module's own
+    # `the_kill_landed_before_the_child_could_write`, judged against the sleep
+    # this module declares. The control waits for a marker to appear, which is
+    # what a poll is for.
     "test_a_planned_story_is_published_onto_its_item.py": CARRIES_PRECONDITIONS,
     # A reset time handed to a fake capacity stop, never compared against a
     # real elapsed interval.
@@ -130,13 +157,22 @@ CLASSIFICATION = {
     # sibling in test_filed_query.py takes, through the fixture and helpers it
     # borrows from there: the child's pid polled out of the process table, the
     # marker read once because a child that finished also leaves the table and
-    # leaves the marker behind, and a leader killed before it had backgrounded
-    # the child reported through the borrowed `spawned_child_pid` -- which is
-    # how this module reaches the helper without naming it.
+    # leaves the marker behind, a leader killed before it had backgrounded
+    # the child reported through the borrowed `spawned_child_pid`, and a fetch
+    # that came back no sooner than the child's sleep reported through the
+    # borrowed `the_kill_landed_before_the_child_could_write` -- which is how
+    # this module reaches the helper without naming it.
     "test_brief_fetch.py": CARRIES_PRECONDITIONS,
     # Reset times composed for a fake capacity stop, and the bound a pause is
     # held to, compared against nothing the machine does.
     "test_capacity_pause.py": BOUNDS_ONLY_SLOWNESS,
+    # The process-group kill case decides by the child's recorded pid polled
+    # out of the process table and reads the marker once. A leader killed
+    # before it had recorded a pid is reported through this module's own
+    # `spawned_child_pid`, and a transport that came back no sooner than the
+    # child's sleep through this module's own
+    # `the_kill_landed_before_the_child_could_write`, judged against the sleep
+    # this module declares.
     "test_command_transport.py": CARRIES_PRECONDITIONS,
     "test_config_keys_are_obeyed.py": CARRIES_PRECONDITIONS,
     # A timestamp arithmetic for history files written days in the past.
@@ -163,7 +199,10 @@ CLASSIFICATION = {
     # decide is a run whose leader was killed before it had backgrounded the
     # child at all: no pid was recorded, and that is the precondition reported
     # through the helper under the spawn bound rather than passed on nothing.
-    # The control waits for a marker to appear, which is what a poll is for.
+    # Nor a run whose query came back no sooner than the child's sleep: the
+    # kill may have landed after the child had written, so the marker says
+    # nothing, and that is reported through the helper too. The control waits
+    # for a marker to appear, which is what a poll is for.
     "test_filed_query.py": CARRIES_PRECONDITIONS,
     "test_no_test_bounds_the_machine.py": CARRIES_PRECONDITIONS,
     "test_plan_commit.py": CARRIES_PRECONDITIONS,
@@ -179,13 +218,18 @@ CLASSIFICATION = {
 
 #: The shared helpers that report through `machine_load` on a caller's behalf —
 #: one waiting on a path a caller knows, one waiting on a path only the
-#: planning worktree's name completes, and one reading the pid a spawned child
-#: recorded, which test_brief_fetch.py borrows from test_filed_query.py. A
+#: planning worktree's name completes, one reading the pid a spawned child
+#: recorded, and one judging whether a kill came back inside the child's
+#: sleep. test_brief_fetch.py, the publish module and the push module borrow
+#: the last two, with the sleep they judge against, from test_filed_query.py;
+#: test_command_transport.py and the item module carry their own copies of
+#: both, each judged against the sleep and the bound that module declares. A
 #: module reaching the route this way names the helper rather than the module,
 #: and these are the only other spellings the rule below admits.
 SHARED_ROUTES = ("wait_for_the_session_to_write",
                  "wait_for_the_planning_session_to_write",
-                 "spawned_child_pid")
+                 "spawned_child_pid",
+                 "the_kill_landed_before_the_child_could_write")
 
 
 def enumeration_problems(found, classified) -> list[str]:
@@ -486,6 +530,40 @@ def test_a_command_that_backgrounds_no_child_is_inconclusive_for_each_seam(
     recorded = tmp_path / "recorded.pid"
     recorded.write_text("4242\n", encoding="utf-8")
     assert module.spawned_child_pid(recorded) == 4242
+
+
+@pytest.mark.parametrize("module", [query_module, fetch_module, publish_module,
+                                    push_module, transport_module, item_module],
+                         ids=lambda module: module.__name__)
+def test_a_kill_that_came_back_after_the_childs_sleep_is_inconclusive(module):
+    """The other precondition of the pid-based kill cases, missed deliberately.
+
+    Those cases decide "killed with the group" by the child's marker being
+    absent, which means something only where the kill landed before the
+    child's sleep could end. Each module's helper is driven as itself with a
+    call that took exactly the sleep that module's kill case gives its child,
+    which is what a machine that held the kill past it produces, and the
+    report is required to name that sleep, so a reader of a run that reported
+    it is told which precondition the machine did not let happen.
+
+    The fetch, publish and push modules borrow the query module's helper and
+    its sleep today, and each is driven as itself rather than through the
+    module it borrows from: whatever it reaches the route through is what gets
+    driven, so the borrowing is asserted here rather than described, and a
+    helper of that module's own would be held to the same report the moment
+    it appeared. The transport and item modules carry helpers of their own,
+    judged against sleeps of their own, and are driven the same way.
+    """
+    sleep = module.CHILD_SLEEP_SECONDS
+    with pytest.raises(pytest.skip.Exception) as raised:
+        module.the_kill_landed_before_the_child_could_write(float(sleep))
+    assert f"{sleep:g}s" in reported(raised)
+
+    # The control the report needs: the same helper, handed a call that came
+    # back inside the sleep, reports nothing. So the report above is the
+    # precondition being missed rather than a helper that reports whatever it
+    # is handed.
+    assert module.the_kill_landed_before_the_child_could_write(sleep / 2) is None
 
 
 def test_a_child_that_never_announces_itself_is_inconclusive():
