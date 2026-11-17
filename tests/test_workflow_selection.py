@@ -71,11 +71,13 @@ import pytest
 import conftest
 from conftest import story_diff
 from test_plan_commit import (Planning, STUB, as_the_session_left_it,
-                              bare_remote, kept_worktree, writes)
+                              bare_remote, give_back_a_kept_session,
+                              kept_worktree, remote_refs, writes)
 
 import harness_config
 import plan_validation
 import story_coordinator
+import worktrees
 from agent_runner import AgentResult
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
@@ -1352,6 +1354,38 @@ def test_l5_plan_given_a_workflow_with_no_definition_refuses_before_the_session(
     assert planning.log.is_file()
 
 
+def test_l5_plan_given_a_workflow_with_no_definition_reserves_no_id_and_makes_no_worktree(
+    planning, planning_harness,
+):
+    """story-231: the definition is loaded before the reservation and before
+    the worktree, so a name with no definition leaves the remote holding the
+    refs it held and makes no worktree directory and no registered worktree.
+    Its control is the same invocation naming a defined workflow, whose
+    reservation the remote gains and whose worktree is made where the
+    configuration says worktrees go."""
+    config = harness_config.load_config(planning.root)
+    worktree_root = worktrees.worktree_root(planning.root, config)
+    refs = remote_refs(planning.remote)
+    registered = planning.git("worktree", "list", "--porcelain").stdout
+
+    result = plan(planning, planning_harness, "--workflow", UNDEFINED,
+                  "a story request")
+
+    assert result.returncode != 0
+    assert UNDEFINED in result.stderr
+    assert remote_refs(planning.remote) == refs
+    assert not worktree_root.exists(), sorted(worktree_root.iterdir())
+    assert planning.git("worktree", "list", "--porcelain").stdout == registered
+
+    control = plan(planning, planning_harness, "--workflow", SELECTED["name"],
+                   "a story request",
+                   L5_STUB_WRITE=writes((relative_artifact(),
+                                         planned(SELECTED["name"]))))
+    assert control.returncode == 0, control.stdout + control.stderr
+    assert set(remote_refs(planning.remote)) - set(refs), remote_refs(planning.remote)
+    assert f"l5-plan: planning in {worktree_root}" in control.stdout, control.stdout
+
+
 # ==========================================================================
 # 8. l5-plan: what the session's artifact may name
 # ==========================================================================
@@ -1486,8 +1520,11 @@ def test_a_session_naming_the_configured_workflow_still_holds_its_artifact_to_it
     # `l5-plan` commits what a session *added* — so the control starts from the
     # state the first session started from rather than from the wreckage it
     # left. The second invocation gets a worktree of its own anyway, so what
-    # this removes is the tree the first one was told to keep.
-    (kept_worktree(result) / relative_artifact()).unlink()
+    # this removes is the tree the first one was told to keep — and, since
+    # story-231, the claim on the id its plan carries, which that tree held
+    # and which the control's plan carries too.
+    assert (kept_worktree(result) / relative_artifact()).is_file()
+    give_back_a_kept_session(planning, result.stdout, PLANNED_ID)
     assert plan(planning, planning_harness, "--workflow", CONFIGURED["name"],
                 "a story request",
                 L5_STUB_WRITE=writes((relative_artifact(),

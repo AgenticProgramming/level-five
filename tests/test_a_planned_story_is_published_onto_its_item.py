@@ -112,6 +112,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
 )
 from test_plan_commit import (  # noqa: F401 - shared idioms
     Planning,
+    refuse_updates_of,
     remote_refs,
     writes,
 )
@@ -351,6 +352,46 @@ def one_question(questions: Path) -> dict:
     asked_for = questions_asked(questions)
     assert len(asked_for) == 1, asked_for
     return asked_for[0]
+
+
+def publishes_asked(questions: Path) -> list[dict]:
+    """Every question that published a projection: those carrying a document.
+
+    Since story-231 a session planned from a brief also moves its item to
+    planning as it opens, a status-only question carrying no document, so a
+    brief-driven session's questions are that move and then its publishes.
+    What tells them apart is the document, which a publish always carries and
+    a status move never does — so no status token is read to decide it.
+    """
+    return [one for one in questions_asked(questions)
+            if "document" in one["document"]]
+
+
+def one_publish(questions: Path) -> dict:
+    published = publishes_asked(questions)
+    assert len(published) == 1, questions_asked(questions)
+    return published[0]
+
+
+def test_the_publish_reading_leaves_out_a_status_move_and_keeps_a_publish(
+        tmp_path):
+    """The control for every "published nothing" read through it: the same
+    command asked a status-only question and then a publish, where the reading
+    keeps exactly the publish and the whole listing holds both."""
+    questions = tmp_path / "both-kinds"
+    command = recording(tmp_path / "fake", questions)
+    assert publish(command, tmp_path, document=None,
+                   status=item_update.IN_PROGRESS).published
+    assert publishes_asked(questions) != []
+    status_only = item_update.publish(ITEM_KEY, "story-418", None,
+                                      {COMMAND_KEY: str(command)}, tmp_path,
+                                      item_update.IN_PROGRESS)
+    assert status_only.published, status_only.reason
+
+    assert len(questions_asked(questions)) == 2
+    (kept,) = publishes_asked(questions)
+    assert kept["document"]["story_id"] == STORY
+    assert kept["document"]["document"] == ARTIFACT
 
 
 # ==========================================================================
@@ -826,16 +867,20 @@ THE_QUEUE = ("outbox", "outbox_sweep", "command_transport")
 
 
 #: Who may reach the seam, each with what earns it. story-126 shipped it with
-#: one caller and story-127 gave it a second: the coordinator announces the two
+#: one caller and story-127 gave it a second: the coordinator announces the
 #: run-time moments, so a run does reach it now, and what stays true is that no
-#: sweep and no pre-flight does and that a resume announces nothing. Declared
-#: rather than asserted loosely, so a third caller has to be added here
-#: deliberately.
+#: sweep and no pre-flight does and that a resume announces nothing. story-231
+#: added the move to planning without adding a caller: `l5-plan` reaches the
+#: seam through the approval module's wrapper over the coordinator's own status
+#: move. Declared rather than asserted loosely, so another caller has to be
+#: added here deliberately.
 MAY_REACH_THE_SEAM = {
     APPROVAL_MODULE: "publishes the projection and moves the item to planned, "
-                     "for an approval at planning or at a run",
+                     "for an approval at planning or at a run, and names the "
+                     "planning token for the move made as a session opens",
     str(Path("orchestration") / "story_coordinator.py"):
-        "moves the item at the run's start and at its completion",
+        "moves the item at the run's start and at its completion, and holds "
+        "the one status move the planning move goes through",
 }
 
 
@@ -1333,7 +1378,7 @@ def test_a_brief_driven_session_publishes_what_it_committed(
     status, output = plan_session(publishing, planning_harness, "--brief", KEY)
     assert status == 0, output
 
-    question = one_question(publishing.questions)["document"]
+    question = one_publish(publishing.questions)["document"]
     committed = committed_artifact(publishing.planning, PLANNED_ID)
     assert question["key"] == KEY
     assert question["story_id"] == PLANNED_ID
@@ -1356,7 +1401,7 @@ def test_the_published_key_is_the_one_the_brief_was_fetched_under(
     status, output = plan_session(publishing, planning_harness, "--brief", KEY)
     assert status == 0, output
 
-    question = one_question(publishing.questions)
+    question = one_publish(publishing.questions)
     assert question["document"]["key"] == KEY
     assert question["environment_key"] == KEY
 
@@ -1367,14 +1412,16 @@ def test_a_planning_session_supplies_the_planned_status(publishing,
 
     story-126 asserted here that nothing supplied a status, which story-127
     deliberately supersedes: the claim it stood for — that one item edit
-    happens where one happened before — is what the single-question assertion
-    below still carries, and what changed is that the one question now says
-    which of the three moments this is.
+    happens where one happened before — is what the single-publish assertion
+    below still carries, and what changed is that the one publish now says
+    which moment this is. The move to planning story-231 sends as the session
+    opens is a question of its own, carrying no document, and is left out by
+    that.
     """
     status, output = plan_session(publishing, planning_harness, "--brief", KEY)
     assert status == 0, output
 
-    document = one_question(publishing.questions)["document"]
+    document = one_publish(publishing.questions)["document"]
     assert document["status"] == item_update.PLANNED
     assert set(document) == {"key", "story_id", "document", "status"}
 
@@ -1391,7 +1438,7 @@ def test_the_publish_happens_after_the_push_landed(publishing,
     assert status == 0, output
 
     branch = publishing.planning.planned_branch()
-    refs = one_question(publishing.questions)["refs"]
+    refs = one_publish(publishing.questions)["refs"]
     assert f"refs/heads/{branch}" in refs, refs
 
 
@@ -1427,7 +1474,7 @@ def test_a_session_planned_from_request_text_publishes_nothing(
     status, output = plan_session(from_a_brief, planning_harness,
                                          "--brief", KEY)
     assert status == 0, output
-    assert len(questions_asked(from_a_brief.questions)) == 1
+    assert len(publishes_asked(from_a_brief.questions)) == 1
 
 
 SECOND_ID = "story-901"
@@ -1446,7 +1493,7 @@ def test_a_session_that_wrote_two_artifacts_publishes_each_of_them(
         ))
     assert status == 0, output
 
-    asked_for = questions_asked(publishing.questions)
+    asked_for = publishes_asked(publishing.questions)
     assert [one["document"]["story_id"] for one in asked_for] == \
         [PLANNED_ID, SECOND_ID]
     for one in asked_for:
@@ -1468,35 +1515,30 @@ def test_a_plan_that_was_rejected_publishes_nothing(publishing,
                                          reply=CONFIRMS + DECLINES)
 
     assert status != 0, output
-    assert questions_asked(publishing.questions) == []
+    assert publishes_asked(publishing.questions) == []
 
 
 def test_a_push_that_failed_publishes_nothing(tmp_path, planning_harness):
     """The commit exists in one clone alone, so nothing may name it.
 
-    The remote refuses the story branch and accepts everything else, so the
-    reservation still lands and the plan push is what comes back rejected.
+    The remote refuses an update of the story branch and accepts everything
+    else, so the reservation and the claim still land and the plan push is what
+    comes back rejected.
     """
     session = a_publishing_target(tmp_path, "unpushed")
     branch = story_coordinator.story_branch(
         harness_config.load_config(session.planning.root), PLANNED_ID)
-    hook = session.planning.remote / "hooks" / "pre-receive"
-    hook.parent.mkdir(parents=True, exist_ok=True)
-    hook.write_text(
-        "#!/bin/sh\n"
-        "while read old new ref; do\n"
-        f'  if [ "$ref" = "refs/heads/{branch}" ]; then\n'
-        '    echo "refusing $ref" >&2; exit 1\n'
-        "  fi\n"
-        "done\n"
-        "exit 0\n",
-        encoding="utf-8")
-    hook.chmod(0o755)
+    refuse_updates_of(session.planning.remote, branch)
 
     status, output = plan_session(session, planning_harness, "--brief", KEY)
 
     assert status != 0, output
-    assert questions_asked(session.questions) == []
+    assert publishes_asked(session.questions) == []
+    # The push was what failed, rather than the claim: the claim's ref is on
+    # the remote at the base, and the commit the push carried is not.
+    refs = remote_refs(session.planning.remote)
+    assert refs.get(f"refs/heads/{branch}") == refs["refs/heads/main"], refs
+    assert "refusing" in output, output
 
 
 # --------------------------------------------------------------------------
@@ -1589,8 +1631,16 @@ def test_a_failed_publish_prints_one_line_naming_the_story_and_the_reason(
     status, output = plan_session(session, planning_harness, "--brief", KEY)
     assert status == 0, output
 
+    # Read by the story it names as well as by "did not publish": since
+    # story-231 the same refusing command also refuses the move to planning
+    # the session sends as it opens, under the id the session reserved, and
+    # the reason that line carries is the seam's own, which says the command
+    # did not publish. The session writes an id other than the one reserved,
+    # so the two lines name different stories.
+    reserved = output.split("l5-plan: reserved ")[1].split()[0]
+    assert reserved != PLANNED_ID, output
     lines = [line for line in output.splitlines()
-             if "did not publish" in line]
+             if "did not publish" in line and PLANNED_ID in line]
     assert len(lines) == 1, output
     assert PLANNED_ID in lines[0]
     assert KEY in lines[0]

@@ -26,7 +26,13 @@ declining past it on the other.
   runner and are observable nowhere else, so their proof is an
   **argument-list** assertion on the invocation the coordinator builds for a
   fake runner. `allowed_tools` covers both sites that pass it: the runner call
-  and the rendered prompt.
+  and the rendered prompt. `interactive_permission_mode` is an argument-list
+  proof of a different invocation. It is handed to Claude Code on the command
+  line of the two sessions the harness opens at the developer's terminal, and
+  no run reads it, so its proof captures those command lines from a real
+  `l5-plan` and a real `l5-assist`, through the stub `claude` that
+  `tests/test_workflow_proposal.py` puts on PATH, rather than from a fake
+  runner.
 
 * What the key set *is* comes from `schemas/harness-config.schema.json`,
   through `harness_config.declared_config_keys()`. Coverage is set equality
@@ -84,6 +90,13 @@ import schema_validator
 import story_coordinator
 import worktrees
 from agent_runner import AgentResult, CapacityStop
+from test_workflow_proposal import (  # noqa: F401 - planning_harness is a
+    ADDING,                           # fixture the terminal-session proof
+    build_planning,                   # requests
+    invocations,
+    plan_on_a_terminal,
+    planning_harness,
+)
 
 REPO_ROOT = Path(harness_config.__file__).resolve().parents[1]
 TESTS_DIR = REPO_ROOT / "tests"
@@ -514,6 +527,14 @@ FIXTURE_KINDS_DOCUMENT = {
     schema_validator.VOCABULARY_ENTRIES: HARNESS_KINDS[:-1] + [KIND_ADDED],
 }
 
+#: The permission mode the terminal sessions' proof names. No Claude Code
+#: release accepts it, and no harness would pick it. That is the point: the
+#: harness keeps no list of modes and passes a named one through as written, so
+#: an invented name reaching both command lines can only have come from the
+#: configuration. Nothing here starts a real session, so nothing ever hands it
+#: to Claude Code.
+INTERACTIVE_MODE = "xyzzyAskAboutEverything"
+
 VARYING: dict[str, object] = {
     "allowed_tools": ["Bash(xyzzy:*)"],
     "architecture_docs": ["docs/xyzzy-architecture.md"],
@@ -530,6 +551,7 @@ VARYING: dict[str, object] = {
     "inspect_max_cost_usd": str(INSPECT_MAX_COST),
     "inspect_max_findings": str(INSPECT_MAX_FINDINGS),
     "inspect_min_severity": str(INSPECT_MIN_SEVERITY),
+    "interactive_permission_mode": INTERACTIVE_MODE,
     "item_update_command": ITEM_COMMAND_REL,
     "item_update_timeout_seconds": str(ITEM_UPDATE_TIMEOUT),
     "logs_dir": ".harness/xyzzy-logs",
@@ -583,6 +605,11 @@ FALLBACKS: dict[str, object] = {
     "inspect_max_cost_usd": DEFAULT_INSPECT_MAX_COST,
     "inspect_max_findings": DEFAULT_INSPECT_MAX_FINDINGS,
     "inspect_min_severity": DEFAULT_INSPECT_MIN_SEVERITY,
+    # Read off the one module that reads the key, where the default is
+    # declared, rather than spelled here: unset or empty, both terminal
+    # sessions start in it.
+    "interactive_permission_mode":
+        harness_config.DEFAULT_INTERACTIVE_PERMISSION_MODE,
     # No command at all is the ordinary case: unset, nothing is published and a
     # planning session says so and is otherwise unchanged.
     "item_update_command": None,
@@ -616,13 +643,17 @@ ARGUMENT_LIST = "argument-list"
 class Proof:
     """Which node proves a key, and what proving it consists of.
 
-    `kind` is recorded rather than left to a reader's inference. Three keys
-    are handed to the agent runner and never touch the repository, the run
-    directory or the rendered prompt in a form anything else can observe, so
-    "proven" for them means the invocation the coordinator built carried the
-    configured value. Saying so is the honest description of a weaker
-    observation, not an excuse for it: the mutation control holds those three
-    to exactly the same standard as the ten behavioural ones.
+    `kind` is recorded rather than left to a reader's inference. The keys
+    handed to the agent runner never touch the repository, the run directory
+    or the rendered prompt in a form anything else can observe, so "proven"
+    for them means the invocation the coordinator built carried the configured
+    value. The key naming the terminal sessions' permission mode is in the
+    same position for a different invocation: it is handed to Claude Code on
+    the command line `l5-plan` and `l5-assist` start their sessions with, and
+    no run reads it, so "proven" for it means both of those command lines
+    carried the configured value. Saying so is the honest description of a
+    weaker observation, not an excuse for it: the mutation control holds every
+    argument-list proof to exactly the same standard as the behavioural ones.
     """
 
     node: str
@@ -683,6 +714,9 @@ KEY_PROOFS: dict[str, Proof] = {
     "inspect_min_severity": Proof(
         "test_inspect_min_severity_is_the_floor_on_what_an_inspection_files",
         BEHAVIOURAL),
+    "interactive_permission_mode": Proof(
+        "test_interactive_permission_mode_is_the_mode_both_terminal_sessions_start_in",
+        ARGUMENT_LIST),
     "item_update_command": Proof(
         "test_item_update_command_is_the_command_a_story_is_published_by",
         BEHAVIOURAL),
@@ -869,6 +903,15 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("orchestration/inspection.py",
          "declared = config.get(MIN_SEVERITY_KEY)",
          "declared = None"),
+    ),
+    # Read once, in the one reading both terminal-session scripts ask, and in
+    # neither script: with the read gone, the reading answers the default for
+    # every target, so both command lines carry it and the proof goes red on
+    # each.
+    "interactive_permission_mode": (
+        ("orchestration/harness_config.py",
+         "configured = config.get(INTERACTIVE_PERMISSION_MODE_KEY)",
+         "configured = None"),
     ),
     # The two publish keys are read in the seam, which is the only module in
     # the repository that invokes the configured item-update command.
@@ -1442,18 +1485,22 @@ def test_every_proof_names_a_function_this_module_actually_defines():
     assert {proof.node for proof in KEY_PROOFS.values()} <= defined
 
 
-def test_the_three_runner_arguments_are_the_only_proofs_recorded_as_argument_list():
+def test_the_runner_arguments_and_the_terminal_mode_are_the_only_argument_list_proofs():
     """AC8's second half, as a fact of the mapping rather than as prose.
 
     `model`, `permission_mode` and `allowed_tools` are handed to the agent
     runner and are observable nowhere else — no file, no branch, no rendered
-    artifact carries them — so their proof asserts on the invocation. Every
-    other key changes something a run leaves behind, so nothing else is
-    entitled to the weaker observation.
+    artifact carries them — so their proof asserts on the invocation. Since
+    story-234 the key naming the terminal sessions' permission mode joins
+    them, for the same reason about a different invocation: it reaches only
+    the command line `l5-plan` and `l5-assist` hand to Claude Code. Every other
+    key changes something a run leaves behind, so nothing else is entitled to
+    the weaker observation.
     """
     recorded = {key for key, proof in KEY_PROOFS.items()
                 if proof.kind == ARGUMENT_LIST}
-    assert recorded == {"model", "permission_mode", "allowed_tools"}
+    assert recorded == {"model", "permission_mode", "allowed_tools",
+                        harness_config.INTERACTIVE_PERMISSION_MODE_KEY}
     assert {proof.kind for proof in KEY_PROOFS.values()} == {BEHAVIOURAL,
                                                              ARGUMENT_LIST}
 
@@ -3238,7 +3285,7 @@ def test_verification_runner_is_the_executable_the_check_resolves(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# The three argument-list proofs
+# The argument-list proofs
 # --------------------------------------------------------------------------
 
 
@@ -3248,6 +3295,10 @@ def test_model_is_the_model_every_stage_invocation_carries(tmp_path):
 
 
 def test_permission_mode_is_the_mode_every_stage_invocation_carries(tmp_path):
+    """Every fixture varies `interactive_permission_mode` too, to a value of
+    its own, so this equality also holds that the terminal sessions' key
+    reaches no stage invocation: a stage handed that key's value would carry
+    something other than this one."""
     run = complete_run(tmp_path)
     assert run.argument("permission_mode") == ["xyzzyPrompt"] * len(run.stages)
 
@@ -3270,6 +3321,66 @@ def test_allowed_tools_reaches_both_the_runner_and_the_rendered_prompt(tmp_path)
     assert "- Bash(xyzzy:*)" in run.prompt_for("implementer")
 
 
+#: What the terminal-session proof asks `l5-plan` to plan. Any request would
+#: do; it carries the token so nothing the harness would write by itself can
+#: be mistaken for it.
+TERMINAL_SESSION_REQUEST = "xyzzy: a story request"
+
+#: The flag a `claude` command line names its permission mode with. It is
+#: Claude Code's flag rather than a harness value, and it is the flag the stub's
+#: log is read for.
+PERMISSION_MODE_FLAG = "--permission-mode"
+
+
+def mode_carried_by(argv: list[str]) -> str | None:
+    """The permission mode a command line carries, or None where it names
+    none."""
+    if PERMISSION_MODE_FLAG not in argv:
+        return None
+    following = argv[argv.index(PERMISSION_MODE_FLAG) + 1:]
+    return following[0] if following else None
+
+
+def test_interactive_permission_mode_is_the_mode_both_terminal_sessions_start_in(
+        tmp_path, planning_harness):
+    """Both sessions the harness opens at the developer's terminal, each
+    started by its real script in one target that names the mode.
+
+    The key reaches nothing a run leaves behind: it is read in
+    `orchestration/harness_config.py` and handed to Claude Code on a command
+    line. So the command lines are what is observed, through the stub `claude`
+    the planning tests share, which logs every argument list it is started
+    with. `l5-plan` runs on a terminal and names its workflow, so the interview
+    is the only invocation it makes. `l5-assist` runs as a child and replaces
+    itself with the same stub. Neither script reads the key itself, which is
+    why the mutation lands in the module both of them ask.
+
+    Both scripts are run out of this harness root: `l5-plan` through the
+    planning harness, which copies it with `orchestration/` from here, and
+    `l5-assist` directly. In the throwaway copy the mutation control builds,
+    each therefore imports that copy's `harness_config`, where the read has
+    been replaced.
+    """
+    key = harness_config.INTERACTIVE_PERMISSION_MODE_KEY
+    target = build_planning(tmp_path, name="xyzzy-sessions",
+                            declares=f"{key}: {VARYING[key]}\n")
+
+    _, output = plan_on_a_terminal(
+        target, planning_harness, "--workflow", ADDING["name"],
+        TERMINAL_SESSION_REQUEST, reply=b"")
+    assert len(invocations(target)) == 1, output
+
+    assisted = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "l5-assist")],
+        cwd=target.root, env=target.env(), stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=120)
+    started = invocations(target)
+    assert len(started) == 2, assisted.stdout + assisted.stderr
+
+    assert [mode_carried_by(one["argv"]) for one in started] == \
+        [VARYING[key]] * len(started)
+
+
 # --------------------------------------------------------------------------
 # The mutation control: every proof is run against a harness that stopped
 # reading its key, and required to go red
@@ -3278,18 +3389,26 @@ def test_allowed_tools_reaches_both_the_runner_and_the_rendered_prompt(tmp_path)
 #: What the throwaway root needs to run one proof node: the code under
 #: mutation, the schema the module reads its key set from, the workflow,
 #: prompt and rule files a run loads, this repository's config file (the
-#: module reads it to check no proof value coincides with it), and the two
-#: test files. Copying only this keeps collection there to one module.
+#: module reads it to check no proof value coincides with it), and the test
+#: files below. Copying only this keeps collection there to one module.
 #:
-#: `scripts` is among them because two keys are read there and nowhere else:
-#: no run reads them, so their proofs drive the script and their mutations
-#: must land in the copy's own script rather than in this repository's.
+#: `scripts` is among them because some proofs drive an entry point rather
+#: than a run, although no key is read in a script any longer and every
+#: mutation lands under `orchestration/`. The sweep proofs load `l5-sync`, and
+#: the terminal-session proof runs `l5-plan` and `l5-assist`. Each of those
+#: imports the `orchestration/` beside it, so the copy's own scripts are what
+#: carry a mutation in the copy's modules to the proof.
 COPIED_TREES = ("orchestration", "schemas", "workflows", "prompts", "rules",
                 "scripts")
-#: `machine_load.py` among them because `conftest.py` imports the ceiling's
-#: two hooks from it and this module reports through it, so a copy without it
-#: cannot import either file.
-COPIED_TESTS = ("conftest.py", "machine_load.py", MODULE_NAME)
+#: `machine_load.py` among them because `conftest.py` installs the ceiling's
+#: hooks from it and this module reports through it, so a copy without it
+#: cannot import either file. `test_workflow_proposal.py` and
+#: `test_plan_commit.py` among them because the terminal-session proof imports
+#: the stub `claude`, the throwaway planning target and the planning harness
+#: from the first, which imports the target's shape from the second, so a copy
+#: without them cannot import this module at all.
+COPIED_TESTS = ("conftest.py", "machine_load.py", "test_workflow_proposal.py",
+                "test_plan_commit.py", MODULE_NAME)
 
 
 def build_harness_copy(root: Path) -> Path:

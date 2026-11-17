@@ -13,7 +13,25 @@ branch_prefix: story/
 # so nothing the harness globs, copies or checks for cleanliness ever finds a
 # worktree inside it.
 # worktree_dir: ../worktrees
+# The mode the stage invocations and the Inspector's invocation run under:
+# agents working headless with nobody to ask. It does not govern the planning
+# interview or the assist session, the two sessions at the developer's
+# terminal; interactive_permission_mode below governs those.
 permission_mode: acceptEdits
+# The permission mode the planning interview and the assist session start in,
+# the two sessions the harness opens at the developer's terminal. It reaches
+# nothing else: not the short turn that proposes a workflow before planning,
+# and not the stage or Inspector invocations, which run under permission_mode.
+# Delete the key, or leave it empty, and both sessions start in acceptEdits,
+# which approves file edits and asks about every shell command. Set, the value
+# is handed to Claude Code as written, and each script prints the mode it
+# asked for just before its session starts; a value written as a list is
+# refused before either session starts. auto lets Claude Code's classifier
+# approve routine commands and still stop risky ones, but whether auto is
+# available depends on the account, the model and the organisation, and
+# Claude Code's permission-modes documentation says a session that cannot use
+# it starts in Manual instead, which also asks about file edits.
+# interactive_permission_mode: auto
 # The Claude model every stage is run with. Delete the key and no model is
 # named, so whatever the developer's own default is applies.
 # model: <a model name>
@@ -149,17 +167,17 @@ test_command: {test_command}
 # filed_query_max_items: 50
 # The third member of that family: how a planned story is published onto the
 # tracker item it was planned from, and how that item is moved as the story is
-# planned, run and finished. WHAT GOES ONTO THE ITEM IS A PROJECTION AND NOT A
+# being planned, planned, run and finished. WHAT GOES ONTO THE ITEM IS A PROJECTION AND NOT A
 # MOVE — the artifact in the stories directory stays what a run reads, because
 # it governs the run rather than describing it, and an edit made on the item
 # reaches nothing. The question goes to it on stdin as one JSON document
 # carrying the item's key and the story id, a document only where the caller
-# had one and a status only where the caller had one; the three status tokens
-# are planned, in_progress and ready_to_merge, and what one means in a tracker
-# is this command's decision and never the harness's. Its stdout is not read,
-# exit 0 means published and any other code means it did not — none of them is
-# read as a retry, because nothing retries. A failure refuses nothing at any of
-# the three moments. l5-init installs a reference implementation at
+# had one and a status only where the caller had one; the status tokens are
+# planning, planned, in_progress and ready_to_merge, and what one means in a
+# tracker is this command's decision and never the harness's. Its stdout is not
+# read, exit 0 means published and any other code means it did not — none of
+# them is read as a retry, because nothing retries. A failure refuses nothing at
+# any moment. l5-init installs a reference implementation at
 # .harness/scripts/github.sh, the same file the two commands above are, reached
 # by its own argument; it must not disturb the markers those two depend on,
 # which is another thing being one file keeps true.

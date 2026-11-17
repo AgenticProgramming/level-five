@@ -32,15 +32,18 @@ import worktrees  # noqa: E402
 # --------------------------------------------------------------------------
 # The ceiling on inconclusive results.
 #
-# Imported by name rather than re-declared here, because pytest finds a hook by
-# looking for it as an attribute of this module and the bodies belong beside
-# the helper whose reports they count. Both are read on the controller: the
-# first accumulates every worker's report, the second decides the count once.
+# Installed from the one statement of its hooks in `tests/machine_load.py`
+# rather than imported or re-declared here hook by hook: pytest finds a hook by
+# looking for it as an attribute of this module, the bodies belong beside the
+# helper whose reports they count, and the suites
+# `tests/test_no_test_bounds_the_machine.py` builds install the same set the
+# same way, so a hook added there reaches this file and those suites alike.
 # `tests/machine_load.py` says what the distinction is and why the ceiling is
 # not advisory; `tests/test_no_test_bounds_the_machine.py` shows it firing.
 # --------------------------------------------------------------------------
-from machine_load import (pytest_runtest_logreport,  # noqa: E402,F401
-                          pytest_sessionfinish)
+import machine_load  # noqa: E402
+
+machine_load.install_the_ceiling(globals())
 
 
 # --------------------------------------------------------------------------

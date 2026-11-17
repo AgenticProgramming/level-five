@@ -22,7 +22,7 @@
 # below and used by whichever branches need it, so a fix to one of them is a
 # fix everywhere rather than a fix in one of three copies. What is genuinely
 # per-job — the label and the column a newly filed item lands in, the six
-# classification field names, the three moment options, the search limit —
+# classification field names, the moment options, the search limit —
 # stays with its branch.
 #
 # The harness needs nothing new for this: a configured command is split into
@@ -254,7 +254,7 @@
 #            "story_id". It carries "document" — the projection to publish —
 #            only where the caller had one, and "status" only where the caller
 #            had one, and at least one of the two is always there; see THE
-#            THREE MOMENTS below.
+#            MOMENTS below.
 #   L5_ITEM_KEY
 #            The item's key, the same value the document on stdin carries
 #            under "key", taken from the same field so the two cannot disagree.
@@ -295,23 +295,24 @@
 # body, and the query branch searches for exactly those; filing, dedupe and
 # brief fetch all stop working if they go missing. This branch therefore only
 # ever replaces the block between its own markers and appends after everything
-# else, and it must keep doing both. It is the only one of the three that
+# else, and it must keep doing both. It is the only one of the jobs that
 # rewrites a body another wrote. A question carrying a status and no document
 # rewrites no body at all, so every one of those markers is left exactly as it
 # was found.
 #
-# THE THREE MOMENTS. The harness sends a status at three points in a story's
-# life: planned, when the planning session's artifact has been committed and
+# THE MOMENTS. The harness sends a status at each of these points in a
+# story's life: planning, when a session planned from a brief is about to
+# start; planned, when the planning session's artifact has been committed and
 # pushed; in_progress, when the run for that story begins; and ready_to_merge,
 # when that run completes and its branch has reached the remote, or completes
 # where no remote is configured -- a run whose push did not land withholds it,
-# so the board never invites a merge of a branch missing its work. The first
+# so the board never invites a merge of a branch missing its work. planned
 # arrives beside a document, because the invocation that publishes the
-# projection carries it; the other two arrive alone, because there is nothing
-# new to publish then.
+# projection carries it; the rest arrive alone, because there is nothing new to
+# publish then.
 #
 # THE HARNESS DOES NOT KNOW WHAT A STATUS IS. It knows a key and which of those
-# three moments the work has reached; what a token means in a tracker is
+# moments the work has reached; what a token means in a tracker is
 # decided here and nowhere else. This copy reads it as a column on a project
 # board, and a target whose tracker says it differently — a label, a row in a
 # table — changes this file and changes nothing in the harness. No status is
@@ -321,15 +322,15 @@
 # A STATUS MOVES THE ITEM WHEREVER IT ALREADY IS, which is where this differs
 # from the sync branch. That one sets a Status only where it finds one empty,
 # because it puts a newly filed item into a column once and never moves it
-# between columns; the whole point of these three moments is the movement, so
-# this one writes over what it finds.
+# between columns; the whole point of these moments is the movement, so this
+# one writes over what it finds.
 #
 # ==========================================================================
 # THE BOARD MECHANICS ARE GENERIC; THE VALUES ARE THE TARGET'S. This file
 # carries how a board is written to and no statement about which board: the
 # project, its owner, the Status field's name, the column a newly filed item
 # lands in, the names of the classification fields and the option each of the
-# three moments names are the constants below, and a target sets them in its
+# moments names are the constants below, and a target sets them in its
 # installed .harness/scripts/ copy. A template carrying a project number would
 # file another repository's briefs onto this board.
 #
@@ -449,10 +450,11 @@ CATEGORY_LABEL_PREFIX="${L5_SYNC_CATEGORY_LABEL_PREFIX:-l5-}"
 CATEGORY_LABEL_COLOR="ededed"
 
 # --- what only the item job uses. Edit these. ----------------------------
-# The option each of the three moments names, by the name the board spells it
+# The option each of the moments names, by the name the board spells it
 # with. They are read from the environment for the reason the field name is: a
 # board saying "In Progress", "Doing" or "En cours" is a configuration rather
 # than an edit to the logic above it.
+PLANNING_OPTION="${L5_ITEM_PLANNING_OPTION:-Planning}"
 PLANNED_OPTION="${L5_ITEM_PLANNED_OPTION:-Planned}"
 IN_PROGRESS_OPTION="${L5_ITEM_IN_PROGRESS_OPTION:-In Progress}"
 READY_TO_MERGE_OPTION="${L5_ITEM_READY_TO_MERGE_OPTION:-Implementation Complete}"
@@ -1240,8 +1242,9 @@ do_item() {
 
   # --- the document: publish the projection -----------------------------
   # Only where one was given. A status arriving alone leaves the item's body
-  # exactly as it is, which is what the two run-time moments want: the projection
-  # the planning session published is already there and has not changed.
+  # exactly as it is, which is what every moment but planned wants: the
+  # projection the planning session published is already there and has not
+  # changed, or there is none yet.
   if [ -n "$document" ]; then
     # The markers this story's projection lives between. They name the story, so
     # an item carrying several stories' projections keeps each of them separate,
@@ -1289,6 +1292,7 @@ do_item() {
   option=""
   if [ -n "$status" ]; then
     case "$status" in
+      planning)       option="$PLANNING_OPTION" ;;
       planned)        option="$PLANNED_OPTION" ;;
       in_progress)    option="$IN_PROGRESS_OPTION" ;;
       ready_to_merge) option="$READY_TO_MERGE_OPTION" ;;
@@ -1339,7 +1343,7 @@ do_item() {
       || fail "${L5_TRACKER_STATUS_FIELD} in project ${L5_TRACKER_PROJECT} has no option named ${option}, so ${key} was not moved"
 
     # Written over whatever the field already says. This is the movement the
-    # three moments exist for, so unlike the sync branch there is no
+    # moments exist for, so unlike the sync branch there is no
     # only-where-empty rule: an item that is already in a column is exactly the
     # item a later moment has to move out of it.
     gh project item-edit --id "$item_id" --project-id "$project_id" \
