@@ -1,0 +1,349 @@
+story:
+  id: story-233
+  title: Every step a run announces says how long it should take, judged from earlier passes of the same kind, and whether that time is part of the step around it or comes on top of it; the whole-run estimate counts each minute once
+  description: |
+    While a run works, its output names each step as it starts and roughly
+    how long it should take. Three things make that hard to read today. The
+    verifier's judgement, usually the longest step in a run, never announces
+    its start, so the last line on screen can sit unchanged for half an hour.
+    A step announced inside another step does not say whether its time is
+    part of the outer step's or extra to it. And the estimates run low. In
+    recent stories the documenter's first pass took 3 to 5 minutes against an
+    estimate near 50 seconds, and the verifier's took 20 to 30 minutes
+    against 10 to 21. Each estimate is the typical (median) time of a
+    stage's last ten runs, and most of those ten are short re-entries —
+    retries, correction passes, repair passes — that redo a fraction of the
+    first pass's work. The estimate for the whole run, given when a run
+    starts, is wrong too. It counts the suite runs, the inspection and the
+    revert checks twice, and it includes waits for the test machine that it
+    says it leaves out.
+
+    This story makes the inspection its own step before the verifier. The
+    verifier's start line moves to after the inspection, so it marks where
+    the judgement begins. Every announced estimate says whether its time is
+    part of the stage around it or comes on top of the stages. A stage's
+    first pass in a story is estimated from earlier first passes, and a later
+    pass from earlier later passes. Time spent waiting for a turn at the test
+    suite no longer counts in any stage's measured time, and the line
+    announcing that wait says so. The whole-run estimate counts each minute
+    once, and is taken only over stories that ran the same workflow. The
+    story also fixes two related problems with these announcements that are
+    already filed. The outbox sweep's opening line promises more filings
+    than the sweep will make. And the written description of the
+    announcement rule claims more than the run actually does.
+
+    It leaves alone the detailed progress a watcher would show, such as what
+    an agent is doing minute by minute; that belongs to the planned watcher.
+    It also leaves alone how the whole-run estimate sorts stories into
+    straight-through and sent-back, how many stories it looks back over, and
+    its wording, all of which are right as they are.
+
+    This story was planned from the brief filed under 439. It folds in the
+    brief filed under 129, which already carries 128 (the outbox sweep's
+    opening line), and the brief filed under 337 (the whole-run estimate
+    mixing workflows). Both are closed as superseded by this story.
+
+    Decided in planning. The developer chose to treat the pre-stage
+    inspection as a step before its stage rather than keep it inside the
+    verifier and add a separate judgement line. They also chose to fix the
+    whole-run estimate, although the brief had left it alone, and to fold in
+    129 (keeping 128) and 337. Defaults applied:
+    - The first-pass/later-pass split covers the stages only. The checks and
+      the inspection do the same work on every occurrence and keep one
+      estimate each; so the suite-turn wait's bound, which is computed from
+      the suite-run estimate, is untouched.
+    - A line with too little history reads exactly as it did before.
+    - The wait is left out of a stage's duration wherever that duration is
+      recorded, the escalated entry included.
+    - No configuration key is added.
+
+    What the history shows. Each stage's first pass in stories 219 to 229,
+    against the estimate announced at the time and what an estimate taken
+    only over first passes would have said at story-229:
+
+        stage        first pass took    announced         first passes only
+        documenter   1.3 to 5.5 min     42 s to 1.8 min   about 3.7 min
+        verifier     21 to 30 min       10 to 21 min      about 26 min
+        implementer  12 to 35 min       6 to 23 min       about 27 min
+        tester       33 to 83 min       11 to 35 min      about 39 min
+
+    story-230 and story-231 (2026-11-15) fit the same pattern. The
+    documenter was estimated at 47 seconds and took 3m24s and 4m58s; the
+    verifier was estimated at 12 minutes and took 36m04s and 20m44s. The
+    stages have also grown; the tester's first pass more than doubled over
+    the window, partly from waits for the suite inside its time. But the
+    gap between the estimates and the first passes is the pooling. With the
+    inspection outside it, the verifier's first-pass judgement is about 16
+    minutes on the same history, and the inspection about 9. The whole-run
+    total, meanwhile, came to 18 to 35 percent more than its stages and the
+    clean-clone check (stories 216 to 229), because each step inside a stage
+    is recorded twice.
+
+    How time nests after this story:
+    - Part of a stage's time: the suite run the tester declares; the revert
+      check's whole-suite run, in the stage whose edits it checks; the suite
+      census, in its stage.
+    - On top of the stages: the inspection before the verifier (its line and
+      summary come before the verifier's start line); the inspection after a
+      completed story, in a workflow declaring no pre-stage inspection; the
+      clean-clone check after a passing verdict.
+    - In no estimate: waiting for a turn at the test suite.
+
+    Where the work lands. In orchestration/story_coordinator.py:
+    - run_story's stage loop, from line 13775: the start line and the stage
+      clock move after the pre-stage inspection.
+    - duration_estimates (1521) and duration_estimate (1456): estimates by
+      pass kind.
+    - suite_turn (5294) and the stage clock's elapsed(): the wait is left
+      out of a stage's duration.
+    - A composer beside estimated_run_time (1562) for the part-of/on-top
+      words.
+    - whole_story_totals (1645) and whole_story_estimate: the
+      inside-a-stage rule and the population.
+    - _announcement (4931), outbox_sweep_started and OUTBOX_SWEEP_COST.
+    Elsewhere:
+    - _announce in orchestration/outbox_sweep.py (343).
+    - A read-only function in orchestration/outbox.py naming the claims a
+      sweep would reclaim.
+    - Both schema descriptions and README.md's Observability paragraph.
+
+    Records made before this story keep the measurement they were made
+    under, which is what the consequence questions found about the second
+    time through:
+    - Verifier records include the inspection, so the verifier's first-pass
+      estimate reads high for about five stories, until the window holds
+      mostly new records. The developer accepted that with this option.
+    - Stage records include any wait for the suite. Those waits were never
+      recorded in any history that lasts, so they cannot be taken out, and
+      they stay in older stories' totals until those stories leave the
+      whole-run estimate's window of the most recent twenty.
+    - The inspection inside older verifier records is dropped from the
+      whole-run total at once, by the same rule that drops every step lying
+      inside a stage.
+
+    What the change could break, question by question.
+
+    A second implementation of something that exists. Three places could
+    have grown one, and the plan closes each.
+    - Whether a completion is a stage's first in its story is needed both
+      when estimates are taken from the history and when a start line
+      chooses its estimate. One rule answers both.
+    - Whether a step's time lies inside a stage is decided live by the
+      announcement and from the records by the whole-run total. They cannot
+      share code: one has a running clock and no record yet, the other only
+      records. So each is held to the same definition, a step's time being
+      part of a stage when it falls between that stage's start and its
+      completion. The live one is held against the order of a driven run's
+      events, the recorded one against seeded records.
+    - The rule for which claims a killed sweep left behind lives in the
+      outbox's reclaim. The sweep's count reads it through a read-only
+      function the reclaim itself uses, rather than restating it.
+    - The part-of/on-top words are composed once, not spelled at each
+      announcer.
+    Searched: the system (orchestration/, scripts/, schemas/, workflows/,
+    prompts/, hooks/, templates/) and the machinery that validates it. That
+    covers tests/conftest.py and the seeding, run and history-reading
+    helpers of the estimate, whole-run, announcement, suite-turn,
+    opportunistic-sweep and pre-stage-inspection test modules. New
+    validation builds on those helpers.
+
+    Another path doing the same job.
+    - The inspection runs in two positions through one announcer (_invoke
+      to _announce to inspection_started), and both are now outside any
+      stage.
+    - The verifier completes through verification-passed and
+      verification-failed where every other stage completes through
+      stage-completed. So both record the wait-free duration, and both count
+      as a completion.
+    - The escalated entry carries a stage's duration too.
+    - The refactor workflow's verifier declares the same inspection, and its
+      implementer the census.
+    - README.md states the same rules as the architecture document.
+    All are in scope. Searched: the declared source directories, the tests
+    directory and the architecture document. Beyond them: README.md,
+    plugin/ (the file-a-brief skill), rules/ (blocked to every stage, and
+    holding no timing rule), and the l5 entry points on PATH, which run the
+    main checkout's scripts/; nothing is installed elsewhere.
+
+    The second time through.
+    - After a resume, the first/later choice reads the run's own history,
+      which keeps every entry's records. story-230's run directory holds
+      both of its entries.
+    - On a retry, a new attempt, or after a resume, the pre-stage inspection
+      runs again (its artifact is per attempt and is archived on resume),
+      still before the stage's line. On a correction pass, a repair pass or
+      a self-route it does not run, and the line follows the stage's entry
+      directly.
+    - The measured wait and the running stage are held per stage entry and
+      per run, so the next stage, entry or run in the same process starts
+      from nothing.
+    - A self-routed invocation completes nothing, so its re-run is still the
+      stage's first completion.
+    - Records made before this story behave as set out above.
+
+    Validation that can fail. Each new check is built so the code at the
+    story's base fails it:
+    - histories seeded so first and later passes differ, and a pooled median
+      differs from both;
+    - the inspection and the wait made long on a controlled clock;
+    - each announcement's expected words derived from where it stands among
+      the run's events;
+    - a nested record large enough that counting it twice shows;
+    - two workflows' stories with different totals;
+    - a sweep over failed entries, a missing sync command, and more pending
+      entries than its limit.
+
+    Values absent or unreadable.
+    - Too little history of the right kind: the line carries no estimate and
+      reads as before, never an estimate of the other kind.
+    - A first/later choice that cannot be made: no estimate, and the run
+      goes on.
+    - A lock that cannot be opened: no wait measured, as now.
+    - An outbox entry that cannot be read: not counted, since it reaches no
+      transport.
+    - A history record that is not a measurement: contributes nothing and
+      stops nothing, in the inside-a-stage rule as in the totals.
+    Nobody new needs telling: the lines themselves are what a reader sees.
+
+    Written statements made untrue. Every one the sweep found is in scope
+    and named in the tasks. One of them is inspection_started's
+    justification: that the inspection starts after the run has said it is
+    complete, which is false for the pre-stage position. Brief 276 also
+    names that sentence. It is corrected here because this story rewrites
+    that announcement, and 276 stays open for its other parts.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) In run_story's stage loop, write a stage's start line and start its clock after its declared pre-stage inspection has run or been found already run this attempt, leave the current stage recorded where it is set now, and correct the comments there that place the start line before the inspection.
+  - (implementer) Hand duration_estimates the loaded workflow's stage names and make it hold, for each stage, an estimate over its first completions in a story and one over its later completions, the checks and the inspection keeping one estimate each; decide with one rule whether an entry is its stage's first completion in its story, reading the run's own history for the entry being announced, and show that kind's estimate on the stage's start line.
+  - (implementer) Have suite_turn report how long it waited for the turn, record a stage's duration on its completion and on its escalation as its elapsed time less that wait, and have the wait's line say that its time is counted in no estimate.
+  - (implementer) Compose beside estimated_run_time the words saying whether an estimate's time is part of the stage whose clock is running, naming that stage and the estimate its start line gave, or comes on top of the stages, and render every announced estimate through it - the suite run, the revert check, the census, the clean-clone check and the inspection in both positions.
+  - (implementer) Make whole_story_totals add only the records lying inside no stage record of the same story, judged from each record's own timestamp and duration, and count only completed stories whose stage records name exactly the loaded workflow's stages, handing it and whole_story_estimate the loaded workflow's stage names in place of the first stage alone.
+  - (implementer) Move the outbox sweep's announcement after the transport and the limit are resolved, count the entries the drain will attempt - pending entries in the queue and the claims it will reclaim from a killed sweep, at most the limit - and promise no sync command where there is no transport; expose which claims a sweep would reclaim as a read-only function in orchestration/outbox.py that its own reclaim uses.
+  - (implementer) Rewrite _announcement's description so it states the announcement convention as it holds for the run (brief 129), and correct every other statement the change makes untrue - in orchestration/story_coordinator.py the comment block above the estimate constants and the comment on DURATION_ESTIMATE_WINDOW, duration_estimate, duration_estimates, history_duration_records, estimated_run_time, _with_estimate, _timing, _suite_rerun_started, inspection_started, outbox_sweep_started, OUTBOX_SWEEP_COST, suite_turn, WholeStoryTotals, whole_story_totals and whole_story_estimate; _announce's description in orchestration/story_inspection.py; _announce and its call-site comment in orchestration/outbox_sweep.py; the duration log's description in schemas/cross-run-history.schema.json; the duration_seconds and operation descriptions in schemas/execution-history.schema.json; and README.md's Observability paragraph.
+  - (tester) Write the validation that holds each acceptance criterion, building on the existing helpers, and rewrite the existing assertions that state the rules this story changes - the single-story seeded histories and the exact clause form of the estimate tests, the whole-run total that adds every record and the declaration check beside it, the sweep count, the wait line, and the order of the pre-stage inspection and its stage's start line wherever a test reads it.
+  - (documenter) Bring the architecture document's sections on announcements, per-operation estimates, the whole-run estimate and suite turns in line with the change, including why the estimates ran low, how time nests now, and what records made before this story still measure.
+
+acceptance_criteria:
+  - Where a stage declares a pre-stage inspection, on every entry where that inspection runs its announcement and its summary come before the stage's start line, and the start line comes before the stage's agent is invoked; on an entry where it does not run, the start line is the first thing the stage writes, as before.
+  - The duration a stage that declares a pre-stage inspection records for an entry does not include the time that entry's inspection took.
+  - A stage's start line carries an estimate taken only from that stage's first completions in earlier stories when the entry is the stage's first completion in its story, and only from its later completions otherwise, including on an entry after a resume; where fewer than the minimum of that kind exist, it carries no estimate.
+  - The estimates for the checks and the inspection are each taken over all of that operation's recent occurrences, as before, and the bound on waiting for a turn at the suite is computed from the same suite-run estimate as before.
+  - The duration a stage records, on its completion and on its escalation, leaves out the time it spent waiting for its turn at the suite, and the line announcing such a wait says that its time is counted in no estimate.
+  - Every announced estimate says whether its time is part of a stage or comes on top of the stages - one announced while a stage's clock is running names that stage and says its time is part of it, and one announced while none is running says its time comes on top; where it repeats the stage's estimate, that is the estimate the stage's start line gave in the same entry; a line carrying no estimate reads as it did before this story.
+  - In a run driven through every timed operation, each announcement says its time is part of a stage exactly when it stands between that stage's start line and the entry that completes the stage.
+  - A story's whole-run total adds the duration of each of its records whose time lies within no stage record of the same story and nothing for a record whose time lies within one, an inspection record lying within a verifier record made before this story included.
+  - A run's whole-run estimates are taken only over completed stories whose stage records name exactly the stages of the workflow the run loaded; a story run under a workflow with other stages counts in neither group.
+  - The outbox sweep's opening line gives the number of entries the drain then attempts to file - entries it will not attempt, failed ones among them, are not counted, claims it reclaims from a killed sweep are, and a queue longer than the sweep's limit is announced at the limit - and it is written after the transport and the limit are resolved; with no transport it promises no sync command; it is still written only where a run directory was given and there is something to say, and a failure to count or to announce still stops nothing.
+  - _announcement's description states the announcement convention as it holds for the run - which lines are composed through it and must say what their wait is worth, how a stage's start line differs and why, and how an estimate says whether its time is part of a stage - and claims nothing the run does not do.
+  - Every docstring, comment, schema description, README paragraph and architecture-document section that states how estimates are measured, taken or announced describes what the run now does - the inspection as a step before its stage, estimates by pass kind, waits counted in no estimate, and a whole-run total counting each minute once over the stories of one workflow - and nothing it no longer does.
+  - Two runs differing only in a seeded duration history reach the same stages, verdicts, retries, exit code and recorded status and make the same model calls; only the text of their announcements differs.
+
+technical_plan:
+  implementation_steps:
+    - In run_story's stage loop (orchestration/story_coordinator.py, from line 13775), keep state.current_stage, the self-route resets and save_state where they are, and move the stage_started_at assignment and the stage-started append below the block that runs or finds the declared inspection; elapsed() then measures from the start line, and every completion and escalation entry that passes it records the stage's time without the inspection.
+    - Give duration_estimates a stage-names parameter. For a record whose operation is a stage name, classify it as that stage's first completion in its story when no record of the same story and operation carries an earlier timestamp, and hold one estimate per stage per kind beside one estimate per other operation, under the same window, minimum and ordering by timestamp as now. Pass the loaded workflow's stage names where run_story establishes the table, and let duration_estimate take the kind for a stage while the suite-turn bound keeps reading the suite-run estimate unchanged.
+    - At a stage's start, decide its kind from the run's own execution history - an earlier entry carrying operation equal to this stage's name and a duration - through the same rule the reader applies, and render the start line with that kind's estimate through _with_estimate.
+    - In suite_turn, measure from the first refusal to the turn being taken on the clock it already keeps for its bound, add it to a wait held for the running stage, subtract that in elapsed(), and reset it at each stage start and at the start of each run; word the wait's announcement so it says its time is counted in no estimate.
+    - Add the part-of/on-top composer beside estimated_run_time, hold the running stage's name and the estimate its start line rendered from the start line until the entry that completes or ends the stage, reset per run, and append the composer's words wherever an estimate is rendered into an announcement; a line without an estimate is rendered exactly as now.
+    - In whole_story_totals, take each stage record's span as its timestamp less its duration up to its timestamp, allow for timestamps being whole seconds, add nothing for a record of the same story lying within such a span, keep only stories whose set of stage operations equals the loaded workflow's stage names, and classify by the first stage name exactly as now; pass the stage names from run_story through whole_story_estimate.
+    - In orchestration/outbox_sweep.py, call _announce after build_transport and sweep_limit, hand it what they resolved, count pending queue entries read through the outbox module plus the claims the drain will reclaim under the bound reclaim_bound gives, cap the count at the limit, and with no transport promise no sync command; in orchestration/outbox.py, lift the reclaim's test of which in-flight claims are past the bound into a read-only function that reclaim_stale calls.
+    - Rewrite the descriptions the tasks name, _announcement's first, then the schema descriptions and README.md's Observability paragraph.
+    - Write and adapt the validation, then the architecture document, as their tasks say.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The stage loop's start line and clock after the pre-stage inspection, estimates by pass kind, the wait left out of a stage's duration, the part-of/on-top composer, the whole-run total's inside-a-stage rule and population, the sweep's announcer and cost clause, and the descriptions the change makes untrue, _announcement's among them.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: _announce's description, which frames the inspection as running only after a completed story.
+    - file: orchestration/outbox_sweep.py
+      stage: implementer
+      reason: The sweep's announcement moved after the transport and the limit are resolved, counting the entries the drain will attempt, with the comments that describe it.
+    - file: orchestration/outbox.py
+      stage: implementer
+      reason: A read-only function naming the in-flight claims a sweep would reclaim, used by reclaim_stale and by the sweep's count.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The duration log's description - what it records, how each of its readers reads it, and that its figures leave out waiting for the machine.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The duration_seconds and operation descriptions - a stage's duration leaving out the pre-stage inspection and any wait for the suite.
+    - file: README.md
+      stage: implementer
+      reason: The Observability paragraph, which states how long steps announce their estimates and what the whole-run estimate is taken over.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections on announcements, per-operation estimates, the whole-run estimate and suite turns.
+    - file: tests/test_an_operation_announces_what_it_has_taken_before.py
+      stage: tester
+      reason: Its seeded single-story histories and exact clause form state the pooled rule; rewritten for estimates by pass kind and the part-of/on-top words.
+    - file: tests/test_a_run_estimates_the_whole_story.py
+      stage: tester
+      reason: Its total that adds every record, the first stage handed alone and the declaration check; rewritten for the inside-a-stage rule and the population.
+    - file: tests/test_a_run_announces_what_it_is_waiting_on.py
+      stage: tester
+      reason: The sweep count and the announcement renderings it holds.
+    - file: tests/test_suite_turns.py
+      stage: tester
+      reason: The wait line, which now says its time is counted in no estimate, and a stage's duration leaving the wait out.
+    - file: tests/test_inspection_findings_reach_the_story.py
+      stage: tester
+      reason: The order of the pre-stage inspection and its stage's start line, and the stage's duration leaving the inspection out.
+    - file: tests/test_an_estimate_says_whether_it_is_part_of_the_stage_around_it.py
+      stage: tester
+      reason: New - each announced estimate's words against where the announcement stands among the run's events.
+    - file: tests/test_a_stage_is_estimated_from_passes_of_its_own_kind.py
+      stage: tester
+      reason: New - first-pass and later-pass estimates across a retry, a correction pass and a resume.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/story_inspection.py
+    - orchestration/outbox_sweep.py
+    - orchestration/outbox.py
+    - schemas/cross-run-history.schema.json
+    - schemas/execution-history.schema.json
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - workflows/ (the stage order, budgets and declarations must stay as they are - the inspection declared on the verifier, the suite run on the tester, the revert checks on their stages; this story changes how their time is measured and announced, not where anything runs or what it may spend)
+    - prompts/ (what each stage's agent is told must stay as it is; no prompt states how a run measures or announces time)
+    - orchestration/inspection.py (what an inspection invokes, over what scope, and what it finds must not change; only where its stage's start line and clock begin moves, and that is the coordinator's)
+    - orchestration/run_status.py (what l5-status shows about a running story must not change; it reads neither estimates nor start lines, and places a story by its saved current stage, which still names the stage while that stage's inspection runs)
+    - .harness/config.yaml (what this target declares must not change; the windows and minimums stay constants in the code and no key is added)
+    - schemas/harness-config.schema.json (the configuration contract must not gain a key naming an estimate; the standing assertion that it carries none stays true)
+
+verification_requirements:
+  - Each acceptance criterion is held by an assertion that drives run_story with a fake runner, or calls the pure functions directly, and reaches no model.
+  - Each new assertion fails on the code at the story's base - histories seeded so first and later passes differ and a pooled median differs from both, the inspection and the wait made long on a controlled clock, each announcement's expected words derived from where it stands among the run's events, a nested record large enough that counting it twice shows, two workflows' stories with different totals, and a sweep over failed entries, a missing sync command and more pending entries than its limit.
+  - The standing scans still hold - every read of an estimate is handed to the line it is rendered into, the one bound that reads an estimate reads only the suite-run estimate, the estimates table is touched only by its own functions, and each event kind is spelled at one emitter and declared in the run's event enum.
+  - No test holds a configured value, a window, a minimum or the new wording to a specific value; the wording is read from where it is declared.
+  - Against the story's base, the per-operation and whole-run windows and minimums keep the values they had and no configuration key was added, checked once against this story's revisions rather than by a standing test.
+  - The descriptions the tasks name match the code, _announcement's included, judged by reading; no test checks prose.
+  - The suite is judged from the coordinator's recorded suite run and clean-clone check.
+
+constraints:
+  - The coordinator stays deterministic and makes no model call.
+  - Every estimate stays a report - no check, verdict, retry, route, timeout or bound reads one except the suite-turn wait's existing bound, which reads the suite-run estimate as before; every new read of an estimate is handed straight to the line it is rendered into, and the standing scan that holds this is extended only to admit a renderer this story adds.
+  - One rule decides whether a completion is a stage's first in its story, for the history an estimate is taken over and for the entry whose line shows it.
+  - The part-of/on-top words are composed in one place beside the estimate clause and are not spelled at each announcing site.
+  - The inspection's invocation, scope, findings, effort, cost handling and once-per-attempt rule are unchanged, and its stage is still the run's recorded current stage while it runs.
+  - The wait is measured on the clock suite_turn already keeps for its bound.
+  - The duration log's required fields are unchanged, records made before this story are read as they are, and no history file is rewritten.
+  - The whole-run estimate's split into straight-through and sent-back, its window, its minimum and its wording are unchanged.
+  - orchestration/outbox.py changes only to lift the reclaim's test of which claims are past the bound into a read-only function its own reclaim uses; what a sweep reclaims, files, in what order and under what limit is unchanged.
+  - The sweep's count and announcement stay guarded and read by nothing.
+  - New validation is built on the existing helpers - tests/conftest.py and the seeding, run and history-reading helpers of the estimate, whole-run, announcement, suite-turn, opportunistic-sweep and pre-stage-inspection test modules - rather than on copies of them.
+  - A run over too little history says what it said before this story.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 12:01:22
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 439

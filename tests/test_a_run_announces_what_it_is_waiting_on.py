@@ -17,7 +17,12 @@ This module is the standing home of that convention, and it holds five things:
     what the run's own events log held at the moment the invocation was made,
     rather than by reading the source;
   * the sweep's announcement, shown the same way — by what that log held when
-    the drain first reached the transport;
+    the drain first reached the transport — and, since story-233, the number
+    it gives held to the number of filings the drain then attempts: counted
+    once the transport and the limit are resolved, so failed, landed and
+    unreadable entries are not promised, a killed sweep's claims the drain
+    will reclaim are, a queue longer than the limit is announced at the
+    limit, and a sweep with no transport promises no sync command at all;
   * the silences that must stay silent, each beside the run of the same fixture
     that does announce, so an absence is a decision the harness took rather
     than a reader looking somewhere nothing was ever written: the inspection
@@ -54,12 +59,17 @@ import story_inspection
 
 import test_an_inspection_records_what_it_cost as inspecting
 import test_opportunistic_sweep as sweeping
+from test_an_entry_one_sweep_is_filing_is_not_offered_to_another import (
+    claimed_at,
+    stranded,
+)
 
 from test_an_inspection_records_what_it_cost import (  # noqa: F401 - fixtures
     harness,                                          # used by name
     no_model,
 )
 from test_opportunistic_sweep import harness as sweep_harness  # noqa: F401
+from test_opportunistic_sweep import unlistable_queue  # noqa: F401 - fixture
 from test_execution_history import (  # noqa: F401 - the standing scan, reused
     ALLOWED_KINDS,                    # rather than copied
     COORDINATOR_SOURCE,
@@ -684,3 +694,229 @@ def test_the_sweep_that_is_given_no_run_directory_announces_nothing(
         sweeping.journal_lines(journal)
     assert len(outbox.entry_files(outbox.queue_dir(target))) == 1
     assert kinds_of(target, sweeping.STORY_ID).count(SWEEP_KIND) == 1
+
+
+# ==========================================================================
+# What the sweep's opening line counts: the filings its drain attempts
+# ==========================================================================
+#
+# The line used to count every file the queue held, before the transport and
+# the limit were known — so it promised filings for failed, landed and
+# unreadable entries the drain never offers, missed the claims a killed sweep
+# left that the drain does reclaim and file, ignored the limit, and promised a
+# sync command where none would run. Each case below sweeps a queue with a
+# run directory to announce into and a sync command that writes down every
+# key it is asked to file, so the number the line gives is held to the number
+# of filings the same sweep then made, counted by the command itself rather
+# than by anything the sweep reports.
+
+
+def recording_command(root: Path, journal: Path) -> dict:
+    """`root` given a sync command that notes each key it is asked to file in
+    `journal`, outside the target, and the configuration naming it.
+
+    It answers with the transport's own code for a transient failure, read
+    off the transport module, so every entry it is handed stays pending and
+    nothing about the queue is lost to the observation.
+    """
+    command = root / sweeping.SYNC_COMMAND_REL
+    command.parent.mkdir(parents=True, exist_ok=True)
+    command.write_text(
+        "#!/bin/sh\n"
+        f'printf "filed %s\\n" "$L5_SYNC_KEY" >> "{journal}"\n'
+        f"exit {sweeping.conftest_transient_exit_code()}\n",
+        encoding="utf-8")
+    command.chmod(0o755)
+    return {outbox_sweep.COMMAND_KEY: sweeping.SYNC_COMMAND_REL}
+
+
+def attempted(journal: Path) -> list[str]:
+    """Every key the sync command was asked to file, in the order asked."""
+    return [line.split(" ", 1)[1] for line in sweeping.journal_lines(journal)
+            if line.startswith("filed ")]
+
+
+def swept_into(root: Path, config: dict, run_dir: Path) -> outbox.Summary:
+    """One sweep of `root`'s queue that has a run directory to announce in."""
+    run_dir.mkdir(parents=True)
+    return outbox_sweep.sweep(root, config, sweeping.REPO_ROOT, run_dir=run_dir)
+
+
+def opening_lines(run_dir: Path) -> list[str]:
+    if not (run_dir / "execution-history.json").is_file():
+        return []
+    return [entry["message"] for entry in history_in(run_dir)
+            if entry["event"] == SWEEP_KIND]
+
+
+def the_count(line: str) -> int:
+    """The one number an opening line gives."""
+    [count] = [int(found) for found in re.findall(r"\d+", line)]
+    return count
+
+
+def test_the_opening_line_counts_what_the_drain_files_and_not_what_the_queue_holds(
+        tmp_path):
+    """Three pending entries beside a landed one, two that failed and one that
+    cannot be read: the drain offers the three, and the line says three. The
+    queue holding more than the drain attempted is the premise that makes the
+    count a statement about the drain rather than about the queue."""
+    root = tmp_path / "every-state"
+    queue = sweeping.seeded_queue(root, pending=3, landed=1, failed=2,
+                                  poisoned=1)
+    journal = tmp_path / "every-state-journal.txt"
+    held = len(outbox.entry_files(queue))
+
+    summary = swept_into(root, recording_command(root, journal),
+                         tmp_path / "every-state-run")
+
+    filed = attempted(journal)
+    assert len(filed) == summary.pending == 3
+    assert held > len(filed), "the queue held nothing the drain left alone"
+    [line] = opening_lines(tmp_path / "every-state-run")
+    assert the_count(line) == len(filed), line
+    assert line.endswith("; " + story_coordinator.OUTBOX_SWEEP_COST), line
+
+
+def test_a_queue_longer_than_the_limit_is_announced_at_the_limit(tmp_path):
+    """Five pending entries under a limit of two: two filings, and the line
+    says two. The limit is this case's own, handed in its configuration."""
+    root = tmp_path / "bounded"
+    sweeping.seeded_queue(root, pending=5)
+    journal = tmp_path / "bounded-journal.txt"
+    limit = 2
+    config = {**recording_command(root, journal), outbox_sweep.LIMIT_KEY: limit}
+
+    summary = swept_into(root, config, tmp_path / "bounded-run")
+
+    assert len(attempted(journal)) == limit
+    assert summary.pending == 5
+    [line] = opening_lines(tmp_path / "bounded-run")
+    assert the_count(line) == limit, line
+
+
+def a_killed_sweeps_claim(root: Path, journal: Path) -> tuple[str, dict]:
+    """A queue holding one pending entry and one claim a sweep made and never
+    settled, with the recording command configured."""
+    queue = outbox.queue_dir(root)
+    key = stranded(queue)
+    sweeping.seeded_pending(queue, sweeping.OTHER_IDENTITY)
+    return key, recording_command(root, journal)
+
+
+def test_a_killed_sweeps_claim_the_drain_reclaims_is_counted(tmp_path, monkeypatch):
+    """A claim older than the reclaim bound belongs to a sweep killed outright,
+    and the drain puts it back and files it: two filings, and the line says
+    two. The outbox's clock is moved past the bound rather than waited for,
+    and both the count and the drain read that one clock.
+
+    The control is the same queue swept with the claim moments old, inside
+    the bound: another sweep may be filing it, so the drain leaves it, the
+    line says one, and the claim's key is not among what was filed.
+    """
+    live_journal = tmp_path / "live-journal.txt"
+    live_key, live_config = a_killed_sweeps_claim(tmp_path / "live", live_journal)
+    swept_into(tmp_path / "live", live_config, tmp_path / "live-run")
+    assert attempted(live_journal) and live_key not in attempted(live_journal)
+    [live_line] = opening_lines(tmp_path / "live-run")
+    assert the_count(live_line) == len(attempted(live_journal)) == 1
+
+    stale_journal = tmp_path / "stale-journal.txt"
+    stale_root = tmp_path / "stale"
+    stale_key, stale_config = a_killed_sweeps_claim(stale_root, stale_journal)
+    later = claimed_at(outbox.queue_dir(stale_root), stale_key) + 1_000_000
+    monkeypatch.setattr(outbox, "time", conftest.TimeModuleWith(time=lambda: later))
+    swept_into(stale_root, stale_config, tmp_path / "stale-run")
+
+    assert stale_key in attempted(stale_journal)
+    [stale_line] = opening_lines(tmp_path / "stale-run")
+    assert the_count(stale_line) == len(attempted(stale_journal)) == 2
+
+
+def test_a_sweep_with_no_transport_promises_no_sync_command(tmp_path):
+    """No sync command configured: the drain files nothing and runs nothing,
+    so no line promises a command — while the report of the queue is still
+    written, so the silence is the opening line's alone. The control is the
+    same queue with the recording command configured, which is announced."""
+    root = tmp_path / "unconfigured"
+    sweeping.seeded_queue(root, pending=2)
+    run_dir = tmp_path / "unconfigured-run"
+    summary = swept_into(root, {}, run_dir)
+
+    assert summary.transport is False and summary.pending == 2
+    assert opening_lines(run_dir) == []
+    said = [entry["message"] for entry in history_in(run_dir)]
+    assert said, "the sweep reported nothing, so its silence proves nothing"
+    assert not any(story_coordinator.OUTBOX_SWEEP_COST in line for line in said)
+
+    configured = tmp_path / "configured"
+    sweeping.seeded_pending(outbox.queue_dir(configured))
+    sweeping.seeded_pending(outbox.queue_dir(configured), sweeping.OTHER_IDENTITY)
+    swept_into(configured, recording_command(configured, tmp_path / "j.txt"),
+               tmp_path / "configured-run")
+    [line] = opening_lines(tmp_path / "configured-run")
+    assert the_count(line) == 2
+
+
+def test_a_limit_the_sweep_cannot_obey_files_nothing_and_promises_nothing(tmp_path):
+    """A limit that is not a positive integer leaves the sweep with no
+    transport, so it is resolved before anything is announced: no filing, and
+    no line. The control is the case above, where the same command under a
+    limit it can obey files and announces."""
+    root = tmp_path / "unobeyable"
+    sweeping.seeded_queue(root, pending=2)
+    journal = tmp_path / "unobeyable-journal.txt"
+    config = {**recording_command(root, journal),
+              outbox_sweep.LIMIT_KEY: "not-a-count"}
+
+    summary = swept_into(root, config, tmp_path / "unobeyable-run")
+
+    assert outbox_sweep.LIMIT_KEY in " | ".join(summary.notes)
+    assert attempted(journal) == []
+    assert opening_lines(tmp_path / "unobeyable-run") == []
+
+
+def test_a_queue_that_cannot_be_counted_is_still_swept_and_reported(
+        tmp_path, unlistable_queue):
+    """Counting may not become the failure: the queue cannot be listed, so
+    nothing is announced, and the sweep still returns its summary and reports
+    why. A process that can list a directory with no read permission cannot
+    show this, and says so by name."""
+    queue = outbox.queue_dir(unlistable_queue)
+    try:
+        list(queue.iterdir())
+        pytest.skip("this process can list a directory with no read permission")
+    except OSError:
+        pass
+    config = recording_command(unlistable_queue, tmp_path / "unlisted.txt")
+    run_dir = tmp_path / "unlisted-run"
+
+    summary = swept_into(unlistable_queue, config, run_dir)
+
+    assert isinstance(summary, outbox.Summary)
+    assert "could not be listed" in " | ".join(summary.notes)
+    assert opening_lines(run_dir) == []
+    assert any("could not be listed" in entry["message"]
+               for entry in history_in(run_dir))
+
+
+def test_an_announcement_that_fails_stops_nothing(tmp_path, monkeypatch):
+    """Announcing may not become the failure either: with the announcer
+    raising, the queue is still drained and the sweep still reports. The
+    control for "it was the announcer that failed" is the count of filings,
+    which is what an announced sweep of the same queue makes."""
+    def refusing(run_dir, attempts):
+        raise RuntimeError("the announcement could not be written")
+
+    monkeypatch.setattr(story_coordinator, "outbox_sweep_started", refusing)
+    root = tmp_path / "unannounced"
+    sweeping.seeded_queue(root, pending=2)
+    journal = tmp_path / "unannounced-journal.txt"
+    run_dir = tmp_path / "unannounced-run"
+
+    summary = swept_into(root, recording_command(root, journal), run_dir)
+
+    assert len(attempted(journal)) == 2
+    assert summary.pending == 2
+    assert opening_lines(run_dir) == []
+    assert history_in(run_dir), "the sweep's report was not written"

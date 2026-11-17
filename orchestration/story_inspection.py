@@ -578,12 +578,16 @@ def _announce(run_dir: Path, story_id: str, scope_files: int, *,
               retrying: bool = False) -> None:
     """Say the inspection has started and what the wait is worth.
 
-    A run says "story completed" and then goes quiet for about as long as a
-    stage, which is the one moment a developer has been told they may stop
-    watching — so the silence reads as a hang rather than as work. This is the
-    idiom the suite reruns already use, reached through the coordinator's own
-    announcer so the announcement convention has one home and this module
-    spells no event kind of its own.
+    An inspection is as long as a stage, and it runs outside every stage in
+    both of its positions: before the start line of the stage that declares
+    it, after the previous stage completed, and — where no stage declares one —
+    after the run has said "story completed", the one moment a developer has
+    been told they may stop watching. Either way a silence there reads as a
+    hang rather than as work. This is the idiom the suite reruns already use,
+    reached through the coordinator's own announcer so the announcement
+    convention has one home and this module spells no event kind of its own;
+    the announcer's estimate says the inspection's time comes on top of the
+    stages, since no stage's clock is running while it does.
 
     `retrying` says this is the second invocation for one inspection, made
     because the first produced no findings artifact. A retry that said nothing

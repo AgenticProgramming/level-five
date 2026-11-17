@@ -665,6 +665,10 @@ OPTIONAL_FIELDS = {
     # Which timed operation an entry completes, beside its duration_seconds;
     # the key the cross-run duration log records an observation under.
     "operation",
+    # The suite wait a stage's duration_seconds leaves out, on the entry that
+    # completes the stage where a wait was held; the whole-run total adds it
+    # back to rebuild the stage's span.
+    "suite_wait_seconds",
     # A decision a repair pass carries, on the entry that records it where
     # the pass is routed, and the rejection of one on the entry that records
     # that as a record of its own: the finding it was made for, and the
@@ -753,15 +757,20 @@ def test_the_schema_catches_an_event_kind_it_does_not_define():
 
 
 def test_no_routing_decision_reads_the_history_file():
-    """Read the coordinator: the only reader is append_event, getting the next
-    sequence number. Nothing branches on what it read."""
+    """Read the coordinator: the readers are append_event, getting the next
+    sequence number, and first_completion_in_run, deciding whether a stage's
+    start line shows the estimate of its first completions or of its later
+    ones — words in a line, which no routing decision reads. Nothing branches
+    on what either read."""
     source = Path(story_coordinator.__file__).read_text(encoding="utf-8")
-    assert source.count("load_history(") == 2      # the definition and one call
+    assert source.count("load_history(") == 3      # the definition and two calls
     assert "load_history(" in _function_body("append_event")
+    assert "load_history(" in _function_body("first_completion_in_run")
 
-    # The three functions that may mention the artifact at all: the path
-    # helper, the reader, and the one writer.
-    history_aware = {"_history_path", "load_history", "append_event"}
+    # The functions that may mention the artifact at all: the path helper,
+    # the reader, the one writer, and the reader of a stage's pass kind.
+    history_aware = {"_history_path", "load_history", "append_event",
+                     "first_completion_in_run"}
     module = ast.parse(source)
     for node in ast.walk(module):
         if isinstance(node, ast.FunctionDef) and node.name not in history_aware:

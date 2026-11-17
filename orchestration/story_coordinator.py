@@ -1356,12 +1356,17 @@ def set_history_dir(directory: Path | None) -> None:
     history, so whatever an earlier run in this process counted past the
     bound is void here: the counts are cleared until this run's own read
     establishes them, and a caller establishing none — a hand-built run
-    directory outside any run — owes no end-of-run note.
+    directory outside any run — owes no end-of-run note. For the same reason no
+    stage's clock is running at the start of a run, and no wait for the suite
+    is held against one: a run in a process that ran another starts from
+    nothing.
     """
     global _history_dir
     _history_dir = directory
     set_history_past_bound({})
     set_duration_estimates({})
+    _stage_clock_stopped()
+    reset_suite_wait()
 
 
 def set_history_past_bound(counts: dict[str, int], bound: object = None) -> None:
@@ -1382,26 +1387,51 @@ def set_history_past_bound(counts: dict[str, int], bound: object = None) -> None
 # about how long. The harness measured stage durations on every
 # stage-completed entry and threw them away with the run directory. Now every
 # timed operation leaves one record in the declared duration log, and a run
-# reads an estimate off that log at the moment a step announces itself: per
-# operation, the median of a bounded window of the most recent observations.
+# reads an estimate off that log at the moment a step announces itself: the
+# median of a bounded window of the most recent observations of the same kind.
 #
-# The estimate is a report to a person and never a bound. No timeout reads it,
-# no check compares against it, and a step that runs past it is a step,
-# running. Where too few observations exist the step says exactly what it said
-# before, so a fresh target announces nothing invented.
+# For a stage the kind is the pass. A stage's first completion in a story does
+# the whole of its work, and a later one — a retry, a correction pass, a
+# repair pass — redoes a fraction of it, so a median pooled over both was
+# dragged down by the short re-entries and every first pass ran long against
+# it. A stage is therefore estimated twice, from its first completions and
+# from its later ones, and its start line shows the estimate of the kind the
+# entry it starts is. The checks and the inspection do the same work on every
+# occurrence and keep one estimate each.
+#
+# Time nests, and every estimate says how. The suite run a stage declares, the
+# revert check's whole-suite run and the suite census are part of the stage
+# whose clock is running when they start; the inspection before its stage, the
+# inspection after a completed story and the clean-clone check after a passing
+# verdict come on top of the stages; and waiting for a turn at the suite is in
+# no estimate at all, because a stage's recorded duration leaves it out. The
+# entry completing a stage carries the wait it left out beside its duration,
+# and only the whole-run total reads it, to rebuild the stage's span.
+#
+# The estimate is a report to a person and never a bound. No timeout reads it
+# but the suite-turn wait's bound, no check compares against it, and a step
+# that runs past it is a step, running. Where too few observations of the
+# right kind exist the step says exactly what it said before, so a fresh
+# target announces nothing invented.
 #
 # The same records answer a second question, which a run says once at its
 # start: how long the whole story takes. Adding the per-step figures up gives
 # the wrong answer, because they cover one pass through the work and some runs
 # go round again — so the whole-story figures are taken per story rather than
-# per step, from the stories the execution log records as completed, split by
-# whether the story was sent back. That line is a report to a person on
-# exactly the terms above: nothing routes, waits, stops or compares on it.
+# per step, from the stories the execution log records as completed under the
+# workflow this run loaded, split by whether the story was sent back. A record
+# whose time lies within a stage record of the same story is already in that
+# stage's time and is not added again, a stage record spanning from its start
+# line — its duration with the suite wait it carries added back. That line is
+# a report to a person on exactly the terms above: nothing routes, waits,
+# stops or compares on it.
 
-#: How many of an operation's most recent observations an estimate is the
-#: median of. A module constant rather than configuration: the window decides
-#: how quickly the figure follows a change in the machine or the suite, which
-#: is a judgement about the estimate and not about any target.
+#: How many of the most recent observations of one kind an estimate is the
+#: median of — of a check's or the inspection's occurrences, or of one stage's
+#: first completions, or of its later ones, each window counted separately. A
+#: module constant rather than configuration: the window decides how quickly
+#: the figure follows a change in the machine or the suite, which is a
+#: judgement about the estimate and not about any target.
 DURATION_ESTIMATE_WINDOW = 10
 
 #: How many observations an operation needs before a figure is announced at
@@ -1437,29 +1467,72 @@ REVERT_CHECK_OPERATION = "revert-check"
 SUITE_CENSUS_OPERATION = "suite-census"
 INSPECTION_OPERATION = "inspection"
 
-#: The per-operation estimates this run announces with, in seconds, keyed by
-#: operation. Established once per run from the startup read of the history,
-#: in the shape `_history_past_bound` takes and for its reason: a keyword
-#: argument a call site omits would silently drop the figure, and module state
-#: established once cannot be omitted. Empty means no operation has enough
-#: history, and then every announcement renders exactly what it rendered
-#: before. Nothing routes on it.
-_duration_estimates: dict[str, float] = {}
+#: The operations that are not stages. A record carrying any other operation
+#: is a stage's: what separates a stage record from a check's is fixed by the
+#: harness, where which stages there are is fixed by the workflow a story ran
+#: under, so a story run under another workflow is still read correctly.
+NON_STAGE_OPERATIONS = frozenset({
+    CLEAN_CLONE_OPERATION,
+    SUITE_RUN_OPERATION,
+    REVERT_CHECK_OPERATION,
+    SUITE_CENSUS_OPERATION,
+    INSPECTION_OPERATION,
+})
+
+#: The field the entry that completes a stage carries the suite wait in — the
+#: seconds its duration_seconds leaves out — and the duration log's record of
+#: that completion carries beside its duration. The whole-run total adds it
+#: back to rebuild the stage's span from its start line, so a check that ran in
+#: the stage before the wait still lies within it. Absent where no wait was
+#: held, and on every record made before the field existed.
+SUITE_WAIT_FIELD = "suite_wait_seconds"
+
+#: The two kinds of pass a stage is estimated by: its first completion in a
+#: story, and every completion after it.
+FIRST_PASS = "first"
+LATER_PASS = "later"
+
+#: The per-operation estimates this run announces with, in seconds. A check's
+#: or the inspection's is keyed by its operation; a stage's is keyed by the
+#: stage and the kind of pass, so the stage holds one estimate per kind.
+#: Established once per run from the startup read of the history, in the shape
+#: `_history_past_bound` takes and for its reason: a keyword argument a call
+#: site omits would silently drop the figure, and module state established
+#: once cannot be omitted. Empty means no operation has enough history, and
+#: then every announcement renders exactly what it rendered before. Nothing
+#: routes on it.
+_duration_estimates: dict[object, float] = {}
+
+#: What `duration_estimate` is asked when the operation is not a stage asked
+#: by its kind of pass.
+_NOT_BY_PASS = object()
 
 
-def set_duration_estimates(estimates: dict[str, float]) -> None:
+def set_duration_estimates(estimates: dict[object, float]) -> None:
     """Establish the per-operation estimates this run announces with."""
     global _duration_estimates
     _duration_estimates = dict(estimates)
 
 
-def duration_estimate(operation: str | None) -> float | None:
+def duration_estimate(operation: str | None, *,
+                      first_pass: object = _NOT_BY_PASS) -> float | None:
     """The estimate this run holds for `operation`, in seconds, or None where
     it holds none — too few observations, or no history read at all.
+
+    A check and the inspection are asked by operation alone. A stage is asked
+    with `first_pass`: True for the stage's first completion in its story,
+    False for a later one, and None where which it is could not be decided —
+    which answers None, so a line whose kind is unknown carries no estimate
+    rather than an estimate of the other kind.
     """
     if operation is None:
         return None
-    return _duration_estimates.get(operation)
+    if first_pass is _NOT_BY_PASS:
+        return _duration_estimates.get(operation)
+    if first_pass is None:
+        return None
+    return _duration_estimates.get(
+        (operation, FIRST_PASS if first_pass else LATER_PASS))
 
 
 def duration_log_name(declarations: dict[str, dict]) -> str | None:
@@ -1518,31 +1591,101 @@ def _observation(record: object) -> tuple[float, str, float] | None:
     return when, operation, float(seconds)
 
 
-def duration_estimates(records: Iterable[object]) -> dict[str, float]:
+def _is_a_duration(value: object) -> bool:
+    """Whether a recorded duration is a number of seconds."""
+    return not isinstance(value, bool) and isinstance(value, (int, float))
+
+
+def is_first_completion(stage: str, earlier: Iterable[object]) -> bool:
+    """Whether a completion of `stage` is that stage's first in its story.
+
+    The one rule, asked of the history an estimate is taken over and of the
+    entry whose start line shows it: a completion is the first when nothing
+    `earlier` in the same story is a completion of the same stage — a record
+    or entry naming `stage` as its operation and carrying a duration. The
+    caller decides what is earlier and in the same story: the duration log's
+    records of that story with an earlier timestamp, or the run's own
+    execution history, which keeps every entry's records across a resume.
+
+    A self-routed invocation completes nothing, so its re-run is still the
+    stage's first completion; an escalated entry carries a duration and no
+    operation, so it is no completion either.
+    """
+    for record in earlier:
+        if (isinstance(record, dict) and record.get("operation") == stage
+                and _is_a_duration(record.get("duration_seconds"))):
+            return False
+    return True
+
+
+def duration_estimates(records: Iterable[object],
+                       stage_names: Iterable[str] = ()) -> dict[object, float]:
     """Per-operation estimates from the duration log's parsed records.
 
-    Pure over its input. For each operation the observations are ordered by
-    their record timestamp — never by file order, since a log is gathered from
+    Pure over its input. Observations are grouped by kind, ordered by their
+    record timestamp — never by file order, since a log is gathered from
     segments whose names do not sort in time order — the most recent
-    `DURATION_ESTIMATE_WINDOW` are kept, and where at least
-    `DURATION_ESTIMATE_MINIMUM` exist their median is the estimate. An
-    operation with fewer has no entry, and a record that is not an observation
-    contributes nothing.
+    `DURATION_ESTIMATE_WINDOW` of each kind are kept, and where at least
+    `DURATION_ESTIMATE_MINIMUM` exist their median is the estimate. A kind with
+    fewer has no entry, and a record that is not an observation contributes
+    nothing.
+
+    A check and the inspection are one kind each, keyed by operation. A record
+    whose operation is one of `stage_names` is a stage's, and is the stage's
+    first completion in its story where `is_first_completion` says so of the
+    records of the same story with earlier timestamps; it is keyed by the
+    stage and `FIRST_PASS` or `LATER_PASS`. A stage record naming no story
+    cannot be classified and contributes nothing. Given no stage names, every
+    operation is one kind, as it was before passes were told apart.
     """
-    by_operation: dict[str, list[tuple[float, float]]] = {}
+    stages = set(stage_names)
+    observed: list[tuple[float, str, float, dict]] = []
+    by_story: dict[str, list[tuple[float, dict]]] = {}
     for record in records:
-        observed = _observation(record)
-        if observed is None:
+        observation = _observation(record)
+        if observation is None:
             continue
-        when, operation, seconds = observed
-        by_operation.setdefault(operation, []).append((when, seconds))
-    estimates: dict[str, float] = {}
-    for operation, observations in by_operation.items():
+        when, operation, seconds = observation
+        observed.append((when, operation, seconds, record))
+        story = record.get("story_id")
+        if isinstance(story, str) and story:
+            by_story.setdefault(story, []).append((when, record))
+    by_kind: dict[object, list[tuple[float, float]]] = {}
+    for when, operation, seconds, record in observed:
+        key: object = operation
+        if operation in stages:
+            story = record.get("story_id")
+            if not isinstance(story, str) or not story:
+                continue
+            earlier = [other for other_when, other in by_story[story]
+                       if other_when < when]
+            first = is_first_completion(operation, earlier)
+            key = (operation, FIRST_PASS if first else LATER_PASS)
+        by_kind.setdefault(key, []).append((when, seconds))
+    estimates: dict[object, float] = {}
+    for key, observations in by_kind.items():
         recent = sorted(observations)[-DURATION_ESTIMATE_WINDOW:]
         if len(recent) < DURATION_ESTIMATE_MINIMUM:
             continue
-        estimates[operation] = float(statistics.median(seconds for _, seconds in recent))
+        estimates[key] = float(statistics.median(seconds for _, seconds in recent))
     return estimates
+
+
+def first_completion_in_run(run_dir: Path, stage: str) -> bool | None:
+    """Whether the entry of `stage` now starting will be its first completion
+    in this story, read off the run's own execution history; None where that
+    history cannot be read, and then the start line carries no estimate and
+    the run goes on.
+
+    The run's own history keeps every entry's records, the ones a resume moved
+    aside included, so a stage resumed after it completed once is a later pass.
+    The rule is `is_first_completion`, the same one the history's records are
+    classified by.
+    """
+    try:
+        return is_first_completion(stage, load_history(run_dir))
+    except Exception:  # noqa: BLE001 - an estimate's kind may not stop a run
+        return None
 
 
 def history_duration_records(reading: "HistoryReading") -> list[object]:
@@ -1550,7 +1693,10 @@ def history_duration_records(reading: "HistoryReading") -> list[object]:
 
     The log is located through `duration_log_name` over the declarations the
     read itself walked; a declaration set carrying no such log yields nothing,
-    and then no estimate is established.
+    and then no estimate is established. A record made before estimates were
+    told apart by pass keeps the measurement it was made under and is read as
+    it is: a verifier record then included the inspection that preceded it,
+    and any stage record included any wait for its turn at the suite.
     """
     log = duration_log_name(history_log_declarations())
     if log is None:
@@ -1559,28 +1705,114 @@ def history_duration_records(reading: "HistoryReading") -> list[object]:
             if path.name == log for _, record in lines]
 
 
-def estimated_run_time(seconds: float) -> str:
-    """The parenthesised clause an estimate is announced in.
-
-    Whole minutes, or whole seconds when the estimate is under a minute, each
-    singular at one — exactly the form "(Estimated run time: 3 minutes)". No
-    completion time is printed: every line is already stamped with its write
-    time. This is the one spelling of the form; `_announcement` renders it for
-    the steps that announce and the stage-started line renders it for a stage.
+def _figure(seconds: float) -> str:
+    """An estimate in words: whole minutes, or whole seconds under a minute,
+    each singular at one.
     """
     if seconds < 60:
         count, unit = max(0, round(seconds)), "second"
     else:
         count, unit = max(1, round(seconds / 60)), "minute"
     plural = "" if count == 1 else "s"
-    return f"(Estimated run time: {count} {unit}{plural})"
+    return f"{count} {unit}{plural}"
 
 
-def _with_estimate(message: str, estimate: float | None) -> str:
-    """`message`, followed by the estimate's clause where there is one."""
+def estimated_run_time(seconds: float, nesting: str | None = None) -> str:
+    """The parenthesised clause an estimate is announced in.
+
+    Whole minutes, or whole seconds when the estimate is under a minute, each
+    singular at one — exactly the form "(Estimated run time: 3 minutes)". No
+    completion time is printed: every line is already stamped with its write
+    time. Where `nesting` is given — the words `estimate_nesting` composes —
+    they follow the figure inside the parentheses, after a semicolon. This is
+    the one spelling of the form; `_announcement` renders it with the nesting
+    words for the steps that announce, and a stage's start line renders it
+    without them, because a stage's own time is what the others are part of
+    or on top of.
+    """
+    clause = f"Estimated run time: {_figure(seconds)}"
+    if nesting:
+        clause = f"{clause}; {nesting}"
+    return f"({clause})"
+
+
+#: The words an estimate carries when its time is part of the stage whose
+#: clock is running, before `{stage}` is filled with that stage's name.
+PART_OF_STAGE = "part of the {stage} stage's time"
+
+#: What follows those words where the stage's start line gave an estimate,
+#: before `{figure}` is filled with that estimate in words.
+STAGE_ESTIMATE_GIVEN = ", which its start line estimated at {figure}"
+
+#: The words an estimate carries when no stage's clock is running, so its
+#: time comes on top of the stages' rather than inside any of them.
+ON_TOP_OF_STAGES = "on top of the stages' time"
+
+#: What a wait for a turn at the suite says about its time: it is left out of
+#: the running stage's recorded duration and out of every estimate.
+COUNTED_IN_NO_ESTIMATE = "this wait is counted in no estimate"
+
+#: The stage whose clock is running and the estimate its start line rendered,
+#: or None where no stage's clock is running. Set by the start line, cleared
+#: by the entry that completes the stage and at the top of every loop
+#: iteration — so the inspection before a stage, the clean-clone check after
+#: a passing verdict and the inspection after a completed story are announced
+#: while no stage is running — and at the start of every run. Read by
+#: `estimate_nesting` alone; nothing routes on it.
+_running_stage: tuple[str, float | None] | None = None
+
+
+def _stage_started_line(name: str, estimate: float | None) -> str:
+    """A stage's start line, carrying `estimate` where there is one, and the
+    record that this stage's clock is now running with that estimate.
+
+    The renderer for the one line that announces a stage: it has no cost
+    clause, which `_announcement` would refuse, and no nesting words, since a
+    stage's own time is what the others are part of. Recording here is what
+    makes "the estimate its start line gave" one value: what an announcement
+    inside the stage repeats is what this rendered, not a second reading.
+    """
+    global _running_stage
+    _running_stage = (name, estimate)
+    return _with_estimate(f"{name} stage started", estimate)
+
+
+def _stage_clock_stopped() -> None:
+    """Record that no stage's clock is running: the stage was completed or
+    ended, or the loop is between stages.
+    """
+    global _running_stage
+    _running_stage = None
+
+
+def estimate_nesting() -> str:
+    """Whether an estimate announced now is part of a stage or on top of the
+    stages, in words.
+
+    The one place those words are composed; `_announcement` renders them into
+    every announced estimate, so no announcing site spells them. While a
+    stage's clock is running the words name that stage and say the time is
+    part of it, repeating the estimate the stage's start line gave in this
+    entry where it gave one; while none is running they say the time comes on
+    top of the stages.
+    """
+    if _running_stage is None:
+        return ON_TOP_OF_STAGES
+    stage, given = _running_stage
+    words = PART_OF_STAGE.format(stage=stage)
+    if given is not None:
+        words += STAGE_ESTIMATE_GIVEN.format(figure=_figure(given))
+    return words
+
+
+def _with_estimate(message: str, estimate: float | None,
+                   nesting: str | None = None) -> str:
+    """`message`, followed by the estimate's clause where there is one, the
+    nesting words inside it where they are given.
+    """
     if estimate is None:
         return message
-    return f"{message} {estimated_run_time(estimate)}"
+    return f"{message} {estimated_run_time(estimate, nesting)}"
 
 
 @dataclass(frozen=True)
@@ -1589,10 +1821,14 @@ class WholeStoryTotals:
     whether the story was sent back for another pass.
 
     Each entry is one story's whole working time in seconds — every timed
-    operation of that story's run added up. The split is by how many records
-    the story holds for the workflow's first stage: one and it went straight
-    through, more than one and it went round again. A story holding none of
-    that stage's records is in neither group and in neither denominator, since
+    operation of that story's run added up, each minute once: a record whose
+    time lies within a stage record of the same story is already in that
+    stage's time and adds nothing, a stage record spanning from its start line
+    — its duration with the suite wait it carries added back, since the
+    duration leaves that wait out. The split is by how many records the story
+    holds for the workflow's first stage: one and it went straight through,
+    more than one and it went round again. A story holding none of that
+    stage's records is in neither group and in neither denominator, since
     nothing about it says which way it went.
     """
 
@@ -1642,38 +1878,107 @@ def completed_story_ids(reading: "HistoryReading") -> set[str]:
     return completed
 
 
+#: How far a record's span may stray past a stage record's span and still lie
+#: within it, in seconds. Record timestamps are whole seconds while durations
+#: are not, so a record that began or ended in the same second as its stage
+#: can appear to start before it or end after it by up to one second.
+WHOLE_SECOND_TOLERANCE = 1.0
+
+
+def _lies_within(when: float, took: float,
+                 spans: list[tuple[float, float]]) -> bool:
+    """Whether a record ending at `when` after `took` seconds lies within one
+    of `spans`, each a stage record's (start, end), allowing for timestamps
+    being whole seconds.
+    """
+    began = when - took
+    return any(start - WHOLE_SECOND_TOLERANCE <= began
+               and when <= end + WHOLE_SECOND_TOLERANCE
+               for start, end in spans)
+
+
+def _suite_wait_of(record: object) -> float:
+    """The suite wait a stage record carries, in seconds, or zero.
+
+    A wait that is absent, boolean, not a number or negative reads as zero, so
+    a record made before the field existed — whose duration still included any
+    wait — keeps the span of its duration.
+    """
+    if not isinstance(record, dict):
+        return 0.0
+    wait = record.get(SUITE_WAIT_FIELD)
+    if not _is_a_duration(wait):
+        return 0.0
+    return max(0.0, float(wait))
+
+
 def whole_story_totals(
-    records: Iterable[object], counted: set[str], first_stage: str
+    records: Iterable[object], counted: set[str], stage_names: Iterable[str]
 ) -> WholeStoryTotals:
     """Per-story totals from the duration log's parsed records, split by
     whether the story was sent back.
 
     Pure over its inputs. A record belongs to a story through its own
-    `story_id`; only the stories `counted` names contribute, the stories are
-    ordered by each one's latest record timestamp — never by file order, since
-    a log is gathered from segments whose names do not sort in time order —
-    and the most recent `WHOLE_STORY_ESTIMATE_WINDOW` are kept. `first_stage`
-    is the name the loaded workflow gives its first stage rather than a
-    literal, so the classification follows the definition the run executes.
-    A record that is not an observation contributes nothing and stops nothing.
+    `story_id`; only the stories `counted` names contribute, and of those only
+    the stories whose stage records name exactly `stage_names` — the stages of
+    the workflow the run loaded — so a story run under a workflow with other
+    stages counts in neither group. A stage record is one whose operation is
+    not in `NON_STAGE_OPERATIONS`. The stories are ordered by each one's
+    latest record timestamp — never by file order, since a log is gathered
+    from segments whose names do not sort in time order — and the most recent
+    `WHOLE_STORY_ESTIMATE_WINDOW` are kept.
+
+    Each minute is counted once. A stage record spans from its start line to
+    its timestamp: its timestamp less its duration and less the suite wait it
+    carries (`SUITE_WAIT_FIELD`), since the duration leaves the wait out and a
+    check that ran in the stage before the wait would otherwise fall outside
+    the span. A record carrying no wait — every record made before the field
+    existed, whose duration still included any wait — spans its duration. A
+    record of the same story that is not a stage record and lies within such a
+    span — `_lies_within`, allowing for whole-second timestamps — adds nothing,
+    because its time is already in the stage's: the suite run a stage
+    declares, the revert check and the census inside their stages, and the
+    inspection inside a verifier record made before the inspection was moved
+    ahead of its stage. Every stage record is added, its duration alone, so
+    the wait is in no total. The first of `stage_names` classifies
+    straight-through from sent-back exactly as before. A record that is not an
+    observation contributes nothing and stops nothing.
     """
-    seconds: dict[str, float] = {}
-    entries: dict[str, int] = {}
-    latest: dict[str, float] = {}
+    names = list(stage_names)
+    first_stage = names[0] if names else None
+    by_story: dict[str, list[tuple[float, str, float, float]]] = {}
     for record in records:
         if not isinstance(record, dict):
             continue
         observed = _observation(record)
         if observed is None:
             continue
-        when, operation, took = observed
         story = record.get("story_id")
         if not isinstance(story, str) or story not in counted:
             continue
-        seconds[story] = seconds.get(story, 0.0) + took
-        latest[story] = max(latest.get(story, when), when)
-        if operation == first_stage:
-            entries[story] = entries.get(story, 0) + 1
+        by_story.setdefault(story, []).append(
+            (*observed, _suite_wait_of(record)))
+    seconds: dict[str, float] = {}
+    entries: dict[str, int] = {}
+    latest: dict[str, float] = {}
+    for story, observations in by_story.items():
+        stage_records = [(when, operation, took, wait)
+                         for when, operation, took, wait in observations
+                         if operation not in NON_STAGE_OPERATIONS]
+        if {operation for _, operation, _, _ in stage_records} != set(names):
+            continue
+        spans = [(when - took - wait, when)
+                 for when, _, took, wait in stage_records]
+        total = 0.0
+        for when, operation, took, _ in observations:
+            if (operation in NON_STAGE_OPERATIONS
+                    and _lies_within(when, took, spans)):
+                continue
+            total += took
+        seconds[story] = total
+        latest[story] = max(when for when, _, _, _ in observations)
+        entries[story] = sum(1 for _, operation, _, _ in stage_records
+                             if operation == first_stage)
     recent = sorted(latest, key=lambda story: (latest[story], story))
     straight_through: list[float] = []
     sent_back: list[float] = []
@@ -1711,21 +2016,23 @@ def whole_story_run_time(
 
 
 def whole_story_estimate(
-    reading: "HistoryReading", first_stage: str
+    reading: "HistoryReading", stage_names: Iterable[str]
 ) -> str | None:
     """The whole-story line this run announces, or None where it announces
     none.
 
     Composed from the startup read the run already makes, so nothing here
-    reads the history a second time. Where either group holds fewer than
-    `WHOLE_STORY_ESTIMATE_MINIMUM` stories there is nothing to say and None is
-    what a target with thin history gets, the way a step with too few
-    observations announces what it announced before this existed.
+    reads the history a second time. Taken over the completed stories that ran
+    the workflow this run loaded — `stage_names` are its stages — with each
+    minute counted once, as `whole_story_totals` says. Where either group holds
+    fewer than `WHOLE_STORY_ESTIMATE_MINIMUM` stories there is nothing to say
+    and None is what a target with thin history gets, the way a step with too
+    few observations announces what it announced before this existed.
     """
     totals = whole_story_totals(
         history_duration_records(reading),
         completed_story_ids(reading),
-        first_stage,
+        stage_names,
     )
     if (len(totals.straight_through) < WHOLE_STORY_ESTIMATE_MINIMUM
             or len(totals.sent_back) < WHOLE_STORY_ESTIMATE_MINIMUM):
@@ -2178,6 +2485,7 @@ def append_event(
     acted_on: int | None = None,
     abandoned: int | None = None,
     operation: str | None = None,
+    suite_wait_seconds: float | None = None,
     finding: str | None = None,
     question: str | None = None,
     answer: str | None = None,
@@ -2279,6 +2587,13 @@ def append_event(
         # under, so the two are one string. Absent on every entry that
         # completes nothing timed.
         "operation": operation,
+        # The seconds a stage waited for its turn at the suite, which its
+        # duration_seconds leaves out, on the entry that completes the stage —
+        # stage-completed, verification-passed or verification-failed — and
+        # only where a wait was held, so an uncontended run's entries are what
+        # they were. Read only by the whole-run total, which adds it back to
+        # rebuild the stage's span from its start line; nothing routes on it.
+        SUITE_WAIT_FIELD: suite_wait_seconds,
         # A decision a repair pass carries, recorded where that pass is routed:
         # the finding it was made for, by its location, and the decision's own
         # words, which the decision log keeps because nothing else outlives
@@ -4921,8 +5236,11 @@ def run_clean_clone(
 INSPECTION_COST = "this takes about as long as a stage"
 
 #: What the pre-flight outbox sweep's wait is worth. One invocation of the
-#: configured sync command per queued entry, each under its own timeout, so
-#: what the wait is worth is stated in the terms the bound is stated in.
+#: configured sync command per entry the drain attempts to file, each under
+#: its own timeout, so what the wait is worth is stated in the terms the bound
+#: is stated in. Said only where a transport was built: with none the drain
+#: runs no sync command, files nothing and is not announced, so this never
+#: promises a command that will not run.
 OUTBOX_SWEEP_COST = (
     "this runs the configured sync command once per entry, under its timeout"
 )
@@ -4931,22 +5249,41 @@ OUTBOX_SWEEP_COST = (
 def _announcement(message: str, cost: str, *, estimate: float | None = None) -> str:
     """One line saying a long step has started and what the wait is worth.
 
-    This is the single home of the announcement convention. Every long step
-    inside a run says so *before* it starts, and says what the wait is worth
-    beside it, so a reader watching a console does not read a wait as a fault —
-    which is the one reading a silence always admits. The two halves are
-    rendered here rather than at each announcing site, so a step added later
-    carries the convention by calling this rather than by imitating a
-    neighbour's f-string.
+    This is the single home of the announcement convention as it holds for a
+    run. Every long step inside a run says so *before* it starts, and says
+    what the wait is worth beside it, so a reader watching a console does not
+    read a wait as a fault — which is the one reading a silence always admits.
+    The lines composed here are the suite runs the coordinator makes — the
+    suite run a stage declares, the revert check's whole-suite run and the
+    nomination selector it may make instead, and the clean-clone check — the
+    suite census, the inspection in both of its positions, the outbox sweep's
+    opening line, and the wait for a turn at the suite. Each passes a cost
+    clause, so each says what its wait is worth; a step added later carries
+    the convention by calling this rather than by imitating a neighbour's
+    f-string.
 
     What the wait is worth is said in one of two ways. With an `estimate` — the
     seconds the operation has taken before, read off the cross-run duration log
     at run start — the line is the message followed by the parenthesised
-    figure, "(Estimated run time: 4 minutes)", because a figure says how long
-    where the cost clause could only say that the step is long. Without one the
-    line is the message, the separator and the cost clause, exactly what it
-    rendered before estimates existed, so a fresh target announces nothing
+    figure, because a figure says how long where the cost clause could only
+    say that the step is long. Inside the parentheses the figure is followed
+    by `estimate_nesting`'s words: while a stage's clock is running they name
+    that stage, say this time is part of it and repeat the estimate its start
+    line gave, and while none is running they say this time comes on top of
+    the stages — "(Estimated run time: 4 minutes; part of the tester stage's
+    time, which its start line estimated at 30 minutes)". Without an estimate
+    the line is the message, the separator and the cost clause, exactly what
+    it rendered before estimates existed, so a fresh target announces nothing
     invented. The estimate is a report and never a bound.
+
+    A stage's start line is the one announcement not composed here. It has no
+    cost clause, because a stage's wait is the stage and saying so would say
+    nothing, and no nesting words, because a stage's own time is what the
+    others are part of or on top of; `_stage_started_line` renders it with
+    the same estimate clause and records that the stage's clock is running.
+    The wait for a turn at the suite carries no estimate and says instead that
+    its time is counted in none, since a stage's recorded duration leaves it
+    out.
 
     An empty cost clause raises whether or not an estimate is given, on the
     fail-loudly standard: a line that says a step started and not what the wait
@@ -4961,7 +5298,7 @@ def _announcement(message: str, cost: str, *, estimate: float | None = None) -> 
             f"what the wait is worth: {message!r}"
         )
     if estimate is not None:
-        return _with_estimate(message, estimate)
+        return _with_estimate(message, estimate, estimate_nesting())
     return f"{message}; {cost}"
 
 
@@ -4976,7 +5313,14 @@ def _timing(operation: str, duration_seconds: float | None) -> dict:
     an escalated entry appended in `run_story` carries the stage's elapsed
     time without an operation, because it completes no timed operation and
     keys no observation.
-    Splatted into `append_event` beside the entry's other fields.
+    Splatted into `append_event` beside the entry's other fields. A stage's
+    completion is not built here: `run_story` appends it directly, with
+    `operation` set to the stage's own name, `duration_seconds` set to its
+    elapsed time from its start line — after any pre-stage inspection — less
+    any time it spent waiting for its turn at the suite, so neither is in a
+    stage's estimate, and that wait carried beside the duration in
+    `SUITE_WAIT_FIELD`, so the whole-run total can rebuild the stage's span
+    from its start line.
     """
     if duration_seconds is None:
         return {}
@@ -5005,7 +5349,11 @@ def _suite_rerun_started(
     what the estimate is read under: a check with enough history announces the
     figure in place of its cost clause, and one without announces the clause
     exactly as before. The nomination selector names none, because it states a
-    bound rather than a guess and is not timed.
+    bound rather than a guess and is not timed. The figure says whether the
+    check's time is part of a stage, through `_announcement`: the suite run a
+    stage declares, the revert check and the census run while their stage's
+    clock is running and are part of it, and the clean-clone check runs after
+    the verdict that completed the verifier and comes on top of the stages.
 
     Every stage says it has started before it works. A check that re-runs the
     whole suite said nothing at all, so the console sat silent for the length
@@ -5099,6 +5447,37 @@ def _suite_rerun_started(
 # inode, and a stamp that differs from the one it last saw restarts its bound
 # — so a queue of healthy runs handing the turn on never expires anyone, and a
 # takeover fires only when one holder has held the turn for the whole bound.
+#
+# How long a run waited for its turn is in no estimate. It is a fact about
+# which other runs were in flight rather than about the work, so a stage's
+# recorded duration leaves it out: `suite_turn` adds each wait to the wait
+# held for the running stage, the stage clock subtracts it, and the entry
+# completing the stage carries it so the whole-run total can add it back to
+# the stage's span — and to nothing else.
+
+#: Seconds the running stage has spent waiting for its turn at the suite.
+#: Added to by `suite_turn` and nowhere else, read by the stage clock to leave
+#: the wait out of the stage's recorded duration and to carry it on the entry
+#: completing the stage, and reset at each stage's
+#: start line and at the start of each run, so the next stage, entry or run in
+#: the same process starts from nothing. Nothing routes on it.
+_suite_wait_seconds: float = 0.0
+
+
+def reset_suite_wait() -> None:
+    """Start the wait held against a stage from nothing."""
+    global _suite_wait_seconds
+    _suite_wait_seconds = 0.0
+
+
+def suite_wait_held() -> float:
+    """The seconds the running stage has waited for its turn at the suite."""
+    return _suite_wait_seconds
+
+
+def _add_suite_wait(seconds: float) -> None:
+    global _suite_wait_seconds
+    _suite_wait_seconds += max(0.0, seconds)
 
 
 def suite_lock_path(target_root: Path, config: dict) -> Path:
@@ -5374,6 +5753,17 @@ def suite_turn(
     process or a filesystem can — all run the body anyway and say why as a
     note naming the path and the error. Nothing here refuses or stops a run.
 
+    How long this run waited is measured on the same `clock` the bound is
+    kept on, from the first refusal to the moment the wait ended — the turn
+    taken, the bound expiring into a run without a turn, or a failure mid-wait
+    — and is added to the wait held for the running stage, which the stage
+    clock leaves out of the stage's recorded duration and the entry
+    completing the stage carries beside that duration, for the whole-run
+    total to rebuild the stage's span; it is also what the context yields.
+    Each `suite-turn-waited` line says its time is counted in no estimate,
+    since no estimate includes it. An uncontended turn waits nothing and adds
+    nothing.
+
     `sleep` and `clock` are parameters for the reason `run_story`'s `sleep`
     is: a test observes the wait without taking it. The kind is a literal in
     this one function body, for the reason `_suite_rerun_started` gives, and
@@ -5381,6 +5771,7 @@ def suite_turn(
     """
     lock_path = suite_lock_path(target_root, config)
     handle = None
+    refused_at: float | None = None
     try:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         handle = open(lock_path, "a", encoding="utf-8")
@@ -5388,13 +5779,14 @@ def suite_turn(
         if taken:
             _stamp_suite_turn(handle)
         else:
+            refused_at = clock()
             bound = suite_turn_wait_seconds(config)
             cost = suite_turn_wait_cost(config)
             waited_on = _inode_held(handle)
             last_stamp = _stamp_at(lock_path)
             message = (
                 f"waiting for the repository's turn at the suite, which "
-                f"another run holds at {lock_path}"
+                f"another run holds at {lock_path}; {COUNTED_IN_NO_ESTIMATE}"
             )
             announce = True
             while not taken:
@@ -5482,7 +5874,7 @@ def suite_turn(
                         f"restarts: another run now holds the turn at "
                         f"{lock_path} in place of the holder this run was "
                         f"waiting on, and the bound is measured against it "
-                        f"from now"
+                        f"from now; {COUNTED_IN_NO_ESTIMATE}"
                     )
                     announce = True
                     continue
@@ -5504,8 +5896,10 @@ def suite_turn(
             stage=stage_name,
             artifacts=[artifact],
         )
+    waited = 0.0 if refused_at is None else max(0.0, clock() - refused_at)
+    _add_suite_wait(waited)
     try:
-        yield
+        yield waited
     finally:
         if handle is not None:
             # Closing releases the lock the kernel granted, if any; a handle
@@ -5517,13 +5911,17 @@ def inspection_started(run_dir: Path, story_id: str, scope_files: int,
                        *, retrying: bool = False) -> None:
     """Announce an inspection invocation, before the invocation is made.
 
-    A run says "story completed" and the inspection then takes about as long as
-    a stage while saying nothing, so the only reasonable reading of that
-    terminal is that the run has hung after finishing. It is the one agent
-    invocation in a run that announced nothing first, and it is also the step
-    that most needs the cost clause, because it begins after the run has
-    declared itself complete — the one moment a developer has been given
-    permission to stop watching.
+    An inspection takes about as long as a stage, and it runs in one of two
+    positions, neither of them inside a stage. Where a stage declares one, it
+    runs before that stage's start line, after the previous stage completed, so
+    without a line of its own the last line on screen would sit unchanged for
+    as long as the inspection and the stage together. Where no stage declares
+    one, it runs after the run has said "story completed" — the one moment a
+    developer has been given permission to stop watching — and a silence there
+    reads as a run that hung after finishing. Either way it is an agent
+    invocation that must say it has started and what the wait is worth, and in
+    both positions its estimate says its time comes on top of the stages,
+    because no stage's clock is running while it does.
 
     Public because `orchestration/story_inspection.py` calls it. It names the
     story and the size of the scope, so a reader knows what is being inspected
@@ -5560,14 +5958,23 @@ def inspection_started(run_dir: Path, story_id: str, scope_files: int,
     )
 
 
-def outbox_sweep_started(run_dir: Path, queued: int) -> None:
+def outbox_sweep_started(run_dir: Path, attempts: int) -> None:
     """Announce the pre-flight outbox sweep, before the queue is drained.
 
     The sweep sits at the top of a run, above the first stage line, and runs
-    the configured sync command once per queued entry under a per-entry
-    timeout — so a run over a full queue opened with the same silence the
-    inspection opened with, in the place a developer is most likely to be
-    watching for the run to start.
+    the configured sync command once per entry it attempts to file under a
+    per-entry timeout — so a run over a full queue opened with the same
+    silence the inspection opened with, in the place a developer is most
+    likely to be watching for the run to start.
+
+    `attempts` is the number of entries the drain will attempt to file, as
+    `orchestration/outbox_sweep.py` counts it once the transport and the limit
+    are resolved: pending entries in the queue and the claims it will reclaim
+    from a killed sweep, at most the limit. Entries it will not attempt —
+    failed, landed or unreadable ones — are not in it, so the line promises no
+    filing the sweep will not make. The caller announces only where a
+    transport was built, so `OUTBOX_SWEEP_COST` never names a command that
+    will not run.
 
     Public because `orchestration/outbox_sweep.py` calls it. Nothing about the
     count it carries is read by either call site: it says how much there is to
@@ -5576,7 +5983,8 @@ def outbox_sweep_started(run_dir: Path, queued: int) -> None:
     append_event(
         run_dir,
         _announcement(
-            f"draining the outbox: {queued} entry(s) queued", OUTBOX_SWEEP_COST
+            f"draining the outbox: {attempts} entry(s) to file",
+            OUTBOX_SWEEP_COST,
         ),
         kind="outbox-sweep-started",
     )
@@ -13446,9 +13854,13 @@ def run_story(
         history_read.past_bound, config.get(HISTORY_RETENTION_KEY))
     # The per-operation estimates every announcement in this run reads, from
     # the one startup read above and never re-read: a report to a person that
-    # no timeout, bound, check or routing decision consults.
+    # no timeout, bound, check or routing decision consults but the suite-turn
+    # wait's bound, which reads the suite-run estimate. Handed the loaded
+    # workflow's stage names, so each stage holds one estimate over its first
+    # completions in a story and one over its later ones.
     set_duration_estimates(
-        duration_estimates(history_duration_records(history_read)))
+        duration_estimates(history_duration_records(history_read),
+                           stage_names))
 
     if state and state.status == "paused":
         # A resume of a run that paused because capacity ran out, which is the
@@ -13667,10 +14079,11 @@ def run_story(
     # What the whole story is expected to take, said once and only on a fresh
     # run: a resumed run would be told about work it has already done. It is
     # composed from the startup read above — the same records the per-stage
-    # estimates come from, read once — and from the workflow's own first stage
-    # rather than a name written here, so the classification follows the
-    # definition this run executes. A history too thin in either group says
-    # nothing at all, which is every target that has not run stories here.
+    # estimates come from, read once — and from the workflow's own stage names
+    # rather than names written here, so the stories counted are the ones that
+    # ran the definition this run executes and the classification follows its
+    # first stage. A history too thin in either group says nothing at all,
+    # which is every target that has not run stories here.
     #
     # Its own kind, so a reader of the stream can tell it from the notes
     # beside it, and it reaches this run's events.log and structured history
@@ -13680,7 +14093,7 @@ def run_story(
     # decision consults these figures, and a run over a seeded history takes
     # exactly the route the same run over none takes.
     if fresh_run:
-        whole_story = whole_story_estimate(history_read, stage_names[0])
+        whole_story = whole_story_estimate(history_read, stage_names)
         if whole_story is not None:
             append_event(run_dir, whole_story, kind="whole-story-estimated")
 
@@ -13759,9 +14172,12 @@ def run_story(
     if refresh_reason:
         append_event(run_dir, refresh_reason, kind="note")
 
-    # Stage timing: started where the stage-started event is appended, read at
-    # whichever event ends the stage, so a completed stage carries an elapsed
-    # duration the log only made derivable.
+    # Stage timing: started where the stage-started event is appended — below
+    # the stage's declared pre-stage inspection, so the inspection's time is on
+    # top of the stage's rather than inside it — and read at whichever event
+    # ends the stage, less any time the stage spent waiting for its turn at the
+    # suite, so a completed or escalated stage carries a duration that leaves
+    # both out.
     stage_started_at: float | None = None
 
     # What routed the attempt now running, for the stage receiving it to read.
@@ -13785,7 +14201,15 @@ def run_story(
     def elapsed() -> float | None:
         if stage_started_at is None:
             return None
-        return round(time.monotonic() - stage_started_at, 3)
+        return round(max(0.0, time.monotonic() - stage_started_at
+                         - suite_wait_held()), 3)
+
+    def waited() -> float | None:
+        # The wait `elapsed()` leaves out, carried on the entry that completes
+        # the stage so the whole-run total can rebuild the stage's span from
+        # its start line; None where no wait was held, so the field is omitted.
+        held = round(suite_wait_held(), 3)
+        return held if held > 0 else None
 
     # Whether the iteration about to begin is a stage re-running itself. Every
     # other way of entering a stage — advancing, a retry's reroute, the first
@@ -13803,16 +14227,10 @@ def run_story(
             state.bookkeeping_self_route_count = 0
         self_routed = False
         save_state(run_dir, state)
-        stage_started_at = time.monotonic()
-        # Bare where the history holds too few observations of this stage, and
-        # carrying the parenthesised estimate where it holds enough; the clause
-        # is rendered by the one spelling `_announcement` also renders.
-        append_event(
-            run_dir,
-            _with_estimate(f"{name} stage started", duration_estimate(name)),
-            kind="stage-started",
-            stage=name,
-        )
+        # Between stages no stage's clock is running, so what is announced
+        # before this stage's start line — its pre-stage inspection — says its
+        # time comes on top of the stages.
+        _stage_clock_stopped()
 
         attempt = state.retry_count + 1
 
@@ -13836,6 +14254,12 @@ def run_story(
         # Nothing below branches on any of this. The inspection returns nothing,
         # raises on no path, and what it wrote is read only to be rendered: the
         # verifier decides and the inspection supplies.
+        #
+        # The inspection runs before this stage's start line and before its
+        # clock starts, so its announcement and summary come first, its time is
+        # on top of the stage's rather than inside it, and the start line marks
+        # where the stage's own work begins. The stage is still the run's
+        # recorded current stage while it runs: that was saved above.
         inspection_findings = None
         declaration = stage.get("inspection") or {}
         declared_inspection = declaration.get("result")
@@ -13858,6 +14282,26 @@ def run_story(
                 )
             if record.is_file():
                 inspection_findings = record.read_text(encoding="utf-8")
+
+        # The stage's start line, and the start of its clock. Bare where the
+        # history holds too few observations of this stage's kind of pass, and
+        # carrying the parenthesised estimate where it holds enough: the
+        # estimate of the stage's first completions where this entry would be
+        # its first in the story, and of its later completions otherwise —
+        # decided from the run's own history by the rule the history's records
+        # are classified by, and no estimate where that cannot be read. The
+        # line records that this stage's clock is running with that estimate,
+        # so an announcement inside the stage says its time is part of it, and
+        # the wait held against the stage starts from nothing.
+        stage_started_at = time.monotonic()
+        reset_suite_wait()
+        append_event(
+            run_dir,
+            _stage_started_line(name, duration_estimate(
+                name, first_pass=first_completion_in_run(run_dir, name))),
+            kind="stage-started",
+            stage=name,
+        )
 
         # A stage running again after a mechanical failure carries the
         # coordinator's own statement of why. It is read back off the artifact
@@ -15195,8 +15639,12 @@ def run_story(
                     # stage-completed one, so its operation — its own name,
                     # as every stage's is — travels here for the duration log.
                     operation=name,
+                    suite_wait_seconds=waited(),
                     verifier_outcome=verdict["status"],
                 )
+                # This entry completes the verifier, so what is announced after
+                # it — the clean-clone check — comes on top of the stages.
+                _stage_clock_stopped()
 
                 # The two blocks below are read in this order — correction
                 # first, clean-clone second — and the order is story-067's,
@@ -15808,6 +16256,7 @@ def run_story(
                     # As on the passing entry: the verifier's own name, so a
                     # failed verification is an observation of the stage too.
                     operation=name,
+                    suite_wait_seconds=waited(),
                     verifier_outcome=verdict.get("status"),
                     retry_decision="retry",
                     retry_reason=(
@@ -15817,6 +16266,7 @@ def run_story(
                     retry_category=target,
                     retry_stage=destination,
                 )
+                _stage_clock_stopped()
                 # The retry carries every fix this verdict named, recorded as
                 # started in the accounting of the attempt that just ended
                 # once the stage it enters passes the run ceiling check.
@@ -15862,7 +16312,9 @@ def run_story(
                 # A stage's operation is its own name, which is what the
                 # duration log records the stage's observation under.
                 operation=name,
+                suite_wait_seconds=waited(),
             )
+            _stage_clock_stopped()
 
         index += 1
 
