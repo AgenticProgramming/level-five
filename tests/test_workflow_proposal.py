@@ -999,19 +999,26 @@ CONFIGURED = UNDEFINED
 
 def build_planning(tmp_path: Path, *, name: str = "plan-target",
                    logs_dir: str = TARGET_LOGS_DIR,
-                   remote: bool = True) -> Planning:
+                   remote: bool = True, declares: str = "") -> Planning:
     """A throwaway target with the stub above on PATH, and its logs directory.
 
     `logs_dir` is a parameter rather than a constant because where phase one is
     asked for its answer is derived from it: a second target configuring
     somewhere else is what makes "under the configured directory" an
     observation rather than a coincidence with one literal.
+
+    `declares` is configuration text appended to the target's file exactly as
+    written, and committed with it. It is for a test whose subject is a key
+    this fixture otherwise leaves undeclared. The text is the caller's, so the
+    key, the value and the shape it is written in (a single value, an empty
+    entry, a list) are all part of what the caller states. Left empty, the
+    target is the one every other planning test plans in.
     """
     root = tmp_path / name
     (root / ".harness" / "stories").mkdir(parents=True)
     write(root / ".harness" / "config.yaml",
           CONFIG.format(workflow=CONFIGURED, tests_dir=TESTS_DIR,
-                        logs_dir=logs_dir))
+                        logs_dir=logs_dir) + declares)
     write(root / "README.md", "target\n")
     init_repo(root)
     bin_dir = tmp_path / f"bin-{name}"

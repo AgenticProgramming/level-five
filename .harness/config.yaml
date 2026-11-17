@@ -6,7 +6,23 @@ branch_prefix: story/
 # default branch, read from refs/remotes/origin/HEAD, which is what this
 # repository uses. Set it only where the base is not the git default:
 # base_branch: develop
+# The mode the stage invocations and the Inspector's invocation run under:
+# agents working headless with nobody to ask. It does not govern the planning
+# interview or the assist session, the two sessions at the developer's
+# terminal; interactive_permission_mode below governs those.
 permission_mode: acceptEdits
+# The mode the planning interview and the assist session start in. auto here,
+# because planning runs in a worktree that carries none of the developer's
+# personal permission rules — those live in a file git ignores — so in
+# acceptEdits every shell command the planner runs, read-only ones included,
+# stops it until the developer answers, and the developer is at the terminal
+# for the whole session anyway. In auto, Claude Code's own classifier lets
+# routine commands through and still stops risky ones. Whether auto is
+# available depends on the account, the model and the organisation; Claude
+# Code's permission-modes documentation says a session that cannot use it
+# starts in Manual instead, which also asks about file edits. Each script
+# prints the mode it asked for just before its session starts.
+interactive_permission_mode: auto
 # model: leave unset to use the developer's default Claude Code model
 # How long a run paused because capacity ran out may wait in place before the
 # process exits, in seconds — five hours here. It bounds a wait whose length

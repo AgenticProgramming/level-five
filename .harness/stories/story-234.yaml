@@ -1,0 +1,352 @@
+story:
+  id: story-234
+  title: The planning interview and the assist session start in the permission mode the target's configuration declares for them
+  description: |
+    The planning interview keeps stopping to ask whether it may run a shell
+    command, even a read-only one such as looking up a few issues on the
+    tracker. The interview runs in a separate working copy of the
+    repository, and the developer's personal permission rules live in a
+    file git ignores, so that copy has none of them. On top of that, the
+    script starts the interview in a fixed mode that approves file edits but
+    asks about every shell command. It even asks about a command that a
+    personal rule would allow, if the command loops over a variable, because
+    such a command cannot be checked against the rules before it runs. The
+    developer is at the terminal for the whole interview, so each question
+    costs only attention, but there are many of them and each one stalls the
+    planner until it is answered. The assist session, the other session the
+    harness opens at the developer's terminal, starts in the same fixed
+    mode. It runs in the developer's own checkout, so their personal rules
+    do reach it, but any command those rules do not cover still stops it.
+
+    This story lets a repository name, in its harness configuration, the
+    permission mode both of those sessions start in. This repository names
+    auto, the Claude Code mode in which its own classifier lets routine
+    commands through and still stops risky ones. A repository that names
+    nothing gets the mode both sessions start in today, so nothing changes
+    where the setting is not written. When a mode is named, each script
+    prints which mode it asked for, and that the setting chose it, just
+    before the session starts. That line matters because of what Claude
+    Code does with a mode it cannot use. A mode name it does not recognise
+    is refused at once. But a mode it knows that this session cannot use,
+    such as auto on an account, model or organisation without it, does not
+    fail: the session starts in Manual instead, which asks about file edits
+    as well as commands, and Claude Code's documentation does not say
+    whether it tells you. A setting written as a list instead of a single
+    mode is refused before anything else happens.
+
+    It leaves alone the short turn that proposes a workflow before planning,
+    which runs with no terminal, may use one tool and never asks anything,
+    so no mode would remove a question from it; the mode the harness's
+    unattended agents run in, which governs agents working with nobody at
+    the terminal and is a setting of its own; the developer's personal
+    permission rules, which stay the developer's own and are not copied
+    into the harness's working copies; and how a plan is approved, which
+    remains a typed yes read by the script after the session has ended,
+    which no permission mode can give. This story was planned from the
+    brief filed under 424.
+
+    One reading of one new key. interactive_permission_mode is declared in
+    schemas/harness-config.schema.json and read in one place,
+    orchestration/harness_config.py, beside the resolvers already there for
+    keys with more than one reader (configured_workflow,
+    brief_categories_file). That module holds the key's name; the mode used
+    when the key is absent or empty, acceptEdits, which is the literal both
+    scripts carry today, moved there rather than spelled a third time; the
+    refusal of an entry the loader reads as a list with items; and the one
+    sentence both scripts print when a mode is named, taking the session's
+    name.
+
+    scripts/l5-plan asks that module right after the configuration loads,
+    beside the brief-kinds check. That is above the brief fetch, the id
+    reservation, the worktree and every invocation, so a refusal leaves
+    nothing fetched, claimed, created, invoked or written, and the refusal
+    is printed through story_coordinator.refuse like the script's other
+    refusals. The interview's command line carries the resolved mode in
+    place of the literal at scripts/l5-plan:417-418, and the printed line
+    comes just before the session starts. scripts/l5-assist asks it after
+    loading the configuration of the target it was started in; a session
+    started outside any target gets the default. It refuses before the
+    session starts, passes the mode in place of its literal at
+    scripts/l5-assist:81-82, and prints its line before os.execvp, flushed
+    first because os.execvp discards anything still buffered. Neither
+    script reads the key itself, so the scan in
+    tests/test_config_keys_are_obeyed.py still finds stories_dir alone read
+    in scripts/l5-plan, and the key's mutation lands in orchestration/,
+    where every other key's does.
+
+    The classifying turn keeps acceptEdits, now as a declared constant. Its
+    literal at scripts/l5-plan:721-722 becomes a module-level constant with
+    a #: reason beside it, the shape WORKFLOW_SELECTION_EFFORT already has.
+    The reason is that it runs headless, may use one tool and writes one
+    file inside the workspace, so no mode would remove a question from it.
+    The constant exists so the test reading that command line can take the
+    mode from where the script declares it instead of writing it out.
+
+    The configuration files. .harness/config.yaml declares the key as auto,
+    with a comment saying why: planning runs in a worktree that carries none
+    of the developer's personal rules, and the developer is at the terminal
+    throughout. templates/config.yaml offers the key commented out, with its
+    contract above it, so a new repository keeps today's mode until someone
+    opts in. Whether auto is available depends on the account, the model
+    and the organisation, and a session that cannot use it gets the
+    stricter Manual. In both files the permission_mode line gains a
+    sentence telling the two keys apart. The schema's permission_mode
+    description is corrected to say what that key governs today: stage
+    invocations and the Inspector's invocation, both of which read it, and
+    not the sessions at the terminal.
+
+    What Claude Code does with a mode, and where that comes from. Claude
+    Code's permission-modes documentation,
+    https://code.claude.com/docs/en/permission-modes, says that when the
+    --permission-mode flag selects auto but auto mode is not available to
+    the session, the session starts in Manual, and that page does not say
+    whether a notice is shown. An unrecognised value was tried during
+    planning: Claude Code 2.1.311 refused it while parsing its arguments,
+    with exit status 1, naming the value and the accepted choices. When that
+    happens to the interview, l5-plan's existing end-of-session path takes
+    over. The session wrote no artifact, so l5-plan gives back the reserved
+    id, removes the worktree and exits with Claude Code's status. Nothing in
+    this repository can check what Claude Code does, so every text that
+    states it says where it comes from.
+
+    The tests. tests/test_planning_declares_how_hard_it_thinks.py is
+    story-210's module, about how hard planning thinks. It writes the mode
+    of both planning command lines out as PERMISSION_MODE = "acceptEdits"
+    (:161) and compares each whole command line against it. The brief
+    expected it to turn red; it will not, because the target it plans in
+    declares no mode and the default stays what it was. But it would go on
+    holding a configurable value to a literal, which the testing standards
+    forbid, so the rewrite stays in the story. The rewrite reads the
+    interview's mode through the harness's own reading of that target's
+    configuration, and the classifying turn's mode from the script's
+    declaration. It keeps the whole-list comparison and everything else the
+    module asserts, including its assertions about story-210's own commits.
+
+    tests/test_config_keys_are_obeyed.py gains the key in VARYING,
+    FALLBACKS, KEY_PROOFS and MUTATIONS. It also gains a proof that runs a
+    real l5-plan and a real l5-assist against a target naming an invented
+    mode and observes that both command lines carry it, and COPIED_TESTS
+    gains whatever that proof imports so the throwaway copy can run it. The
+    comment above COPIED_TREES is corrected: it says two keys are read in
+    scripts/ and nowhere else, and today none is. The docstrings that say
+    what an argument-list proof observes are extended to cover this one. A
+    new module, tests/test_terminal_sessions_start_in_the_declared_permission_mode.py,
+    holds the behaviour the proof does not: a target naming nothing gets the
+    default on both command lines and no new output; a list-valued entry is
+    refused before anything is claimed or started, with the refusal naming
+    the key and the value; a named mode produces the line naming the mode
+    and the key; and the classifying turn keeps its declared mode whatever
+    the key says. No second stub claude is written: the new tests reuse the
+    stub in tests/test_workflow_proposal.py that the planning tests share,
+    and the os.execvp interception the assist tests already use. Story 224,
+    which changed the same schema and key table, has merged, so this plans
+    against its result.
+
+    What the change would break, and what the plan does about it. Does it
+    add a second implementation of something that already exists? Left to
+    itself it would, and the plan prevents it: the default mode is moved out
+    of the scripts into the one reading rather than spelled again beside
+    them, and the new tests reuse the existing stub and interception rather
+    than writing their own. The stage key's fallback, spelled where the
+    coordinator and the Inspector module read permission_mode, is a separate
+    fact about a different kind of invocation, and it is neither reused nor
+    duplicated. Searched: orchestration/ and scripts/ for an existing
+    reading of any permission mode, finding none beyond the stage reads in
+    the coordinator and the Inspector module; tests/ for stubs of claude,
+    finding the one in test_workflow_proposal.py that every planning test
+    shares; and tests/ for interceptions of the assist launch, finding
+    test_the_assist_agent_files_a_brief.py and
+    test_a_question_to_the_developer_is_about_consequences.py.
+
+    Is there another path doing the same job? Yes: scripts/l5-assist, folded
+    in at the developer's decision. Also found: the classifying turn,
+    deliberately not governed by the key and now a declared constant; and
+    the stage and Inspector invocations through orchestration/agent_runner.py,
+    which stay on permission_mode. Looked at: every place under
+    orchestration/, scripts/, hooks/, plugin/ and templates/ that launches
+    claude, and the installed tracker script .harness/scripts/github.sh,
+    which launches nothing.
+
+    Can the validation fail if the change is wrong? The story-210 module
+    cannot, for the mode: its target declares none, so it would pass
+    whatever the script did with the key. The plan therefore holds the mode
+    elsewhere. The proof uses an invented value no harness would pick, and
+    the mutation control replaces the read with nothing and requires the
+    proof to go red. The refusal test fails if the check sits below the
+    reservation. The classifying-turn test fails if the key reaches that
+    turn. The unconfigured test fails if the line is printed, or a command
+    line changes, for a target naming no mode.
+
+    What does it do when a value it depends on is absent or unreadable, and
+    who is told? Absent or empty: both sessions get today's mode and nothing
+    is printed. A list with entries would, without the plan's check, reach
+    the interview's command line and raise a TypeError after the id had been
+    claimed and the worktree cut, leaving both behind with only a traceback
+    to say why; the plan refuses it first, naming the key and the value. A
+    value Claude Code does not recognise is refused by Claude Code at once,
+    and the line l5-plan printed just before names the setting the mode came
+    from. A mode Claude Code knows but this session cannot use starts the
+    session in Manual, and the printed line says what was asked for. In
+    every case the developer at the terminal is the one told.
+
+    What written statement does it make untrue? In
+    .harness/docs/ARCHITECTURE.md: the Scripts section's claim (:256) that
+    the planning command line is byte for byte what the old exec passed,
+    untrue since story-210 added --effort and changed again here; the effort
+    paragraph (:53), whose statement that no configuration key was added for
+    planning, because a key would let planning's level drift, is about how
+    hard planning thinks but could be read as planning having no key at
+    all, and whose account of the story-210 module's comparison now reads
+    the mode rather than writing it; the key-coverage paragraph (:119),
+    which says argument-list proofs observe an invocation built for a fake
+    runner, which is not what this key's proof observes, and which carries
+    a stale count of behaviourally proven keys; and the config.yaml bullet
+    (:266), which names a permission mode as if there were one. Also made
+    untrue: the comment above the interview's launch in scripts/l5-plan,
+    which says the argument list is what the exec passed, unchanged; the
+    schema's permission_mode description, which says each stage invocation
+    though the Inspector reads it too, and which after this story could be
+    read as covering the terminal sessions; the docstrings in both test
+    modules that describe these command lines; and the COPIED_TREES
+    comment. Each is corrected by the stage that owns its file. Looked in:
+    .harness/docs/ARCHITECTURE.md, README.md, prompts/ including planner.md
+    and assist.md, plugin/, schemas/, templates/, both scripts' docstrings
+    and comments, and the docstrings of every test that drives either
+    launch. README.md, prompts/ and plugin/ say nothing about either mode.
+
+    What found nothing: whether it is still right the second time through.
+    Each script reads the configuration afresh on every invocation, a plan
+    left unapproved and approved later by l5-run opens no session, the run
+    offer starts l5-run, whose stages run headless, and an interrupted
+    interview ends as any other does.
+
+    One more consequence, and why it needs no guard. In auto, Claude Code's
+    classifier rather than the developer answers for the commands the
+    planner runs, including ones the planner is told not to run, such as
+    committing; file edits in the worktree were never asked about in the old
+    mode either. None of the harness's own controls depends on that answer.
+    The mandate is written only by l5-plan after the developer types yes, an
+    artifact that arrives already carrying a mandate is refused, and the
+    artifact is validated before it is committed.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) In orchestration/harness_config.py add the key's name and its default, one reading of the key - the mode a target names, the default where it names none or leaves it empty, and a problem naming the key and the value where it is written as a list with entries - and the sentence both scripts print when a mode is named, with type hints and a dataclass where a value has more than one part.
+  - (implementer) In scripts/l5-plan refuse an unusable entry beside the brief-kinds check through story_coordinator.refuse, pass the resolved mode on the interview's command line, print the sentence just before the session starts when a mode is named, declare the classifying turn's mode as a module-level constant with its #: reason and pass it, correct the comment above the session launch, and add a sentence on the mode to the module docstring.
+  - (implementer) In scripts/l5-assist make the same check after loading the target's configuration, refusing before the session starts; pass the resolved mode, print the sentence flushed before os.execvp when a mode is named, and add a sentence on the mode to the module docstring.
+  - (implementer) Declare interactive_permission_mode in schemas/harness-config.schema.json with a description saying what it governs and what it does not, its default, what a list does, and what Claude Code does with an unrecognised value and with a mode the session cannot use, attributed to Claude Code's documentation; correct permission_mode's description to say it governs stage and Inspector invocations and that the terminal sessions are interactive_permission_mode's.
+  - (implementer) Declare the key as auto in .harness/config.yaml with a comment saying why, and add a sentence on permission_mode telling the two keys apart.
+  - (implementer) Offer the key commented out in templates/config.yaml with its contract above it, including what happens where the named mode cannot be used, and add the same distinguishing sentence on permission_mode.
+  - (tester) Rewrite tests/test_planning_declares_how_hard_it_thinks.py so no assertion holds either planning command line's mode to a value the module writes itself - the interview's read through the harness's reading of the fixture target's configuration, the classifying turn's from the script's declaration - keeping the whole-list comparisons and every other assertion, including the story-210 range assertions, and updating the docstrings that describe the comparison.
+  - (tester) In tests/test_config_keys_are_obeyed.py add the key to VARYING, FALLBACKS read from where the default is declared, KEY_PROOFS and MUTATIONS; write its proof over both launches; extend COPIED_TESTS so the throwaway copy can run the proof; correct the COPIED_TREES comment; and extend the docstrings that say what an argument-list proof observes.
+  - (tester) Write tests/test_terminal_sessions_start_in_the_declared_permission_mode.py for the behaviour the proof does not cover - a target naming nothing, a list-valued entry, the printed line, and the classifying turn - reusing the existing stub claude and the assist launch's os.execvp interception.
+  - (documenter) In .harness/docs/ARCHITECTURE.md record the key - what it governs and what it does not, its default, the refusal of a list, the printed line, what Claude Code does with an unrecognised value and with a mode the session cannot use attributed to its documentation, why the classifying turn is fixed and why this repository declares auto - and correct the statements the description names as made untrue there.
+
+acceptance_criteria:
+  - A target's configuration may declare interactive_permission_mode, the schema declares it, and the planning interview's and the assist session's command lines both carry the declared value as their permission mode.
+  - With the key absent or empty, both command lines carry the mode they carried before this story, and neither script prints anything it did not print before.
+  - A value written as a list with entries is refused - l5-plan refuses before it fetches a brief, reserves an id, makes a worktree or invokes claude, and l5-assist refuses before it starts its session - and each refusal names the key and the value.
+  - When a target names a mode, each script prints, before its session starts, a line naming the mode and the configuration key it came from.
+  - The workflow-classifying turn's command line carries the mode it carried before this story whatever the key says, and that mode is declared once in scripts/l5-plan as a module-level constant with its reason beside it.
+  - Stage and Inspector invocations carry permission_mode exactly as before, and the new key changes nothing they carry.
+  - The key is read in one place under orchestration/, and neither script reads it from the configuration itself.
+  - This repository's configuration declares auto with a comment saying why, and the starter configuration offers the key commented out with its contract above it.
+  - The schema's description of the key says what it governs and what it does not, its default, what a list does, and what Claude Code does with an unrecognised value and with a mode the session cannot use, attributed to Claude Code's documentation; permission_mode's description says it governs stage and Inspector invocations and not the terminal sessions.
+  - tests/test_config_keys_are_obeyed.py proves the key with an invented value, and its mutation control goes red for the key when the read is replaced by the fallback.
+  - No test holds the planning interview's, the classifying turn's or the assist session's permission mode to a value the test writes itself, and tests/test_planning_declares_how_hard_it_thinks.py keeps every other assertion it makes.
+  - The architecture document describes the key, its default, its refusal, the printed line, Claude Code's handling of an unrecognised or unusable mode, the classifying turn's fixed mode and this repository's choice of auto, and its account of the planning command line, of the story-210 module's comparison and of how keys are proven matches the code.
+
+technical_plan:
+  implementation_steps:
+    - Add the key's name, its default, its reading and the printed sentence to orchestration/harness_config.py, modelled on configured_workflow and brief_categories_file, with the problem for a list-valued entry answered in the shape brief_categories_problems already has so each script refuses through its existing refusal path.
+    - In scripts/l5-plan call it beside brief_categories_problems, refuse through story_coordinator.refuse, pass the mode on the interview's argument list, and print the sentence flushed just before the session's subprocess.run when a mode is named.
+    - Declare the classifying turn's mode as a module-level constant beside WORKFLOW_SELECTION_EFFORT with a #: reason, and pass it on choose_workflow's argument list.
+    - In scripts/l5-assist call it inside the block that loads the target's configuration, refuse as that block already refuses an unloadable list of brief kinds, pass the mode in the argument list, and print the sentence with flush before os.execvp when a mode is named.
+    - Declare the key in the schema and correct permission_mode's description; declare auto in .harness/config.yaml; offer the key commented out in templates/config.yaml; add the sentence telling permission_mode apart in both configuration files.
+    - Correct the comment above the interview's launch and add the mode to both scripts' docstrings.
+    - Rewrite the story-210 module's use of its permission-mode literal; add the key's entries and proof to tests/test_config_keys_are_obeyed.py, with COPIED_TESTS carrying tests/test_workflow_proposal.py, tests/test_plan_commit.py and whatever else the proof imports; write the new module.
+    - Update .harness/docs/ARCHITECTURE.md.
+  likely_file_changes:
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: The key's name and default, the one reading of it, the refusal of a list-valued entry and the sentence both scripts print.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The early refusal, the interview's mode, the printed line, the classifying turn's declared constant, the comment above the launch and the docstring.
+    - file: scripts/l5-assist
+      stage: implementer
+      reason: The refusal, the session's mode, the flushed printed line and the docstring.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The new key's declaration and description, and permission_mode's corrected description.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: The key declared as auto with the reason this repository declares it, and the sentence telling permission_mode apart.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The key offered commented out with its contract, and the sentence telling permission_mode apart.
+    - file: tests/test_planning_declares_how_hard_it_thinks.py
+      stage: tester
+      reason: Rewritten so neither planning command line's mode is a literal the module writes, keeping every other assertion.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: The key's VARYING, FALLBACKS, KEY_PROOFS and MUTATIONS entries, its proof over both launches, COPIED_TESTS, the COPIED_TREES comment and the docstrings about argument-list proofs.
+    - file: tests/test_terminal_sessions_start_in_the_declared_permission_mode.py
+      stage: tester
+      reason: The unconfigured target, the refusal of a list-valued entry, the printed line and the classifying turn.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The key recorded, and the statements the description names as made untrue there corrected.
+
+scope:
+  modify:
+    - orchestration/harness_config.py
+    - scripts/l5-plan
+    - scripts/l5-assist
+    - schemas/harness-config.schema.json
+    - .harness/config.yaml
+    - templates/config.yaml
+    - tests/test_planning_declares_how_hard_it_thinks.py
+    - tests/test_config_keys_are_obeyed.py
+    - tests/test_terminal_sessions_start_in_the_declared_permission_mode.py
+    - tests/test_workflow_proposal.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/story_coordinator.py (its reading of permission_mode is the mode workflow stages run in, which stays as it is, and the refusal helper the new refusal is printed through is used as it stands)
+    - orchestration/inspection.py (the Inspector's invocation runs under permission_mode, which stays as it is)
+    - orchestration/agent_runner.py (the headless runner's command line and its default mode belong to the stage invocations, and neither terminal session goes through it)
+    - orchestration/workflow_selection.py (its account of why the classifying turn's answer is asked for inside the workspace stays true, because that turn's mode is unchanged)
+    - tests/test_plan_run_offer.py (its accounting of every line l5-plan prints for a target naming no mode is what holds that such a target sees no new output)
+    - tests/test_the_starter_config_offers_every_declared_key.py (it holds the starter configuration to offering every declared key; the template edit satisfies it, and the test is not changed to fit)
+    - tests/test_undeclared_config_keys.py (it holds that neither configuration file carries an undeclared key, which declaring the key satisfies)
+    - tests/test_the_assist_agent_files_a_brief.py (it holds what the assist launch carries besides its mode, the plugin directory and the rendered prompt, which this story leaves as it is)
+    - tests/test_a_question_to_the_developer_is_about_consequences.py (it holds what the assist launch carries besides its mode, the plugin directory and the rendered prompt, which this story leaves as it is)
+
+verification_requirements:
+  - Confirm the suite passes in the tree the tester left and in the clean clone.
+  - Confirm, by comparing the story's own starting and finishing revisions, that the mode used when the key is absent equals the literal both scripts carried before the story, that the classifying turn carries the mode it carried before, and that the reads of permission_mode in the coordinator and the Inspector module, and orchestration/agent_runner.py, are unchanged.
+  - Confirm the key's proof is in KEY_PROOFS and that its case in the mutation control ran and was required to go red.
+  - Confirm no test the story added or changed holds either session's mode to a value it writes itself, except an invented value it configures in its own fixture.
+  - Confirm tests/test_planning_declares_how_hard_it_thinks.py has lost no test function and weakened no assertion, and that its story-210 range assertions are as they were.
+  - Confirm tests/test_plan_run_offer.py passes unmodified.
+  - Confirm every text stating what Claude Code does with a mode attributes it to Claude Code's documentation.
+  - Confirm by reading that each text the description names as made untrue was corrected, and that the texts it names as saying nothing about either mode were left alone.
+
+constraints:
+  - A target that names no mode gets the same command lines and the same printed output from both scripts as before.
+  - The key does not reach the classifying turn, the stage invocations or the Inspector's invocation.
+  - The harness keeps no list of permission modes - a configured value is passed to Claude Code as written, and the harness refuses only an entry written as a list with items.
+  - l5-plan's refusal happens above the brief fetch, the id reservation, the worktree and every invocation.
+  - l5-assist's printed line is flushed before os.execvp.
+  - No second stub of claude is written for these tests.
+  - No test pins a permission mode - tests read the default and the classifying turn's mode from where they are declared, or configure an invented value of their own.
+  - tests/test_workflow_proposal.py is changed, if at all, only to extend the shared planning fixtures the new tests need, and its stub and fixtures keep serving every planning test as they do.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 12:04:19
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 424

@@ -9,6 +9,14 @@ story artifact to .harness/stories/. When the session ends, this script
 commits the artifact it caused to appear and pushes it, so committing is a
 mechanism rather than something an agent is asked to remember.
 
+The interview starts in the permission mode the target's configuration names
+under interactive_permission_mode, read through harness_config, and in the
+default declared there where it names none. Where a mode is named, this script
+says which, and that the setting chose it, just before the session starts. A
+value written as a list is refused beside the check of the list of brief kinds,
+before anything is fetched, claimed, created or invoked. The short classifying
+turn does not read the key; it keeps a mode of its own, declared below.
+
 The commit lands on whatever branch is checked out, so the same base check
 l5-run runs at pre-flight runs here before the commit: an unstated base is
 the repository's own default branch, and --base states another deliberately.
@@ -183,6 +191,14 @@ PLANNING_INTERVIEW_EFFORT = "max"
 #: for the interview's reason.
 WORKFLOW_SELECTION_EFFORT = "medium"
 
+#: The permission mode the workflow-selection turn runs in, and deliberately not
+#: the one interactive_permission_mode names for the interview: this turn runs
+#: headless, with stdin closed and nobody to ask, may use one tool, and writes
+#: one file inside the workspace, which this mode accepts without asking. No
+#: mode would remove a question from it, because it never asks one, so the key
+#: has nothing to govern here and the turn keeps the mode it always ran in.
+WORKFLOW_SELECTION_PERMISSION_MODE = "acceptEdits"
+
 
 def main() -> None:
     argv = sys.argv[1:]
@@ -224,6 +240,14 @@ def main() -> None:
         sys.exit(story_coordinator.refuse_unloadable_brief_categories(
             target_root, kinds_problems
         ))
+    # The permission mode the interview will start in, read through the one
+    # reading of the key and refused here when it cannot be put on a command
+    # line, for the reason the list of brief kinds is: above the fetch, the id
+    # reservation, the worktree and every invocation, so a refusal leaves
+    # nothing fetched, claimed, created, invoked or written.
+    permission = harness_config.interactive_permission_mode(config)
+    if permission.problems:
+        sys.exit(refuse_permission_mode(target_root, permission.problems))
     brief = None
     if brief_key is not None:
         # Fetched above the workflow decision, above the template render and
@@ -421,11 +445,19 @@ def main() -> None:
     # validation, the commit and the push all happen there.
     stories_dir = worktree / config.get("stories_dir", ".harness/stories")
     # The session runs as a child rather than through os.execvp, so this
-    # script outlives it and can commit what it wrote. The argument list is
-    # what the exec passed, unchanged, and stdin, stdout and stderr are
-    # inherited, so the developer's terminal is the session's terminal. Its
-    # working directory is the worktree, which is what makes the session write
-    # its artifact there rather than into the developer's own checkout.
+    # script outlives it and can commit what it wrote. Its argument list
+    # carries the permission mode read above -- the one the target's
+    # configuration names, or the default where it names none -- the effort
+    # declared above, the rendered planner prompt and the request; stdin,
+    # stdout and stderr are inherited, so the developer's terminal is the
+    # session's terminal. Its working directory is the worktree, which is what
+    # makes the session write its artifact there rather than into the
+    # developer's own checkout.
+    #
+    # Where the target named the mode, the developer is told which mode was
+    # asked for and which setting asked, just before the session takes the
+    # terminal, because what Claude Code then does with it is not something
+    # this script can see. A target naming nothing prints nothing new.
     #
     # Immediately before it, every check that can refuse having passed and the
     # worktree existing, the brief's item is moved to planning, carrying the id
@@ -438,12 +470,15 @@ def main() -> None:
         PROCESS, brief_key, reservation.story_id, config, worktree
     )
     before = plan_commit.snapshot(stories_dir)
+    if permission.named:
+        print(f"l5-plan: {permission.announcement('planning interview')}",
+              flush=True)
     try:
         status = subprocess.run(
             [
                 "claude",
                 "--permission-mode",
-                "acceptEdits",
+                permission.mode,
                 "--effort",
                 PLANNING_INTERVIEW_EFFORT,
                 "--append-system-prompt",
@@ -525,6 +560,26 @@ def release_claim(
         return
     plan_approval.give_back(
         PROCESS, invoked_root, remote, reservation.story_id, reservation.branch, why
+    )
+
+
+def refuse_permission_mode(target_root: Path, problems: Sequence[str]) -> int:
+    """Refuse an invocation whose configured interview mode is not one value.
+
+    A permission mode is one argument on the interview's command line, so a
+    value the configuration writes as a list with entries cannot be passed as
+    written. Refused beside the check of the list of brief kinds, so nothing is
+    fetched, claimed, created, invoked or written, and the problem names the key
+    and the value.
+    """
+    return story_coordinator.refuse(
+        f"{target_root / '.harness' / 'config.yaml'} names a permission mode "
+        f"the planning interview cannot be started in:",
+        list(problems),
+        f"Write {harness_config.INTERACTIVE_PERMISSION_MODE_KEY} as one mode, or "
+        f"remove it to start the interview in "
+        f"{harness_config.DEFAULT_INTERACTIVE_PERMISSION_MODE}. Nothing was "
+        f"fetched, claimed, created, invoked or written.",
     )
 
 
@@ -741,7 +796,7 @@ def choose_workflow(
                     "claude",
                     "-p",
                     "--permission-mode",
-                    "acceptEdits",
+                    WORKFLOW_SELECTION_PERMISSION_MODE,
                     "--allowedTools",
                     "Write",
                     "--effort",
