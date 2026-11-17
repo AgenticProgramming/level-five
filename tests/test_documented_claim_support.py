@@ -1454,7 +1454,12 @@ VERIFIER_CRITERIA = (
     "no support that travels",
     "attribution",
     "quotation",
-    "restatement",
+    # Spelled as the passage spells it (the rendering is read lowercased),
+    # because the verdict schema both renders inject names a decline's
+    # restatement field too: the bare word would be found in the baseline
+    # render, and the control could no longer tell this passage from the
+    # schema.
+    "or restatement:",
     "defect in the documentation",
 )
 #: What the documenter's prompt must say about the untracked directories.

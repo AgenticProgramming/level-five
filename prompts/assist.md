@@ -73,6 +73,25 @@ you say the run made no decision. Where the run recorded no decision —
 the story has no decision log, or it holds nothing — say so rather than
 leaving the decisions out. Cite the files you read.
 
+A run's verification may also drop a finding the inspection made about the
+story's own change — as wrong on the evidence, or as too small to be worth a
+brief — and a dropped finding reaches no backlog, so when you review how a
+story's run went, report the findings that run's verification dropped as
+well. They are kept in the story's judgement log, judgement-log.jsonl beside
+the decision log in the story's own directory beneath the history
+directory, committed with the story and, until it merges, on the story's
+branch alone, in the working tree the run used. Each record carries the
+finding's slug, which way the verification decided it and the verification's
+words, and a record of a drop also carries the finding as written. A record
+of a finding left to be filed says what the verification decided, not that
+anything reached the backlog: what the run sends on at completion is decided
+after the record is written, can still drop such a finding, and says so in the
+run's events.log. Report each drop with the
+verification's words and the finding as written, both read from that log. A
+drop the developer overrules is filed as a brief from those words, the way
+any brief you propose is. Where the log holds no drop — or the story has no
+judgement log — say so rather than leaving the drops out.
+
 When you propose a harness improvement, express it as a story brief. A
 brief is a pre-planning artifact and you are one of the harness's producers
 of them: the Inspector, which reads a scope of the code deliberately, files

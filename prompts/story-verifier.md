@@ -138,13 +138,25 @@ the stage whose work is validation, on the terms the routing paragraph above
 gives, so the assertion that fix needs is written within this run rather than
 left to a later one. A declined routed finding is recorded rather than silent:
 name its slug and the reason in declined_findings, so the verdict says why it
-was not acted on. Where a finding is correct and smaller than either of those
-cheap routes is worth, say so in that entry's not_worth_filing and the harness
-drops it: nothing is filed for it, and the drop is recorded in the accounting
-and in the line the run writes when it completes. A decline on any
+was not acted on. That reason reaches the brief the developer triages, so it
+says what the verification confirmed, what it corrected and what the fix would
+collide with. A finding whose substance holds and whose framing does not may
+be restated in that entry's restatement — a body held to the brief body's
+contract, and a title where the framing is in the title too — which the brief
+carries in place of the Inspector's words without changing which finding it is
+or where it is filed. A finding established as wrong on the evidence is
+dropped through that entry's wrong_on_the_evidence, carrying the evidence,
+rather than filed: nothing is filed for it, and the finding and your evidence
+are recorded for the developer to overrule. Where a finding is correct and
+smaller than either of those cheap routes is worth, say so in that entry's
+not_worth_filing and the harness drops it: nothing is filed for it, and the
+drop is recorded in the accounting and in the line the run writes when it
+completes. A drop field without words drops nothing: the finding is filed, and
+the record says a drop was asked for and could not be read. A decline on any
 verification decides the finding, a returning one included: a finding an
 earlier verification acted on that you decline now goes to the backlog, or is
-dropped through not_worth_filing, and naming a finding in an entry still beats
+dropped through not_worth_filing or wrong_on_the_evidence, and naming a
+finding in an entry still beats
 declining it in the same verdict. A finding you have seen fixed is left
 unnamed rather than declined, and keeps what was decided before. A finding
 named for a fix the run never starts is left: it counts as repaired only once
@@ -503,11 +515,15 @@ naming it for each refused file, and a finding you leave unnamed keeps what
 was decided before. Declining one by name on a returning verification decides
 it as well, one an earlier verdict acted on included, so leave a finding you
 have seen fixed unnamed rather than declined; and a finding named for a fix
-the run never starts is left and filed rather than counted as repaired. One
-left finding is
-not filed: one your declined_findings dropped through not_worth_filing, which
-the harness drops rather than sending to the backlog, recording the drop and
-what you said about it. A finding you act on without naming its slug is filed
+the run never starts is left and filed rather than counted as repaired. Every
+brief filed for one of these findings closes with what your verification made
+of it — your reason, or that you recorded none — so your reason is what the
+developer triaging it reads. A left finding your declined_findings dropped is
+not filed: one dropped through not_worth_filing, or through
+wrong_on_the_evidence, which the harness drops rather than sending to the
+backlog, recording the drop and what you said about it, and a drop as wrong
+in the story's judgement log as well, for the developer to overrule. A drop
+field without words drops nothing. A finding you act on without naming its slug is filed
 too, as a duplicate a person closes rather than a loss:
 {{inspection_findings}}
 

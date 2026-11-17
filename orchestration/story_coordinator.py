@@ -2495,6 +2495,11 @@ def append_event(
     confidence: str | None = None,
     blast_radius: str | None = None,
     rejection: str | None = None,
+    slug: str | None = None,
+    judgement: str | None = None,
+    judgement_words: str | None = None,
+    restatement: dict | None = None,
+    finding_as_written: dict | None = None,
 ) -> None:
     """Append one event in both renderings, from one call.
 
@@ -2610,6 +2615,17 @@ def append_event(
         "confidence": confidence,
         "blast_radius": blast_radius,
         "rejection": rejection,
+        # What a verification made of one finding the run left, recorded at
+        # completion so it outlives the run directory: the finding's slug,
+        # which way it went, the verification's words or that none were
+        # given, any restatement, and the finding as written wherever nothing
+        # else will hold it. The judgement log keeps these words for the
+        # decision log's reason, and nothing routes on any of them.
+        "slug": slug,
+        "judgement": judgement,
+        "judgement_words": judgement_words,
+        "restatement": restatement,
+        "finding_as_written": finding_as_written,
     }
     entry.update({key: value for key, value in optional.items() if value is not None})
     history.append(entry)
@@ -9585,6 +9601,21 @@ def repair_destination(
     return RepairRouting(entry, resolved, [])
 
 
+def verdict_entry_of(entry):
+    """A repair pass record's entry as the verdict wrote it.
+
+    `repair_destination` adds the stage each finding's category resolved to,
+    so the record can say which stage owns which fix; that key is the
+    coordinator's, not the verdict's. A reader keeping the finding's words —
+    the accounting, and through it the judgement log's copy of the finding as
+    written — takes the entry through this, so it keeps no key the verdict did
+    not write. Anything that is not a mapping is handed back as it is.
+    """
+    if not isinstance(entry, dict):
+        return entry
+    return {name: value for name, value in entry.items() if name != "stage"}
+
+
 def _repair_pass_routed(
     run_dir: Path,
     stage_name: str,
@@ -12700,7 +12731,14 @@ def _findings_account_section(account) -> str:
     a clause of its own, saying it was left unfixed and not sent to the
     backlog because nothing can be filed for it, rendered only where it names
     something; it is never named among the findings judged not worth filing,
-    since nobody judged it. The section
+    since nobody judged it. A finding a verdict dropped as wrong on the
+    evidence is named in a sentence of its own beside the ones judged not
+    worth filing, with the evidence, and a finding filed after a drop the
+    verdict asked for and that could not be read says so in its clause.
+    Where the run leaves a finding the judgement log gets a record for, the
+    section says what the verification made of each is appended to that log
+    as the run completes, and that events.log says where it could not be;
+    it says nothing of the log for a run that appends nothing there. The section
     says where the outcome of the filing is recorded rather than how many
     briefs reached the queue: the report is written and committed before the
     filing runs, so a number here would be a claim about something that has
@@ -12750,6 +12788,21 @@ def _findings_account_section(account) -> str:
                 "Discarded as not worth filing: "
                 + _named_findings(account.discarded) + "."
             )
+        # A sentence of its own, beside the findings too small to file and
+        # only where it names something: a finding a verdict found wrong on
+        # the evidence is dropped on a judgement the developer may overrule,
+        # and its record, with the evidence, is appended to the judgement log
+        # as the run completes, for that. Worded as what happens rather than
+        # as done, because this report is written before the record is
+        # appended.
+        if getattr(account, "wrong", ()):
+            body.append(
+                "Dropped as wrong on the evidence, with the verification's "
+                "evidence beside each, and appended to the story's judgement "
+                "log as the run completes, so a drop can be overruled by "
+                "filing the finding: "
+                + _named_findings(account.wrong) + "."
+            )
         if account.abandoned:
             body.append(
                 "Abandoned because a pass allowance was spent, and sent to "
@@ -12768,6 +12821,25 @@ def _findings_account_section(account) -> str:
                 + _named_findings(account.unclassified) + "."
             )
         if body:
+            # Where the verification's judgement of each finding outlives the
+            # run directory, said only where the run leaves a finding the
+            # judgement log gets a record for — a run that repaired every
+            # finding it was asked about, or left only findings about files
+            # beside the change, appends nothing there — and ahead of the
+            # sentence about the filing so that sentence still closes what the
+            # section says about the findings. Worded as what happens as the
+            # run completes rather than as done, on the filing sentence's
+            # terms: this report is written before the records are appended,
+            # so a sentence saying they are kept would be untrue of a run
+            # whose append failed, which events.log reports instead.
+            if getattr(account, "judged", False):
+                body.append(
+                    "What the verification made of each finding the run left, "
+                    "in its own words and with any restatement, is appended to "
+                    "the story's judgement log under the committed history as "
+                    "the run completes; where those records could not be "
+                    "written, this run's events.log says so."
+                )
             # Where the outcome of the filing is recorded, rather than what it
             # was: this report is written and committed before the filing runs,
             # so a count here would claim something that has not happened yet.
@@ -12807,10 +12879,15 @@ def _named_findings(findings, *, with_ground: bool = True) -> str:
             named.append(slug)
         elif one.beside_the_change:
             named.append(f"{slug} (about a file beside the change)")
-        elif one.ground:
-            named.append(f"{slug} ({one.ground})")
         else:
-            named.append(f"{slug} (the verdict recorded no ground)")
+            said = one.ground or "the verdict recorded no ground"
+            # A finding filed after a drop the verdict asked for and that
+            # could not be read says so, so the developer meets it knowing the
+            # verdict meant to drop it.
+            if set(getattr(one, "unreadable", ()) or ()) & set(
+                    story_inspection.DROP_FIELDS):
+                said += "; a drop was asked for and could not be read"
+            named.append(f"{slug} ({said})")
     return "; ".join(named)
 
 
@@ -12991,6 +13068,18 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
             f"derived: {account.problem}; the completion report says so in "
             f"place of the account",
         )
+    # What each verification made of every finding the run left, kept in the
+    # judgement log the cross-run history declares — the run directory that
+    # holds the accounting is deleted when the story is cleaned up, and these
+    # words would go with it. Appended here, after the staging question is
+    # answered and before the completion entry, for the reason the notes above
+    # are: the completion commit carries them, and the completion entry stays
+    # the last thing the history says. Total: a record that cannot be written
+    # is said on stderr and in events.log, and the run completes. A run whose
+    # verifications left nothing appends nothing.
+    story_inspection.keep_judgements(
+        run_dir, stages or [], target_root=target_root, config=config
+    )
     append_event(
         run_dir,
         f"story completed on branch {state.branch}",
@@ -16014,7 +16103,8 @@ def run_story(
                         verdict.get("correctable_findings") or [],
                         carried=(
                             list(postponement.findings.values()),
-                            (live_repair.parsed.get("findings") or [])
+                            [verdict_entry_of(one) for one in
+                             live_repair.parsed.get("findings") or []]
                             if live_repair else [],
                         ),
                         routed_before=story_inspection.slugs_routed_before(

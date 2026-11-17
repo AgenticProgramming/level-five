@@ -188,11 +188,13 @@ def checking_workflow(*, repairs: int = PASSES, corrections: int = PASSES,
     return workflow
 
 
-def fresh(tmp_path: Path, name: str, **budgets) -> tuple[Path, Path]:
+def fresh(tmp_path: Path, name: str, *, config=None,
+          **budgets) -> tuple[Path, Path]:
     """A target and a harness of their own, so one test can hold a run and
     its control side by side: a target that has run a story refuses to run it
     again. The templates are story-219's, which render the repair pass
-    record."""
+    record. `config` is whatever configuration the target departs from, as
+    the inspection module's target builder takes it."""
     workflow = checking_workflow(**budgets)
     harness = inspected.materialize(workflow, tmp_path / f"{name}-harness",
                                     rules=decided.RULES)
@@ -200,7 +202,7 @@ def fresh(tmp_path: Path, name: str, **budgets) -> tuple[Path, Path]:
         (harness / "prompts" / stage["prompt"]).write_text(
             decided.PROMPTS[stage["name"]], encoding="utf-8")
     target = inspected.build_target(tmp_path / f"{name}-target",
-                                    workflow=WORKFLOW_NAME)
+                                    workflow=WORKFLOW_NAME, **(config or {}))
     return target, harness
 
 
@@ -213,10 +215,10 @@ def drive(target: Path, harness: Path, tmp_path: Path, verdicts: list[dict],
 
 
 def run_of(tmp_path: Path, name: str, verdicts: list[dict], *, findings=None,
-           **budgets):
+           config=None, **budgets):
     """One run under a fresh target and harness, which completed."""
     name = name.replace(" ", "-")
-    target, harness = fresh(tmp_path, name, **budgets)
+    target, harness = fresh(tmp_path, name, config=config, **budgets)
     run = drive(target, harness, tmp_path, verdicts, findings=findings,
                 name=name)
     assert run.code == 0, run.messages
@@ -340,7 +342,8 @@ def named(run, clause: str) -> dict:
 
 def clause(run, name: str) -> str:
     """One clause of the account as rendered, whole — for a ground carrying
-    the clause's own separator, which the slug-by-slug reading splits."""
+    the clause's own separator, which the slug-by-slug reading steps over
+    only where it stands inside a ground's parentheses."""
     opening = reported.CLAUSES[name]
     return next((one for one in reported.account_body(report(run))
                  if one.startswith(opening)), "")

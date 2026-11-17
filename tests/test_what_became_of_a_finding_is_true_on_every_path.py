@@ -302,8 +302,9 @@ def kinds(run) -> list[str]:
 def named_anywhere(run) -> list[str]:
     """Every key the report's account names, clause by clause, so a key named
     under two clauses appears twice. The clause for a finding left without a
-    classification is left out: its ground carries the separator the
-    slug-by-slug reading splits on, so the cases read that clause whole."""
+    classification is left out, and the cases read that clause whole: its
+    ground carries the separator findings are parted at, which the reading
+    steps over only where it stands inside a ground's parentheses."""
     report = reported.report_of(run)
     return [key for clause in reported.CLAUSES if clause != "unclassified"
             for key in reported.named_in(report, clause)]

@@ -1430,16 +1430,24 @@ def test_every_field_a_decision_record_carries_is_one_append_event_accepts():
 
 def test_the_history_declaration_says_why_a_decision_record_copies_its_words():
     """The statement that a record is a summary and never a copy stands, and
-    the decision log is named as its one exception with the reason; the log's
-    own description says it is append-only and routed on by nothing; and the
-    reserved adjudication log stays reserved, beside the decision log, which
-    is declared."""
+    the decision log is named as an exception to it with the reason — since
+    story-238 one of the two logs that keep words, beside the judgement log
+    that story declares, which
+    `tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py`
+    holds; the log's own description says it is append-only and routed on by
+    nothing; and the reserved adjudication log stays reserved, beside the
+    decision log, which is declared."""
     whole = flowed(CROSS_RUN_SCHEMA["description"])
     assert "A record is a summary and never a copy" in whole
     exception = [one for one in sentences(whole) if "decision log" in one]
     assert exception
     assert any("own words" in one for one in exception), exception
     assert any("run directory" in one for one in exception), exception
+    # The exception is stated as the reason words are kept at all, and no
+    # longer as the decision log's alone.
+    assert any("keep words" in one and "run directory" in one
+               for one in sentences(whole)), whole
+    assert "The decision log is the one exception" not in whole
     log = flowed(CROSS_RUN_SCHEMA["properties"][DECISION_LOG]["description"])
     assert "append-only" in log
     assert "never rewritten" in log
