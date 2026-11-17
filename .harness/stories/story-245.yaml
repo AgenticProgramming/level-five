@@ -1,0 +1,397 @@
+story:
+  id: story-245
+  title: The harness's inspections are told apart everywhere: each record says which wrote it, the reason their spend sits outside the run ceiling holds for both, and an inspection is accepted only on the stage that judges the work
+  description: |
+    The harness inspects a story's code either before the verifier judges
+    each attempt, where the workflow asks for that, or otherwise once after
+    the story completes; every workflow the harness ships asks for the
+    first. Several parts of the harness still behave as if there were only
+    one inspection. The history log gives every inspection record the same
+    label, so nobody reading it can tell which inspection wrote a record —
+    and this repository's own configuration already mistook the inspections
+    of stories 206 to 208 for after-completion ones. The written reason that
+    inspection spending does not count against a run's spending limit is
+    that the spending happens after the run's work is finished, which is
+    false for the inspection before the verifier: it spends during the run,
+    on every attempt, while the messages that tell a developer what a run
+    spent still describe the limit's figure as everything the run spent. A
+    workflow can declare the inspection on any stage, but it only works on
+    the verifier: anywhere else no shipped prompt shows its findings about
+    the story's own change and nothing ever files them, and a second
+    declaration would pull the run's completion filing away from the
+    verifier's. The run's summary line can point at a detail log that was
+    never written, and when nothing was in scope it does not say what was
+    left out or where. Even the README describes one inspection, made after
+    a story completes.
+
+    This story gives every inspection record a field saying which inspection
+    wrote it, documented in both history schemas, and makes the run's detail
+    log say the same. The summary points at the detail log only when the
+    detail was actually written there, and says how much was left out of
+    scope and where when there was nothing to inspect. The reason for
+    keeping inspection spending outside the limit is restated so it holds
+    for both inspections, together with what bounds that spending instead;
+    the messages that report spending, the limit's own stop message among
+    them, are corrected; and the inspection before the verifier records its
+    cost against the attempt it inspected. A workflow that declares the
+    inspection on any stage but the verifier, on more than one stage, or
+    without naming its findings file is refused before the run starts, and
+    the documentation that promised the declaration could be moved or added
+    freely is corrected, as is the README's account of when a story is
+    inspected.
+
+    What either inspection looks for, what it files and when are unchanged,
+    and inspection spending stays outside the limit — only the stated reason
+    changes. The configuration key that switches inspection on keeps its
+    name. History already written stays exactly as it is; records written
+    before the new field are documented as not attributable to either
+    inspection from the record alone.
+
+    This story was planned from the brief filed under 276, which carries the
+    briefs filed under 150, 151 and 153, and through 151 the cases the briefs
+    filed under 130 and 127 made. The brief proposed answering a second
+    declaration at every reader of it; the developer chose in planning to
+    refuse any declaration that is not the verifier's instead. With at most
+    one declaration, on the stage every completed run passes through, each
+    reader outside the stage loop that takes the first declaring stage is
+    right by construction rather than each having to learn about several
+    declarations. Those readers are the resume clean-up (inspection_artifacts,
+    through entry_artifacts), _complete's choice between the post-story
+    inspection and the completion filing, the completion filing
+    (_file_at_completion), the report's account (account_for_the_report) and
+    the paused-resume set-aside (set_aside_interrupted_inspection). The brief
+    filed under 149 was closed on 2026-09-21 as superseded by the one filed
+    under 299, which is open and unplanned; the gap below names it.
+
+    Decided in planning:
+    - Records. A field beside mode says which of a run's inspections wrote
+      the record, and mode stays narrow for both. The proposed spelling is
+      position, valued pre-stage or post-story — the code's own names for
+      the two — and no criterion holds the spelling. It is absent on a broad
+      inspection's record, which no run makes, and on every record that is
+      not an inspection: the accounting, the completion filing and the
+      abandonment records.
+    - Declarations. A workflow declaring an inspection on any stage other
+      than the verifier is refused at pre-flight, and so is one declaring it
+      on more than one stage — which a workflow naming two stages alike
+      could otherwise do — so at most one declaration holds whatever the
+      stages are called.
+
+    Defaults applied in planning:
+    - The inspection before the verifier records its cost in cost.json at
+      the attempt it inspected, beside the entry index it already carries;
+      the after-completion inspection stays at attempt 0. Today every
+      attempt's inspection lands at attempt 0, so a retried run's entries
+      cannot be told apart.
+    - The same pre-flight check refuses a declaration that names no findings
+      artifact. Today such a declaration silently turns off both
+      inspections: the stage loop inspects nothing, and _complete skips the
+      post-story inspection because a declaration exists.
+    - The escalation summary, the resume note, the completion report's cost
+      line, the run-ceiling stop message and the comment on the allowance
+      field are corrected wherever they present the allowance as everything
+      an entry or a run spent.
+    - workflows/story-workflow.json's run-ceiling reason gains the
+      inspection spend the ceiling never sees, in the sentence saying how far
+      a run can pass the figure; its dated derivation and figures stay as
+      written. workflows/refactor-workflow.json's reason defers to it and is
+      left alone.
+    - The file-cap key's documentation — its schema description, the
+      installed template and this repository's own config — says it governs
+      both inspections, and the config note on what inspections cost names
+      the inspections that actually made the stories 206 to 208 figures (the
+      inspection before the verifier, once per attempt, as their history
+      shows), its figures unchanged.
+    - The verifier's name is lifted into one orchestration constant, and
+      tests/conftest.py's VERIFYING_STAGE reads it rather than restating it,
+      under the standing rule that no test copies a declared value.
+    - Where tests/test_execution_history.py still holds its own typed list of
+      the history schema's optional fields, which the new field turns red,
+      it is rewritten to compare the schema with what append_event accepts,
+      read from both, rather than extended. story-242's plan makes the same
+      rewrite; whichever story runs first makes it.
+    - README.md's inspection paragraph and its step list say when each
+      inspection is made, and the architecture document's cost-ceiling
+      section stops stating shipped figures the workflow no longer declares.
+    - The open briefs were checked for overlap. The briefs filed under 450
+      (a paused resume sets aside the attempt's accounting) and 367 (stage
+      costs kept in the durable history) touch neighbouring code and stay
+      their own work; nothing is folded in, so nothing needs closing.
+
+    Planned beside this story and not yet run, story-242 (from the brief
+    filed under 298) and story-238 (from 409) change the same record writer,
+    append_event, the summary line and both history schemas. Nothing here
+    depends on their order — the tasks say what the work must do rather than
+    which function does it — but whichever lands second merges main first.
+    story-242's plan records this story's subject as a gap it leaves for the
+    brief filed under 276.
+
+    Where the work lands.
+    - orchestration/story_inspection.py: the position on every inspection
+      record, from both entry points and on every path; write_detail heads
+      its block with the inspection and, before the verifier, the attempt,
+      and says whether it wrote; _summary names the log only for a write
+      that landed, and its log clause serves the nothing-in-scope line
+      _prepare composes; max_files' problem is worded for whichever
+      inspection reads it; record_cost takes the attempt; the module
+      docstring (its opening, the announcing paragraph and the cost
+      paragraph), record_cost's docstring, COST_ATTEMPT's and MAX_FILES_KEY's
+      comments, and the other comments that credit a shared fact to the
+      post-story inspection.
+    - orchestration/story_coordinator.py: append_event's keyword and its
+      comment; the verifier's name in one constant, read by the verdict
+      branch and by a new pre-flight check beside effort_problems, refused in
+      the shape of the declaration refusals beside it; inspection_declaration's
+      docstring; the escalation summary, the resume note, the completion
+      report's cost line, the run-ceiling stop message and entry_cost_usd's
+      comment; INSPECTION_COST's and recorded_by_all_stages' comments and the
+      others that name the post-story inspection for a shared fact.
+    - orchestration/inspection.py and orchestration/harness_config.py: the
+      comments and docstrings that credit a shared fact to the post-story
+      inspection — the brief's origin, the report surfaces, the floor,
+      run_log_path — and the position's spellings if they are declared
+      beside MODE_NARROW and MODE_BROAD.
+    - schemas/cross-run-history.schema.json and
+      schemas/execution-history.schema.json: the field, and the mode,
+      story_id, event and inspection-log descriptions.
+    - schemas/cost-record.schema.json: its description and its invocations,
+      stage and attempt descriptions.
+    - schemas/harness-config.schema.json, templates/config.yaml and
+      .harness/config.yaml: the file-cap key's documentation, the floor's
+      producers and the stories 206 to 208 note.
+    - workflows/story-workflow.json: the run-ceiling reason's sentence on how
+      far a run can pass the figure.
+    - README.md: the inspection paragraph and the step list.
+    - tests/: the tester's validation and adaptations.
+    - .harness/docs/ARCHITECTURE.md: the documenter's sections.
+
+    What the change could break, from the planning trace.
+    - A second implementation. The verifier's name is spelled as a literal
+      in the coordinator's verdict branch and again as VERIFYING_STAGE in
+      tests/conftest.py; the refusal reads the coordinator's spelling, lifted
+      into one constant the verdict branch reads too, and conftest reads that
+      constant rather than keeping a copy. The nothing-in-scope line reuses
+      the clause _summary already composes for the counts and the log — the
+      composition the case filed as 127 points at — rather than writing its
+      own. Whether the detail was written comes back from write_detail
+      itself, not from a second writer, and the position's spellings are
+      declared once. In the machinery that validates the system,
+      conftest's VERIFYING_STAGE, the record validator problems_with in
+      tests/test_an_inspection_records_what_it_cost.py, and the run drivers
+      and inspection fixtures in tests/test_inspection_findings_reach_the_story.py
+      and tests/test_a_completed_story_is_inspected.py already exist, and the
+      new tests are built from them. Searched: orchestration/, schemas/,
+      workflows/, and tests/ including conftest.py.
+    - Another path doing the same job. Both inspections reach their record
+      through the same _say, _summary, _prepare and write_detail, including
+      each entry point's could-not-run path, which calls _say directly — so
+      every such path passes its own position, and the shared texts stop
+      naming one inspection for both. The broad producer writes its own
+      record and gains nothing; the accounting and the completion filing
+      write under other kinds and carry no position. The allowance is
+      described to a developer in the escalation summary, the resume note,
+      the completion report and the run-ceiling stop message, and they move
+      together. The README states when a story is inspected, beside the
+      architecture document. Looked in the source directories,
+      .harness/docs/ARCHITECTURE.md and tests/, and beyond them in
+      .harness/config.yaml, where the file-cap comment and the
+      inspection-cost note live, README.md, plugin/ and the installed
+      .harness/scripts/.
+    - The second time through. The inspection before the verifier runs once
+      per attempt, so a retried run writes one record, one cost entry and
+      one detail-log block per attempt. The cost entry carries the attempt
+      beside the entry index, because a resume restarts attempts at 1 and
+      the pair is what attributes an entry to the attempt it inspected; the
+      detail block names its attempt so it can be matched to its summary. A
+      paused run resumed at the verifier makes that attempt's inspection
+      again, so it adds a second record, block and cost entry under the same
+      entry and attempt — each a real inspection of that attempt, correctly
+      attributed to it. A correction or repair pass re-entering the verifier
+      inside one attempt still renders the existing findings and writes no
+      second record. The refusal sits with the other declaration checks,
+      which run at every run start, a resume included.
+    - Validation that cannot fail. A record test that only checked the field
+      is present would pass with both inspections writing one value, so the
+      record tests drive both inspections and assert they differ, and that a
+      broad record carries none. The refusal tests carry the accepting
+      control — the same definition with its declaration on the verifier
+      runs. The unwritable-log test makes the write genuinely fail, beside a
+      writable control. The spending-message tests use an entry in which an
+      inspection spent money, because with none the old wording is still
+      true and a test could not tell.
+    - A value absent, unwritable or unreadable. A detail log that cannot be
+      written is the case filed as 130: the summary keeps its counts, says
+      why the names are not recoverable, and the run goes on. A declaration
+      naming no findings artifact is refused before the run starts rather
+      than silently switching both inspections off. A cost that cannot be
+      recorded and a history that cannot be written keep the guards and
+      reports they have.
+    - Written statements made untrue. Found in every file under
+      scope.modify, each corrected by the task that owns its file; looked in
+      the same places as for another path doing the same job.
+    No question came back empty.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) Give every inspection record a run writes a field saying which of the run's inspections wrote it: its spellings declared once, carried by append_event, required by whatever writes an inspection record so that none can be written without it, and passed by both entry points on every path, the could-not-run and unusable-bound paths included. Broad, accounting, completion-filing and abandonment records are unchanged.
+  - (implementer) Declare the field in schemas/execution-history.schema.json and schemas/cross-run-history.schema.json, saying what each value means and that a narrow record written before the field existed carries none; correct the mode, story_id and inspection-log descriptions that say a completed run made the record, the inspection log's statement that both modes carry the same fields, and the event description's account of which fields tell the record kinds apart.
+  - (implementer) Make the detail log and its summary say what is true: the block names which inspection wrote it and, for the one before the verifier, which attempt; write_detail reports whether it wrote; the summary names the log only when the write landed and otherwise gives the counts and the reason the names are not recoverable; the nothing-in-scope line carries the left-out count and the log through the same composition.
+  - (implementer) Make the unusable-file-cap record true of the inspection that writes it, and correct the comments and docstrings in orchestration/story_inspection.py (the module docstring's opening among them), orchestration/story_coordinator.py, orchestration/inspection.py and orchestration/harness_config.py that credit a fact both inspections share to the post-story inspection alone.
+  - (implementer) Record the inspection before the verifier's cost at the attempt it inspected, and restate in record_cost's docstring, the module docstring, COST_ATTEMPT's comment and schemas/cost-record.schema.json — its description and its invocations, stage and attempt descriptions — where each inspection spends from, a reason for keeping that spend out of the allowance that holds for both, and what bounds it instead.
+  - (implementer) Correct what a run tells a developer it spent — the escalation summary, the resume note, the completion report and the run-ceiling stop message — and the entry_cost_usd comment, and the sentence in workflows/story-workflow.json's run-ceiling reason on how far a run can pass the figure.
+  - (implementer) Refuse at pre-flight a workflow declaring an inspection on any stage but the verifier, on more than one stage, or naming no findings artifact, with a check and a refusal in the shape of the declaration checks beside it; name the verifier in one orchestration constant the verdict branch also reads; correct inspection_declaration's docstring.
+  - (implementer) Correct the file-cap key's documentation in schemas/harness-config.schema.json, templates/config.yaml and .harness/config.yaml, the floor's producers in inspect_min_severity's description, and the stories 206 to 208 inspection-cost note in .harness/config.yaml.
+  - (implementer) Correct README.md's inspection paragraph and its step list so they say when each inspection is made: before the verifier on every attempt where the workflow declares one, as each shipped workflow does, and once after the story completes where it declares none.
+  - (tester) Write the validation for each criterion below, each with a control, built from the existing inspection fixtures and run drivers; adapt the existing assertion that the inspection before the verifier records its cost at attempt 0, which encodes the behaviour this story deliberately changes, and any existing assertion that reads a spending message's old wording; make tests/conftest.py's VERIFYING_STAGE read the orchestration constant rather than restate it, adapting what held the coordinator's source to the literal; and where tests/test_execution_history.py still holds its own typed list of the history schema's optional fields, rewrite it to compare the schema with what append_event accepts, read from both, rather than extending it.
+  - (documenter) Bring .harness/docs/ARCHITECTURE.md in line: the field, the refusal, the restated cost reason and the corrected messages, every statement the sweep found there, and the cost-ceiling section's statement of shipped ceiling and allowance figures the workflow no longer declares.
+
+acceptance_criteria:
+  - Every inspection record a run writes — in its events and history and in the cross-run inspection log — says which of the run's inspections wrote it, on every path each inspection takes: made, not made, an unusable file cap, nothing in scope, and could not run. The inspection before the verifier and the inspection after a completed story write different values, and every other record — a broad inspection's, an accounting record, a completion-filing record and an abandonment record — carries none.
+  - The execution-history and cross-run-history schemas each declare the field and what each value means, say that a narrow record written before the field existed carries none and cannot be attributed to either inspection from the record, and no longer describe a narrow record as made only by a completed run. Records both inspections write validate against the cross-run declaration.
+  - The block an inspection appends to the run's detail log names which inspection wrote it, and for the inspection before the verifier, which attempt.
+  - The summary line names the detail log only when the detail was written there. When the write failed, the line still gives the counts and says the names could not be written and why, and the run continues and completes exactly as it would have.
+  - When nothing the story changed is in an inspected scope, the line either inspection records says how many paths were left out of scope and names the log holding them, on the terms of the criterion above.
+  - What a run records about an unusable file cap is true of the inspection that records it.
+  - The inspection before the verifier records its cost in cost.json against the entry and attempt it inspected, the after-completion inspection's entry stays at attempt 0, and neither is added to the allowance the run ceiling is compared against.
+  - The cost documentation — record_cost's docstring, the module docstring, COST_ATTEMPT's comment and schemas/cost-record.schema.json — states where each inspection spends from, gives a reason for keeping inspection spend out of the allowance that holds for both, and says what bounds the spend the ceiling does not see; the cost record's schema no longer describes every entry as a workflow stage's invocation at a 1-based attempt.
+  - Where a run tells a developer what it spent — the escalation summary, the resume note, the completion report and the message that stops a run at its ceiling — and in the allowance field's comment, the statement stays true for an entry in which an inspection spent money: the allowance is described as what the ceiling compares, not as everything the entry or the run spent.
+  - workflows/story-workflow.json's run-ceiling reason says inspection spend is outside the ceiling, so a run's recorded spend can pass the figure by more than one stage allowance; its dated derivation and figures are unchanged.
+  - A workflow declaring an inspection on any stage other than the verifier, on more than one stage, or declaring one that names no findings artifact, is refused before the run creates anything, and the refusal names each stage concerned and what is wrong with its declaration. Each shipped workflow is accepted, and so is a refused definition once its one declaration is on the verifier.
+  - Orchestration names the verifier in one place, read by both the verdict handling and the refusal, and the stage name the test fixtures give their judging stage is read from that place rather than restated.
+  - inspection_declaration's docstring names every reader outside the stage loop, says why the first declaring stage is the workflow's answer, and no longer says the declaration can be moved or added with no code change.
+  - The file-cap key's documentation — its schema description, the installed template and this repository's own configuration — says it governs both inspections and which one a run makes; inspect_min_severity's description names the producers that apply the floor; the inspection-cost note in .harness/config.yaml names the inspections that made the stories 206 to 208 figures, its figures unchanged.
+  - README.md says when each inspection is made — before the verifier on every attempt where the workflow declares one, and once after a completed story where it declares none — and no longer says a story is inspected only once it has completed.
+  - No comment or docstring in the files in scope credits a fact both inspections share to the post-story inspection alone.
+  - .harness/docs/ARCHITECTURE.md describes the field, the refusal, the restated cost reason and the corrected messages, and no longer says that a narrow record is made only by a completed run, that inspection spend is excluded because it happens after the completion commit, that an inspection's cost entry is always at attempt 0, that the declaration can be moved or added to another stage with no code change, or that the shipped workflow declares ceiling and allowance figures it no longer declares.
+
+technical_plan:
+  implementation_steps:
+    - Declare the position's spellings once, beside inspection.MODE_NARROW and MODE_BROAD or beside story_inspection.MODE, add the keyword to append_event with its entry in the optional mapping and a comment, and make the code that writes an inspection record (today _say, for the inspection's own kind) require it, so inspect_after_story, _inspect_after_story, inspect_before_stage and _inspect_before_stage pass theirs on every path, their could-not-run and unusable-bound paths included.
+    - Declare the field in both history schemas with what each value means and what a record written before it means, and correct the mode, story_id, event and inspection-log descriptions.
+    - Give write_detail the position and, for the inspection before the verifier, the attempt; head its block with them; have it return whether the write landed; carry that answer from _prepare and _invoke to the line each composes; compose the log clause once in _summary and use it on the nothing-in-scope line.
+    - Word max_files' problem for whichever inspection reads it, or have its caller supply which.
+    - Give record_cost the attempt, have _report pass the attempt before the verifier and COST_ATTEMPT after a completed story, and restate the cost reason in record_cost, the module docstring, COST_ATTEMPT's comment and schemas/cost-record.schema.json.
+    - Correct the escalation summary, the resume note, the completion report's cost line, the run-ceiling stop message, entry_cost_usd's comment and story-workflow.json's run-ceiling reason.
+    - Lift the verifier's name into one constant in orchestration/story_coordinator.py read by the verdict branch; add an inspection-declaration check beside effort_problems and its refusal beside _refuse_bad_effort, called with the other declaration checks above the run-directory creation; correct inspection_declaration's docstring.
+    - Correct the configuration documentation, README.md and the shared-fact comments the tasks name, then write and adapt the validation, then the architecture document.
+  likely_file_changes:
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The position on every inspection record, the detail log's block and whether it was written, the summary and the nothing-in-scope line, the cap problem's wording, the cost attempt and its reason, and the comments that credit a shared fact to the post-story inspection.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The field in append_event, the verifier's name in one constant, the declaration check and its refusal, inspection_declaration's docstring, the spending messages and the allowance comment, and the shared-fact comments.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: Comments crediting shared facts to the post-story inspection, and the position's spellings if they are declared beside the mode's.
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: run_log_path's docstring, which names the post-story inspection alone as the detail log's other writer.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The field on inspection-log.jsonl and the corrected mode, story_id, event and log descriptions.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The field on an entry and the corrected mode description.
+    - file: schemas/cost-record.schema.json
+      stage: implementer
+      reason: Where inspection spend comes from, why it stays out of the allowance, what bounds it, and the attempt it is recorded at.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The file-cap key's description and the floor's producers in inspect_min_severity's.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The file-cap comment a new target is installed with.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: The file-cap comment and the stories 206 to 208 inspection-cost note, comments only.
+    - file: workflows/story-workflow.json
+      stage: implementer
+      reason: The run-ceiling reason's sentence on how far a run can pass the figure.
+    - file: README.md
+      stage: implementer
+      reason: The inspection paragraph and the step list, which describe one inspection made after a story completes.
+    - file: tests/test_each_inspection_record_says_which_inspection_wrote_it.py
+      stage: tester
+      reason: New - records from both inspections on every path, the values differing, broad and other kinds carrying none, the detail log's block and the summary's naming of it.
+    - file: tests/test_an_inspection_is_declared_only_on_the_stage_that_judges.py
+      stage: tester
+      reason: New - the refusal on another stage, on two stages and with no findings artifact, each beside its accepting control.
+    - file: tests/test_an_inspection_records_what_it_cost.py
+      stage: tester
+      reason: The cost attempt and the allowance exclusion for both inspections.
+    - file: tests/test_a_completed_story_is_inspected.py
+      stage: tester
+      reason: The unwritable detail log and the nothing-in-scope line.
+    - file: tests/test_inspection_findings_reach_the_story.py
+      stage: tester
+      reason: Adapt the assertion that the inspection before the verifier records its cost at attempt 0.
+    - file: tests/test_cost_ceiling.py
+      stage: tester
+      reason: The spending messages with inspection spend in the entry, and any assertion reading their old wording.
+    - file: tests/test_shipped_workflow_is_valid.py
+      stage: tester
+      reason: Each shipped workflow is accepted by the refusal, and the coupling to the coordinator's verifier name held through the constant.
+    - file: tests/conftest.py
+      stage: tester
+      reason: VERIFYING_STAGE read from the orchestration constant rather than restated.
+    - file: tests/test_execution_history.py
+      stage: tester
+      reason: Where its typed list of the schema's optional fields still stands, rewritten to compare the schema with append_event rather than extended.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections the sweep found, and the cost-ceiling section's shipped figures.
+
+scope:
+  modify:
+    - orchestration/story_inspection.py
+    - orchestration/story_coordinator.py
+    - orchestration/inspection.py
+    - orchestration/harness_config.py
+    - schemas/cross-run-history.schema.json
+    - schemas/execution-history.schema.json
+    - schemas/cost-record.schema.json
+    - schemas/harness-config.schema.json
+    - templates/config.yaml
+    - .harness/config.yaml
+    - workflows/story-workflow.json
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - prompts/inspector.md (what an inspection looks for and how a finding is written are unchanged; this protects the Inspector's instructions and the findings it produces)
+    - prompts/story-verifier.md and prompts/refactor-verifier.md (they tell the verifier how to read the findings record, whose shape this story does not change; this protects that description and the one place the findings are shown)
+    - workflows/refactor-workflow.json (its inspection already sits on the verifier and its ceiling reason defers to story-workflow's derivation; this protects its stage declarations and that deferral)
+    - scripts/l5-inspect (the broad inspection's report and record carry no position and do not change; this protects the broad-mode output a developer reads)
+
+verification_requirements:
+  - The whole suite passes under the configured test command, the new tests included.
+  - Each behavioural criterion is held by a test that fails when that behaviour is reverted; the record tests drive both inspections and assert the values differ rather than that a field is present.
+  - The refusal is shown before the run directory exists, with each shipped workflow and a corrected definition accepted.
+  - The unwritable-detail-log test makes the write genuinely fail and asserts the summary names no log, beside a writable control whose log holds the names.
+  - Each statement the sweep listed is corrected or is still true, read against the code as it now stands.
+  - An existing assertion is adapted only where it encodes behaviour this story deliberately changes — the attempt-0 cost entry of the inspection before the verifier, a spending message's old wording, or a typed copy of the history's field list or of the verifier's name; no assertion is weakened or skipped.
+  - No new or adapted test holds a configured value or a shipped vocabulary — the history's field list is compared with its writer rather than extended, and the verifier's name and the position's spellings are read from where orchestration declares them.
+
+constraints:
+  - The coordinator stays deterministic and makes no model call.
+  - An inspection still never blocks, delays or refuses a run — the detail-log status, the position and the cost attempt are written under the guards that already hold every write the inspection makes, and nothing a run routes on reads any of them.
+  - Inspection spend stays out of the allowance; only its stated reason changes.
+  - What either inspection looks for, files, counts, drops and dedupes is unchanged, as are the once-per-attempt rule and the findings, held and accounting artifacts and their names.
+  - History already written is never rewritten.
+  - The duration log keeps recording both inspections under one operation name, as its declaration states and for its reason.
+  - The file-cap configuration key keeps its name.
+  - In orchestration/inspection.py and orchestration/harness_config.py only comments and docstrings change, beside the position's spellings if they are placed in inspection.py.
+  - In workflows/story-workflow.json only the run-ceiling reason changes; in .harness/config.yaml only comments change.
+  - The refusal is decided before the run directory is created, alongside the declaration checks already made there.
+  - A test module that reads a shipped artifact for the first time is declared in tests/test_baseline_honesty.py's reader lists in the same story.
+
+gaps_left:
+  - The findings file the inspection before the verifier writes for the verifier has no schema declaring its shape; both verifier prompts describe it in prose (a different part of the system, the artifact schemas, already filed as #299, which carries the case #149 made; the developer kept it out of this story)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 23:09:52
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
