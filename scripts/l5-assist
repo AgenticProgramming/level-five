@@ -12,6 +12,13 @@ and the target is left exactly as it was.
 Its prompt is rendered rather than read raw, so the shared prose partial,
 the brief schema and the defined workflows each reach it from the one file
 that holds them.
+
+The session starts in the permission mode the configuration of the target it
+was started in names under interactive_permission_mode, read through
+harness_config, and in the default declared there where the target names none
+or the session was started outside any target. Where a mode is named, this
+script says which, and that the setting chose it, before the session starts;
+a value written as a list is refused before the session starts.
 """
 import os
 import sys
@@ -53,7 +60,15 @@ def main() -> None:
     # session started outside any target is still a session: there it is told
     # the harness's own. A list the target names that cannot be loaded refuses
     # before the session starts, and nothing stands in for it.
+    #
+    # The permission mode is read the same way: through the one reading of
+    # interactive_permission_mode, from the configuration of the target the
+    # session was started in. Outside any target there is no configuration, so
+    # the reading of an empty one answers the default. A value written as a
+    # list refuses before the session starts, as an unloadable list of kinds
+    # does.
     kinds_file = None
+    permission = harness_config.interactive_permission_mode({})
     target_root = harness_config.target_root(Path.cwd())
     if target_root is not None:
         config = harness_config.load_config(target_root)
@@ -62,6 +77,9 @@ def main() -> None:
         )
         if problems:
             sys.exit("\n".join(problems))
+        permission = harness_config.interactive_permission_mode(config)
+        if permission.problems:
+            sys.exit("\n".join(permission.problems))
         kinds_file = harness_config.brief_categories_file(
             target_root, config, HARNESS_ROOT
         )
@@ -79,7 +97,7 @@ def main() -> None:
     args = [
         "claude",
         "--permission-mode",
-        "acceptEdits",
+        permission.mode,
         "--plugin-dir",
         str(PLUGIN_DIR),
         "--append-system-prompt",
@@ -88,6 +106,12 @@ def main() -> None:
     if len(sys.argv) > 1:
         args.append(" ".join(sys.argv[1:]))
     os.environ[HARNESS_ROOT_VARIABLE] = str(HARNESS_ROOT)
+    # Said before the exec and flushed first, because os.execvp replaces this
+    # process and discards anything still buffered: a line written and not
+    # flushed would never reach the terminal it was written for.
+    if permission.named:
+        print(f"l5-assist: {permission.announcement('assist session')}",
+              flush=True)
     os.execvp("claude", args)
 
 

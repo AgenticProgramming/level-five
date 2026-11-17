@@ -19,7 +19,14 @@ reasons:
     that logs the argument list it was given, and each list is compared to the
     whole list it is expected to be — every other argument included, so an
     argument quietly added, dropped or reordered is reported by the same
-    assertion that reads the level.
+    assertion that reads the level. The permission mode inside each expected
+    list is read rather than written here. Since story-234 the interview's is
+    whatever `interactive_permission_mode` in the target's configuration
+    resolves to, so it is read through `harness_config`'s own reading of the
+    configuration of the target the session ran in. The classifying turn's is
+    read from the constant the script that ran declares for it. Holding either
+    to a word written here would turn a change of configuration into a red
+    suite with nothing broken.
   * **the declarations.** `scripts/l5-plan` is parsed, and every module-level
     constant whose value is a level the CLI accepts is read out with the comment
     block written immediately above it. The names are not written here: what a
@@ -94,6 +101,7 @@ import pytest
 
 import agent_runner
 import conftest
+import harness_config
 from test_workflow_proposal import (  # noqa: F401 - planning_harness and
     ADDING,                           # planning are fixtures this module's
     ANSWER_IN_PROMPT,                 # cases request
@@ -152,13 +160,14 @@ THE_CLASSIFYING_LEVEL = "medium"
 # Every argument is named here, once, and both expectations below are built from
 # these — so "every other argument is unchanged" is an equality over the whole
 # list rather than a membership test that cannot see an argument that went
-# missing.
+# missing. The permission modes are the exception: each is read rather than
+# named, by the readings below, because each is a value something else
+# declares.
 # --------------------------------------------------------------------------
 
 EFFORT_ARGUMENT = "--effort"
 PROMPT_ARGUMENT = "--append-system-prompt"
 PERMISSION_ARGUMENT = "--permission-mode"
-PERMISSION_MODE = "acceptEdits"
 PRINT_ARGUMENT = "-p"
 TOOL_GRANT_ARGUMENT = "--allowedTools"
 WRITE_TOOL = "Write"
@@ -176,26 +185,68 @@ REQUEST_ARGUMENT = "Story request: " + THE_REQUEST
 #: the definition that was confirmed rather than the one that was not.
 CONFIRMED, NOT_CONFIRMED = ADDING, PRESERVING
 
+#: The name `scripts/l5-plan` declares the classifying turn's permission mode
+#: under. The name is written here and the mode is not. The mode is read off the
+#: declaration by `declared_string` below, so a change to it is a change to the
+#: script alone, and a script that stopped declaring it is reported as a missing
+#: declaration rather than read as some other value.
+CLASSIFYING_MODE_DECLARATION = "WORKFLOW_SELECTION_PERMISSION_MODE"
 
-def interview_arguments(level: str, prompt: str) -> list[str]:
+
+def interview_mode_for(target_root: Path) -> str:
+    """The mode the planning interview is expected to start in, for the target
+    at `target_root`.
+
+    Read through the harness's own reading of that target's configuration
+    rather than written here. The fixture targets this module plans in name no
+    mode, so this is whatever the harness starts an unconfigured interview in;
+    that it starts a *configured* one in the mode the target names is
+    `tests/test_terminal_sessions_start_in_the_declared_permission_mode.py`'s
+    subject, and the key's proof in `tests/test_config_keys_are_obeyed.py`.
+    """
+    return harness_config.interactive_permission_mode(
+        harness_config.load_config(target_root)).mode
+
+
+def declared_string(source: str, name: str) -> str:
+    """The string a module-level constant `name` is bound to in `source`.
+
+    Read from the parsed source rather than by loading it, so the script a
+    session actually ran is what is read, including a probe's mutated copy.
+    """
+    for node in ast.parse(source).body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(target, ast.Name) and target.id == name
+                   for target in node.targets):
+            continue
+        if isinstance(node.value, ast.Constant) \
+                and isinstance(node.value.value, str):
+            return node.value.value
+    raise AssertionError(f"{name} is not declared at module level as a string")
+
+
+def interview_arguments(mode: str, level: str, prompt: str) -> list[str]:
     """The whole argument list the planning interview is expected to carry.
 
     The rendered prompt is taken from what was captured rather than rendered a
     second time here: what it *contains* is another module's subject, and this
-    one is about the arguments around it.
+    one is about the arguments around it. The mode is the caller's, read by
+    `interview_mode_for` above.
     """
-    return [PERMISSION_ARGUMENT, PERMISSION_MODE,
+    return [PERMISSION_ARGUMENT, mode,
             EFFORT_ARGUMENT, level,
             PROMPT_ARGUMENT, prompt,
             REQUEST_ARGUMENT]
 
 
-def classifying_arguments(level: str, prompt: str) -> list[str]:
+def classifying_arguments(mode: str, level: str, prompt: str) -> list[str]:
     """The whole argument list the workflow-selection turn is expected to carry:
     the interview's, plus the three arguments that make it one printing turn
-    with one tool it may use."""
+    with one tool it may use. The mode is the caller's, read off the script's
+    declaration by `declared_string` above."""
     return [PRINT_ARGUMENT,
-            PERMISSION_ARGUMENT, PERMISSION_MODE,
+            PERMISSION_ARGUMENT, mode,
             TOOL_GRANT_ARGUMENT, WRITE_TOOL,
             EFFORT_ARGUMENT, level,
             PROMPT_ARGUMENT, prompt,
@@ -209,7 +260,13 @@ def classifying_arguments(level: str, prompt: str) -> list[str]:
 
 @dataclass(frozen=True)
 class Session:
-    """One `l5-plan` run, with its two invocations told apart."""
+    """One `l5-plan` run, with its two invocations told apart.
+
+    `interview_mode` and `classifying_mode` are what each invocation is expected
+    to carry as its permission mode. They are read when the session is run: the
+    first from the configuration of the target it ran in, the second from the
+    script it ran.
+    """
 
     classifying: dict
     interview: dict
@@ -217,6 +274,8 @@ class Session:
     output: str
     logs: Path
     script: Path
+    interview_mode: str
+    classifying_mode: str
 
 
 def the_classifying_turn(made: list[dict]) -> dict:
@@ -248,11 +307,16 @@ def a_session(planning_target, harness: Path) -> Session:
         L5_STUB_SELECTION=answer(CONFIRMED["name"]))
     made = invocations(planning_target)
     assert len(made) == 2, output
+    script = harness / SCRIPTS_DIR / SCRIPT_NAME
     return Session(classifying=the_classifying_turn(made),
                    interview=the_interview(made),
                    status=status, output=output,
                    logs=planning_target.root / TARGET_LOGS_DIR,
-                   script=harness / SCRIPTS_DIR / SCRIPT_NAME)
+                   script=script,
+                   interview_mode=interview_mode_for(planning_target.root),
+                   classifying_mode=declared_string(
+                       script.read_text(encoding="utf-8"),
+                       CLASSIFYING_MODE_DECLARATION))
 
 
 @pytest.fixture
@@ -586,24 +650,25 @@ def test_the_planning_interview_is_launched_at_the_ceiling(session):
 
     Asserted as the whole argument list and not only as the flag's neighbour, so
     the same assertion says that every other argument of that invocation is what
-    it was — the permission mode, the rendered system prompt, and the request
-    still last.
+    it was — the permission mode the target's configuration resolves to, the
+    rendered system prompt, and the request still last.
     """
     assert Path(session.interview["argv"][0]).name == "claude"
     assert level_carried_by(session.interview) == THE_CEILING
     assert arguments_of(session.interview) == interview_arguments(
-        THE_CEILING, prompt_of(session.interview))
+        session.interview_mode, THE_CEILING, prompt_of(session.interview))
 
 
 def test_the_classifying_turn_is_launched_below_the_interview(session):
     """The same claim for the short turn, and the same equality: its `-p`, its
-    one tool grant, its permission mode, its rendered prompt and its request
-    are all still there, in the order they were in, with the level inserted
-    where the request stays last."""
+    one tool grant, the permission mode the script declares for it, its
+    rendered prompt and its request are all still there, in the order they
+    were in, with the level inserted where the request stays last."""
     assert Path(session.classifying["argv"][0]).name == "claude"
     assert level_carried_by(session.classifying) == THE_CLASSIFYING_LEVEL
     assert arguments_of(session.classifying) == classifying_arguments(
-        THE_CLASSIFYING_LEVEL, prompt_of(session.classifying))
+        session.classifying_mode, THE_CLASSIFYING_LEVEL,
+        prompt_of(session.classifying))
 
 
 def test_every_level_that_reaches_the_cli_is_one_the_cli_accepts(session):
@@ -682,9 +747,10 @@ def test_the_same_reading_reports_a_session_launched_without_the_flag(probe):
     assert level_carried_by(without.interview) is None
     assert level_carried_by(without.classifying) is None
     assert arguments_of(without.interview) != interview_arguments(
-        THE_CEILING, prompt_of(without.interview))
+        without.interview_mode, THE_CEILING, prompt_of(without.interview))
     assert arguments_of(without.classifying) != classifying_arguments(
-        THE_CLASSIFYING_LEVEL, prompt_of(without.classifying))
+        without.classifying_mode, THE_CLASSIFYING_LEVEL,
+        prompt_of(without.classifying))
     # And the mutation really did leave the declarations alone, so the absence
     # above is the argument no longer reaching a command line rather than the
     # constants having gone with it.
@@ -841,7 +907,9 @@ def test_that_reading_reports_a_script_that_branches_on_a_level():
 #: retry — and reopening it here would decide it by accident. The last three are
 #: the places a configuration key would have had to be declared, and a key is
 #: what would let planning's level drift again by a different route from the one
-#: this story closes.
+#: this story closes. story-234 later declared a key in all three, for the
+#: permission mode the interview starts in. That is not a level, and the change
+#: lies outside story-210's own range, which is all this comparison reads.
 LEFT_ALONE = (
     "orchestration",
     "workflows",
