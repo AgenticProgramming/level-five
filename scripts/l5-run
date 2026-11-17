@@ -26,15 +26,23 @@ the ordinary state of a clone that did not plan the story, because
 planning pushes its artifact on the story branch and removes its own
 worktree; the branch is fetched and the artifact read from it.
 
-A run whose state.json says it escalated, or that it paused because
-capacity ran out, resumes at the recorded stage. --stage overrides that
-with a stage the loaded workflow defines; the coordinator refuses one it
-does not.
+A run whose state.json says it escalated, or that it paused — because
+capacity ran out, or because a stage's agent could not log in — resumes at
+the recorded stage. --stage overrides that with a stage the loaded
+workflow defines; the coordinator refuses one it does not. A run that
+paused because its agent could not log in is continued by logging in again,
+or replacing the token runs are given, and running this command again;
+running it without doing so pauses again at once and spends nothing.
 
 The two resumes differ in what they restore. An escalated run is
 re-entered: its attempt allowance goes back to zero and the entry that
 ended is archived. A paused run simply continues — nothing failed and no
-attempt was spent, so no counter is reset and nothing is archived.
+attempt was spent, so no counter is reset and nothing is archived, except
+that where it paused at, or resumes at, a stage an inspection precedes,
+that attempt's inspection records are set aside in the run directory, kept
+and read by nothing, so the inspection a pause may have interrupted is made
+again. A run paused there and resumed earlier with --stage is therefore
+inspected again before it next reaches that stage.
 
 --base declares what a new story branch is cut from. Unstated, it is the
 repository's own default branch, and the coordinator refuses a run that

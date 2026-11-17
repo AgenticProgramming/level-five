@@ -19,6 +19,7 @@
               "escalated",
               "budget-stopped",
               "capacity-paused",
+              "login-paused",
               "resumed"
             ]
           },
@@ -28,12 +29,13 @@
           },
           "status": {
             "type": "string",
-            "description": "The point the execution reached, derived from the event kind that produced the record rather than threaded through the coordinator to serve this projection. Two of these values do not end an execution: capacity-paused says the run stopped to wait, and resumed says it continued, so a line carrying either is a point rather than an outcome.",
+            "description": "The point the execution reached, derived from the event kind that produced the record rather than threaded through the coordinator to serve this projection. Some of these values do not end an execution: capacity-paused says the run stopped to wait for capacity, login-paused says it stopped because a stage's agent could not log in, and resumed says it continued, whether after a pause, an escalation or a crash, so a line carrying any of them is a point rather than an outcome.",
             "enum": [
               "completed",
               "escalated",
               "budget-stopped",
               "capacity-paused",
+              "login-paused",
               "resumed"
             ]
           },
