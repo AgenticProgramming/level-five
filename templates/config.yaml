@@ -167,17 +167,17 @@ test_command: {test_command}
 # filed_query_max_items: 50
 # The third member of that family: how a planned story is published onto the
 # tracker item it was planned from, and how that item is moved as the story is
-# planned, run and finished. WHAT GOES ONTO THE ITEM IS A PROJECTION AND NOT A
+# being planned, planned, run and finished. WHAT GOES ONTO THE ITEM IS A PROJECTION AND NOT A
 # MOVE — the artifact in the stories directory stays what a run reads, because
 # it governs the run rather than describing it, and an edit made on the item
 # reaches nothing. The question goes to it on stdin as one JSON document
 # carrying the item's key and the story id, a document only where the caller
-# had one and a status only where the caller had one; the three status tokens
-# are planned, in_progress and ready_to_merge, and what one means in a tracker
-# is this command's decision and never the harness's. Its stdout is not read,
-# exit 0 means published and any other code means it did not — none of them is
-# read as a retry, because nothing retries. A failure refuses nothing at any of
-# the three moments. l5-init installs a reference implementation at
+# had one and a status only where the caller had one; the status tokens are
+# planning, planned, in_progress and ready_to_merge, and what one means in a
+# tracker is this command's decision and never the harness's. Its stdout is not
+# read, exit 0 means published and any other code means it did not — none of
+# them is read as a retry, because nothing retries. A failure refuses nothing at
+# any moment. l5-init installs a reference implementation at
 # .harness/scripts/github.sh, the same file the two commands above are, reached
 # by its own argument; it must not disturb the markers those two depend on,
 # which is another thing being one file keeps true.

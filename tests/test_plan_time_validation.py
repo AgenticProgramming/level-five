@@ -83,6 +83,7 @@ from test_plan_commit import (
     bare_remote,
     committed_paths,
     conferring_paths,
+    give_back_a_kept_session,
     kept_worktree,
     make_planning,
     python_code,
@@ -1996,7 +1997,11 @@ def test_a_scope_reason_refusal_names_the_field_and_the_entry_it_refused(
     # The control the criterion states: the same artifact with a reason in a
     # closing parenthetical on the entry commits and pushes as before. The
     # reason is put on the very line the refusal quoted, so what changed
-    # between the refusal and the commit is that line and nothing else.
+    # between the refusal and the commit is that line and nothing else. Since
+    # story-231 the refused session holds the id its plan carries, which is the
+    # id the control writes, so what it kept is given back first and the
+    # control starts where the refused session started.
+    give_back_a_kept_session(planning, result.stdout)
     refs_before = remote_refs(planning.remote)
     repaired = DEFECTS[defect].replace(bare_entry, REASONED_ENTRY_LINE)
     assert repaired == artifact("story-900")
@@ -2033,6 +2038,9 @@ def test_a_gap_reason_or_blocked_work_refusal_names_what_it_refused(
     assert GAPS_LEFT in result.stderr
     assert "committed nothing" in result.stdout
 
+    # The refused session holds the id the control writes, since story-231;
+    # given back so the control starts where the refused session started.
+    give_back_a_kept_session(planning, result.stdout)
     refs_before = remote_refs(planning.remote)
     control = run_plan(planning, L5_STUB_WRITE=writes(
         (".harness/stories/story-900.yaml", repaired)))
@@ -2358,6 +2366,13 @@ def test_a_valid_session_commits_and_pushes_exactly_as_it_did_before(
         **{paragraph: 1 for paragraph in openings},
         "is at ": 1,
         "recorded the mandate on story-900 under ": 1,
+        # story-231: the session's plan carries story-900 and the session
+        # reserved another id, so before anything is asked the carried id is
+        # claimed and named in the planning record as the id the worktree
+        # holds. The release of the reserved claim that follows was already
+        # said, and is subtracted with the rest of story-117's report.
+        "claimed story-900 on origin as ": 1,
+        "names story-900 as the id this worktree holds": 1,
     }
     lines = new.stdout.splitlines(keepends=True)
     for marker, on_lines in SAID_SINCE.items():

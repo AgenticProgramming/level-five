@@ -420,6 +420,121 @@ def test_no_planning_lock_is_taken_or_probed(repository):
     assert run_status.WAITING_FOR_APPROVAL in row(while_held, WAITING)
 
 
+#: story-231: a planning tree reserved for one id whose plan carries another,
+#: which planning claimed in the reserved one's place and named in the record.
+GIVEN_BACK = "story-011"
+CARRIED = "story-012"
+
+
+def test_a_plan_waiting_under_another_id_is_listed_under_the_id_it_carries(
+        repository):
+    """The tree was reserved for one id and its plan carries another, which
+    the planning record names as claimed. The listing has a row for the id the
+    plan carries, waiting for approval and naming the tree, and none for the
+    id planning gave back. The control for that absence is a second planning
+    tree in the same repository whose plan carries the id it was reserved for,
+    which the same reading does list under that id — and the lookup a run
+    makes finds the plan under the id the listing gives it."""
+    config = config_of(repository)
+    tree = a_planning_tree(repository, GIVEN_BACK)
+    assert plan_approval.write_planning_record(
+        tree, config.get("workflow", ""), None, claimed_id=CARRIED) == ""
+    plan = plan_of(tree, CARRIED)
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text(f"story:\n  id: {CARRIED}\n", encoding="utf-8")
+    beside = a_planning_tree(repository, WAITING, plan=True)
+
+    listing = listing_from(repository)
+
+    cells = row(listing, CARRIED)
+    assert run_status.WAITING_FOR_APPROVAL in cells
+    assert names(cells, tree)
+    assert GIVEN_BACK not in table(listing), listing
+    assert run_status.WAITING_FOR_APPROVAL in row(listing, WAITING)
+    assert names(row(listing, WAITING), beside)
+    found = plan_approval.find_waiting_plan(repository, config, CARRIED)
+    assert found is not None and found.worktree.resolve() == tree.resolve()
+    assert found.refused == ()
+
+
+def notes_about(listing: str, story_id: str) -> list[str]:
+    """The listing's lines saying `story_id`'s plan is not listed as waiting,
+    found by the wording the module states once."""
+    return [line for line in listing.splitlines()
+            if line.startswith(f"{story_id} {run_status.NOT_OFFERED}")]
+
+
+def names_in(line: str, path: Path) -> bool:
+    """Whether a note names `path`, in either spelling of it."""
+    return str(path) in line or str(path.resolve()) in line
+
+
+def a_plan_in(tree: Path, story_id: str) -> Path:
+    """A plan carrying `story_id` written in `tree` and not committed."""
+    plan = plan_of(tree, story_id)
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text(f"story:\n  id: {story_id}\n", encoding="utf-8")
+    return plan
+
+
+def test_a_plan_the_lookup_refuses_for_the_id_it_carries_is_not_listed_as_waiting(
+        repository):
+    """A planning tree reserved for one id holds a plan carrying another, and
+    its record names no claim — which is what a refused claim leaves. Running
+    the carried id refuses the plan, so the listing has no waiting row for it:
+    a note names the plan, the tree and the id the plan must carry, and the
+    tree's own id is listed as being planned there. The control is the same
+    tree with the claim recorded, which the same reading lists as waiting."""
+    config = config_of(repository)
+    tree = a_planning_tree(repository, GIVEN_BACK)
+    plan = a_plan_in(tree, CARRIED)
+
+    refused = plan_approval.find_waiting_plan(repository, config, CARRIED)
+    assert refused is not None and refused.refused != ()
+    listing = listing_from(repository)
+
+    assert CARRIED not in table(listing), listing
+    (note,) = notes_about(listing, CARRIED)
+    assert names_in(note, plan) and names_in(note, tree), note
+    assert GIVEN_BACK in note.split(run_status.NOT_OFFERED, 1)[1], note
+    cells = row(listing, GIVEN_BACK)
+    assert run_status.BEING_PLANNED in cells
+    assert names(cells, tree)
+
+    assert plan_approval.write_planning_record(
+        tree, config.get("workflow", ""), None, claimed_id=CARRIED) == ""
+    claimed = listing_from(repository)
+    assert run_status.WAITING_FOR_APPROVAL in row(claimed, CARRIED)
+    assert notes_about(claimed, CARRIED) == []
+    assert GIVEN_BACK not in table(claimed), claimed
+
+
+def test_one_id_waiting_in_two_planning_trees_is_not_listed_as_waiting(repository):
+    """Two planning trees each hold a plan for one id. Running that id
+    refuses, so the listing has no waiting row for it, and one note names both
+    trees. The control is the same repository with the second copy removed,
+    where the same reading lists the plan as waiting."""
+    config = config_of(repository)
+    first = a_planning_tree(repository, WAITING, plan=True)
+    second = a_planning_tree(repository, GIVEN_BACK)
+    copy = a_plan_in(second, WAITING)
+
+    refused = plan_approval.find_waiting_plan(repository, config, WAITING)
+    assert refused is not None and len(refused.refused) == 2
+    listing = listing_from(repository)
+
+    assert all(run_status.WAITING_FOR_APPROVAL not in cells
+               for cells in table(listing).get(WAITING, [])), listing
+    (note,) = notes_about(listing, WAITING)
+    assert names_in(note, first) and names_in(note, second), note
+
+    copy.unlink()
+    alone = listing_from(repository)
+    assert run_status.WAITING_FOR_APPROVAL in row(alone, WAITING)
+    assert names(row(alone, WAITING), first)
+    assert notes_about(alone, WAITING) == []
+
+
 # --------------------------------------------------------------------------
 # Approved, not yet run; finished, waiting to be merged
 # --------------------------------------------------------------------------
@@ -438,6 +553,31 @@ def test_a_tree_on_a_story_branch_with_no_run_folder_anywhere_is_approved_not_ye
 
     assert run_status.APPROVED_NOT_RUN in cells
     assert names(cells, tree)
+
+
+PLACED = "story-013"
+
+
+def test_a_tree_on_its_story_s_branch_holding_that_story_s_plan_uncommitted_is_waiting(
+        repository):
+    """story-231: what a run-time approval that failed after placing the plan
+    leaves — the tree on the story's branch, no run folder, and the story's
+    plan uncommitted in it — is waiting for approval, because the next run
+    offers it again. The control is the same tree with the plan gone, which the
+    same reading lists as approved and not yet run."""
+    tree = conftest.worktree_a_run_left(repository, PLACED)
+    plan = plan_of(tree, PLACED)
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text(f"story:\n  id: {PLACED}\n", encoding="utf-8")
+
+    cells = row(listing_from(repository), PLACED)
+
+    assert run_status.WAITING_FOR_APPROVAL in cells
+    assert run_status.APPROVED_NOT_RUN not in cells
+    assert names(cells, tree)
+
+    plan.unlink()
+    assert run_status.APPROVED_NOT_RUN in row(listing_from(repository), PLACED)
 
 
 #: A prefix with no slash in it, beside the shared configuration's own. A

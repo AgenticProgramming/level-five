@@ -65,6 +65,7 @@ import story_coordinator
 from test_plan_commit import (
     Planning,
     bare_remote,
+    give_back_a_kept_session,
     kept_worktree,
     make_planning,
     run_plan,
@@ -380,6 +381,10 @@ def test_an_artifact_leaving_no_gap_shows_no_gap_line_before_the_question(
     assert lines[first + len(OPENING) + 1].endswith(PLANNED_REL)
     assert question_index(lines) == first + len(OPENING) + 2
 
+    # Since story-231 a declined session keeps its worktree and the claim on
+    # the id its plan carries, which is the id the control's plan carries too;
+    # both are given back so the control starts where the first session did.
+    give_back_a_kept_session(planning, bare.stdout, PLANNED_ID)
     leaving_one = decline_plan(planning, L5_STUB_WRITE=session_writing(
         leaving(titled(TITLE), SHORT_GAP)))
     lines = printed_lines(leaving_one.stdout)

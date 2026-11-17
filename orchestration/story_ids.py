@@ -10,9 +10,11 @@ never plan the same id.
 A claim is *consumed* by the plan commit that is pushed onto the ref it
 reserved: a successful session releases nothing and leaves no ref behind beyond
 the story branch itself. A claim that was never consumed — a session that wrote
-no artifact, or one whose artifact carries an id other than the reserved one —
-is released, and a release that could not be made is reported rather than
-passed over.
+no artifact — is released, and a release that could not be made is reported
+rather than passed over. Where a session's artifact carries an id other than
+the reserved one, planning first claims the id the artifact carries, with the
+same `claim`, and only then gives the reserved one back; where that claim
+cannot be made, the reserved claim is kept.
 
 Every function returns what happened rather than printing it, the shape
 `plan_commit` and `worktrees` have. Nothing here raises and nothing here prints.

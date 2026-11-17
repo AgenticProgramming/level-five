@@ -1,14 +1,15 @@
 """The one place the name of a story artifact's brief key is spelled.
 
 A story planned from a brief carries the key of the brief it was planned from,
-so a run has something to name when it says where the work has got to. Three
+so a run has something to name when it says where the work has got to. Several
 things read or write that field — `l5-plan`, which records it because it
 already holds the key; `l5-run`'s approval of a plan planning left unapproved,
-which records the key planning left in its planning record and publishes
-under the key the committed artifact carries; and the coordinator, which reads
-it off a parsed story at the moments a run reports on itself — and separate
-spellings of one field name are spellings that can disagree. So the name lives
-here, and none of them writes it.
+which records the key planning left in its planning record; the one publish
+both of those call, which publishes each committed artifact under the key that
+artifact carries; and the coordinator, which reads it off a parsed story at
+the moments a run reports on itself — and separate spellings of one field name
+are spellings that can disagree. So the name lives here, and none of them
+writes it.
 
 This module is small on purpose, for the reason `story_ids` and `plan_mandate`
 are: it exists so that one name is spelled in one place, not because recording

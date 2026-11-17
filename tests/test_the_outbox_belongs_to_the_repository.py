@@ -110,13 +110,17 @@ DERIVATION = worktrees.primary_root.__name__
 #: that resolves the pair through it, and the status listing, which resolves
 #: the primary tree for the committed plans and the committed history its
 #: details read — never for the queue, whose sections it asks for with the
-#: root it already had. Every caller of `queue_dir` and `receipts_dir` passes
-#: the root it already had, which is what "the repository holds one derivation
-#: of where the queue lives" means.
+#: root it already had; and, since story-231, the planning approval, which
+#: resolves the primary tree to leave the developer's own checkout out of the
+#: trees planning created — never for the queue, which it does not ask for.
+#: Every caller of `queue_dir` and `receipts_dir` passes the root it already
+#: had, which is what "the repository holds one derivation of where the queue
+#: lives" means.
 MODULES_THAT_MAY_NAME_THE_DERIVATION = (
     f"{worktrees.__name__}.py",
     f"{outbox.__name__}.py",
     "run_status.py",
+    "plan_approval.py",
 )
 
 #: The sentence in the coordinator's sweep comment this story rewrote, anchored
