@@ -22,8 +22,9 @@ edit made on the item reaches nothing. Nothing in a run reads this back. What
 reaches this module is a plan's publish once its push has landed — at the end
 of `l5-plan`, and when `l5-run` approves a plan planning left unapproved, both
 through the one publish `plan_approval` holds — and the coordinator's status
-moves as a run reaches the moments it reports; no resume, sweep or pre-flight
-check reaches it.
+move, which a run calls at the moments it reports and `l5-plan` calls, through
+`plan_approval`, when a session planned from a brief is about to start; no
+resume, sweep or pre-flight check reaches it.
 
 **One command rather than two, because the status half shares it.** The command
 takes an optional status beside an optional document, and a question carries
@@ -34,7 +35,7 @@ two scripts that must agree about one item are two scripts that can disagree,
 which is why it fills this half in rather than bringing a second key and a
 second script.
 
-**The harness does not know what a status is.** The three tokens below are the
+**The harness does not know what a status is.** The tokens below are the
 words on the wire and nothing more: no code here or above branches on which one
 was sent to decide anything about a tracker, nothing composes a sentence from
 one, and no status is ever parsed back out of the command. What a token means
@@ -91,7 +92,7 @@ TIMEOUT_KEY = "item_update_timeout_seconds"
 #: value as the copy inside the document on stdin, so the two cannot disagree.
 KEY_ENVIRONMENT_VARIABLE = "L5_ITEM_KEY"
 
-#: The three moments the work reaches, as the tokens that go on the wire. They
+#: The moments the work reaches, as the tokens that go on the wire. They
 #: are named here, beside the contract they belong to, so the words a call site
 #: sends and the words the schema declares are one fact rather than two.
 #:
@@ -100,6 +101,12 @@ KEY_ENVIRONMENT_VARIABLE = "L5_ITEM_KEY"
 #: way — the outbox's own states are pending, landed and failed. THE HARNESS
 #: ATTACHES NO MEANING TO ANY OF THEM beyond composing the document that
 #: carries it: nothing branches on which was sent, and no status is read back.
+
+#: A planning session for the brief is about to start. Sent by `l5-plan` alone,
+#: immediately before the session opens and only where the session was planned
+#: from a brief — a resumed run sends none — and it refuses nothing: a move that
+#: does not succeed is one printed line and planning goes on.
+PLANNING = "planning"
 
 #: The planning session's artifact has been committed and pushed.
 PLANNED = "planned"
@@ -115,10 +122,10 @@ IN_PROGRESS = "in_progress"
 #: known to hold it.
 READY_TO_MERGE = "ready_to_merge"
 
-#: The three, in the order the work reaches them. Written once so a reader —
+#: Every token, in the order the work reaches them. Written once so a reader —
 #: and a target's script — meets the whole vocabulary in one place. Nothing in
 #: this module reads it to decide anything; it is the list, not a check.
-STATUSES = (PLANNED, IN_PROGRESS, READY_TO_MERGE)
+STATUSES = (PLANNING, PLANNED, IN_PROGRESS, READY_TO_MERGE)
 
 #: How long the command may run when the target configures no bound. A real
 #: duration rather than zero, for `sync_timeout_seconds`' reason: zero here

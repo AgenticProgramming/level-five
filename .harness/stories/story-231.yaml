@@ -1,0 +1,442 @@
+story:
+  id: story-231
+  title: A waiting plan is found and published by its own id, and a brief's item moves to Planning when planning starts
+  description: |
+    When planning ends without the plan being approved, the plan stays in
+    its planning folder, and running the story later should show it again
+    and ask. That doesn't work when the plan was saved under a different
+    story number from the one planning reserved. Running either number finds
+    nothing, and the message printed after a rejection names the reserved
+    number, which is exactly the one that can't find it. Several other ways
+    planning can end with a plan left behind don't mention that running the
+    story offers it, and some of those messages misstate what was left or
+    leave out where it is. An approved plan is published onto a tracker
+    item, but which one depends on where it was approved: at planning it is
+    the item the session was started from, and at a run it is the item named
+    in the plan file, so the two can disagree. And a story planned from a
+    brief shows nothing on the board until its plan is approved.
+
+    This story makes a run find a waiting plan by the number the plan
+    carries, in whichever planning folder holds it, and every message that
+    points at a waiting plan names that number. When a session saves its
+    plan under a different number, planning claims that number on the
+    remote straight away and gives back the reserved one, so the plan can
+    later be approved without taking over a number another planning session
+    holds; if the number is already taken, planning says so, and the plan
+    has to be renamed to the reserved number first. Every planning outcome
+    that leaves a plan behind now says how to have it offered for approval,
+    and the inaccurate messages are corrected. Both approval places publish
+    onto the item named in the plan. A story planned from a brief moves that
+    brief's item to Planning just before the planning conversation opens.
+    Planning with a misspelled workflow name stops before it reserves a
+    number or creates a folder, and the status listing shows a waiting plan
+    under the number it carries.
+
+    Nothing changes when the plan carries the reserved number; that case
+    already works. What each planning outcome does (what it stamps, commits,
+    pushes, keeps or removes) stays the same; only what it says changes.
+    Which item a plan is recorded under, the rule that a plan already
+    carrying a brief key keeps it, the commit and push, and the board
+    itself, which already has a Planning column, all stay as they are.
+
+    This story was planned from the brief filed under 419. It also covers
+    the briefs filed under 418 and 420, closed as superseded by it, and the
+    move to Planning the developer folded in on 2026-11-14.
+
+    Finding a waiting plan (419). Today plan_approval.find_waiting_plan
+    looks only in the worktree worktrees.worktree_path derives for the run's
+    own story branch, so a plan whose artifact carries another id is
+    invisible to l5-run under either id, while reject in scripts/l5-plan
+    names the reserved id and .harness/docs/ARCHITECTURE.md records the case
+    as left. After this story the lookup reads every worktree planning
+    created and finds the one holding the run's story artifact uncommitted,
+    with the conditions about committed copies (at that tree's HEAD, at the
+    invoking tree's HEAD, on the local story branch) unchanged; the
+    developer's own checkout is never one of those worktrees. A plan is
+    offered only when it carries the id its planning worktree holds: the id
+    the planning record names as claimed for it, or, where the record names
+    none, the id the worktree's path was derived for. A plan carrying any
+    other id is refused before anything is asked, naming the plan, the
+    worktree and the id the plan must carry. More than one planning worktree
+    holding a plan for the same id is refused before anything is asked,
+    naming each. reject names the id the plan carries.
+
+    Claiming the id the plan carries. When no artifact carries the reserved
+    id, report() in scripts/l5-plan today gives back the reserved claim only
+    on the approve path, after validation, and then branches as the id the
+    artifact carries. A rejected plan of that kind therefore leaves the
+    reserved id claimed forever, and nothing holds the id the plan will be
+    placed on. The run-time approval's _branch_problems takes a bare ref at
+    an ancestor of the base to be the reservation planning made and consumes
+    it on the push; for an id planning never claimed, that ref can be
+    another session's reservation, and planning's own approve path consumes
+    it the same way today. After this story, as soon as the session's
+    artifacts are known and none carries the reserved id, planning claims
+    the id the first artifact carries with story_ids.claim at the base,
+    records it in the planning record as the id the worktree holds, and only
+    then gives back the reserved claim, all before anything is asked. Where
+    the claim or the record cannot be made, planning gives back whatever it
+    claimed, keeps the reserved claim and the worktree, asks nothing, stamps
+    nothing, and says the plan must carry the reserved id before running
+    that id offers it. With no remote, nothing is claimed or given back, and
+    the record still names the id the plan carries.
+    schemas/planning-record.schema.json gains the optional field.
+
+    The status listing. orchestration/run_status.py lists a planning
+    worktree by the id its directory names and asks find_waiting_plan under
+    that id, so a plan carrying another id shows as the reserved id being
+    planned. After this story the listing reads what is waiting in a tree
+    through the same reading the lookup uses and lists each waiting plan
+    under the id it carries. A tree standing on a story's branch, with no
+    run folder and that story's plan uncommitted in it, is what a run-time
+    approval that failed after placing the plan leaves behind; the listing
+    calls that state approved and not run today, and lists it as waiting
+    for approval after this story.
+
+    What planning says when it leaves a plan behind (418). Each l5-plan
+    outcome that ends with the plan uncommitted in its planning worktree
+    names the command that offers the plan for approval when run from a
+    terminal, for the id the plan carries: the rejection, the headless
+    refusal of a session-written mandate block, the stamp failure, the
+    validation refusal with or without a terminal, the conferring-record
+    failure, the branch-naming failure, the commit failure and the new claim
+    refusal. The sentence is composed by one function shared with the
+    run-time approval and built on plan_run_offer.run_command, taking the
+    wording the rejection already uses, so the rejection keeps its form.
+    Where something the outcome left would stop that command from asking (a
+    conferring record under the history directory, or a commit on the
+    branch), the message says what it is. The branch-naming failure today
+    says the plan is unstamped when it is stamped and its conferring record
+    is written, and that is corrected. The commit failure today names
+    nothing, and it will name the worktree and the branch, as the run-time
+    approval's does. "Plan from a terminal" is replaced wherever running the
+    story would offer the plan.
+
+    Publishing onto the plan's own item (420). Today plan_approval.publish
+    is given the --brief key by l5-plan and publishes every artifact onto
+    it, while the run-time approval passes each artifact's own key. After
+    this story publish takes no key: it reads each committed artifact's key
+    from the reading it already makes and publishes onto that, and an
+    artifact carrying no key publishes nothing. Both places call it the same
+    way. The key recorded on an artifact, and the rule that an artifact
+    already carrying one keeps it, are unchanged. Where a session's artifact
+    carries a key of its own, different from the one --brief gave, the plan
+    is published onto its own item and the item --brief named stays in
+    Planning, as an abandoned session's item does.
+
+    Moving a brief's item to Planning. orchestration/item_update.py gains a
+    planning token, first in STATUSES. After the planning worktree exists
+    and every check that can refuse has passed, immediately before the
+    session is invoked, l5-plan sends a status-only question moving the
+    --brief item to planning, carrying the reserved id. It reaches the seam
+    through the coordinator's own status move, announce_item_status,
+    factored so a moment can be given a key and a story id, by way of a
+    function in plan_approval that prints one line on success, one on
+    failure, and nothing where there is no key or no command, as the run's
+    moments do. Nothing refuses on it. Both copies of the reference script
+    map the token, with planning) option="$PLANNING_OPTION" ;; and
+    PLANNING_OPTION="${L5_ITEM_PLANNING_OPTION:-Planning}". Every contract
+    text describing the moments states the new one, and none states how
+    many moments there are.
+
+    Undefined workflow. main() in scripts/l5-plan settles the workflow name
+    before it reserves an id but loads the definition only after the
+    reservation and the worktree, so an undefined name refuses while leaving
+    a claimed id and a worktree behind. The load moves above the
+    reservation.
+
+    A second implementation. None is added; each new need reuses what
+    exists. The planning move reuses the run's status move rather than
+    reaching the seam a second way. The sentence naming the command is
+    composed once and printed by both places. The listing and the lookup
+    share one reading of what is waiting in a tree. The claim on a carried
+    id is story_ids.claim, the claim a reservation already makes. The
+    publish stays the one plan_approval.publish. Searched the system (the
+    source directories) and the machinery that validates it
+    (tests/conftest.py, the fixtures and the stubs the existing modules
+    use): the new tests reuse the existing fixtures and stubs rather than
+    building targets of their own, among them leave_unapproved,
+    next_reserved_id, run_l5_run, brief_planned_and_unapproved,
+    a_publishing_target, forcing, the stub board and the stub session.
+
+    Another path doing the same job. The status listing reads waiting plans
+    through the lookup, so it changes with it. Planning's own handling of an
+    artifact carrying another id, branching as that id, is what the
+    run-time placement has to match, and the claim makes the two places
+    agree on whose ref the push consumes. The run's start and completion
+    moves share their implementation with the planning move. The installed
+    copy of the reference script moves with its template. Looked in the
+    source directories, .harness/docs/ARCHITECTURE.md and tests/, and beyond
+    them in README.md, .harness/config.yaml, .harness/scripts/,
+    .github/workflows/, plugin/, skills/ and .harness/requests/.
+
+    The second time through. A run-time approval that fails after placing
+    the plan leaves the tree on the plan's branch with the plan uncommitted;
+    the next run finds it there and offers it again, and the listing now
+    calls that state waiting instead of approved. A retried approval finds
+    planning's claim on the carried id still there and consumes it on the
+    push, as it consumes a reservation. A re-plan of the same brief moves
+    its item back to Planning wherever it stands, since the seam writes over
+    what it finds. A resumed run sends no planning move; only planning does.
+
+    Whether the validation can fail. Each new test is built so that the
+    change's absence fails it. The lookup test runs the carried id and
+    asserts the question is asked and the plan lands on that id's branch,
+    where today the run reaches "no story artifact". The hint tests assert
+    that the carried id is named and the reserved id is not. The publish
+    test uses an artifact carrying a key other than the one --brief gave.
+    The planning-move test asserts the move arrived before the session
+    began. The undefined-workflow test asserts that the remote gained no ref
+    and no worktree directory exists, which today's test does not check.
+    Each refusal is paired with a control in which its condition is absent
+    and the plan is offered.
+
+    Absent, unwritable or unreadable values. With no item-update command or
+    no brief key, the planning move invokes nothing and says nothing. A
+    command that fails prints one line and planning goes on; one that hangs
+    is killed at item_update_timeout_seconds (60 seconds when unset), so the
+    session's start can wait that long. A planning record that is absent or
+    predates this story means a plan is offered only under the id its
+    worktree's path names, as today, and an unreadable record is refused, as
+    today. A record that cannot be updated at the claim, or a claim that
+    cannot be made because it is refused, the remote is unreachable or the
+    id is taken, is given back; the reserved claim is kept, and planning
+    says what happened and what to do. An artifact carrying no key
+    publishes nothing.
+
+    Written statements made untrue. In orchestration/plan_approval.py, the
+    module docstring, the find_waiting_plan, publish, approve_waiting_plan
+    and Waiting docstrings, and the comment calling the planned status the
+    first of the three moments. orchestration/run_status.py's docstring
+    about how a planning tree is read. orchestration/item_update.py's module
+    docstring (its three tokens and its list of what reaches the module) and
+    the comments counting the moments. orchestration/story_coordinator.py's
+    announce_item_status docstring ("which of the three was sent") and the
+    comments calling the run's moments the second and third of three.
+    orchestration/brief_key.py's module docstring, which counts the things
+    that read the field and says only l5-run publishes under the key the
+    artifact carries. orchestration/story_ids.py's module docstring, which
+    says a claim for an artifact carrying another id is always given back.
+    scripts/l5-plan's docstring (the planned status riding on the publish,
+    one item edit where one happened before), the report, reject and
+    release_claim docstrings and the headless refusal's text.
+    scripts/l5-run's docstring (found uncommitted in the planning worktree
+    l5-plan created for it, and the no-terminal refusal). The
+    item_update_command description in schemas/harness-config.schema.json,
+    which counts the tokens and the moments, says the command runs once per
+    artifact and lists where each moment reports. The brief_key description
+    in schemas/story.schema.json, about which place publishes under which
+    key. The planning-record schema's description of what l5-run reads the
+    record for. The item_update comments in templates/config.yaml and
+    .harness/config.yaml, the second already stale. Both copies of the
+    reference script: the header's three moment options, its THE THREE
+    MOMENTS section and the other mentions of three moments. In
+    .harness/docs/ARCHITECTURE.md: the item_update entry, the status-listing
+    section and table, the rejection paragraph, the run-time approval
+    section with its What is left paragraph, the publish section, and the
+    moments section with its heading and every reference to it. The
+    docstrings of the tests adapted. Checked and still true: worktrees.py's
+    statements about where a worktree lives, plan_run_offer.py,
+    prompts/planner.md, target_init.py's count of the reference script's
+    jobs, the close-brief workflow and script naming ready_to_merge as the
+    last moment, and README.md's status states. Looked in the same places
+    as for another path.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) Find a waiting plan by the id it carries - one reading of what is waiting in a tree; the lookup across the worktrees planning created, never the developer's checkout; a plan offered only when it carries the id its worktree holds; refusals before anything is asked for a plan carrying another id and for one id held in more than one worktree; the rejection naming the id the plan carries.
+  - (implementer) At the end of a session whose artifacts carry no reserved id, claim the id the plan would be branched as, record it in the planning record as the id the worktree holds, and only then give back the reserved claim; where the claim or the record cannot be made, give back what was claimed, keep the reserved claim and refuse before anything is asked.
+  - (implementer) Make the status listing list each waiting plan under the id it carries, and list a tree on its story's branch holding that story's plan uncommitted as waiting for approval.
+  - (implementer) Make every planning outcome that leaves the plan uncommitted name the command that offers it, from one sentence shared with the run-time approval; correct the branch-naming failure; name the worktree and the branch on a commit failure; replace "Plan from a terminal" wherever a run would offer the plan.
+  - (implementer) Publish onto each committed artifact's own key, through one call made the same way at both approval places.
+  - (implementer) Add the planning token, first in the vocabulary; factor the coordinator's status move to take a key and a story id; send the planning move from l5-plan immediately before the session, through a plan_approval function that prints its one line.
+  - (implementer) Map the token in the reference script, in both copies, and remove the counts from the script's header text.
+  - (implementer) Refuse an undefined workflow before any id is reserved or any worktree is created.
+  - (implementer) Correct every statement the description names as made untrue, outside the tests and the architecture document, so that none states a count of the moments.
+  - (tester) Write the tests that hold the new behaviour, reusing the existing fixtures and stubs, and make the adaptations the change forces in the existing tests.
+  - (documenter) Bring .harness/docs/ARCHITECTURE.md in line with what the story changes.
+
+acceptance_criteria:
+  - A plan left unapproved in a planning worktree and carrying an id other than the one that worktree was reserved for is shown and put to the developer when the id it carries is run from a terminal, and on approval is placed, stamped, checked, committed and pushed on that id's story branch exactly as a plan carrying the reserved id is.
+  - A plan is looked for only in worktrees planning created; an uncommitted story artifact anywhere else, the developer's own checkout among them, is never offered for approval.
+  - A plan is offered only when it carries the id its planning worktree holds - the id planning reserved for that worktree, or the id planning claimed in its place; a plan carrying any other id is refused before anything is asked, with a message naming the plan, the worktree and the id the plan must carry to be offered, and nothing is changed.
+  - Where more than one planning worktree holds an uncommitted plan for the id being run, the run refuses before anything is asked, naming every such worktree, and changes nothing in any of them.
+  - The rejection at planning names the command for the id the plan carries, and running that command from a terminal asks the approval question.
+  - When none of a session's artifacts carries the reserved id, planning, before asking anything and whatever the outcome, claims on the remote the id it would branch the plan as, records that claim for the planning worktree, and only then gives back the reserved claim; a plan approved later, at either place, is pushed onto that claim.
+  - Where that claim cannot be made or recorded, planning gives back anything it claimed, keeps the reserved claim and the worktree, asks nothing, stamps and commits nothing, and says the plan must carry the reserved id before running that id from a terminal offers it.
+  - Where no remote is configured, nothing is claimed or given back, and a plan carrying another id is offered under the id it carries.
+  - The status listing shows a plan waiting in a planning worktree under the id the plan carries, whichever id the worktree was reserved for, and shows no row for a reserved id planning gave back.
+  - A tree standing on a story's branch, with no run folder for that story and that story's plan uncommitted in it, is listed as waiting for approval rather than as approved and not yet run.
+  - Every l5-plan outcome that ends with the session's plan uncommitted in its planning worktree tells the developer the command that, run from a terminal, offers the plan for approval under the id it carries - the rejection; the refusal of a session-written mandate block with no terminal; the failure to stamp; the validation refusal with and without a terminal; the failure to write the conferring record; the failure to name the branch; the commit failure; the claim refusal - and, where something that outcome left in the worktree or on its branch would stop that command from asking, says what it is.
+  - The sentence naming that command is composed in one place, and for the same id and base it is the same sentence at planning and at the run-time approval.
+  - No outcome where running the story would offer the plan tells the developer to plan again, and no outcome says the plan is unstamped where it was stamped.
+  - An approved plan is published onto the item its committed artifact names and onto no other, at either approval place - an artifact carrying a key other than the one --brief gave is published onto its own, an artifact from a session planned from request text that carries a key is published onto it, and an artifact carrying none is published nowhere.
+  - Both approval places publish through the same implementation, called the same way.
+  - A session planned from a brief moves the brief's item to planning by one status-only question to the item-update command, sent after the planning worktree exists and every check that can refuse has passed and before the planning session starts; a session planned from request text sends none, and a target configuring no item-update command invokes nothing and prints nothing.
+  - A planning move that does not succeed prints one line naming the item, the story and the reason, and planning goes on exactly as it would have.
+  - The planning move reaches the item-update seam through the same status move the run's start and completion use.
+  - The planning token is the first of the status tokens, and the reference item command, in both copies, maps it to an option configurable through L5_ITEM_PLANNING_OPTION whose default is Planning, so a question carrying it moves the item to that option.
+  - No contract text this story touches states how many statuses or moments there are, and every one that lists the moments includes the planning move.
+  - Planning with a workflow name that has no definition refuses before any id is reserved or any worktree is created - the remote holds the refs it held before, and no worktree directory was made.
+  - .harness/docs/ARCHITECTURE.md states what this story changes - a waiting plan found by the id it carries and the refusals around it, planning's claim on a carried id, the outcome hints, publishing onto the artifact's own item, the planning move, the status listing and the undefined-workflow refusal; the paragraph recording the id mismatch as left is replaced by what now happens; and the heading that counts the moments no longer counts them, with every reference to it following.
+
+technical_plan:
+  implementation_steps:
+    - In plan_approval, add one reading of what is waiting in a tree - the uncommitted story artifacts it holds, by the id each carries - and make find_waiting_plan look across the registered worktrees planning created, apply the existing committed-copy conditions, apply the held-id rule (the planning record's claimed id, otherwise the id the worktree's path names), and report the other-id and more-than-one-worktree cases as refusals before approve_waiting_plan asks.
+    - Add the optional claimed-id field to schemas/planning-record.schema.json, to PlanningRecord and read_planning_record, and a way to rewrite the record with it.
+    - In report(), right after the artifacts are read and before the session-block check, when no artifact carries the reserved id, claim story_branch(artifacts[0].stem) at the worktree's base with story_ids.claim, record it, then release the reserved claim, printing each step; on failure give back the new claim, keep the reserved one, print the refusal with the shared sentence, keep the worktree and return non-zero. Remove the later release from the approve path, keeping the branching message where it is useful.
+    - Add the shared sentence to plan_approval, taking the rejection's existing wording and built on plan_run_offer.run_command, and use it in reject, in the outcomes the criteria list, and in the run-time approval's no-terminal refusal, its rejection lines and its left line.
+    - Correct the branch-naming failure's text, and make the commit failure name the worktree and the branch.
+    - Make plan_approval.publish(process, artifacts, config, worktree) read each committed artifact's key with brief_key.key_of from the parse of the text it already reads, publish onto it, and update both call sites.
+    - Add PLANNING = "planning" to item_update, first in STATUSES; factor announce_item_status and item_status_would_be_sent so the run's moments pass brief_key.key_of(story) and state_story_id(story) through a key-and-id form; add a plan_approval function for the planning move that calls that form and prints the line; call it in l5-plan immediately before plan_commit.snapshot and the session.
+    - In both copies of github.sh, add the planning) case and PLANNING_OPTION="${L5_ITEM_PLANNING_OPTION:-Planning}", and rewrite the header and the comments without counts.
+    - Move harness_config.load_workflow, with its refusal, above story_ids.reserve in main().
+    - Correct the remaining statements the description names as made untrue.
+  likely_file_changes:
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: The lookup by the id a plan carries, its refusals, the shared reading of a tree and the shared command sentence, publishing onto the artifact's own key, the planning-move function, the planning record's claimed-id field, the claim helper, and the docstrings the change makes untrue.
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: Rows listed by the id a waiting plan carries, a tree on its story's branch with the plan uncommitted listed as waiting, and its docstring.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: The planning token, first in STATUSES, and the docstring and comments rewritten without counts.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The status move factored to take a key and a story id, and the comments and docstring rewritten without counts.
+    - file: orchestration/brief_key.py
+      stage: implementer
+      reason: The module docstring's count of the things that read the field and its statement about which place publishes under the artifact's key.
+    - file: orchestration/story_ids.py
+      stage: implementer
+      reason: The module docstring's statement that a claim for an artifact carrying another id is always given back.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The claim on a carried id, the outcome hints and corrected messages, the workflow load moved above the reservation, the planning-move call, the publish call, and the docstrings.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: The docstring saying where a waiting plan is found and what the no-terminal refusal says.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The item_update_command description, which counts the tokens and the moments and says the command runs once per artifact.
+    - file: schemas/story.schema.json
+      stage: implementer
+      reason: The brief_key description's statement about which place publishes under which key.
+    - file: schemas/planning-record.schema.json
+      stage: implementer
+      reason: The optional claimed-id field and the description of what l5-run reads the record for.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The item_update comment counting the tokens and the moments.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: The item_update comment, already stale, describing the moments.
+    - file: templates/scripts/github.sh
+      stage: implementer
+      reason: The planning option and case, and the header rewritten without counts.
+    - file: .harness/scripts/github.sh
+      stage: implementer
+      reason: The same change as its template, so the two still differ only in constant values.
+    - file: tests/test_a_waiting_plan_is_found_by_the_id_it_carries.py
+      stage: tester
+      reason: The lookup by the id a plan carries, the held-id rule, the refusals, the rejection's command, the claim on a carried id and the no-remote case.
+    - file: tests/test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py
+      stage: tester
+      reason: Each outcome's sentence, the same sentence at both places, and the corrected messages.
+    - file: tests/test_an_approved_plan_is_published_onto_the_item_it_names.py
+      stage: tester
+      reason: Both approval places, the artifact's own key, a request-text artifact carrying a key, and an artifact carrying none.
+    - file: tests/test_a_brief_moves_to_planning_when_planning_starts.py
+      stage: tester
+      reason: The move before the session, silence with no key or no command, the one-line failure, and the reference script's mapping.
+    - file: tests/test_workflow_selection.py
+      stage: tester
+      reason: An undefined workflow leaves no claimed ref and no worktree behind.
+    - file: tests/test_the_status_lists_every_story_in_flight_wherever_its_work_lives.py
+      stage: tester
+      reason: Rows by the id a waiting plan carries, and a tree on its story's branch read as waiting.
+    - file: tests/test_a_brief_follows_its_story.py
+      stage: tester
+      reason: The pinned token list rewritten to accept any vocabulary, question counts on --brief sessions, and names and docstrings saying three.
+    - file: tests/test_a_planned_story_is_published_onto_its_item.py
+      stage: tester
+      reason: Question counts on --brief sessions and the seam importers' reason strings.
+    - file: tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+      stage: tester
+      reason: The docstring saying the ids agree.
+    - file: tests/test_plan_run_offer.py
+      stage: tester
+      reason: The headless refusal's line count and its assertion that no command is printed.
+    - file: tests/test_plan_assignment_refusal.py
+      stage: tester
+      reason: The assertion on the refusal's closing lines.
+    - file: tests/test_planning_runs_on_its_own_worktree.py
+      stage: tester
+      reason: The id-mismatch test now also sees the claim on the carried id.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The item_update entry, the status-listing section, the rejection paragraph, the run-time approval section with its What is left paragraph, the publish section, and the moments section with its heading and every reference to it.
+
+scope:
+  modify:
+    - orchestration/plan_approval.py
+    - orchestration/run_status.py
+    - orchestration/item_update.py
+    - orchestration/story_coordinator.py
+    - orchestration/brief_key.py
+    - orchestration/story_ids.py
+    - scripts/l5-plan
+    - scripts/l5-run
+    - schemas/harness-config.schema.json
+    - schemas/story.schema.json
+    - schemas/planning-record.schema.json
+    - templates/config.yaml
+    - templates/scripts/github.sh
+    - .harness/scripts/github.sh
+    - .harness/config.yaml
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/plan_mandate.py (how a mandate is stamped, recorded and discarded stays the same at both approval places; this story changes only what is said around those acts)
+    - orchestration/worktrees.py (it is the one place that derives where a branch's worktree lives; the lookup and the claim use it as it stands)
+    - orchestration/plan_commit.py (which files a session caused to appear, and how they are committed and pushed, stay as they are, so both places still commit exactly the session's artifacts)
+    - orchestration/plan_validation.py (the plan-time checks stay identical at both approval places, which is what makes a plan approved at a run equal to one approved at planning)
+    - orchestration/plan_run_offer.py (it is the one place that composes the command a run is started with; the shared sentence builds on it rather than spelling its own)
+    - prompts/planner.md (the planner is still told the reserved id and still told to write it; this story handles a session that did not, without changing what the planner is asked)
+    - orchestration/target_init.py (its count names the reference script's jobs, not the moments, and stays true)
+    - .github/workflows/close-brief-on-merge.yml (it names ready_to_merge as the last moment, which stays true)
+    - .harness/scripts/close-brief.sh (it names ready_to_merge as the last moment, which stays true)
+    - README.md (the status-listing states it names are unchanged, and this story adds no state)
+
+verification_requirements:
+  - Confirm each acceptance criterion against the new and adapted tests and the run's evidence.
+  - Confirm each new test asks a question the old behaviour answers differently, so that reverting the change would fail it.
+  - Confirm that no contract text the description names states a count of the moments or statuses.
+  - Confirm that the suite run the coordinator records passes, the existing tests included.
+
+constraints:
+  - Where the plan carries the reserved id, finding, offering, approving, placing and listing it behave as they do today.
+  - The outcome hints change only what an outcome prints - what it stamps, commits, pushes, keeps or removes, and its exit status, stay as they are.
+  - The rejection keeps its form - the lines it prints and their order - with its command naming the id the plan carries.
+  - l5-plan does not import item_update, does not call an approval act itself, and defines no wrapper of its own; each act keeps its one wrapper in plan_approval, and both places call it.
+  - Only plan_approval.py and story_coordinator.py import item_update.
+  - Which key is recorded on an artifact, the rule that an artifact already carrying one keeps it, and the commit and the push are unchanged.
+  - A planning move that does not succeed refuses nothing, and an abandoned session leaves its item in Planning.
+  - Only planning claims a carried id; the run-time approval claims nothing.
+  - No test pins the status vocabulary, an option name or the item command's bound.
+  - The installed copy of the reference script differs from its template only in constant values.
+  - orchestration/story_ids.py, orchestration/brief_key.py and schemas/story.schema.json change only in the sentences this story makes untrue.
+  - New validation modules are named for the behaviour they validate.
+
+gaps_left:
+  - A planning session that writes more than one plan commits them all on the first plan's branch and prints a run command for each, but only the first command finds anything, and the run-time approval places a session's plans together the same way (left because it waits on a decision the developer chooses not to make now - whether planning refuses a session that writes several plans, or gives each plan its own branch)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-15 16:03:41
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 419

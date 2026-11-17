@@ -1,9 +1,9 @@
-"""story-127 validation: a story carries its brief's key, and three moments
-move the item's status.
+"""story-127 validation: a story carries its brief's key, and moments in its
+life move the item's status.
 
 A brief filed in a tracker is what a human looks at to know what is happening,
 and before this story its status never moved. This story records the brief's
-key on the story artifact and has three moments say where the work has got to:
+key on the story artifact and has moments say where the work has got to:
 `planned`, on the invocation a planning session already makes; `in_progress`,
 at the start of a fresh run; and `ready_to_merge`, at the completion — since
 story-226 only once the completed run's push of its branch has landed, or
@@ -12,7 +12,11 @@ which `tests/test_a_completed_run_pushes_its_branch.py` holds. The targets
 this module runs have no remote, so each of its completions sends the status
 as it always has. What a token *means* stays the invoked command's business —
 the harness knows a key and which moment was reached, and reads no status
-back.
+back. story-231 added a moment before all of these, the move to planning a
+brief-driven session sends as it opens, which
+`tests/test_a_brief_moves_to_planning_when_planning_starts.py` holds; here it
+is the status-only question a brief-driven session now asks before the
+publish, and the publish is told apart from it by the document it carries.
 
 Written from the acceptance criteria rather than from the implementation, at
 three altitudes:
@@ -26,7 +30,7 @@ three altitudes:
     command receives and what every way of failing comes back as are read at
     the command rather than off the source.
 
-  * **the three call sites** — the real `scripts/l5-plan` driven end to end
+  * **the call sites** — the real `scripts/l5-plan` driven end to end
     against a throwaway repository, and real coordinator runs driven through a
     fake agent runner against a target this module built under a workflow it
     built. What was invoked, with what, on which entries, and where each site
@@ -66,7 +70,7 @@ demonstration:
     beside a description composed here that denies it, and beside one composed
     here that states it in words neither shipped text uses.
 
-Every sentence those three are demonstrated against is written in this module
+Every sentence those checks are demonstrated against is written in this module
 rather than resolved out of the repository's history, which moves under a
 rebase and is not a property of what the harness says.
 
@@ -132,9 +136,11 @@ from test_a_planned_story_is_published_onto_its_item import (  # noqa: F401
     a_publishing_target,
     committed_artifact,
     exits,
+    one_publish,
     one_question,
     plan_session,
     prints_nothing,
+    publishes_asked,
     questions_asked,
     recording,
     sleeps_forever,
@@ -155,7 +161,7 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
 )
 
 #: What the modules say about themselves, so this file spells neither the
-#: field's name nor any of the three tokens of its own.
+#: field's name nor any of the tokens of its own.
 FIELD = brief_key.FIELD
 TOKENS = item_update.STATUSES
 
@@ -356,14 +362,26 @@ def test_the_spelling_scan_reports_a_second_speller(tmp_path):
 
 
 # ==========================================================================
-# 2. The three tokens, and what the harness knows about them
+# 2. The tokens, and what the harness knows about them
 # ==========================================================================
 
 
-def test_the_three_moments_are_three_distinct_tokens():
-    assert TOKENS == (item_update.PLANNED, item_update.IN_PROGRESS,
-                      item_update.READY_TO_MERGE)
+def test_the_moments_are_distinct_tokens_and_every_one_sent_is_among_them():
+    """Whatever the vocabulary is, each word in it is a distinct, non-empty
+    token, and every moment a call site sends is one of them.
+
+    story-127 held the list to the exact tokens it shipped with, which made
+    adding a moment a red suite with nothing broken; story-231 added one. What
+    the list is for is that the words a call site sends and the words a
+    target's script reads are one vocabulary, so that is what is held: the
+    names the call sites send by are read off the module, never spelled here.
+    """
+    assert TOKENS
+    assert all(isinstance(token, str) and token for token in TOKENS), TOKENS
     assert len(set(TOKENS)) == len(TOKENS)
+    sent = (item_update.PLANNING, item_update.PLANNED, item_update.IN_PROGRESS,
+            item_update.READY_TO_MERGE)
+    assert set(sent) <= set(TOKENS), (sent, TOKENS)
 
 
 @pytest.mark.parametrize("token", TOKENS)
@@ -572,7 +590,12 @@ def test_a_rejected_session_records_no_key_and_publishes_nothing(
 
     left = kept_worktree_in(output) / relative_artifact()
     assert FIELD not in left.read_text(encoding="utf-8")
-    assert questions_asked(publishing.questions) == []
+    # Since story-231 the session's item is moved to planning before it opens,
+    # so the command was asked one status-only question; what this holds is
+    # that nothing was published. The control for that absence is the
+    # approved session below, whose publish the same reading finds.
+    assert publishes_asked(publishing.questions) == []
+    assert len(questions_asked(publishing.questions)) == 1
 
 
 def test_an_artifact_the_validation_refused_is_left_carrying_the_key(
@@ -593,7 +616,8 @@ def test_an_artifact_the_validation_refused_is_left_carrying_the_key(
     text = left.read_text(encoding="utf-8")
     assert text.startswith(REFUSED_ARTIFACT)
     assert text.strip().splitlines()[-1] == f"{FIELD}: {KEY}"
-    assert questions_asked(publishing.questions) == []
+    assert publishes_asked(publishing.questions) == []
+    assert len(questions_asked(publishing.questions)) == 1
     # The refusal was the validation's rather than this fixture's good luck:
     # the artifact as it was left, stamp and key and all, still has something
     # wrong with it, and the removed section is what it is.
@@ -603,12 +627,17 @@ def test_an_artifact_the_validation_refused_is_left_carrying_the_key(
 
 def test_the_planning_session_moves_the_item_on_the_publish_it_already_makes(
         publishing, planning_harness):
-    """One item edit happens where one happened before: the single question
-    carries the projection and the planned token together."""
+    """One item edit happens where one happened before: the single publish
+    carries the projection and the planned token together.
+
+    Since story-231 the session also moved the item to planning as it opened,
+    a question of its own carrying no document; that one is the planning
+    move's subject, and is left out here by the document it does not carry.
+    """
     status, output = plan_session(publishing, planning_harness, "--brief", KEY)
     assert status == 0, output
 
-    question = one_question(publishing.questions)
+    question = one_publish(publishing.questions)
     document = question["document"]
     assert document["status"] == item_update.PLANNED
     assert document["key"] == KEY
@@ -1220,7 +1249,7 @@ def script_configuration() -> tuple[dict[str, str], dict[str, str]]:
     token's option comes out of.
 
     Returns the constants by name, each mapped to the variable it is read
-    from, and the three tokens mapped to those variables — so a board that
+    from, and the tokens mapped to those variables — so a board that
     spells its columns differently is a configuration here exactly as the
     script's header says it is.
     """
@@ -1232,7 +1261,7 @@ def script_configuration() -> tuple[dict[str, str], dict[str, str]]:
     return constants, tokens
 
 
-def test_the_script_knows_an_option_for_each_of_the_three_tokens():
+def test_the_script_knows_an_option_for_each_token():
     """And for no others: what the script knows about a token is which column
     it names, so the vocabulary the harness sends and the vocabulary the
     reference honours are the same vocabulary."""
@@ -1265,13 +1294,16 @@ def board_environment(ledger: Path) -> tuple[dict, dict]:
     """What to tell the script about the stub's board, and which option each
     token then names on it.
 
-    The three tokens are pointed at three of the board's own options, in the
-    order the board offers them, so this module names no column of its own and
-    a script that had confused two tokens would be moving an item to the wrong
-    one of three rather than to the only one there is.
+    Each token is pointed at one of the board's own options, in the order the
+    board offers them, so this module names no column of its own and a script
+    that had confused two tokens would be moving an item to the wrong one
+    rather than to the only one there is. The board has to offer an option for
+    every token, which is asserted rather than left to a short zip.
     """
     constants, tokens = script_configuration()
-    options = dict(zip(TOKENS, board_status_options(ledger)))
+    offered = board_status_options(ledger)
+    assert len(offered) >= len(TOKENS), (offered, TOKENS)
+    options = dict(zip(TOKENS, offered))
     environment = {
         constants[PROJECT_CONSTANT]: THIS_TARGETS_PROJECT,
         constants[PROJECT_OWNER_CONSTANT]: THIS_TARGETS_PROJECT_OWNER,

@@ -30,19 +30,25 @@ and named in the story's description as prose by the planner. Planning still
 happens the way it always has: the interview happens, the developer approves,
 and the mandate is stamped from what this process observed them answer.
 
-On that same path the brief's key is recorded on the artifact — after the
-approval, so a rejected session's artifact is left exactly as the session wrote
-it, and before the validation, so what is checked and committed is what carries
-the key — and the planned story is published back onto the item it was planned
-from, after the push has landed and before the run offer, so no projection ever
-names a story that exists only in one clone. What is published is a copy
-stamped with the story id it was taken from, saying that the artifact in the
+On that same path the brief's item is moved to planning immediately before the
+session opens — one status-only question carrying the reserved id, through
+orchestration's wrapper over the coordinator's own status move, which says one
+line where it does not succeed and refuses nothing — and the brief's key is
+recorded on the artifact: after the approval, so a rejected session's artifact
+is left exactly as the session wrote it, and before the validation, so what is
+checked and committed is what carries the key. Each committed artifact is then
+published onto the item its own brief key names, after the push has landed and
+before the run offer, so no projection ever names a story that exists only in
+one clone; an artifact carrying no key is published nowhere, and the run-time
+approval publishes through the same call. What is published is a copy stamped
+with the story id it was taken from, saying that the artifact in the
 repository is what runs and that an edit made on the item reaches nothing; a
-run reads it back on no path. That same invocation moves the item to planned,
-rather than a second one: one item edit happens where one happened before, and
-a publish that fails moves no status either. A publish that fails prints one
-line and changes this script's exit status on no path — the commit and the push
-have already landed, and neither is reconsidered on a tracker's answer.
+run reads it back on no path. That same invocation tells the tracker the story
+is planned, so the document and the planned status share one invocation; a
+status the command cannot honour leaves the projection on the item and is one
+failure line. A publish that fails changes this script's exit status on no path
+— the commit and the push have already landed, and neither is reconsidered on a
+tracker's answer.
 
 A brief names the workflow it should be planned under, so on that path the
 workflow selector is not invoked: the brief's workflow is the proposal, put to
@@ -52,9 +58,9 @@ this script says which it used and that the brief named another.
 
 --workflow states the workflow the planner is rendered against, so the stage
 facts injected into the prompt are the facts of the workflow the story will
-actually run under. A name with no definition refuses before the session
-starts, and an artifact naming another workflow is refused when the session
-ends.
+actually run under. A name with no definition refuses before any id is
+reserved and before the worktree is created, and an artifact naming another
+workflow is refused when the session ends.
 
 Without --workflow, planning runs in two phases. The planner is invoked first
 against prompts/workflow-selector.md, which carries the request and what each
@@ -94,8 +100,16 @@ later.
 
 A rejection stamps nothing, commits nothing and pushes nothing, removes
 nothing, and says where the artifacts are, what removes them, and that
-running the story with l5-run from a terminal offers the plan for approval
-again. That works because, right after creating the planning worktree, this
+running the story with l5-run from a terminal, under the id the plan carries,
+offers the plan for approval again. Every other outcome that leaves the plan
+uncommitted says the same sentence, composed by orchestration and printed by
+l5-run too, and names anything it left that would stop that command asking.
+
+Where the session's plan carries an id other than the one this invocation
+reserved, that id is claimed on the remote and recorded in the planning
+record as soon as the artifacts are known, and only then is the reserved claim
+given back; where that cannot be done the reserved claim is kept, nothing is
+asked, and the plan has to carry the reserved id first. That works because, right after creating the planning worktree, this
 script leaves a record of the workflow the session is rendered against and
 the brief key it was given in that worktree's own git directory, and holds a
 lock there until it exits so no run offers a plan whose session is still
@@ -284,6 +298,13 @@ def main() -> None:
         if selected is None:
             sys.exit(1)
     workflow_name = selected
+    # The definition is loaded here, above the reservation and the worktree,
+    # so a name with no definition refuses with nothing claimed on the remote
+    # and no worktree directory made.
+    try:
+        workflow = harness_config.load_workflow(HARNESS_ROOT, workflow_name, config)
+    except harness_config.UnknownWorkflow as unknown:
+        sys.exit(story_coordinator.refuse_unknown_workflow(unknown))
     # The id this session plans, reserved before the session starts by pushing
     # the story branch's ref with a claim that succeeds only where the ref does
     # not already exist. Two clones can therefore never plan the same id: the
@@ -349,10 +370,6 @@ def main() -> None:
     )
     for problem in build_state.problems:
         print(f"l5-plan: {problem}")
-    try:
-        workflow = harness_config.load_workflow(HARNESS_ROOT, workflow_name, config)
-    except harness_config.UnknownWorkflow as unknown:
-        sys.exit(story_coordinator.refuse_unknown_workflow(unknown))
     rules = harness_config.load_rules(HARNESS_ROOT)
     # The planner is not a workflow stage, so no coordinator renders its
     # template. Render it here against the same schema and workflow context
@@ -409,6 +426,17 @@ def main() -> None:
     # inherited, so the developer's terminal is the session's terminal. Its
     # working directory is the worktree, which is what makes the session write
     # its artifact there rather than into the developer's own checkout.
+    #
+    # Immediately before it, every check that can refuse having passed and the
+    # worktree existing, the brief's item is moved to planning, carrying the id
+    # this session reserved. One status-only question through orchestration's
+    # wrapper over the coordinator's own status move; a session planned from
+    # request text, or a target configuring no item-update command, invokes
+    # nothing and says nothing, and a move that does not succeed is one line
+    # and refuses nothing.
+    plan_approval.move_to_planning(
+        PROCESS, brief_key, reservation.story_id, config, worktree
+    )
     before = plan_commit.snapshot(stories_dir)
     try:
         status = subprocess.run(
@@ -481,29 +509,23 @@ def main() -> None:
 def release_claim(
     invoked_root: Path, remote: str, reservation, why: str
 ) -> None:
-    """Give back a reservation no plan commit consumed, and say what happened.
+    """Give back a reservation no plan commit will consume, and say what happened.
 
     A claim is consumed by the plan commit that is pushed onto the ref it
-    reserved, so a successful session releases nothing. Anything else — a
-    session that wrote no artifact, an artifact carrying a different id, a
-    worktree that could not be created — leaves a ref nobody can ever use
-    again, so it is given back. A release that could not be made is reported
-    rather than passed over: an unreleased claim is a silently burnt id.
+    reserved, so a successful session releases nothing. A session that wrote
+    no artifact, and a worktree that could not be created, leave a ref nobody
+    can ever use again, so it is given back. A session whose artifact carries
+    another id has its reservation given back too, but only once the id the
+    artifact carries is claimed and recorded in its place, by
+    `plan_approval.hold_carried_id`. The release and its wording are
+    orchestration's `give_back`; a release that could not be made is reported
+    rather than passed over, because an unreleased claim is a silently burnt id.
     """
     if reservation is None or reservation.local:
         return
-    released = story_ids.release(invoked_root, remote, reservation.branch)
-    if released.released:
-        print(
-            f"l5-plan: released the claim on {reservation.story_id} "
-            f"({released.branch} on {released.remote}); {why}."
-        )
-    else:
-        print(
-            f"l5-plan: could not release the claim on {reservation.story_id} "
-            f"({released.branch} on {released.remote}): {released.detail}. "
-            f"That id is reserved and unused until the ref is deleted."
-        )
+    plan_approval.give_back(
+        PROCESS, invoked_root, remote, reservation.story_id, reservation.branch, why
+    )
 
 
 def refuse_unreachable_remote(remote: str, detail: str) -> int:
@@ -845,6 +867,15 @@ def report(
     there, and the developer's own checkout — `invoked_root` — is only ever
     asked to create and remove the worktree and to give back a claim.
 
+    As soon as the artifacts are known, a worktree whose plan carries an id
+    other than the reserved one is made to hold the carried id, through
+    `plan_approval.hold_carried_id`, before anything is asked. Every outcome
+    below that leaves the plan uncommitted ends with `plan_approval.offer_lines`:
+    the sentence naming the command that offers the plan, for the id the
+    run-time lookup will offer the session's plans under — the reserved id
+    where any artifact carries it, and otherwise the id the first carries —
+    and whatever this outcome left that would stop that command.
+
     Cleanup is conditional on the push having landed, and nothing here removes
     a worktree there is any reason to keep. A push that landed and a run offer
     that was declined removes it; a push that failed keeps it and names it,
@@ -853,6 +884,10 @@ def report(
     because there is nothing in it.
     """
     artifacts = plan_commit.new_artifacts(stories_dir, before)
+    # The commit the worktree was cut from, taken before anything is committed,
+    # so an outcome that fails after a commit can name every commit on top of
+    # it as something that stands in the way of approving the plan later.
+    cut_at = plan_approval.head_of(target_root)
     if not artifacts:
         print("l5-plan: the session added no story artifact; committed nothing.")
         release_claim(
@@ -888,6 +923,67 @@ def report(
         path: story_coordinator.story_title(parsed)
         for path, parsed in parses.items()
     }
+    # The id the first artifact carries, which an approved session's branch is
+    # named for. A session that wrote several plans is branched as the first.
+    carried = artifacts[0].stem
+    # The id running the story from a terminal offers this session's plans
+    # under, which every outcome below that leaves them uncommitted names in the
+    # command it gives. The run-time lookup offers a planning worktree's plans
+    # under the id that worktree holds: the reserved id where any artifact
+    # carries it, and otherwise the id the first artifact carries, which is
+    # claimed for it below. Naming the first artifact's id where the reserved
+    # id is among several would name a command that refuses rather than asks.
+    offered = (
+        reservation.story_id
+        if reservation is not None
+        and reservation.story_id in {artifact.stem for artifact in artifacts}
+        else carried
+    )
+    # Where no artifact carries the id this invocation reserved, the worktree is
+    # made to hold the id the plan carries, here, before anything is asked and
+    # whatever the outcome below: the carried id is claimed on the remote and
+    # recorded in the planning record, and only then is the reserved claim
+    # given back. So a plan rejected here is found and offered later under the
+    # id it carries, and one approved later — at either place — is pushed onto
+    # a ref planning itself claimed rather than one another session holds.
+    # Where the claim or the record cannot be made, whatever was claimed is
+    # given back, the reserved claim and the worktree are kept, nothing is
+    # asked or stamped, and the plan has to carry the reserved id first.
+    if reservation is not None and reservation.story_id not in {
+        artifact.stem for artifact in artifacts
+    }:
+        if not plan_approval.hold_carried_id(
+            PROCESS,
+            invoked_root or target_root,
+            target_root,
+            config or {},
+            "" if reservation.local else remote,
+            reservation.story_id,
+            carried,
+            selected,
+            brief_key,
+        ):
+            reserved = reservation.story_id
+            story_coordinator.refuse(
+                f"l5-plan could not make the planning worktree hold {carried}, "
+                f"the id its plan carries:",
+                [
+                    f"the session wrote "
+                    f"{', '.join(artifact.stem for artifact in artifacts)}, not "
+                    f"the reserved {reserved}, and the claim on {carried} or "
+                    f"its record could not be made"
+                ],
+                f"The claim on {reserved} is kept, and so is the worktree; "
+                f"nothing was asked, stamped, committed or pushed.",
+            )
+            print(
+                f"l5-plan: the plan must carry {reserved} before running "
+                f"{reserved} offers it: rename it to {reserved} and give it "
+                f"that id, and then, "
+                f"{plan_approval.offer_sentence(HARNESS_ROOT, reserved, base)}"
+            )
+            keep_worktree(target_root, "the artifacts are in it, unstamped")
+            return 1
     # The mandate is stamped between the snapshot and the validation, so the
     # artifact the validation is handed is the artifact the coordinator would
     # run: a block appended afterwards would be a block the plan-time check
@@ -902,6 +998,9 @@ def report(
     conferred: list = []
     if written and not stamping:
         status = refuse_session_block(written, artifacts)
+        print("\n".join(plan_approval.offer_lines(
+            PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
+        )))
         keep_worktree(target_root, "the artifacts are in it, unstamped")
         return status
     if stamping:
@@ -913,12 +1012,7 @@ def report(
         # everything in the tree to re-run from, and is cheaper than validating
         # against a second, relaxed spelling of the schema.
         if not plan_approval.approve(PROCESS, plans):
-            status = reject(
-                artifacts,
-                written,
-                reservation.story_id if reservation is not None else artifacts[0].stem,
-                base,
-            )
+            status = reject(artifacts, written, offered, base)
             keep_worktree(target_root, "the artifacts are in it, unstamped")
             return status
         # Read after the answer rather than before the question, so conferred_at
@@ -937,6 +1031,9 @@ def report(
                 f"{', '.join(str(path) for path in artifacts)} "
                 "remain in the working tree."
             )
+            print("\n".join(plan_approval.offer_lines(
+                PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
+            )))
             keep_worktree(target_root, "the artifacts are in it")
             return 1
         # The brief's key goes onto the artifact here, beside the stamp: after
@@ -978,15 +1075,19 @@ def report(
             # this work and no block was written.
             print(
                 "l5-plan: no mandate was stamped, because there was no "
-                "terminal here and therefore no human present to confer one. "
-                "Plan from a terminal, or have the authorizing act observed "
-                "some other way; nothing writes the block on an agent's word."
+                "terminal here and therefore no human present to confer one; "
+                "nothing writes the block on an agent's word. Running the "
+                "story from a terminal offers the plan for approval, which is "
+                "where a person confers it."
             )
         print(
             "l5-plan: committed nothing; "
             f"{', '.join(str(path) for path in artifacts)} "
             "remain in the working tree."
         )
+        print("\n".join(plan_approval.offer_lines(
+            PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
+        )))
         keep_worktree(target_root, "the artifacts are in it, waiting on repair")
         return 1
     # The conferring record is written here, once the checks have passed,
@@ -999,18 +1100,20 @@ def report(
             f"{', '.join(str(path) for path in artifacts)} "
             "remain in the working tree, stamped."
         )
+        print("\n".join(plan_approval.offer_lines(
+            PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
+        )))
         keep_worktree(target_root, "the artifacts are in it")
         return 1
-    # The branch is named here, from the id the artifact carries rather than
-    # from the id this invocation reserved, because the artifact is what the run
-    # will be about. Where the two disagree the disagreement is reported, the
-    # branch still carries the artifact's id, and the claim nothing consumed is
-    # released.
+    # The branch is named here, from the id the artifact carries, because the
+    # artifact is what the run will be about. Where that is not the id this
+    # invocation reserved, the carried id was claimed and the reserved claim
+    # given back above, before anything was asked; the branching is said here.
     #
     # The base check the run-time pre-flight makes is not repeated here: this
     # worktree was cut from the base above the session and stands where it was
     # cut, so there is nothing left for it to establish.
-    story_id = artifacts[0].stem
+    story_id = carried
     branch = story_coordinator.story_branch(config or {}, story_id)
     if reservation is not None and reservation.story_id not in {
         artifact.stem for artifact in artifacts
@@ -1019,22 +1122,20 @@ def report(
             f"l5-plan: the session wrote "
             f"{', '.join(artifact.stem for artifact in artifacts)}, not the "
             f"reserved {reservation.story_id}; branching as {branch}, which is "
-            f"the id the artifact carries."
-        )
-        release_claim(
-            invoked_root or target_root,
-            remote,
-            reservation,
-            "the artifact carries another id",
+            f"the id the artifact carries and the id claimed for it."
         )
     named = worktrees.create_branch(target_root, branch)
     if named:
         story_coordinator.refuse(
             f"l5-plan could not name the branch {branch} in {target_root}:",
             named,
-            "The plan is written and unstamped work is in that worktree; "
-            "committed nothing and pushed nothing.",
+            "The plan is written and stamped and its conferring record is "
+            "written, in that worktree; committed nothing and pushed nothing.",
         )
+        print("\n".join(plan_approval.offer_lines(
+            PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
+        )))
+        keep_worktree(target_root, "the artifacts are in it, stamped")
         return 1
     # The conferring records go in first, so the artifact commit is still the
     # branch tip and still says what it always said, and so the versioned
@@ -1043,6 +1144,14 @@ def report(
     if not plan_approval.commit(
         PROCESS, target_root, config or {}, artifacts, conferred, HARNESS_ROOT
     ):
+        print(
+            f"l5-plan: pushed nothing; whatever was committed is on {branch} in "
+            f"{target_root}, and the plan is there uncommitted."
+        )
+        print("\n".join(plan_approval.offer_lines(
+            PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts, cut_at
+        )))
+        keep_worktree(target_root, "the artifacts are in it")
         return 1
     # The remote this invocation already resolved, in the developer's own
     # checkout, and reserved the id against. The worktree's story branch tracks
@@ -1056,8 +1165,11 @@ def report(
     # projection ever names a story that exists only in one clone, and before
     # the run offer, so it is done whether or not the developer runs the story
     # now. A commit that failed and a push that failed each returned above and
-    # publish nothing.
-    plan_approval.publish(PROCESS, brief_key, artifacts, config or {}, target_root)
+    # publish nothing. Each artifact is published onto the item its own
+    # committed brief key names, exactly as the run-time approval publishes:
+    # one where the session wrote a key of its own goes onto that item, and
+    # the item --brief named stays in planning, as an abandoned session's does.
+    plan_approval.publish(PROCESS, artifacts, config or {}, target_root)
     return offer(
         artifacts,
         base,
@@ -1114,7 +1226,8 @@ def refuse_session_block(written: Sequence[Path], artifacts: Sequence[Path]) -> 
     has nothing to say about this one — it would resolve the block and permit
     the run, which is the forgery this closes — so there is no second wording
     for it to agree with, and what the message owes instead is where the
-    repair is.
+    repair is: running the story from a terminal offers the plan for approval,
+    and the caller follows this with the sentence naming that command.
     """
     story_coordinator.refuse(
         "l5-plan will not confer a mandate on an artifact that arrived with one:",
@@ -1124,9 +1237,9 @@ def refuse_session_block(written: Sequence[Path], artifacts: Sequence[Path]) -> 
             for path in written
         ],
         "There is no terminal here, so there is no developer to put that block "
-        "to and nothing discards it on an agent's word. Plan from a terminal, "
-        "where approving the plan is what discards it and stamps what this "
-        "process saw.",
+        "to and nothing discards it on an agent's word. Running the story from "
+        "a terminal offers the plan for approval, where approving it is what "
+        "discards that block and stamps what was seen.",
     )
     print(
         "l5-plan: stamped nothing and committed nothing; "
@@ -1147,9 +1260,11 @@ def reject(
     Nothing is stamped, written, committed or pushed, and nothing is removed —
     including a session-written block, because leave-and-warn leaves
     everything. The plan stays in the planning worktree, where running the
-    story from a terminal finds it and offers it for approval again; the
-    command that does so is spelled by the run offer, so what is printed is
-    what the offer would have started. The command that removes the artifacts
+    story from a terminal finds it by the id the worktree holds — `story_id`,
+    the id the session's plans are offered under — and offers it for approval
+    again; the sentence naming that command is
+    orchestration's `offer_sentence`, the one the run-time approval prints, so
+    what is printed is what the offer would have started. The command that removes the artifacts
     is handed over rather than run, following the PAUSE_UNDO_COMMAND idiom: a
     destructive default belongs behind an explicit flag, and this adds none.
     """
@@ -1162,11 +1277,7 @@ def reject(
             f"l5-plan: the {plan_mandate.MANDATE_KEY} block the session wrote "
             f"is left where it is; nothing was removed."
         )
-    print(
-        f"l5-plan: to approve the plan later, run "
-        f"{plan_run_offer.run_command(HARNESS_ROOT, story_id, base)} from a "
-        f"terminal; it shows the plan again and asks."
-    )
+    print(f"l5-plan: {plan_approval.offer_sentence(HARNESS_ROOT, story_id, base)}")
     print(
         f"l5-plan: remove them with: "
         f"{plan_mandate.REMOVE_COMMAND} {' '.join(paths)}"

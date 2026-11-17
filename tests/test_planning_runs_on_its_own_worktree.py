@@ -20,7 +20,9 @@ import pytest
 
 import conftest
 import harness_config
+import plan_approval
 import plan_commit
+import plan_mandate
 import story_coordinator
 import story_ids
 import worktrees
@@ -482,6 +484,12 @@ def test_an_artifact_carrying_another_id_branches_on_it_and_releases_the_claim(
     id, and the claim nothing consumed is given back rather than left as a
     silently burnt id.
 
+    Since story-231 the artifact's id is claimed in the reserved id's place, so
+    the plan push lands on a ref planning itself made rather than one another
+    session could hold, and both the claim and the give-back happen as soon as
+    the artifacts are known — before the approval is asked, so a plan rejected
+    there is still held under the id it carries.
+
     The control is the agreeing path in the same reading — a second target
     whose session writes the id it was reserved — where the same three
     questions answer the other way: no disagreement is reported, nothing is
@@ -510,6 +518,13 @@ def test_an_artifact_carrying_another_id_branches_on_it_and_releases_the_claim(
     assert f"refs/heads/{disagreeing.story_branch(reserved)}" \
         not in remote_refs(disagreeing.remote)
     assert "released the claim on " + reserved in result.stdout
+    # (d) the claim on the artifact's id was made, and the reserved claim given
+    # back, before the approval was asked.
+    asked = result.stdout.index(plan_approval.question(plan_mandate.RECORDED_BY))
+    claimed = result.stdout.index(
+        f"claimed story-777 on origin as {disagreeing.story_branch('story-777')}")
+    released = result.stdout.index("released the claim on " + reserved)
+    assert claimed < released < asked, result.stdout
 
     # The control: the agreeing path, where each of the three answers inverts.
     agreeing = build_target(tmp_path / "agreeing")
@@ -520,6 +535,8 @@ def test_an_artifact_carrying_another_id_branches_on_it_and_releases_the_claim(
     assert control.stdout.split("l5-plan: reserved ")[1].split()[0] == "story-001"
     assert "the id the artifact carries" not in control.stdout
     assert "released the claim" not in control.stdout
+    assert "claimed story-001" not in control.stdout
+    assert plan_approval.question(plan_mandate.RECORDED_BY) in control.stdout
     assert set(remote_refs(agreeing.remote)) - also_before \
         == {f"refs/heads/{agreeing.story_branch('story-001')}"}
     landed = subprocess.run(
