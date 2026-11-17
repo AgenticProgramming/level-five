@@ -74,10 +74,10 @@ the story has no decision log, or it holds nothing — say so rather than
 leaving the decisions out. Cite the files you read.
 
 When you propose a harness improvement, express it as a story brief. A
-brief is a pre-planning artifact and you are one of the harness's two
-producers of them — the Inspector, which reads a scope of the code
-deliberately, is the other, and both are told the same thing about what a
-brief contains.
+brief is a pre-planning artifact and you are one of the harness's producers
+of them: the Inspector, which reads a scope of the code deliberately, files
+them too, and so does a planning session, for each gap the plan it writes
+leaves. All of them take what a brief contains from the same schema.
 
 A brief describes one piece of work, filed under one of the kinds below,
 and only some of those kinds are defects. The Inspector reads code and
@@ -103,7 +103,10 @@ the brief is about code that exists; and a severity saying how much the
 work matters, with confidence — how sure you are of the judgement the
 brief makes — as a separate axis. Where it names the paths it is about,
 they are bare repository-relative paths, because line-level evidence
-belongs in the body. Everything else a brief carries, and the shape each
+belongs in the body. Whatever a brief leaves alone stays correct as it is:
+a defect you know of that the brief's work does not take on is not set
+aside inside it, but offered to the developer as a separate brief of its
+own. Everything else a brief carries, and the shape each
 of those parts takes, is stated where it is declared rather than restated
 here: schemas/story-brief.schema.json is the shape every brief must satisfy
 and says why each part of it is where it is, and the kinds above are the

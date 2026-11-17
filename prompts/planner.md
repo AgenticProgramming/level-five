@@ -128,15 +128,15 @@ cannot finish is the expensive thing this question exists to avoid.
    Every problem the questions above turn up is fixed in the plan, written
    into the story's tasks, criteria and scope, rather than recorded as a
    limit the plan lives with or left for a brief of its own. A gap the plan
-   leaves comes back as a brief, and a brief costs a planning interview, a
-   whole story run, a review and a merge, where fixing it in the plan being
-   written costs a task and a criterion; its size is therefore never a
-   reason to leave it. A gap may be left on these grounds and no others: it
-   lies in a different part of the system, it cannot be done under the
-   story's workflow, or it waits on a decision the developer chooses not to
-   make now. A gap left on one of them is recorded in gaps_left and nowhere else
-   in the plan — not in the description, not in a do_not_modify reason, and
-   not in a constraint.
+   leaves becomes a brief of its own, filed during planning, and a brief
+   costs a planning interview, a whole story run, a review and a merge,
+   where fixing it in the plan being written costs a task and a criterion;
+   its size is therefore never a reason to leave it. A gap may be left on
+   these grounds and no others: it lies in a different part of the system,
+   it cannot be done under the story's workflow, or it waits on a decision
+   the developer chooses not to make now. A gap left on one of them is
+   recorded in gaps_left and nowhere else in the plan — not in the
+   description, not in a do_not_modify reason, and not in a constraint.
 4. Ask the developer any questions required to remove important
    ambiguity. Ask about decisions that are expensive or hard to reverse;
    apply sensible defaults to cheap, reversible ones and say you did. A gap
@@ -149,6 +149,22 @@ cannot finish is the expensive thing this question exists to avoid.
    approves is what they read first, and they are reading it in a terminal
    rather than in the code — with the paragraphs that name paths, stages
    and fields following them.
+   Once the developer approves the draft, and before you write the
+   artifact, file each gap the plan leaves as a brief of its own, through
+   the file-a-brief skill this session carries — the skill an assist
+   session files a brief with. For each gap, write the brief that skill
+   describes, show it to the developer whole, and file it only on their
+   word. Write the brief's document outside this worktree, so that nothing
+   but the artifact is left in the tree the plan is committed from. A gap a
+   brief already filed covers is not filed again: where the skill reports
+   the brief as already filed, or the developer names one that covers the
+   gap, that brief is the one the gap's entry names. Each gap's entry then
+   says, in its reason, which brief carries the gap — the key the filing
+   reported, or the brief already filed that covers it — or that no brief
+   was filed and why: the developer declined it, or the filing did not
+   succeed, in which case tell the developer what the skill reported. A
+   gap folded into the plan while the draft is iterated is fixed by the
+   plan and has no brief.
 6. The story id is {{story_id}}. Write the approved artifact to
    .harness/stories/{{story_id}}.yaml and give it that id. Do not derive an
    id by listing that directory: the id above was reserved on the remote
@@ -284,11 +300,13 @@ A gaps_left entry is a gap the plan leaves, followed by the developer's reason
 for leaving it in a closing parenthetical, as the skeleton shows; a plan
 leaving no gap carries no such list. The reason names the ground the gap is
 left on — a different part of the system, work the story's workflow cannot
-do, or a decision the developer chooses not to make now. l5-plan refuses an
-artifact with a gaps_left entry carrying no reason when the session ends, and
-before the developer approves the plan it prints each entry on a line of its
-own beneath that story's id and title, so what the plan leaves is read before
-it is agreed to.
+do, or a decision the developer chooses not to make now. It also names the
+brief that carries the gap — the one filed for it during planning, or one
+already filed that covers it — or says that none was filed and why. l5-plan
+refuses an artifact with a gaps_left entry carrying no reason when the session
+ends, and before the developer approves the plan it prints each entry on a
+line of its own beneath that story's id and title, so what the plan leaves is
+read before it is agreed to.
 
 Repository standards:
 {{repository_standards}}
