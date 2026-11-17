@@ -1,0 +1,452 @@
+story:
+  id: story-240
+  title: A gap a verifier finds in code its own story added is finished in the run under a recorded decision, even where no existing source settles the choice
+  description: |
+    When a run's own checking stage, the verifier, finds a gap in code that
+    same run wrote, and closing it needs a design choice the approved plan
+    never made and nothing already written down settles, the run files the
+    gap as a separate brief. It does this even when the gap is the unfinished
+    edge of a feature the run added an hour earlier. That brief cannot be
+    planned until the story merges, and then costs a second plan, run and
+    review for work the first run was already standing in. Story-230 did
+    exactly this: it taught the load guard to follow the names a test module
+    gives a skip's reason, a child-process runner and a clock, and filed the
+    last case — a reason none of those names resolve — as #447, although
+    every line involved was new on its branch.
+
+    This story lets the verifier make that choice itself where the fix stays
+    on lines the story's own branch added, and has the harness prove that
+    from the change itself rather than take the verifier's word for it. The
+    verifier marks the decision as resting on the story's own code, names
+    that code, and records it with low confidence; it does not have to
+    predict which lines the fix will touch. Just before the repair starts,
+    the harness commits the work so far, and it shows the stage making the
+    fix which lines of each file the story added. After the repair it
+    compares what actually changed: every line rewritten or deleted must be
+    one the story added, and every line inserted must sit beside one. A
+    repair that passes becomes a commit of its own, so the developer can see
+    exactly what it changed, and its decision is reported at merge apart
+    from decisions that cite an existing source. A repair that fails, or
+    that the next verification rejects, is put back to the commit made
+    before it, and the finding goes to the backlog as it does today. The
+    check that flags claims about other stories in the architecture document
+    moves onto the same reading of what a story added — measured from where
+    its branch left the base, not from the base's current tip, which can
+    count lines the base changed later as the story's.
+
+    Everything else keeps its rule. A choice about code that predates the
+    story still needs an existing source or is filed, so a run still cannot
+    guess at the design of the existing system. Scope extensions, the
+    do-not-modify bound, declines because the plan says something the fix
+    would contradict, and the filing of a defect a story's new check finds
+    in older code, as #446 is, are untouched. Decisions that cite an
+    existing source are made, recorded and judged exactly as before, and a
+    run that makes no decision on its own code commits exactly as it does
+    today. This story was planned from the brief filed under 451.
+
+    The mark. A repairable finding's decision in
+    schemas/verification-result.schema.json gains an optional field,
+    presence-as-signal on the terms its siblings record, saying the decision
+    rests on the story's own code rather than on an existing source. Its
+    name and shape are the implementer's; the coordinator reads it without
+    reading prose. source still records words — for such a decision, the
+    new code the choice builds on — so the refusal of a decision naming no
+    source stays true of every decision.
+
+    Refusals before anything is spent. In run_story's verifier branch,
+    decision_check refuses a decision carrying the mark, beside the
+    sourceless refusal and through the same seam — RefusedDecision,
+    refusal_reason and decision_refusal_reason, refused_routed_slugs,
+    verdict_after_refusals and the accounting — when the commit the story
+    branch was cut from cannot be established; when a file of its fix that
+    already exists holds no line the story added; or when a repairable
+    finding of the verdict outside that fix names a file of the fix. The fix
+    is the decided finding and every finding whose location names the same
+    slug: the routed slug, or, for a finding the verifier raised itself, the
+    slug of its own its classification carries, which own_finding_key
+    already reads. Each refusal is one decision-refused event and names
+    which of these it was. A decision without the mark is accepted or
+    refused exactly as today.
+
+    What a line the story added means. A line of a file whose text the
+    comparison against the commit the story branch was cut from shows as
+    added — written or rewritten by the story. That commit is the merge base
+    of the run's resolved base, from resolve_base, and the story branch,
+    never the base's current tip, so a line the base changed after the cut
+    is never counted as the story's. A file absent at that commit is the
+    story's throughout. The commit is established in one place, and
+    claim_support_check reads it too: it diffs each configured architecture
+    document against it rather than against resolved_base, so a paragraph
+    the base amended after the cut that the story never touched is no longer
+    read as text the run added. A cut point that cannot be established is
+    reported by the claim-support record as a check that could not run, as
+    a base that does not resolve already is.
+
+    The checkpoint. When the repair block routes a pass carrying an accepted
+    decision with the mark — after the clean-clone check on that verdict, as
+    for every repair pass — the coordinator commits the working tree on the
+    story branch before any stage of the pass is entered. Its subject
+    carries a marker of its own, so neither completion_commits nor
+    escalated_story takes it for theirs, and the coordinator exposes one
+    recognizer for its mid-run commits, as escalated_story is for
+    escalations. The subject does not begin with the completion commit's
+    shape, so the README's git log --grep="^story-" still lists one commit
+    per story. Where nothing is uncommitted, the branch tip is the
+    checkpoint and no commit is made. The pass record, declared in
+    schemas/correction-pass.schema.json, names the checkpoint and gives, for
+    each file of each such fix, the lines the story added as the checkpoint
+    holds them. repair_pass_statement gains a sentence, only where the pass
+    carries such a decision, telling the stage to keep its edits to those
+    files on those lines — rewrite or delete only them, insert only beside
+    them — and that an edit to an older line puts the fix back to the
+    checkpoint and sends the finding to the backlog. A pass carrying no such
+    decision makes no commit and is told exactly what it is told today.
+
+    The check. Once every stage owning a file of that fix has taken its turn
+    — after that stage's own checks, the revert check among them, and before
+    the suite next runs on the tree — the coordinator compares each file of
+    the fix against the checkpoint. The repair stands when every line it
+    deleted or rewrote is one the story had added as of the checkpoint, and
+    every line it inserted sits directly beside such a line or is in a file
+    that did not exist when the branch was cut. A line slipped into the
+    middle of older code therefore counts as touching older code.
+
+    A repair that stands is committed as a commit of its own holding exactly
+    the fix's files, its subject carrying the marker and naming the story
+    and the finding. Only then is its decision recorded: one
+    decision-recorded event, projected into the decision log, carrying the
+    decision's own words as today plus the mark and the checkpoint and
+    repair commits, declared in schemas/execution-history.schema.json and in
+    the decision log's declaration in schemas/cross-run-history.schema.json.
+    A decision citing an existing source is still recorded where its pass is
+    routed, and its record carries none of the new fields.
+
+    A repair that does not stand is undone. Each file of the fix is restored
+    to the checkpoint, removed where the checkpoint did not hold it, and the
+    repair's own versions are kept in the run directory, as the revert check
+    keeps the edits it undoes. No repair commit is made and nothing reaches
+    the decision log. The decision is refused through the seam the
+    verdict-time refusals take, with a reason naming the file and an older
+    line the repair touched. The accounting for the attempt is amended with
+    that refusal, as a spent allowance already amends it, so the finding is
+    left — filed at completion unless a later verification of the attempt
+    names it in an entry the coordinator accepts — and is never reported as
+    repaired. The pass record says the repair was undone and why, so the
+    verification the pass returns to reads it in its repair_pass_result
+    slot.
+
+    A rejection by the next verification. A decision with the mark that the
+    verification the pass returns to rejects in rejected_decisions is rolled
+    back too. judge_rejections matches it as today, and before the
+    clean-clone check runs on that verdict the coordinator restores the
+    fix's files to the checkpoint and commits the restoration as a commit of
+    its own, carrying the marker, so the history reads repair, then
+    roll-back. The rejection is recorded beside the decision and the finding
+    left with the rejection as its ground, as today. A rejection of a
+    decision citing an existing source is handled exactly as before: its
+    change is left for the verification to undo with the routes it has.
+
+    When git itself fails. A checkpoint git cannot make refuses that
+    decision, saying why, and the rest of the pass routes. A repair commit
+    git cannot make is reported in the run's events, and the repair lands in
+    the next commit. A roll-back git cannot make escalates the run naming
+    the files, because the tree would otherwise carry a change the check
+    refused.
+
+    Records. Each checkpoint, repair commit and roll-back is one event, so
+    what a run committed and undid is reconstructable from events.log and
+    state.json. A run resumed inside such a pass reuses the checkpoint its
+    pass record names, and a repair already checked, committed, recorded or
+    rolled back is not done again. The coordinator records each decision's
+    confidence as given; the prompts ask for low on a decision resting on
+    the story's own code.
+
+    What people read. The completion report's decisions part —
+    _named_decisions over decisions_recorded in
+    orchestration/story_inspection.py — shows a decision on the story's own
+    code apart from one citing a source, saying it rests on the story's own
+    code and naming its repair commit, in the riskiest-first order; its
+    opening sentence stays true of every decision it lists.
+    prompts/assist.md tells the assistant how such a decision's record says
+    so and to report it as resting on the story's own code, pointing to its
+    repair commit, rather than looking for a source that supports it. Both
+    verifier prompts state the exception once, in the same words: the
+    grounds sentence narrows its first ground to a choice about code that
+    predates the story; the decision paragraph says how to make a decision
+    on the story's own code and what the coordinator does with it; and the
+    slot the returning verification reads says how to judge one and that
+    rejecting it rolls it back. The verdict schema says the same, the
+    exception stated in the decision description and the other descriptions
+    narrowed to it. README.md's verification paragraph describes the
+    exception for people installing the harness.
+
+    The test suite's story ranges. story_commit_range in tests/conftest.py
+    ends a story at the commit that added its validation module unless that
+    commit is an escalation. A checkpoint will usually be that commit,
+    because it captures the run's work so far, so a comparison bounded at
+    such a story's range would stop at the checkpoint and silently skip the
+    repair and everything after. It advances past the coordinator's mid-run
+    commits of that story as it advances past an escalation — to the
+    completion, or to the working tree for a story still running — through
+    the recognizer the coordinator exposes rather than a spelling of its
+    own. The verifier's judgement is the safeguard for that change; no test
+    is written of it.
+
+    The texts that state or consume the rule, every one of them in scope:
+    prompts/story-verifier.md and prompts/refactor-verifier.md, in the
+    grounds sentence, the decision paragraph and the repair-pass slot;
+    schemas/verification-result.schema.json, in decision, source,
+    confidence, rejected_decisions and its reason, and
+    declined_findings.reason; orchestration/story_coordinator.py, in the
+    decision section's comment, decision_names_a_source, decision_check,
+    decision_refusal_reason, _decision_recorded, judge_rejections,
+    repair_pass_statement, _named_decisions, claim_support_check and the
+    verifier branch's comments; orchestration/story_inspection.py, in
+    AccountedDecision, decisions_recorded, the account's comment and the
+    accounting amendment; schemas/execution-history.schema.json and
+    schemas/cross-run-history.schema.json, in the decision-recorded and
+    decision-refused entries and the decision log;
+    schemas/correction-pass.schema.json, in the repair record and its
+    statement; prompts/assist.md, in the decisions paragraph; README.md, in
+    the verification paragraph; .harness/docs/ARCHITECTURE.md, in the
+    sections story-219 and story-220 wrote — story-219's known limit and its
+    statement that the coordinator never undoes a rejected decision's change
+    among them — the claim-support section, the story-range bullets, "A run
+    commits the history it writes", and the decision log among the cross-run
+    logs; and in tests/, the decision modules, the grounds pin, the
+    append_event field set, the report's decisions part, the baseline-honesty
+    declarations and story_commit_range in tests/conftest.py.
+
+    What the change would break, traced before the tasks were written.
+
+    Another path doing the same job. The claim-support check already reads
+    what this run added, against the base's current tip; it moves onto the
+    same cut point here. The completion, escalation and pause commits are
+    the other paths that commit during a run; they stay as they are, and the
+    new commits carry a marker neither recognition takes. The revert check
+    is the other path that undoes a stage's edits; the roll-back keeps the
+    repair's versions in the run directory the way it does.
+    story_commit_range is the other reader of which commits belong to a
+    story, and it moves in step. Looked in: the source directories,
+    tests/conftest.py and the history-reading tests,
+    orchestration/run_status.py, and the clone builders in
+    orchestration/story_coordinator.py.
+
+    Still right the second time through. On a retry, the new attempt's
+    verdicts are checked afresh, and earlier checkpoint and repair commits
+    stay in the branch history. A run resumed inside such a pass reuses the
+    checkpoint its pass record names and does nothing twice. A later pass
+    carrying another such decision makes its own checkpoint. The
+    verdict-time refusals run on every verdict, failing ones included. A
+    finding repaired again after a refusal, a roll-back or a rejection is
+    checked against the tree as it then stands, where lines an earlier
+    repair of this story added count as the story's.
+
+    Validation that can fail. The accepted run and the refused run differ
+    only in where the repair's edit lands — on a line the story added, or on
+    an older one — so each absence the refused run asserts, no repair
+    commit, no decision record and the file as the checkpoint held it, sits
+    beside a run where the same verdict produced the opposite. The insertion
+    rule has the same pairing, each verdict-time refusal is shown beside the
+    same verdict accepted, and a run carrying no decision on its own code
+    making no commit sits beside one that makes them. The claim-support case
+    is paired with the same paragraph changed by the story, which is still
+    reported.
+
+    A value that is absent or unreadable. A cut point that cannot be
+    established refuses the decision at verdict time, saying so, and the
+    claim-support record reports a check that could not run. A checkpoint,
+    repair commit or roll-back git cannot make is handled as the paragraph
+    on git failing says. Each is said in the run's events, and a refusal
+    also in the accounting and the completion report.
+
+    Written statements the change makes untrue. The texts listed above;
+    every one is in the story's scope, and each file left alone is left with
+    a reason saying what it keeps true.
+
+    The question about a second implementation found nothing. In the
+    system, nothing under orchestration/ or scripts/ establishes the commit
+    a branch was cut from — branch_behind counts commits, and claim
+    support's tip diff is what this story replaces — and nothing reads a
+    diff's line numbers: added_blocks groups added text into paragraphs for
+    claim support and stays as it is, and the refusal, the accounting
+    amendment and the record reuse the seams story-219 and story-221 built.
+    In the machinery that validates the system, story_commit_range is
+    extended rather than joined by a second resolver, and the driven-run
+    fixtures of tests/test_inspection_findings_reach_the_story.py and the
+    prompt readers of
+    tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py
+    are imported rather than copied.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) Let a repairable finding's decision say, in a field of its own, that it rests on the story's own code; its source names that code in words.
+  - (implementer) Establish in one place the commit the story branch was cut from, and read both the new check and the claim-support check against it.
+  - (implementer) Refuse a decision on the story's own code at verdict time where its repair could never stand - no cut point, an existing file of its fix holding no line the story added, or another finding of the verdict naming a file of the fix.
+  - (implementer) Before a pass carrying such a decision is entered, commit the tree as the checkpoint, record it and the story's lines per file in the pass record, and tell the stage the rule.
+  - (implementer) After the last stage owning a file of the fix, compare the repair against the checkpoint - commit a repair that stands as its own commit and record its decision; restore one that does not, refuse its decision, amend the accounting, and say so in the pass record.
+  - (implementer) Roll back a decision on the story's own code that the returning verification rejects, as a commit of its own, before the clean-clone check runs on that verdict.
+  - (implementer) Give the coordinator's mid-run commits one recognizer and a marker neither the completion nor the escalation recognition takes; one event per commit and roll-back; nothing done twice across a resume.
+  - (implementer) Carry the mark, the checkpoint and the repair commit on the decision's record, through the history schemas, the inspection module's reading and the completion report.
+  - (implementer) State the exception in both verifier prompts in the same words, in the verdict schema's descriptions, in the assistant's prompt and in the README.
+  - (tester) Write the driven-run module holding the three cases the brief names and the rest of this behaviour, each absence beside a run where the same verdict produced it.
+  - (tester) Add the cut-point case to the claim-support module.
+  - (tester) Make the test suite's story range advance past the coordinator's mid-run commits as it advances past an escalation.
+  - (tester) Adapt the existing tests the change forces.
+  - (documenter) Record the change in the architecture document and amend the passages it makes untrue.
+
+acceptance_criteria:
+  - A repairable finding may carry a decision marked, in a field the coordinator reads without interpreting prose, as resting on the story's own code, and the verdict schema accepts it; every verdict it accepted before is accepted still.
+  - A decision carrying that mark is refused before any pass is routed - the finding and every finding of its fix leave the pass, one decision-refused event each, the finding declined with the refusal as its ground and filed at completion unless a later verification of the attempt names it in an accepted entry - when its source records no words, when the commit the story branch was cut from cannot be established, when a file of its fix that already exists holds no line the story added, or when a repairable finding of the same verdict outside that fix names a file of the fix. Each refusal names which of these it was. A decision without the mark is accepted or refused exactly as before.
+  - Whether a line was added by the story is decided against the commit the story branch was cut from, never against the base's current tip, so a line the base changed after the cut is never counted as the story's, and every line of a file absent at that commit is.
+  - When a pass carrying an accepted decision with the mark is routed, the story branch holds a commit of the tree as it stood before any stage of the pass is entered; the pass record names it and gives, for each file of that fix, the lines the story had added as that commit holds them; and the stage the fix is routed to is told to keep its edits to those files on those lines. A pass carrying no such decision makes no commit and is told exactly what it is told today.
+  - Once every stage owning a file of that fix has taken its turn, and before the suite next runs on the tree, the repair is compared against the checkpoint. It stands when every line it deleted or rewrote is one the story had added as of the checkpoint, and every line it inserted sits directly beside such a line or is in a file that did not exist when the branch was cut.
+  - A repair that stands is committed as a commit of its own holding exactly the fix's files, and its decision is then recorded once in the decision log, carrying the decision's words, its confidence as given, a mark that it rests on the story's own code, and the checkpoint and repair commits. Nothing is recorded for it when its pass is routed.
+  - A repair that does not stand leaves every file of its fix as the checkpoint held it, or absent where the checkpoint did not hold it; no repair commit is made and nothing reaches the decision log; the decision is refused with a reason naming the file and an older line the repair touched; the finding is accounted as left with that reason and is never reported as repaired; and the verification the pass returns to is shown that the repair was undone and why. The run continues.
+  - A decision with the mark that the verification the pass returns to rejects leaves the fix's files as the checkpoint held them before the clean-clone check runs on that verdict, through a commit of its own, and the rejection is recorded and the finding left as for any rejected decision. A rejected decision citing an existing source is handled exactly as before.
+  - The checkpoint, repair and roll-back commits are recognised neither as a completion nor as an escalation, and a run that made them completes and is recognised as finished.
+  - Each checkpoint, repair commit and roll-back is one event. A run resumed inside such a pass makes no second checkpoint and checks, commits, records or rolls back no repair a second time.
+  - A checkpoint git cannot make refuses that decision and the rest of the pass routes; a repair commit git cannot make is reported and the repair stays in the tree for the next commit; a roll-back git cannot make escalates the run, naming the files.
+  - The claim-support check reads what the run added against the commit the story branch was cut from - a paragraph the base changed after the cut that the story never touched is not reported, while the same paragraph changed by the story is.
+  - The completion report lists a decision resting on the story's own code apart from decisions citing a source - saying it rests on the story's own code and naming its repair commit - in the riskiest-first order; its decisions part's opening stays true of every decision it lists; and a decision citing a source is rendered as before.
+  - Both verifier prompts state the exception once, in the paragraphs that state the rule now and in the same words as each other - the first ground for declining covers only a choice about code that predates the story; the decision paragraph says how a decision rests on the story's own code, asks for low confidence, and says what the coordinator does with it; and the slot the returning verification reads says how to judge such a decision and that rejecting it rolls it back. The verdict schema's descriptions say the same, the exception stated once, in the decision's own description.
+  - Every written statement the change makes untrue is corrected, in the files the trace names.
+  - The test suite's story range for a story whose run made the coordinator's mid-run commits reaches the work done after them - to the completion commit, or to the working tree while the story is still running.
+
+technical_plan:
+  implementation_steps:
+    - In the prompts, every new sentence goes into both verifier prompts in the same words, because the parity walk in tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py holds the walked passages to reading the same in both, apart from the divergences it already permits, and the phrases its standing checks count once per prompt are avoided in the new words.
+    - The grounds sentence keeps being the one found by the words "the grounds that remain", and its first ground is narrowed in place. GROUNDS in tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py pins the old first ground whole, and tests/test_a_verdict_repairs_a_finding_needing_new_validation.py imports it, so it is adapted to pin the narrowed ground whole, as story-219 did when it split that ground.
+    - In the verdict schema, declined_findings.reason keeps exactly one sentence carrying "an existing source settles", which tests/test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py counts; that module's assertion that the fixture decision carries every property the decision object declares, and its pins on the decision and rejection descriptions, are adapted to the new field and wording without loosening what they hold.
+    - The cut point is the merge base of resolve_base's answer and the story branch, established by one function that claim_support_check and the new check both call; a file absent at that commit counts as added throughout.
+    - The checkpoint is made in the repair block's routing branch, after the clean-clone check on the verdict and before the pass record is written, so the record can name it; where nothing is uncommitted the branch tip is the checkpoint. The check runs in the post-turn section of the last stage owning a file of the fix, after that stage's own checks and before any suite run declared on it.
+    - The roll-back after a rejection sits after judge_rejections and before the clean-clone check in the verifier branch, which is the order the two already run in.
+    - Each new event kind is spelled in exactly one function and declared in schemas/execution-history.schema.json, and each new field is an append_event keyword declared there, which tests/test_execution_history.py holds - its OPTIONAL_FIELDS is an exact set over append_event's keywords and changes with them. Each new decision-log field is declared in schemas/cross-run-history.schema.json and is one append_event accepts.
+    - In prompts/assist.md the duty sentences tests/test_the_decisions_a_run_made_are_read_riskiest_first.py finds by their openings stay findable, one sentence each, and the new sentence reuses none of those openings.
+    - The new test module reuses the driven fixtures of tests/test_inspection_findings_reach_the_story.py and the prompt readers of tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py by importing them, builds the git history each case needs under its own temporary directory, and reads the commits' marker from the coordinator rather than spelling it. A module reading the shipped prompts or schemas live is declared in DECLARED_LIVE_ARTIFACT_READERS in tests/test_baseline_honesty.py with its reason, in the same change.
+    - In .harness/docs/ARCHITECTURE.md, add a section beside the ones story-219 and story-220 wrote, and amend the passages the change makes untrue - story-219's statement that a question no source settles goes to the backlog, its known limit and its statement that the coordinator never undoes a rejected decision's change; the claim-support section's diff against the base; the story-range bullets; "A run commits the history it writes", which says nothing later in a run stages anything; and the decision log's fields among the cross-run logs.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The mark's refusals in decision_check, the cut point and claim support's reading of it, the checkpoint, the check, the repair commit, the roll-backs, the recognizer for mid-run commits, the new events and append_event fields, the repair statement's sentence, the report's rendering, and the comments and docstrings the change makes untrue.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: AccountedDecision and decisions_recorded carry the mark and the commits, and the accounting is amended when a repair is undone.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: The narrowed ground, the exception in the decision paragraph, and how the returning verification judges a decision on the story's own code.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same statements in the same words, held to the story workflow's prompt by the parity walk.
+    - file: prompts/assist.md
+      stage: implementer
+      reason: How a decision on the story's own code is recorded and how the assistant reports it.
+    - file: schemas/verification-result.schema.json
+      stage: implementer
+      reason: The mark's field, and the exception in the decision, source, confidence, rejected_decisions and declined_findings descriptions.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The new event kinds and fields, and the decision-recorded and decision-refused descriptions.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The decision log's new fields and its description.
+    - file: schemas/correction-pass.schema.json
+      stage: implementer
+      reason: The repair record's checkpoint, the story's lines per file and the check's outcome, and the statement's new sentence.
+    - file: README.md
+      stage: implementer
+      reason: The verification paragraph describes the exception.
+    - file: tests/test_a_gap_in_the_storys_own_code_is_finished_under_a_recorded_decision.py
+      stage: tester
+      reason: The driven runs - accepted, recorded and committed; undone and refused; the insertion rule; the verdict-time refusals; the roll-back after a rejection; the report - each absence beside a run where the same verdict produced it.
+    - file: tests/test_documented_claim_support.py
+      stage: tester
+      reason: The cut-point case and its control.
+    - file: tests/conftest.py
+      stage: tester
+      reason: story_commit_range advances past the coordinator's mid-run commits as it advances past an escalation.
+    - file: tests/test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py
+      stage: tester
+      reason: Its decision property set and its pins on the schema descriptions follow the new field and wording.
+    - file: tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py
+      stage: tester
+      reason: GROUNDS pins the old first ground whole.
+    - file: tests/test_execution_history.py
+      stage: tester
+      reason: OPTIONAL_FIELDS is an exact set over append_event's keywords.
+    - file: tests/test_the_decisions_a_run_made_are_read_riskiest_first.py
+      stage: tester
+      reason: The report's decision entries and the assistant's duty sentences, where the new wording moves them.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The new module is declared as a live-artifact reader.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The new section and the amended passages.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/story_inspection.py
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - prompts/assist.md
+    - schemas/verification-result.schema.json
+    - schemas/execution-history.schema.json
+    - schemas/cross-run-history.schema.json
+    - schemas/correction-pass.schema.json
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/conftest.py
+    - tests/test_a_gap_in_the_storys_own_code_is_finished_under_a_recorded_decision.py
+    - tests/test_documented_claim_support.py
+    - tests/test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py
+    - tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py
+    - tests/test_a_verdict_repairs_a_finding_needing_new_validation.py
+    - tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py
+    - tests/test_the_decisions_a_run_made_are_read_riskiest_first.py
+    - tests/test_execution_history.py
+    - tests/test_cross_run_history.py
+    - tests/test_baseline_honesty.py
+  do_not_modify:
+    - prompts/story-implementer.md, prompts/story-tester.md, prompts/refactor-implementer.md and prompts/documenter.md (their repair-pass instructions stay true as written - the stage makes the correction each finding names in the file it names - and what a repair on the story's own code must keep to reaches the stage in the coordinator's statement and the pass record they already render; the tester prompt's sentence that the coordinator commits the working tree at the end of a successful run stays true, and the advice it supports, to resolve baselines through the shared helpers, is what the range advance keeps right)
+    - prompts/inspector.md (what the Inspector finds, and how its findings reach the verifier, are unchanged; a decision is the verdict's to make)
+    - orchestration/inspection.py (a finding whose decision on the story's own code was refused, undone or rejected is filed through it exactly as any declined finding is)
+    - workflows/story-workflow.json and workflows/refactor-workflow.json (the pass budgets, the stage restrictions and the escalation rules stay as they are, so such a decision spends the repair allowance any repairable finding spends)
+    - orchestration/run_status.py (it ages a running story by its events, and a branch with no run directory by its tip; a commit made partway through a run changes neither reading)
+    - orchestration/context_assembler.py (the returning verification already renders the live repair pass record, which is where the outcome of the check is written)
+    - The completion step's commit choice, completion_commits, escalated_story, and the escalation and pause commits in orchestration/story_coordinator.py (a finished run is recognised by what its completion commit records, whatever commits precede it, and that commit always carries the run's own history lines, so it is never empty; the commits this story adds carry a marker neither recognition takes)
+    - The clone builder shared by the clean-clone check, the revert check and the census, and the tree signature the unrecorded-edit check compares, in orchestration/story_coordinator.py (the builder starts from the branch tip and applies the uncommitted work, which already holds committed run work on a resumed branch, and the signature compares file contents, so a checkpoint changes nothing either reads)
+    - scope_extension_check, its bounds and the do_not_modify judgement, in orchestration/story_coordinator.py and the verifier prompts (a fix outside the declared scope is extended or refused exactly as before; this story changes what may be decided, not where a fix may reach)
+    - tests/test_story_range_endpoint.py (its constructed repositories hold the escalation-endpoint rule, which stays as it is; the advance past the coordinator's mid-run commits is a change to the resolver the verifier judges, not a new subject for this module)
+
+verification_requirements:
+  - Each driven case runs the coordinator end to end under the fake runner, invokes no model, and builds the git history it needs - a base, a story branch cut from it, lines the story added and lines it did not - so the accepted case and the refused case differ only in where the repair's edit lands.
+  - Every absence asserted - no repair commit, no decision record, the file as the checkpoint held it, no commit on a run carrying no such decision - sits beside a run where the same verdict produced the opposite.
+  - The prompt the returning verification received carries the outcome of the check, read off the prompt file the run wrote.
+  - Every new event kind is declared in the execution-history schema and spelled in one function, and every new decision-log field is one append_event accepts.
+  - The two verifier prompts read the same in every passage the parity walk compares, apart from the divergences it already permits, and their standing checks still hold.
+  - No test spells the new commits' marker; each reads it from the coordinator.
+  - The whole suite passes.
+  - The architecture document's account matches the prompts, the schemas and the coordinator.
+
+constraints:
+  - A decision citing an existing source and carrying no mark is decided, recorded where its pass is routed, judged and rejected exactly as before.
+  - A choice about code that predates the story still needs an existing source or is declined and filed.
+  - A run whose verdicts carry no decision resting on the story's own code makes no commit beyond those it makes today.
+  - The completion, escalation and pause commits, and how a finished or escalated run is recognised, are unchanged.
+  - The commits this story adds are made on the story branch alone, and nothing is pushed before the run completes.
+  - No refusal, roll-back or rejection this story adds stops or escalates a run; the one stop it adds is a roll-back git cannot make.
+  - The pass budgets are unchanged; such a decision spends the repair allowance every repairable finding spends.
+  - Nothing routes on confidence or blast radius.
+  - The coordinator makes no model call, and every decision it makes here is reconstructable from state.json and events.log.
+  - A pass carrying no decision on the story's own code is told exactly what it is told today.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 23:10:09
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 451
