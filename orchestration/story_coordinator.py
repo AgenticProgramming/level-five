@@ -11140,15 +11140,48 @@ PAUSE_UNDO_COMMAND = "git reset --mixed HEAD~2"
 
 #: The pause commit's subject, written once so the composition below and
 #: `paused_story` are one fact rather than two spellings — the pairing
-#: `ESCALATION_SUBJECT_TEMPLATE` already gives the escalation.
+#: `ESCALATION_SUBJECT_TEMPLATE` already gives the escalation. The slot
+#: `waiting_for` names what the run is waiting for, because a run pauses for
+#: either of two reasons and its subject should say which; `paused_story` reads
+#: the slot wildcarded, so it recognises a pause of either kind.
 PAUSE_SUBJECT_TEMPLATE = (
-    f"{PAUSE_COMMIT_MARKER} {{story_id}} waiting for capacity at {{stage}}"
+    f"{PAUSE_COMMIT_MARKER} {{story_id}} waiting for {{waiting_for}} "
+    f"at {{stage}}"
+)
+
+#: What a run paused because capacity ran out is waiting for, as its pause
+#: commit's subject says it.
+WAITING_FOR_CAPACITY = "capacity"
+
+#: What a run paused because its agent could not log in is waiting for.
+WAITING_FOR_A_LOGIN = "a login"
+
+#: The heading of the section in the harness's own README that says how runs
+#: log in. It is the harness's README and not the target's: the harness runs
+#: from its own checkout against other repositories, so a bare "the README"
+#: in a target's console, events.log or pause commit would read as that
+#: target's README, which has no such section.
+LOGIN_SECTION_HEADING = "How runs log in"
+
+#: Where a developer is pointed to give runs a login that does not lapse
+#: mid-run, named once so every text a login pause writes points at the same
+#: place. It names the harness by the name its README carries and the section
+#: by its heading, and no path, since where the harness is checked out is a
+#: fact about one machine.
+LOGIN_GUIDANCE = (
+    f'the section "{LOGIN_SECTION_HEADING}" in the README of the level-five '
+    f"(l5) harness, which says how to give runs a long-lived token and where "
+    f"to keep it"
 )
 
 
-def pause_commit_subject(story_id: str, stage: str) -> str:
+def pause_commit_subject(
+    story_id: str, stage: str, waiting_for: str = WAITING_FOR_CAPACITY
+) -> str:
     """The pause commit's subject line."""
-    return PAUSE_SUBJECT_TEMPLATE.format(story_id=story_id, stage=stage)
+    return PAUSE_SUBJECT_TEMPLATE.format(
+        story_id=story_id, stage=stage, waiting_for=waiting_for
+    )
 
 
 def paused_story(subject: str) -> str | None:
@@ -11157,17 +11190,35 @@ def paused_story(subject: str) -> str | None:
     The counterpart of `escalated_story`, and the reason there are two readers
     rather than one: each answers for its own kind only, so a pause commit is
     never read as an escalation and an escalation commit is never read as a
-    pause. The pattern is built from `PAUSE_SUBJECT_TEMPLATE`, so what this
-    reads is exactly what `pause_commit_subject` writes.
+    pause. The pattern is built from `PAUSE_SUBJECT_TEMPLATE`, with what the
+    run is waiting for wildcarded, so what this reads is exactly what
+    `pause_commit_subject` writes for a pause of either kind.
     """
     pattern = re.escape(PAUSE_SUBJECT_TEMPLATE)
     pattern = pattern.replace(re.escape("{story_id}"), r"(?P<story_id>\S+)")
+    pattern = pattern.replace(re.escape("{waiting_for}"), r".+?")
     pattern = pattern.replace(re.escape("{stage}"), r"\S.*")
     match = re.fullmatch(pattern, subject.strip())
     return match.group("story_id") if match else None
 
 
-def pause_commit_message(state: RunState, reason: str) -> str:
+def login_continuation(story_id: str) -> str:
+    """What a login pause tells a developer to do, worded once.
+
+    Every text a login pause writes — the console line, the events.log line and
+    the pause commit — carries this, so they cannot come to disagree about
+    how the run is continued.
+    """
+    return (
+        f"log in again, or replace the token runs are given, then run "
+        f"`l5-run {story_id}` to continue the run from the stage it paused "
+        f"at; to stop this happening mid-run, see {LOGIN_GUIDANCE}"
+    )
+
+
+def pause_commit_message(
+    state: RunState, reason: str, login: agent_runner.LoginStop | None = None
+) -> str:
     """The pause commit's message: what it is, why, and how to undo it.
 
     It says outright that nothing about the work has been rejected and that a
@@ -11175,8 +11226,35 @@ def pause_commit_message(state: RunState, reason: str) -> str:
     indistinguishable at a glance from the two an escalation leaves, and the
     difference between them is exactly whether a developer has anything to
     look at.
+
+    A run pauses for one of two reasons, and the message says which. Given no
+    login stop, it is the message a capacity pause has always written. Given
+    one, it says the stage's agent could not log in, carries what the CLI said,
+    and says how to continue, in place of the capacity wording.
     """
     stage = state.current_stage or "no stage"
+    if login is not None:
+        return (
+            f"{pause_commit_subject(state.story_id, stage, WAITING_FOR_A_LOGIN)}"
+            f"\n"
+            f"\n"
+            f"The run paused because the {stage} stage's agent could not log "
+            f"in, and this commit is a holding place for what it left in the "
+            f"working tree, so the work survives a checkout of another branch "
+            f"or a wait of several days.\n"
+            f"\n"
+            f"Nothing about the work has been rejected. No stage failed, no "
+            f"verifier judged it, and no attempt was spent: the invocation "
+            f"could not run. To continue, "
+            f"{login_continuation(state.story_id)}.\n"
+            f"\n"
+            f"The CLI said: {login.message}\n"
+            f"\n"
+            f"Paused because: {reason}\n"
+            f"\n"
+            f"To put these changes back in the working tree:\n"
+            f"    {PAUSE_UNDO_COMMAND}\n"
+        )
     return (
         f"{pause_commit_subject(state.story_id, stage)}\n"
         f"\n"
@@ -12151,7 +12229,8 @@ def _escalate(
 
 #: What a paused process returns. Distinct from completion (0) and from
 #: escalation (2), so a caller can tell a run that must be looked at from one
-#: that may simply be run again once capacity is back.
+#: that may simply be run again — once capacity is back, or once its agent can
+#: log in again, whichever of the two paused it.
 PAUSE_EXIT_CODE = 3
 
 
@@ -12205,13 +12284,55 @@ def _capacity_paused(
     )
 
 
+def _login_paused(
+    run_dir: Path,
+    story_id: str,
+    stage_name: str,
+    login: agent_runner.LoginStop,
+    reason: str,
+) -> None:
+    """Say that the run paused because its agent could not log in.
+
+    A kind of its own rather than `capacity-paused`, so no record anywhere
+    calls a login failure a capacity stop. The line carries what the CLI said
+    and how to continue, because a developer reading it the next morning needs
+    both and nothing else the run wrote tells them how this pause is cleared.
+    """
+    append_event(
+        run_dir,
+        f"paused because {reason}; the CLI said: {login.message}; to continue, "
+        f"{login_continuation(story_id)}",
+        kind="login-paused",
+        stage=stage_name,
+    )
+
+
+def pause_reason(
+    stage_name: str,
+    capacity: agent_runner.CapacityStop | None,
+    login: agent_runner.LoginStop | None,
+) -> str:
+    """Why a stage's invocation paused the run, worded from the stop.
+
+    A login stop decides where an invocation reports both, since waiting
+    cannot clear it. The capacity wording is the one a capacity pause has
+    always recorded.
+    """
+    if login is not None:
+        return f"the {stage_name} stage's agent could not log in"
+    if capacity is None:
+        raise ValueError("a pause needs a capacity stop or a login stop")
+    return f"{stage_name} stopped because capacity ran out ({capacity.signal})"
+
+
 def _pause(
     run_dir: Path,
     state: RunState,
-    capacity: agent_runner.CapacityStop,
+    capacity: agent_runner.CapacityStop | None,
     reason: str,
     *,
     target_root: Path,
+    login: agent_runner.LoginStop | None = None,
 ) -> None:
     """Pause the run where it stands, durably, before anything waits.
 
@@ -12221,6 +12342,13 @@ def _pause(
     ordering is also the whole reason a sleep is safe afterwards: the
     durability is unconditional and the wait is opportunistic, so a process
     killed mid-sleep leaves a run a fresh process resumes with nothing lost.
+
+    A run pauses for one of two reasons — capacity ran out, or the stage's
+    agent could not log in — and the sequence is the same for both. `login`
+    is what decides what is recorded and said: given one, the event is the
+    login pause's own kind and the commit says the agent could not log in;
+    given none, the event and the commit are the capacity pause's, exactly as
+    they have always been.
 
     No counter is touched, no escalation summary is written and no escalation
     event is appended. The stage did not fail — it did not run — so there is
@@ -12232,12 +12360,18 @@ def _pause(
     the clean-tree pre-flight would otherwise refuse the very resume this
     pause exists to allow. What is not shared is the subject; see
     `pause_commit_subject`. The commit's sha is not recorded, because
-    `state.json` gains no field for a pause: the status is the whole of it.
+    `state.json` gains no field for a pause: the status is the whole of it,
+    and which kind of pause it was is not stored there either.
     """
     state.status = "paused"
     save_state(run_dir, state)
-    _capacity_paused(run_dir, state.current_stage, capacity, reason)
-    message = pause_commit_message(state, reason)
+    if login is not None:
+        _login_paused(
+            run_dir, state.story_id, state.current_stage, login, reason
+        )
+    else:
+        _capacity_paused(run_dir, state.current_stage, capacity, reason)
+    message = pause_commit_message(state, reason, login)
     committed = commit_escalated_work(
         target_root, state, reason, run_dir=run_dir, message=message
     )
@@ -12249,11 +12383,12 @@ def _resumed(run_dir: Path, state: RunState, *, note: str = "") -> None:
     """Say that the run resumed, in the one place that kind is spelled.
 
     Two paths reach a resume — the escalated-or-crashed one, which re-enters
-    the run, and the capacity one, which simply continues it — and one kind of
+    the run, and the paused one, which simply continues it — and one kind of
     event says so. `note` is what distinguishes them, in the shape
     `_suite_rerun_started`'s `phrase` already established: without it this
     writes byte for byte the line the resume wrote before a second path
-    existed.
+    existed. The paused path's note names no kind of pause, because a resume in
+    a fresh process reads only `state.json`, which records none.
     """
     append_event(
         run_dir,
@@ -12264,27 +12399,143 @@ def _resumed(run_dir: Path, state: RunState, *, note: str = "") -> None:
     )
 
 
-def resume_from_capacity(run_dir: Path, state: RunState) -> None:
-    """The state transitions a capacity resume makes, and nothing else.
+def set_aside_dir(run_dir: Path, number: int) -> Path:
+    """Where one paused resume sets aside the inspection records it replaces.
 
-    Written once because two paths take it: the in-process wait, which sleeps
-    and then re-enters the same stage, and the fresh-process resume, which
-    reaches the same point having been started by a developer. Waiting in place
-    is then the ordinary resume plus a sleep rather than a second recovery
-    path, and the two cannot drift.
-
-    A capacity resume archives nothing, moves nothing, opens no entry and
-    resets nothing. That is where it differs from an escalated or crashed
-    resume, and the difference follows from what each is: those follow a
-    developer deciding, after investigating, to fund another attempt, while
-    this is automatic, nothing was wrong, and the stage did not fail. The
-    consequence worth naming is that a paused run cannot spend its way past
-    the run ceiling by pausing — the allowance survives the pause exactly as
-    the retry count does.
+    The one place that directory is named, in `entry_dir`'s shape. It sits
+    beneath the run directory and outside both `resumes/` and `attempts/`,
+    because what is kept here must be read by nothing: the once-per-attempt
+    rule and the filing at completion read the run root and each entry
+    directory, and a later escalated resume carries the run root's
+    counter-keyed names into an entry directory — so a record kept in either
+    place would be read again, and one kept here never is.
     """
+    return run_dir / "set-aside" / f"set-aside-{number}"
+
+
+def _next_set_aside_dir(run_dir: Path) -> Path:
+    """The first set-aside directory not already holding anything."""
+    number = 1
+    while set_aside_dir(run_dir, number).exists():
+        number += 1
+    return set_aside_dir(run_dir, number)
+
+
+def _declares_an_inspection(stages: list[dict], stage_name: str) -> bool:
+    """Whether the named stage of this workflow is preceded by an inspection."""
+    stage = next((each for each in stages if each.get("name") == stage_name), {})
+    return bool((stage.get("inspection") or {}).get("result"))
+
+
+def set_aside_interrupted_inspection(
+    run_dir: Path,
+    state: RunState,
+    stages: list[dict],
+    *,
+    paused_at: str | None = None,
+) -> list[str]:
+    """Set aside the inspection records of the attempt a paused run resumes.
+
+    A pause may land while the stage the inspection precedes is being run, or
+    while the inspection's own agent call is being made — a lapsed login loses
+    that call — and either way the attempt's inspection record is there, or
+    says the inspection could not be made. The once-per-attempt rule is
+    decided by the record being there, so a resume that left it would hand the
+    stage a reading it may never have had. So where the stage the run paused
+    at, or the stage it now resumes at, declares an inspection, that attempt's
+    records are moved aside here and the inspected stage's next entry inspects
+    again.
+
+    Either stage is enough, and both count for a reason. The stage it paused
+    at is where the interrupted call may have been made: a run paused there
+    and resumed earlier with `--stage` runs forward within the same attempt
+    and would otherwise reach that stage and find the interrupted record. The
+    stage it resumes at is where execution re-enters: a run resumed at an
+    inspected stage from a pause elsewhere is inspected afresh there, as it
+    always was. `--stage` decides only where execution re-enters, which is how
+    the escalated resume already treats it. `paused_at` is the stage
+    `state.json` recorded before any override; a caller that passes none — the
+    in-place wait, which applies no override — has the two stages agree.
+
+    What is moved is decided by where the run stands — the stage it paused
+    at, the stage it resumes at, and the attempt it is on — and by the
+    records' names, through `inspection_artifacts`, the same set an escalated
+    resume carries; nothing here reads what any record says, so the
+    inspection still supplies and never decides. Nothing is deleted: the
+    records are kept beneath `set_aside_dir`, which nothing reads. Where
+    neither stage declares an inspection, and where the attempt has no
+    records yet, nothing is set aside and nothing is said.
+
+    A move that fails raises, so the run stops loudly before the stage runs
+    rather than letting the stage read the interrupted record.
+    """
+    paused_stage = paused_at or state.current_stage
+    if _declares_an_inspection(stages, state.current_stage):
+        inspected = state.current_stage
+    elif _declares_an_inspection(stages, paused_stage):
+        inspected = paused_stage
+    else:
+        return []
+    names = inspection_artifacts(run_dir, stages, state.retry_count + 1)
+    if not names:
+        return []
+    destination = _next_set_aside_dir(run_dir)
+    moved = move_entry_artifacts(run_dir, names, destination)
+    if moved:
+        append_event(
+            run_dir,
+            f"set aside the inspection records of attempt "
+            f"{state.retry_count + 1} in "
+            f"{destination.relative_to(run_dir)}: "
+            f"{', '.join(moved)}; the inspection is made again before "
+            f"{inspected} runs",
+            stage=state.current_stage,
+        )
+    return moved
+
+
+def resume_from_capacity(
+    run_dir: Path,
+    state: RunState,
+    stages: list[dict],
+    *,
+    paused_at: str | None = None,
+) -> None:
+    """The state transitions a paused resume makes, and nothing else.
+
+    Named for the first of the two pauses it serves: a run paused because
+    capacity ran out and a run paused because its agent could not log in are
+    resumed by this one function, and the name is kept because the suite reads
+    it by name. Written once because two paths take it: the in-process wait,
+    which sleeps and then re-enters the same stage, and the fresh-process
+    resume, which reaches the same point having been started by a developer.
+    Waiting in place is then the ordinary resume plus a sleep rather than a
+    second recovery path, and the two cannot drift.
+
+    A paused resume archives nothing, opens no entry and resets nothing. That
+    is where it differs from an escalated or crashed resume, and the difference
+    follows from what each is: those follow a developer deciding, after
+    investigating, to fund another attempt, while this continues a run whose
+    stage did not fail and did not run. The consequence worth naming is that a
+    paused run cannot spend its way past the run ceiling by pausing — the
+    allowance survives the pause exactly as the retry count does.
+
+    It moves one thing, and only where the stage the run paused at or the
+    stage it resumes at declares an inspection: that attempt's inspection
+    records, set aside by `set_aside_interrupted_inspection` so the inspection
+    is made again before the inspected stage next runs. `paused_at` is the
+    stage `state.json` recorded before a `--stage` override replaced it, and
+    defaults to the stage being resumed, which is what the in-place wait has.
+    Which kind of pause it was is not known here and is not needed — a fresh
+    process reads only `state.json`, which records none — so the resumed line
+    names no kind of pause either.
+    """
+    set_aside_interrupted_inspection(
+        run_dir, state, stages, paused_at=paused_at
+    )
     state.status = "running"
     save_state(run_dir, state)
-    _resumed(run_dir, state, note=" after a capacity pause")
+    _resumed(run_dir, state, note=" after a pause")
 
 
 def announce_item_status(
@@ -13863,17 +14114,25 @@ def run_story(
                            stage_names))
 
     if state and state.status == "paused":
-        # A resume of a run that paused because capacity ran out, which is the
-        # third interruption beside a crash and an escalation and is unlike
-        # both: nothing failed, nothing was judged, and the stage did not run.
-        # So it takes none of the acts below — no archive, no entry directory,
-        # no counter reset — and no unchanged-since-escalation guard, which
-        # applies to an escalation and has nothing to establish about a pause.
-        # It continues at the recorded stage with every counter carried
-        # forward, through the one function the in-process wait also calls.
+        # A resume of a run that paused — because capacity ran out, or because
+        # a stage's agent could not log in — which is the third interruption
+        # beside a crash and an escalation and is unlike both: nothing failed,
+        # nothing was judged, and the stage did not run. So it takes none of
+        # the acts below — no archive, no entry directory, no counter reset —
+        # and no unchanged-since-escalation guard, which applies to an
+        # escalation and has nothing to establish about a pause. It continues
+        # at the recorded stage with every counter carried forward, through the
+        # one function the in-process wait also calls; the one thing that
+        # function moves is an interrupted inspection's records, set aside
+        # where the stage the run paused at, or the stage it resumes at,
+        # declares an inspection so it is made again. The stage it paused at is
+        # read before `--stage` overrides it, because a pause at an inspected
+        # stage may have interrupted the inspection's own call whichever stage
+        # execution re-enters at.
+        paused_at = state.current_stage
         if start_stage:
             state.current_stage = start_stage
-        resume_from_capacity(run_dir, state)
+        resume_from_capacity(run_dir, state, stages, paused_at=paused_at)
     elif state:
         # A resume, of a crashed run or an escalated one. Chapter 18 treats
         # the two identically and so does this: restore nothing, because the
@@ -14247,7 +14506,13 @@ def run_story(
         # pass re-entering this stage within the attempt finds the file and
         # renders it, and a retry — which means the code changed, and a stale
         # reading is worse than none — writes its own under the next attempt's
-        # name. The declaration is read off the stage about to be entered, so no
+        # name. A paused run that paused at, or resumes at, this stage is the
+        # one re-entry within an attempt that does not find the file:
+        # `resume_from_capacity` has set the attempt's records aside, because a
+        # pause can interrupt the inspection's own call, so this entry inspects
+        # again — including where `--stage` resumed the run earlier and it has
+        # run forward to here within the same attempt. The declaration
+        # is read off the stage about to be entered, so no
         # stage name and no artifact name is written here, and a workflow
         # declaring none renders None and inspects from `_complete` as before.
         #
@@ -14658,26 +14923,38 @@ def run_story(
             )
 
         # Before any of that: did the invocation fail because capacity ran
-        # out? A budget ceiling is a reason to stop and capacity exhaustion is
-        # only a reason to wait, so this run pauses rather than ending. It is
-        # decided from the field the agent runner set and from no string — the
-        # coordinator never reasons about a capacity failure — and it sits
-        # *above* the self-route decision deliberately: the stage did not fail
-        # at its work, it did not run, so it must not spend a self-route.
+        # out, or because its agent could not log in? A budget ceiling is a
+        # reason to stop; capacity exhaustion and a lapsed login are only
+        # reasons to wait for something outside the run, so this run pauses
+        # rather than ending. It is decided from the fields the agent runner
+        # set and from no string — the coordinator never reasons about either
+        # failure — and it sits *above* the self-route decision deliberately:
+        # the stage did not fail at its work, it did not run, so it must not
+        # spend a self-route. Where an invocation reports both, the login stop
+        # decides, since waiting cannot clear it.
         #
         # The pause is written and committed before anything sleeps. What
-        # follows is opportunistic: a known reset time within the configured
-        # bound is slept to and this same stage re-entered, and anything else
-        # returns the pause exit code, leaving a run a fresh l5-run resumes at
-        # exactly this stage.
-        if not result.ok and result.capacity:
-            reason = (
-                f"{name} stopped because capacity ran out "
-                f"({result.capacity.signal})"
-            )
+        # follows is opportunistic: a capacity stop whose known reset time is
+        # within the configured bound is slept to and this same stage
+        # re-entered, and anything else — every login stop among it, which
+        # carries no reset time — returns the pause exit code, leaving a run a
+        # fresh l5-run resumes at exactly this stage.
+        if not result.ok and (result.login or result.capacity):
+            reason = pause_reason(name, result.capacity, result.login)
             _pause(
-                run_dir, state, result.capacity, reason, target_root=target_root
+                run_dir,
+                state,
+                result.capacity,
+                reason,
+                target_root=target_root,
+                login=result.login,
             )
+            # A login stop never waits in place, whatever bound the target
+            # configures: nothing about a lapsed login clears by waiting, and
+            # its console line — the login pause's own event, which
+            # `append_event` prints — has already said how to continue.
+            if result.login is not None:
+                return PAUSE_EXIT_CODE
             wait = pause_wait_seconds(
                 result.capacity.reset_at, time.time(), pause_wait_bound(config)
             )
@@ -14691,7 +14968,7 @@ def run_story(
                 stage=name,
             )
             sleep(wait)
-            resume_from_capacity(run_dir, state)
+            resume_from_capacity(run_dir, state, stages)
             # Re-entered as the same attempt of the same stage: nothing was
             # spent, so nothing moves. `self_routed` is set for its one effect
             # here — it is what stops the loop's head zeroing self_route_count,
