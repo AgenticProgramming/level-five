@@ -1,0 +1,362 @@
+story:
+  id: story-230
+  title: The interrupt cases reach their verdict however the suite was started, and the load guard sees every skip route and every bounded wait
+  description: |
+    This repository's runs take turns at the test suite because some tests
+    seemed to fail or skip whenever the machine was busy. A load run made
+    before planning found the tests that change outcome under load. Every one
+    of them interrupts a running l5 script and checks that the script exits
+    cleanly. Under load they skipped every time, two minutes in, blaming a
+    busy machine. Load was not the cause. A test suite started in the
+    background from a script, which is the usual way to start several copies
+    at once, hands every program it starts an instruction to ignore
+    interrupts. The l5 script under test obeys that instruction, never hears
+    the test's interrupt, and waits at its question until the test gives up.
+    The test then reports a busy machine. Planning reproduced both halves in a
+    scratch copy. With interrupts ignored on a quiet machine, the tests
+    skipped exactly as the load run reported. With interrupts left alone
+    under heavy load, they passed every time.
+
+    This story makes those tests start the script they interrupt with
+    interrupts at their default, as a developer's terminal does, so how the
+    suite was launched no longer decides them. When a program never ends, the
+    shared teardown that gave up after two minutes now fails instead of
+    blaming a busy machine, and says whether the program was still running or
+    had ended while something else still held its terminal. The story also
+    does the following:
+      - It closes a smaller gap the brief names in the module that tests that
+        teardown, where a child said it was ready before it had set up what
+        its test checks.
+      - It repairs the standing guard that keeps tests from depending on load.
+        The guard now sees every way a test can skip or excuse a failure, not
+        just the one spelling it checks today. It also sees time limits handed
+        to child programs, not just sleeps and clock reads.
+      - The guard's throwaway test suites install its hooks from the same
+        single statement the real suite uses.
+      - One test module that holds configurable values to fixed numbers is
+        rewritten to read them from where they are declared.
+
+    It leaves the turn-taking alone. Removing it is separate work that waits
+    on this story, and once this lands, a repeat of the load run measures load
+    alone however its copies are started. It changes no time limit's value and
+    does not try to make the suite faster. Some tests must wait for a program
+    to reach a point before they can ask their question. Those tests still
+    report an unreachable point as inconclusive, within the existing
+    allowance, because that is how the suite says a machine was too busy to
+    run a test. That route stays correct as it is.
+
+    This story was planned from the brief filed under 425. That brief covers
+    #368, #196 (which carries #35) and #290 (which carries #32, #34 and #36),
+    all closed as superseded by it.
+
+    What the load run found, and what it was. The cases are:
+      - tests/test_plan_commit.py::test_an_interrupt_still_commits_what_was_written_and_exits_130
+      - tests/test_plan_commit.py::test_an_interrupt_after_the_session_ends_exits_130_rather_than_dying_of_it
+      - tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py::test_an_interrupt_at_the_question_exits_with_the_interrupted_status_and_changes_nothing
+
+    Each one starts an l5 script on a pty in a new session and waits for the
+    line saying the script has reached the point the case interrupts. It then
+    sends SIGINT to the script's process group and reads the outcome through
+    drain.
+
+    Here is how the stall happens:
+      1. A command started with & from a non-interactive bash or zsh script
+         starts with SIGINT set to SIG_IGN.
+      2. A Python interpreter that starts that way leaves SIGINT ignored
+         instead of installing default_int_handler. The disposition passes
+         through fork and exec to everything beneath it.
+      3. The script never raises KeyboardInterrupt, and drain runs out its
+         120-second DRAIN_DEADLINE. It reports machine_load.inconclusive with
+         "its output never reached end of file".
+      4. Those reports take the run past MAX_INCONCLUSIVE, and the ceiling
+         fails it as a machine too loaded to prove anything.
+
+    The scratch-clone experiment showed both sides. With SIGINT ignored on a
+    quiet machine, the cases skipped with exactly that message. With SIGINT at
+    its default under heavy artificial load, 24 of 24 executions passed.
+
+    No other test delivers a real SIGINT to an l5 script:
+      - The children in tests/test_pty_drain.py install their own handler.
+      - The planning-lock case uses SIGKILL.
+      - The case the brief calls the sibling raises KeyboardInterrupt
+        in-process and sends no signal, so its passing under load said nothing
+        about load.
+
+    This answers the candidates #196 listed: the signal is delivered, and it
+    is ignored because of a disposition the test inherited. An earlier reading
+    held that drain's message tells a held terminal apart from an undelivered
+    signal. That reading was wrong, because "never reached end of file" is
+    also what a child that is still running produces. That is why the failure
+    now says which of the two happened.
+
+    Why no shipped code changes. scripts/l5-plan and
+    orchestration/plan_approval.py already turn an interrupt they receive into
+    the interrupted status 130. A process whose launcher told it to ignore
+    interrupts keeps ignoring them, and that is the convention for a
+    background job. The defect is in the tests: they let an uncontrolled fact
+    about their launch decide the outcome, then blamed the machine for it.
+
+    For the same reason, the assertion #196 proposed is not written. It would
+    have driven the case under deliberate load and checked that it still
+    reaches its verdict. Load was not the mechanism, and a test that loaded
+    the machine would slow every test sharing it under -n auto.
+
+    What changes.
+      - The spawn. The interrupt cases start the script through one helper in
+        tests/test_plan_commit.py. The helper gives the child SIGINT at its
+        default disposition, whatever the pytest process inherited.
+        run_plan_on_a_pty uses it, and the l5-run case uses it in place of
+        its inline copy of the same spawn.
+      - drain's expiry (#35). It raises a failure that names the deadline and
+        says one of two things: the child was still running, or the child had
+        exited while something else still held its terminal (typically a
+        descendant). expiry_is_the_claim is retired along with the distinction
+        it drew. tests/machine_load.py's account of inconclusive_error names
+        only callers it actually has. The guard's case asserting the
+        inconclusive expiry is retired, because drain no longer reports one.
+      - The announcement (#368). In tests/test_pty_drain.py the children
+        announce readiness on stderr, whose buffer is separate from stdout's.
+        So a child whose precondition is output held unflushed in stdout's
+        buffer can have it in place before announcing.
+        CHILD_HOLDING_UNFLUSHED_OUTPUT's write moves ahead of the
+        announcement, and the ANNOUNCEMENT marker follows the announcement.
+        The module docstring's claim about machine load is made true.
+      - The skip reader (#32). The guard recognises every route by which a
+        module can skip or excuse a failure, not just a pytest.skip call:
+        pytest.skip.Exception, constructed or raised; skip, skipif and xfail
+        markers wherever they are applied; importorskip; an xfail call; and
+        unittest's skip forms. Expected-failure marks go beyond the brief's
+        list. They are included because an xfail mark excuses a load failure
+        exactly as a skip hides one.
+      - The hook set (#34). The hooks the inconclusive ceiling installs are
+        stated once, in tests/machine_load.py. Both tests/conftest.py and the
+        guard's NESTED_CONFTEST install them by reading that statement.
+      - The scan (#36). The guard's scan also finds modules that put a time
+        limit on a wait for a child process. A limit whose only job is to make
+        a program that never finishes fail, rather than hold up the suite, is
+        classified as a kind of its own. Every module the wider scan finds is
+        classified, and no limit's value changes.
+      - The pins.
+        tests/test_a_filed_query_answers_against_a_tracker_of_any_size.py
+        stops holding these configurable values to fixed numbers:
+        DEFAULT_TIMEOUT_SECONDS and DEFAULT_MAX_ITEMS, the values
+        filed_query_timeout_seconds and filed_query_max_items take when a
+        target leaves them out; this repository's declared
+        filed_query_max_items, and the fact that it leaves
+        filed_query_timeout_seconds out; and the tracker script's default page
+        limit, which L5_QUERY_LIMIT overrides.
+      - The documents. .harness/standards/testing.md and
+        .harness/docs/ARCHITECTURE.md describe all of this.
+
+    What the change could break, by question.
+
+    A second implementation of something that exists. Found in two places,
+    both now resolved to one implementation:
+      - The l5-run interrupt case spawns its pty through an inline copy of the
+        spawn run_plan_on_a_pty performs. The story makes both use one helper
+        rather than giving each its own copy of the disposition fix.
+      - The ceiling's hook names are written in two places, tests/conftest.py
+        and the guard's NESTED_CONFTEST. The story states the set once.
+    Both kinds of place were searched:
+      - The system itself: orchestration/, scripts/ and hooks/. Only l5-plan
+        and plan_approval.py handle an interrupt there, and nothing sets a
+        signal disposition.
+      - The machinery that validates it: every pty spawn site and every drain
+        caller under tests/, every module that copies conftest.py and
+        machine_load.py into a constructed suite, and every reader of the
+        guard's scan.
+    No second skip reader or clock scan exists.
+
+    Another path that must move in step.
+      - tests/test_contract_run_is_built_once.py reuses the guard's scan and
+        its token list to show that the modules an earlier story rewrote read
+        no clock. It has to stay meaningful under the wider scan. None of
+        those modules puts a time limit on a wait today, so it is expected to
+        pass unchanged, and it is in scope only in case the tester's way of
+        widening the scan changes what it reuses.
+      - The constructed suites in tests/test_config_keys_are_obeyed.py,
+        tests/test_contract_assertions_bite.py and
+        tests/test_schema_inventory_location.py copy conftest.py and
+        machine_load.py by name. So the statement of the hook set lives in
+        those two files, and no copy list changes. The comment above
+        COPIED_TESTS in tests/test_config_keys_are_obeyed.py counts the
+        hooks, and it is corrected.
+      - The other pty spawns never deliver an interrupt, so the disposition
+        their child starts with decides nothing, and they need not move. They
+        are in tests/test_plan_run_offer.py, tests/test_workflow_proposal.py,
+        tests/test_run_announces_its_workflow.py,
+        tests/test_the_approval_is_observed.py, and the leave_unapproved
+        helper.
+    Looked in: the places the sweep covered, plus README.md, plugin/ and
+    .github/.
+
+    Whether the validation can fail when the change is wrong.
+      - The spawn change. A foreground suite cannot show it failing, because
+        the cases pass there with or without it. What shows it is the
+        verifier running the cases once from a launcher that ignores
+        interrupts, on the story's tree and on the base revision.
+      - The guard's wider reader and scan. Constructed modules carrying each
+        spelling are shown being reported by the same reader. They sit beside
+        the existing check that the reader still finds the suite's own skips
+        that have nothing to do with load.
+      - The hook statement. The existing ceiling demonstrations show it.
+      - drain's failure. The never-exits case in tests/test_pty_drain.py shows
+        it, now without the keyword.
+      - Judged by the verifier instead: the pin rewrite, the children's
+        arrangement, and drain's two messages. No new tests of test code are
+        written for them.
+
+    Written statements the change makes untrue. These are corrected:
+      - the docstrings of drain and inconclusive_error;
+      - tests/machine_load.py's module docstring and its ceiling comment;
+      - tests/conftest.py's comment about importing the hooks by name;
+      - the guard's module docstring and section comments;
+      - tests/test_pty_drain.py's docstring, and the comment in its
+        never-exits case;
+      - the first interrupt case's docstring, which still describes a
+        thirty-second sleep the case now sets to 600 seconds;
+      - the comment above COPIED_TESTS;
+      - the single-route sentence in .harness/standards/testing.md;
+      - in .harness/docs/ARCHITECTURE.md, the paragraphs beginning "Silence is
+        not end of output", "A teardown that can produce a status is itself a
+        subject", "The route was taken again", "The distinction the story
+        turns on", "Widening a constant is the same defect", "One caller means
+        the opposite by an expiry", the ceiling and standing-rule bullets,
+        "The enumeration is asserted in both directions", "Pre-loading removes
+        a race" (whose process.poll() account is already stale) and "No
+        wall-clock bound was added" (which blames load for the interrupt
+        cases' cost).
+    Not corrected: the account of the suite turn, in
+    orchestration/story_coordinator.py and in ARCHITECTURE.md. It stays true:
+    load still makes precondition waits report inconclusive, and more of them
+    than the ceiling allows fails a run. It is left for the brief that removes
+    the turn. Looked in: the places the sweep covered, plus README.md, plugin/
+    and .github/.
+
+    Found nothing. Two questions found nothing: a second pass (a retry, a
+    resume, a later entry), because nothing in the change persists between
+    runs; and a value that is absent, unwritable or unreadable, because a
+    module the scan cannot read raises an error, which is the loud failure the
+    coding standard asks for.
+  workflow: story-workflow
+
+tasks:
+  - (tester) Start every program the pty interrupt cases interrupt through one helper in tests/test_plan_commit.py that gives the child SIGINT at its default disposition. run_plan_on_a_pty uses it, and so does the l5-run interrupt case, in place of its inline spawn. Correct the first interrupt case's docstring where it describes a sleep the case no longer sets.
+  - (tester) Make drain's expiry a failure that names the deadline and says whether the child was still running or had exited while its terminal was still held. Retire expiry_is_the_claim, and bring its callers, the guard's drain case and tests/machine_load.py's account of inconclusive_error in line.
+  - (tester) In tests/test_pty_drain.py, have children announce readiness without flushing stdout; put every signalled child's precondition ahead of its announcement, the unflushed write included; keep the placement pair asserting against the announcement as it is now spelled; and make the module docstring true.
+  - (tester) Widen the guard's skip reader to every route a module can skip or excuse a failure by, with a constructed module for each route it newly reads.
+  - (tester) State the ceiling's hooks once in tests/machine_load.py. Install them from that statement in tests/conftest.py and in the guard's nested suites, and correct the comments that count or name them.
+  - (tester) Widen the guard's scan to modules that put a time limit on a wait for a child process. Add a kind for a limit that exists only to stop a hung program holding up the suite, classify every module the scan finds, and show a constructed module that bounds a child's run being found.
+  - (tester) Rewrite the assertions in tests/test_a_filed_query_answers_against_a_tracker_of_any_size.py that hold configurable values to fixed numbers, so each one reads the declared value or supplies its own.
+  - (implementer) In .harness/standards/testing.md, extend the single-route sentence to cover every route and the wider scan. Add a sentence saying what a time limit whose only job is to stop a hung program is, and that reaching one fails.
+  - (documenter) Bring .harness/docs/ARCHITECTURE.md in line with all of the above, and record why the interrupt cases skipped under the load run.
+
+acceptance_criteria:
+  - Each interrupt case starts the l5 script it interrupts with SIGINT at its default disposition in that script, whatever disposition the pytest process inherited. So each one reaches its assertion when the suite itself was started with interrupts ignored.
+  - One helper starts every program the pty interrupt cases interrupt; no interrupt case spawns through a copy of its own.
+  - When drain's deadline expires it raises a failure and never a skip. The failure names the deadline and says whether the child was still running or had exited while its terminal was still held. Either way, the child's process group is killed and the child reaped. Nothing a caller passes turns an expiry into any other outcome.
+  - No docstring or comment under tests/ describes drain's expiry as inconclusive, or describes a caller choosing between the two outcomes. tests/machine_load.py's account of inconclusive_error names only callers it has.
+  - Every child tests/test_pty_drain.py signals has what its case depends on in place before it announces itself, including the child that holds unflushed stdout. Announcing does not flush stdout's buffer. The placement pair still asserts the registration's placement against the announcement as the children now spell it.
+  - tests/test_pty_drain.py's docstring makes no claim about machine load that the module's children contradict.
+  - The guard reddens on any module under tests/ that skips, or marks a test as expected to fail, for a machine-load reason by any route other than tests/machine_load.py's helper, however that skip or expected failure is spelled. For each route the reader newly recognises, a constructed module using it is shown being reported by the same reader. The reader still finds the suite's own skips that have nothing to do with load.
+  - The set of hooks the inconclusive ceiling installs is stated once, in tests/machine_load.py. tests/conftest.py and the guard's nested suites both install that set by reading the statement, so a hook added to the set reaches both without either conftest changing. The existing ceiling demonstrations pass. The constructed suites that copy conftest.py and machine_load.py still install the ceiling with their copy lists unchanged.
+  - The guard's scan finds every module under tests/ that puts a time limit on a wait for a child process, as well as every module that sleeps or reads a clock. A constructed module that bounds a child process's run with a time limit and reads no clock is shown being found.
+  - Every module the widened scan finds is classified, and every kind in the table is in use. A time limit whose only job is to make a program that never finishes fail, rather than hold up the suite, is recorded as a kind of its own.
+  - No assertion in tests/test_a_filed_query_answers_against_a_tracker_of_any_size.py holds a configurable value to a specific number, or to a relation with another fixed number. That covers the filed-query timeout and item-cap defaults, the values this repository's configuration declares or leaves out, and the tracker script's default page limit. Each is read from where it is declared or supplied by the test itself.
+  - .harness/standards/testing.md says three things - the single-route rule covers every route by which a test can skip or excuse a failure; the scan sees waits on child processes as well as clocks; and a time limit whose only job is to stop a hung program holding up the suite is not a bound on the machine, and reaching it fails.
+  - .harness/docs/ARCHITECTURE.md describes, as they now are, drain's expiry, the announcement channel, the hook set, the guard's skip reader and scan, and the new kind. It records why the interrupt cases skipped under the load run and what that means for a repeat of it, and no paragraph it carries blames load for the interrupt cases' cost.
+  - The whole suite passes.
+
+technical_plan:
+  implementation_steps:
+    - (implementer) Update .harness/standards/testing.md as the criteria above say. This is the stage's only change.
+    - (tester) Add the spawn helper beside run_plan_on_a_pty, and route both run_plan_on_a_pty and the l5-run interrupt case through it. The tester chooses how to reset the disposition. One caution - Python documents preexec_fn as unsafe in a process with threads, and an xdist worker has threads, so a small exec shim that resets SIGINT and then execs the target is the safer route.
+    - (tester) In _expired, read whether the child has exited (process.poll()) before killing the group, and word the failure from that. Drop the keyword and the inconclusive branch. Then adapt test_a_child_that_never_exits_fails_naming_the_deadline; retire test_a_drain_whose_deadline_expires_is_inconclusive_by_default in the guard, and take drain out of its section-3 list; and correct inconclusive_error's docstring, or fold it into inconclusive if nothing else needs it apart (the guard's helper-exemption case uses it).
+    - (tester) In child_source, move the announcement to stderr. Move CHILD_HOLDING_UNFLUSHED_OUTPUT's stdout write into before_announcing. Update ANNOUNCEMENT, check every other child the module signals, and rewrite the docstring's load paragraph.
+    - (tester) Extend _is_skip_call and its neighbours to the other skip and expected-failure spellings, markers included. Add a planted control per new spelling, in the shape of test_the_rule_reports_a_module_that_skips_for_load_directly.
+    - (tester) Put the hook set in tests/machine_load.py, for instance as a named tuple of hook names or a plugin registration that both conftests read. It must live in that file or in conftest.py, because the constructed suites copy exactly those two. Then rewrite NESTED_CONFTEST and the comment block in tests/conftest.py.
+    - (tester) Widen modules_reading_a_clock (or add a sibling the enumeration also uses) to timeouts handed to subprocess.run and its siblings, and to Popen.wait and Popen.communicate. Then add the new kind; update test_no_module_is_left_pending_between_the_two_kinds to every kind in use; classify each module the scan finds; add the planted control; keep tests/test_contract_run_is_built_once.py passing; and update the guard docstring.
+    - (tester) Rewrite test_this_repository_declares_an_item_cap_the_settings_read, test_the_bound_is_not_raised and test_both_copies_ship_the_raised_page_limit so they assert the behaviour the values govern against declared or test-supplied values. A claim that an earlier story left a value unchanged is not a standing test.
+    - (tester) Correct the comment above COPIED_TESTS in tests/test_config_keys_are_obeyed.py so it says what conftest.py imports without counting it.
+    - (documenter) Update the ARCHITECTURE paragraphs the description lists, and add a paragraph in "A test may bound an operation and may not bound the machine" recording the finding - what was established, how, and that after this story a repeat of the load run measures load however its copies are started.
+  likely_file_changes:
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: The single-route sentence, the wider scan, and what a time limit that only stops a hung program is.
+    - file: tests/test_plan_commit.py
+      stage: tester
+      reason: The spawn helper, drain's expiry, and the first interrupt case's docstring.
+    - file: tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+      stage: tester
+      reason: The l5-run interrupt case uses the shared spawn.
+    - file: tests/test_pty_drain.py
+      stage: tester
+      reason: The announcement channel, the children's setup, the never-exits case, and the docstring.
+    - file: tests/machine_load.py
+      stage: tester
+      reason: The hook-set statement, and the docstrings that name drain or the import by name.
+    - file: tests/conftest.py
+      stage: tester
+      reason: Install the hook set from the one statement.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: The skip reader, the scan, the new kind and classifications, the nested conftest, the retired drain case, the planted controls, and the docstring.
+    - file: tests/test_a_filed_query_answers_against_a_tracker_of_any_size.py
+      stage: tester
+      reason: The pins on configurable values.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: The comment above COPIED_TESTS that counts the hooks.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The paragraphs the description lists, and the finding.
+
+scope:
+  modify:
+    - tests/test_plan_commit.py
+    - tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+    - tests/test_pty_drain.py
+    - tests/machine_load.py
+    - tests/conftest.py
+    - tests/test_no_test_bounds_the_machine.py
+    - tests/test_a_filed_query_answers_against_a_tracker_of_any_size.py
+    - tests/test_config_keys_are_obeyed.py
+    - tests/test_contract_run_is_built_once.py
+    - .harness/standards/testing.md
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - scripts/l5-plan and orchestration/plan_approval.py (they already exit with the interrupted status on an interrupt they receive, and keep ignoring an interrupt their launcher told them to ignore, which is the convention for a background job; what this protects is that behaviour, since the tests now decide the disposition their child starts with)
+    - the suite turn in orchestration/story_coordinator.py, with the comment giving its reason, and the ARCHITECTURE.md section "Suite runs in flight at once take the machine in turn" (the turn is removed by the brief that waits on this one; its recorded reason stays true, since load still makes precondition waits report inconclusive and more of them than the ceiling allows fails a run)
+    - tests/test_contract_assertions_bite.py and tests/test_schema_inventory_location.py (they copy conftest.py and machine_load.py into constructed suites by name, and their comments say why; what they protect is a constructed suite installing the same ceiling as the live one, which holds while the hook set is stated inside those two files)
+    - the pty spawns in tests/test_plan_run_offer.py, tests/test_workflow_proposal.py, tests/test_run_announces_its_workflow.py, tests/test_the_approval_is_observed.py and the leave_unapproved helper (none of them delivers an interrupt, so their child's disposition decides nothing; what they protect is how each arranges its terminal, which tests/test_the_approval_is_observed.py relies on for what it measures)
+    - the time limits in the modules the widened scan newly finds (their values and their failure on expiry stay as they are - reaching one fails, which is what a limit on a hang does, and the brief leaves each one to its classification)
+
+verification_requirements:
+  - The disposition check - run the interrupt cases once from a launcher that sets SIGINT to SIG_IGN before starting pytest, so pytest and everything beneath it inherit it ignored. On the story's tree they all pass. On the base revision, for instance in a scratch clone outside the worktree, they do not pass. Record both outcomes.
+  - drain's two messages - run drain once with a short deadline against a child that never exits, and once against a child that exits while a descendant holds its terminal. Confirm the failure says which happened, and that the group is killed and the child reaped both times.
+  - The guard's controls - confirm each new planted control would fail if the reader stopped recognising its spelling, and that the scan's control would fail if the scan stopped seeing a timeout handed to a child process.
+  - Classification and limits - confirm the classification covers exactly what the widened scan finds, and that no time limit's value differs between the base revision and the story's tree. This is a one-time comparison of this story's own revisions, not a standing test.
+  - The pins - confirm no assertion in tests/test_a_filed_query_answers_against_a_tracker_of_any_size.py holds a configurable value to a fixed number.
+  - The documents - confirm .harness/standards/testing.md and .harness/docs/ARCHITECTURE.md describe the code as it now stands, including the finding paragraph.
+  - The suite - confirm the suite passed in the coordinator's runs.
+
+constraints:
+  - No shipped code changes. The tests, not the l5 scripts, decide the disposition the interrupted child starts with.
+  - No time limit's value changes, and none is converted to an inconclusive report.
+  - The waits that stand for a precondition keep reporting a point the run never reached through machine_load.inconclusive - wait_for_the_session_to_write, wait_for_the_planning_session_to_write, the deadline half of wait_for_the_pty_to_say, start_child's announcement wait, spawned_child_pid, and the transport and configured-bound sites.
+  - The ceiling is unchanged - MAX_INCONCLUSIVE, INCONCLUSIVE_PREFIX, the hook bodies, and the controller guard.
+  - drain keeps its order - read to end of output, reap, close the master last. Its first two parameters and its default deadline stay as they are.
+  - The interrupt cases keep their assertions in the form tests/test_pty_drain.py reads them - the status, the committed paths, the interrupted line, and the unchanged state.
+  - The guard's case asserting that drain's expiry is inconclusive is retired, because the behaviour it asserted is deliberately changed. The kill-and-reap assertions it carried stand in tests/test_pty_drain.py's never-exits case.
+  - No test loads the machine deliberately.
+  - tests/test_config_keys_are_obeyed.py changes only in the comment above COPIED_TESTS.
+  - tests/test_contract_run_is_built_once.py changes only as far as the widened scan requires to keep its reuse of the scan meaningful.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-15 16:01:26
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 425
