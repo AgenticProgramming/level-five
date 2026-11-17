@@ -54,26 +54,31 @@ failure -- the test never reached the teardown it exists to be about, so a
 failure would say the teardown is broken when what happened is that the run
 could not be conducted.
 
-How slowly a child runs decides nothing else about it. Everything a signalled
-child's case depends on -- an exit-time callback registered, output held
-unflushed in stdout's buffer -- is in place before the child announces itself,
-and the announcement goes to stderr, whose buffer is separate from stdout's, so
-announcing flushes nothing a case holds. A child signalled the instant it
-announces is therefore signalled with its setup done, however slowly it got
-there. The control beside the registration case puts that registration behind
-a sleep no signalled child returns from, and the deadline case drives `drain`
-against a child that never exits at all, so neither depends on how quickly a
-child runs either.
+How slowly a child runs decides nothing else about it. Every child whose case
+depends on something has it in place before it announces itself: the signalled
+children's exit-time callback registered and their output held unflushed in
+stdout's buffer, and the windowed control's child's first line written. The
+announcement goes to stderr, whose buffer is separate from stdout's, so
+announcing flushes nothing a case holds, and `start_child` keeps what a child
+said before its announcement as well as after it. A child the parent acts on
+the instant it announces is therefore acted on with its setup done, however
+slowly it got there. The control beside the registration case puts that
+registration behind a sleep no signalled child returns from, and the deadline
+case drives `drain` against a child that never exits at all, so neither
+depends on how quickly a child runs either.
 
 What remains are two margins on the parent's side rather than the child's. A
 signalled child waits `HANDLER_DELAY` before it exits, and the early-close
 control closes the master in the statement after it sends the signal. The
-windowed control gives up after `WINDOWED_TEARDOWN_SILENCE`, a quarter of the
-silence its child keeps, and reads its status with the rest of that silence to
-spare. A parent descheduled for longer than its margin at that point would see
-its control fail. No arrangement of one child closes that, because each pair
-exists to show the same child behaving differently under two teardowns, and
-when the teardown acts is the difference being shown.
+windowed control's child goes silent once it has announced itself, with its
+first line already written; the control gives up after
+`WINDOWED_TEARDOWN_SILENCE`, a quarter of that silence, and reads its status
+with the rest of the silence to spare. A child slow to get there only
+lengthens the silence, so that margin is the parent's alone. A parent
+descheduled for longer than its margin at that point would see its control
+fail. No arrangement of one child closes that, because each pair exists to
+show the same child behaving differently under two teardowns, and when the
+teardown acts is the difference being shown.
 """
 import ast
 import inspect
@@ -146,7 +151,7 @@ def child_source(body: str, *, before_announcing: str = "") -> str:
     """A child that announces itself, then runs `body`.
 
     The announcement goes to stderr and is flushed there, so the parent can
-    wait for the child to be running before it signals. It goes to stderr
+    wait for the child to be running before it acts on it. It goes to stderr
     because that stream's buffer is separate from stdout's: announcing flushes
     nothing a child holds in stdout's buffer, so output written there with no
     newline stays in the interpreter's own buffer across the announcement,
@@ -156,13 +161,15 @@ def child_source(body: str, *, before_announcing: str = "") -> str:
     announcement wherever it went.
 
     `before_announcing` is where a case puts whatever its child must already
-    have in place to be signalled at all -- an exit-time callback registered,
-    or output held unflushed. The announcement is the child's claim to be
-    *ready for the signal* rather than merely to have started, because the
-    parent signals the instant it reads "ready": setup left in `body` is setup
-    a child descheduled between the flush and its first line has not reached
-    when the signal arrives, and the case then observes a child signalled too
-    early rather than the teardown it exists to be about. That is not
+    have in place when the parent acts on it -- an exit-time callback
+    registered, output held unflushed, or a line written before the window a
+    control opens on the announcement. The announcement is the child's claim to
+    be *ready for what the parent does next* -- the signal, or the window --
+    rather than merely to have started, because the parent acts the instant it
+    reads "ready": setup left in `body` is setup a child descheduled between
+    the flush and its first line has not reached when the parent acts, and the
+    case then observes a child acted on too early rather than the teardown it
+    exists to be about. That is not
     hypothetical -- a registration in `body` cost a clean-clone run of this
     suite one failure, the child taking the signal with nothing registered,
     exiting with the signal's own status and writing nothing at all. The
@@ -210,15 +217,20 @@ CHILD_THAT_NEVER_EXITS = child_source(
     'time.sleep(600)',
     before_announcing='signal.signal(signal.SIGINT, signal.SIG_IGN)')
 
-#: Says something, says nothing for longer than a window of silence, then says
-#: the rest and exits of its own accord.
+#: Says something before it announces itself, says nothing after announcing for
+#: longer than a window of silence, then says the rest and exits of its own
+#: accord. The first line goes ahead of the announcement because the windowed
+#: control opens its window the instant it reads "ready": a line written after
+#: it is a line a child descheduled at that point has not written when the
+#: window closes, and the control would then fail on the child's speed rather
+#: than on the teardown.
 CHILD_SILENT_THEN_EXITING = child_source(
-    'sys.stdout.write("before the silence\\n")\n'
-    'sys.stdout.flush()\n'
     f'time.sleep({WINDOWED_TEARDOWN_SILENCE * 4})\n'
     'sys.stdout.write("after the silence\\n")\n'
     'sys.stdout.flush()\n'
-    'sys.exit(7)')
+    'sys.exit(7)',
+    before_announcing=('sys.stdout.write("before the silence\\n")\n'
+                       'sys.stdout.flush()'))
 
 #: What a child writes at interpreter shutdown, after its status is settled.
 #: Named once because two cases below read for it and a third asserts where in
@@ -269,11 +281,15 @@ def without_the_registration(source: str) -> str:
 def start_child(source: str):
     """Start a child on a pty of this module's making, running once it is.
 
-    Returns the child, its pty master, and whatever the child had already said
-    by the time it announced itself. That third value is returned rather than
-    discarded because a single read of the pty can carry the announcement and
-    the child's next line together, and a test that asserts on what a teardown
-    read would otherwise be missing a line this helper swallowed.
+    Returns the child, its pty master, and everything this helper read while
+    waiting for the announcement, with the announcement itself taken out: what
+    the child said before "ready" as well as whatever followed it in the same
+    read. That third value is returned rather than discarded because a child
+    can write a line ahead of its announcement -- a case's `before_announcing`
+    is where it goes when the parent depends on it -- and a single read of the
+    pty can carry the announcement and the child's next line together, so a
+    test that asserts on what a teardown read would otherwise be missing a line
+    this helper swallowed.
     """
     master, slave = pty.openpty()
     process = subprocess.Popen(
@@ -321,8 +337,8 @@ def start_child(source: str):
     # Split on the announcement alone, not on the newline after it: a pty
     # translates the child's "\n" into "\r\n" on its way out, so a separator
     # carrying the newline matches nothing and would silently return "".
-    _, _, spoken = announcement.decode(errors="replace").partition("ready")
-    return process, master, spoken
+    before, _, after = announcement.decode(errors="replace").partition("ready")
+    return process, master, before + after
 
 
 def teardown_that_closes_the_master_early(process, master: int) -> int:

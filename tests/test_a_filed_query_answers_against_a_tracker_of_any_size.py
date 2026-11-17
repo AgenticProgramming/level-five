@@ -182,7 +182,8 @@ def answer_under(tmp_path: Path, environment: dict, paths, *,
 def seed_every_batch_past_the_old_page(tmp_path: Path, environment: dict,
                                        paths) -> dict[str, tuple[str, ...]]:
     """Briefs filed so that every batch of `paths` matches more than the old
-    page of 50 held, and fewer than the new default.
+    page of 50 held. The cases that ask this tracker supply every page limit
+    they ask it under, so where the shipped default sits decides nothing here.
 
     Each spanning brief carries one path from every batch, so one filing counts
     against every batch's search at once and a brief's markers spanning every
