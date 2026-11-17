@@ -469,6 +469,56 @@ def remote_refs(remote: Path) -> dict:
     return dict(line.split() for line in listed.stdout.splitlines() if line.strip())
 
 
+def refuse_updates_of(remote: Path, branch: str) -> Path:
+    """A pre-receive hook refusing any push that moves `branch` once it exists,
+    and accepting its creation and everything else.
+
+    Since story-231 a session whose plan carries an id other than the one it
+    reserved claims that id before anything is asked, by creating the branch's
+    ref at the base, so a hook refusing every push to the branch refuses the
+    claim and ends the session before the plan push a caller is asking about.
+    A ref whose old value is all zeros is being created — the claim — and
+    anything else is the plan push onto it.
+    """
+    hook = remote / "hooks" / "pre-receive"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\n"
+        "while read old new ref; do\n"
+        f'  if [ "$ref" = "refs/heads/{branch}" ]; then\n'
+        '    case "$old" in\n'
+        '      *[!0]*) echo "refusing $ref" >&2; exit 1 ;;\n'
+        "    esac\n"
+        "  fi\n"
+        "done\n"
+        "exit 0\n",
+        encoding="utf-8")
+    hook.chmod(0o755)
+    return hook
+
+
+def give_back_a_kept_session(planning: "Planning", printed: str,
+                             story_id: str = "story-900") -> None:
+    """Remove the worktree a refused session kept, and delete the claim on
+    `story_id` it holds on the remote.
+
+    Since story-231 a session whose plan carries an id other than the one it
+    reserved claims the carried id, and a refusal keeps that claim with the
+    worktree, so a later session writing the same id is refused the claim:
+    that id is held by the plan waiting in the kept worktree. A control that
+    wants the state the first session started from, rather than the one it
+    left, gives both back first. The deletion is asserted to succeed, which it
+    does only where the ref was there to delete.
+    """
+    tree = kept_worktree_in(printed)
+    removed = planning.git("worktree", "remove", "--force", str(tree))
+    assert removed.returncode == 0, removed.stderr
+    (remote,) = planning.git("remote").stdout.split()
+    deleted = planning.git("push", "-q", remote, "--delete",
+                           planning.planned_branch(story_id))
+    assert deleted.returncode == 0, deleted.stderr
+
+
 def refs_carrying_a_new_commit(planning: "Planning", before: dict) -> dict:
     """The refs the remote gained or moved that hold a commit this run made.
 
@@ -715,43 +765,44 @@ def test_a_rejected_push_leaves_the_commit_intact_and_unamended(
     Since story-117 the plan is committed on a story branch of its own rather
     than on `main`, so a diverged `main` is no longer a push this could be
     rejected by. What rejects it here is the remote itself: a hook that refuses
-    the branch this plan is committed to and accepts everything else, so the
-    reservation still lands and the plan push is what comes back rejected. The
-    subject is unchanged: a rejected push leaves the commit where it is.
+    an update of the branch this plan is committed to and accepts everything
+    else, so the reservation still lands and the plan push is what comes back
+    rejected. Since story-231 the session's plan carries an id other than the
+    one it reserved, so that branch's ref is created first, as the claim on the
+    carried id, and the hook lets the creation through. The subject is
+    unchanged: a rejected push leaves the commit where it is.
     """
     remote = planning.remote
     refused_branch = story_coordinator.story_branch(
         harness_config.load_config(planning.root), "story-900")
-    hook = remote / "hooks" / "pre-receive"
-    hook.parent.mkdir(parents=True, exist_ok=True)
-    hook.write_text(
-        "#!/bin/sh\n"
-        "while read old new ref; do\n"
-        f"  if [ \"$ref\" = \"refs/heads/{refused_branch}\" ]; then\n"
-        "    echo \"refusing $ref\" >&2; exit 1\n"
-        "  fi\n"
-        "done\n"
-        "exit 0\n",
-        encoding="utf-8")
-    hook.chmod(0o755)
+    refuse_updates_of(remote, refused_branch)
     refs_before = remote_refs(remote)
 
     result = run_plan(planning, L5_STUB_WRITE=writes(
         (".harness/stories/story-900.yaml", artifact())))
 
     assert result.returncode != 0
-    assert planning.planned_paths() == [".harness/stories/story-900.yaml"]
-    assert planning.planned_subject().startswith("Plan story-900")
+    # Read off the local story branch by name: the remote holds a ref of that
+    # name too now, the claim, which is where `planned_paths` would look.
+    local = planning.planned_branch()
+    assert committed_paths(planning.root, local) == [".harness/stories/story-900.yaml"]
+    assert planning.subject(local).startswith("Plan story-900")
     assert "origin" in result.stdout \
         and planning.planned_branch() in result.stdout
     # Nothing was rolled back, amended or reset: the artifact is still in the
     # tree the session wrote it in, that tree is otherwise clean, and the only
-    # ref the remote gained is the reservation the claim created.
+    # ref the remote gained is the claim on the carried id, still at the base
+    # it was claimed at rather than at the plan commit the push carried.
     worktree = worktrees.find(planning.root, planning.planned_branch())
     assert worktree is not None, "the worktree was removed after a failed push"
     assert (worktree / ".harness" / "stories" / "story-900.yaml").is_file()
     assert planning.git("-C", str(worktree), "status", "--porcelain").stdout == ""
-    assert f"refs/heads/{planning.planned_branch()}" not in remote_refs(remote)
+    claim = f"refs/heads/{planning.planned_branch()}"
+    after = remote_refs(remote)
+    assert set(after) - set(refs_before) == {claim}, after
+    assert after[claim] == refs_before["refs/heads/main"]
+    assert after[claim] != planning.git(
+        "rev-parse", planning.planned_branch()).stdout.strip()
 
 
 # --------------------------------------------------------------------------

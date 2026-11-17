@@ -285,6 +285,91 @@ def brief_categories_problems(
     return []
 
 
+#: The key naming the permission mode the two sessions the harness opens at the
+#: developer's terminal start in: the planning interview l5-plan runs and the
+#: session l5-assist starts. It governs those two and nothing else -- not the
+#: short classifying turn l5-plan runs first, which keeps a mode of its own, and
+#: not the stage and Inspector invocations, which run under permission_mode.
+INTERACTIVE_PERMISSION_MODE_KEY = "interactive_permission_mode"
+
+#: The mode both terminal sessions start in where a target names none, or names
+#: an empty value: the mode both scripts passed as a literal before the key
+#: existed, so a target that writes nothing here starts both sessions exactly as
+#: it did before. Spelled once, here, rather than once in each script.
+DEFAULT_INTERACTIVE_PERMISSION_MODE = "acceptEdits"
+
+
+@dataclass(frozen=True)
+class InteractivePermissionMode:
+    """The permission mode a terminal session is started in, and its source.
+
+    `mode` is what the session's command line carries. `named` is whether the
+    target's configuration chose it, which is what decides whether a script
+    says so before the session starts: a target naming nothing gets the default
+    and no new output. `problems` is why the configured value cannot be put on
+    a command line at all, in the shape every pre-flight refusal enumerates;
+    where it is not empty, `mode` is the default and a caller refuses rather
+    than starting anything.
+    """
+
+    mode: str
+    named: bool
+    problems: tuple[str, ...] = ()
+
+    def announcement(self, session: str) -> str:
+        """The one sentence both scripts print, just before the session starts,
+        when the target named a mode.
+
+        It names the mode that was asked for and the key that asked, because
+        what Claude Code does with the request is not something this harness
+        can see. Claude Code's permission-modes documentation,
+        https://code.claude.com/docs/en/permission-modes, says a mode the
+        session cannot use, such as auto where the account, model or
+        organisation lacks it, starts the session in Manual, and does not say
+        whether a notice is shown; Claude Code 2.1.311, tried during planning,
+        refused a value it did not recognise while parsing its arguments. In
+        either case this line is what tells the developer which mode was asked
+        for and which setting asked.
+        """
+        return (
+            f"the {session} asks Claude Code for permission mode {self.mode}, "
+            f"which {INTERACTIVE_PERMISSION_MODE_KEY} in the target's "
+            f"configuration names."
+        )
+
+
+def interactive_permission_mode(config: dict) -> InteractivePermissionMode:
+    """The one reading of interactive_permission_mode.
+
+    A value is passed to Claude Code as written: the harness keeps no list of
+    permission modes, so a name it does not recognise is Claude Code's to
+    refuse. What is refused here is only a value the loader read as a list with
+    entries, because a list cannot be one argument on a command line; it is
+    named with the key and the value. Absent, empty, and an empty list all mean
+    the target named nothing, and the session gets the default.
+    """
+    configured = config.get(INTERACTIVE_PERMISSION_MODE_KEY)
+    if isinstance(configured, list):
+        if not configured:
+            return InteractivePermissionMode(
+                DEFAULT_INTERACTIVE_PERMISSION_MODE, named=False
+            )
+        return InteractivePermissionMode(
+            DEFAULT_INTERACTIVE_PERMISSION_MODE,
+            named=False,
+            problems=(
+                f"{INTERACTIVE_PERMISSION_MODE_KEY} is written as a list "
+                f"({configured!r}); it names one permission mode, written "
+                f"as a single value",
+            ),
+        )
+    if configured is None or configured == "":
+        return InteractivePermissionMode(
+            DEFAULT_INTERACTIVE_PERMISSION_MODE, named=False
+        )
+    return InteractivePermissionMode(str(configured), named=True)
+
+
 #: Where a target keeps the raw output of the agents a run invokes when it says
 #: nothing about it, spelled the way runs_dir's and history_dir's own fallbacks
 #: are spelled at the sites that read them.
