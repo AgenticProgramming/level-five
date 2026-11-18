@@ -2874,22 +2874,16 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "only the shipped template can answer",
     "test_suite_turns.py":
         "every run it drives goes through a workflow it builds, against target "
-        "repositories it constructs, because which stages declare the three "
+        "repositories it constructs, because which stages declare the "
         "whole-suite runs and what the configured command is are inputs to "
-        "whether those runs take turns. What it resolves live has what is "
-        "shipped as its subject and nothing else: that this repository's own "
-        ".harness/config.yaml and the template l5-init installs set the "
-        "suite_turn_wait_suite_runs count and say why it counts suite runs "
-        "rather than a duration, and that "
-        "schemas/cross-run-history.schema.json names no suite-turn event, so "
-        "the wait reaches a run's own history and no durable cross-run log; "
-        "and that schemas/harness-config.schema.json describes the key as "
-        "bounding the current holder's tenure rather than this run's time in "
-        "the queue, because what a person is told when they configure this "
-        "deployment's number is a fact about the file it ships. A "
+        "whether two runs' suites run side by side. What it resolves live has "
+        "what is shipped as its subject and nothing else: that this "
+        "repository's own .harness/config.yaml and the template l5-init "
+        "installs neither set nor mention either key that bounded the retired "
+        "wait for a turn at the suite, because what a person reading either "
+        "file is told is a fact about the file this deployment ships. A "
         "fixture configuration could say only what the module had written "
-        "into it, and a fixture schema could not answer what this deployment "
-        "projects across runs",
+        "into it",
     "test_the_assist_agent_files_a_brief.py":
         "everything the filing decides is driven against a harness root it "
         "mirrors and a target repository it builds, because the workflow set, "

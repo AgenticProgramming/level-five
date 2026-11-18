@@ -157,11 +157,6 @@ ANNOUNCEMENT_KINDS = frozenset(announcing_calls(COORDINATOR_SOURCE))
 INSPECTION_KIND = "inspection-started"
 SWEEP_KIND = "outbox-sweep-started"
 
-#: The kind story-167 added on the same terms: a run that finds another run
-#: of its repository holding the turn at the suite says it is waiting, through
-#: the composer, before it waits.
-SUITE_TURN_KIND = "suite-turn-waited"
-
 
 def test_a_composed_line_says_what_started_and_what_the_wait_is_worth():
     """The two halves and the one separator, which is the whole convention."""
@@ -202,7 +197,6 @@ def test_each_step_that_announces_renders_its_line_through_the_composer():
         SUITE_RERUN_KIND: "_suite_rerun_started",
         INSPECTION_KIND: "inspection_started",
         SWEEP_KIND: "outbox_sweep_started",
-        SUITE_TURN_KIND: "suite_turn",
     }
 
 
@@ -286,7 +280,7 @@ def test_neither_kind_reaches_a_cross_run_log():
     assert declarations, "no cross-run log is declared at all"
     event = story_coordinator.HISTORY_EVENT_PROPERTY
 
-    for kind in (INSPECTION_KIND, SWEEP_KIND, SUITE_TURN_KIND):
+    for kind in (INSPECTION_KIND, SWEEP_KIND):
         for log, declaration in declarations.items():
             entry = {"sequence": 1, "timestamp": "2026-09-12 08:05:12",
                      event: kind, "message": "a step said it had started"}

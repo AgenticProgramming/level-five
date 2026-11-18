@@ -31,7 +31,6 @@
           "suite-rerun-started",
           "suite-run-completed",
           "suite-census-completed",
-          "suite-turn-waited",
           "inspection-started",
           "outbox-sweep-started",
           "clean-clone-passed",
@@ -77,7 +76,7 @@
       },
       "duration_seconds": {
         "type": "number",
-        "description": "Elapsed seconds of the operation the entry completes: since the stage started, on the event that ends a stage; and since the check or the inspection began its work, on the entry that completes a timed check or the inspection, in whichever position the loaded workflow runs it. On a stage-completed entry it is the stage's own elapsed time and is what the stage's estimate is later read from; on a check's completion entry it is the check's, measured around the work its announcement precedes and not including any wait for the suite's turn. The escalated entry carries the stage's elapsed time and no operation, because it completes no timed operation and is an observation of nothing; the self-routed, budget-stopped and capacity-paused entries carry neither field; only an entry completing a timed operation carries both."
+        "description": "Elapsed seconds of the operation the entry completes: since the stage started, on the event that ends a stage; and since the check or the inspection began its work, on the entry that completes a timed check or the inspection, in whichever position the loaded workflow runs it. On a stage-completed entry it is the stage's own elapsed time and is what the stage's estimate is later read from; on a check's completion entry it is the check's, measured around the work its announcement precedes. The escalated entry carries the stage's elapsed time and no operation, because it completes no timed operation and is an observation of nothing; the self-routed, budget-stopped and capacity-paused entries carry neither field; only an entry completing a timed operation carries both."
       },
       "operation": {
         "type": "string",

@@ -5,8 +5,10 @@ to take. It said nothing about the story as a whole, and adding the step
 figures up gives the wrong answer: they cover one pass through the work, and
 some runs are sent back for another. So a fresh run now says one line at its
 start — how long a straight-through run takes, how long one that is sent back
-takes, how often that happens, and that the figures are working time and
-exclude waiting for a turn at the test machine.
+takes, and how often that happens. Since story-241 it no longer adds that the
+figures exclude waiting for the machine, because no run waits for another's
+suite any longer, and a line that said so would describe a wait that is not
+there.
 
 This module holds that behaviour in the halves it actually has:
 
@@ -16,9 +18,9 @@ This module holds that behaviour in the halves it actually has:
     and the records that are not observations;
   * the execution log located through its declaration rather than by
     filename, and the stories it records as completed;
-  * the renderer, its four parts, its whole minutes and its rate to the
-    nearest five percent, beside the per-operation clause it must not
-    disturb;
+  * the renderer, its parts, its whole minutes and its rate to the nearest
+    five percent, ending at the share with no clause about waiting after it,
+    beside the per-operation clause it must not disturb;
   * the composition, which says nothing at all where either group is thinner
     than the minimum;
   * runs driven with the fake runner: a fresh run over a seeded history
@@ -101,10 +103,12 @@ WHOLE_STORY_KIND = "whole-story-estimated"
 #: The line, as the story states it and as a reader meets it. Written here
 #: rather than derived from the renderer, because the claim is that the
 #: renderer produces this form and a pattern read out of it would agree with
-#: itself whatever it rendered.
+#: itself whatever it rendered. It ends at the share: since story-241 nothing
+#: follows it, so a line still saying it excludes waiting for the machine
+#: does not match.
 LINE = re.compile(
     r"^Estimated: (\d+) minutes?, or (\d+) if it is sent back "
-    r"\(about (\d+)% are\)\. Excludes waiting for the machine\.$")
+    r"\(about (\d+)% are\)\.$")
 
 
 @pytest.fixture(autouse=True)
@@ -160,8 +164,7 @@ STRAIGHT_THROUGH = {"story-101": [300.0], "story-102": [600.0],
                     "story-103": [900.0]}
 SENT_BACK = {"story-111": [600.0, 600.0], "story-112": [900.0, 900.0],
              "story-113": [1200.0, 1200.0]}
-SEEDED_LINE = ("Estimated: 10 minutes, or 30 if it is sent back "
-               "(about 50% are). Excludes waiting for the machine.")
+SEEDED_LINE = "Estimated: 10 minutes, or 30 if it is sent back (about 50% are)."
 
 #: A seventh story, sent back, enormous, and never recorded as completed. Its
 #: total would move both the sent-back median and the rate if it were counted,
@@ -441,20 +444,41 @@ def test_a_line_that_is_not_a_record_counts_nothing_and_stops_nothing():
 
 @pytest.mark.parametrize("straight, sent, rate, rendered", [
     (600, 1800, 0.5,
-     "Estimated: 10 minutes, or 30 if it is sent back (about 50% are). "
-     "Excludes waiting for the machine."),
+     "Estimated: 10 minutes, or 30 if it is sent back (about 50% are)."),
     (4500, 12600, 0.4,
-     "Estimated: 75 minutes, or 210 if it is sent back (about 40% are). "
-     "Excludes waiting for the machine."),
+     "Estimated: 75 minutes, or 210 if it is sent back (about 40% are)."),
     (60, 120, 0.0,
-     "Estimated: 1 minute, or 2 if it is sent back (about 0% are). "
-     "Excludes waiting for the machine."),
+     "Estimated: 1 minute, or 2 if it is sent back (about 0% are)."),
 ])
-def test_the_line_carries_its_four_parts_in_the_stated_shape(
+def test_the_line_carries_its_parts_in_the_stated_shape(
         straight, sent, rate, rendered):
     assert story_coordinator.whole_story_run_time(straight, sent, rate) == \
         rendered
     assert LINE.match(rendered)
+
+
+#: The clause story-241 removed from the end of the line, for the reading
+#: below and its control. It said the figures leave out time spent waiting
+#: for a turn at the test machine, and no run waits for one now.
+RETIRED_CLAUSE = "Excludes waiting for the machine."
+
+
+def says_it_excludes_waiting(line: str) -> bool:
+    """Whether a rendered line still claims its figures leave out a wait."""
+    return "waiting for the machine" in line.lower()
+
+
+@pytest.mark.parametrize("straight, sent, rate", [
+    (600, 1800, 0.5), (4500, 12600, 0.4), (60, 120, 0.0)])
+def test_the_line_no_longer_says_it_excludes_waiting_for_the_machine(
+        straight, sent, rate):
+    """Read over the rendered line itself, in any case, so a renderer that
+    put the clause back is reported whether or not the rest of the line
+    still matches. The control is the same rendered line with the retired
+    clause appended, which the same reading reports."""
+    line = story_coordinator.whole_story_run_time(straight, sent, rate)
+    assert not says_it_excludes_waiting(line), line
+    assert says_it_excludes_waiting(f"{line} {RETIRED_CLAUSE}")
 
 
 @pytest.mark.parametrize("seconds, minutes", [
@@ -628,7 +652,7 @@ def lines_of_the_kind(run_dir: Path) -> list[str]:
 
 def test_a_fresh_run_over_enough_history_says_the_line_once_at_its_start(
         target_root, harness_root, no_model):
-    """The standing claim: one line, carrying the four parts, before the run
+    """The standing claim: one line, carrying its parts, before the run
     has entered a stage, in the run's structured history and in the events
     log a person watches."""
     seed(target_root, seeded_durations(), seeded_executions())
