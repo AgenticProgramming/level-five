@@ -909,10 +909,8 @@ def plans_in(tree: Path, config: dict) -> dict[str, Path]:
     The one reading of what a tree holds, made by the lookup below and by the
     status listing. What it reports is every plan in the tree, offered or not:
     whether a run offers one is `waiting_among`'s decision, and the listing
-    asks that too for the plans in planning trees standing on no branch. A
-    tree standing on a story's branch is listed as waiting wherever this
-    reading finds that story's plan uncommitted in it, without asking
-    `waiting_among`. The id an
+    asks that decision for every tree, so a plan this reading finds is never
+    listed as waiting on the strength of this reading alone. The id an
     artifact carries is its file's stem, which is what planning names a branch
     from and what a run reads a story by.
     """
@@ -1010,11 +1008,13 @@ def find_waiting_plan(
     unrefused, and the approval refuses on the record, as it always has.
 
     The decision is `waiting_among`'s, asked of every tree planning created.
-    The status listing asks that same function about the plans in planning
-    trees standing on no branch, so for those trees what it lists as waiting
-    is exactly what this offers. A tree standing on a story's branch is
-    listed as waiting by `plans_in` alone, and this decision is not asked of
-    it there.
+    The status listing asks that same function for every tree — each plan in
+    a planning tree, standing on a branch or not, and the story of every tree
+    standing on a story branch with no run folder — so what it lists as
+    waiting for approval, and in which tree, is exactly what this offers.
+    Waiting means this lookup offers the plan; the checks
+    `approve_waiting_plan` then makes when it is asked are the approval's and
+    not the listing's.
     """
     return waiting_among(
         planning_trees(invoked_root, config), invoked_root, config, story_id
@@ -1029,12 +1029,15 @@ def waiting_among(
     The one statement of which plan a run offers for `story_id` and which it
     refuses: `find_waiting_plan` hands it every tree planning created, and the
     status listing hands it the trees it has read once for every row, asking
-    about each plan in a planning tree standing on no branch. For those trees
-    the listing calls a plan waiting for approval exactly where running the
-    story would offer it, and names a refusal exactly where running it would
-    refuse. A tree standing on a story's branch is decided by `plans_in`
-    alone: the listing calls it waiting wherever that story's plan is
-    uncommitted in it, and does not ask this function.
+    about each plan in a planning tree, standing on a branch or not, and about
+    the story of every tree standing on a story branch with no run folder.
+    For every tree the listing calls a plan waiting for approval exactly where
+    running the story would offer it, in the tree it would be offered from,
+    and names a refusal exactly where running it would refuse. What waiting
+    means is this decision and nothing more: the checks the approval makes
+    once it is asked — a terminal, the planning lock, a clean planning
+    worktree, a readable record, a loadable workflow, a usable base and
+    remote, a branch carrying nothing the base lacks — are not asked here.
 
     A plan carrying an id other than the one its worktree holds is refused in
     one of two ways. Where the worktree also holds an uncommitted plan

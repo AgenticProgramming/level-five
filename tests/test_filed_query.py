@@ -40,7 +40,10 @@ implementation. The subjects are kept apart deliberately:
     marker behind, so the absence of both is what says "killed" rather than
     "finished". A run in which the leader was killed before it had
     backgrounded the child has no pid to decide by and reports through
-    `machine_load.inconclusive` rather than passing on nothing.
+    `machine_load.inconclusive` rather than passing on nothing, and so does a
+    run whose call came back no sooner than the child's sleep: the kill may
+    then have landed after the child had written, and the marker says nothing
+    about the group either way.
 
   * **the shape.** `schemas/filed-items.schema.json` is a live harness
     artifact and is the subject of the assertions that name it: a conforming
@@ -57,8 +60,8 @@ implementation. The subjects are kept apart deliberately:
   * **the reference commands.** `templates/scripts/github.sh`,
     `scripts/l5-init` and this repository's own `.harness/` are live harness
     artifacts and are the subjects of the assertions that name them: what
-    this repository ships is read as it ships. One file answers all three
-    jobs, dispatching on its first argument, so the sync branch and the query
+    this repository ships is read as it ships. One file answers every job,
+    dispatching on its first argument, so the sync branch and the query
     branch are two branches of one subject rather than two files that have to
     be held to agreeing. It is then run against a stub tracker this module
     wrote, so "the pair agrees" is a fact about what the branches do rather
@@ -201,10 +204,10 @@ SCRIPTS_DIR = "scripts"
 REFERENCE_SCRIPTS = sorted(
     path.name for path in (TEMPLATES / SCRIPTS_DIR).glob("*.sh"))
 
-#: The three jobs one reference command answers to, named by the argument that
-#: selects each. They are the harness's three configured commands, and being
-#: three arguments to one file rather than three files is what this module's
-#: subject now is.
+#: The jobs of the one reference command that this module and the modules
+#: importing it drive, named by the argument that selects each. Each answers
+#: one of the harness's configured commands, and being arguments to one file
+#: rather than a file each is what this module's subject now is.
 SYNC_JOB = "sync"
 QUERY_JOB = "query"
 ITEM_JOB = "item"
@@ -240,13 +243,13 @@ TEMPLATE_CONSTANTS = sync_constants(TEMPLATE_SCRIPT.read_text(encoding="utf-8"))
 #: The prefix every one of those variables shares, derived from the template
 #: rather than spelled here — it is what `stub_tracker` strips out of the
 #: environment so a copy driven "with nothing set" really has nothing set.
-#: Since the three jobs became one file it is the prefix they all share rather
-#: than any one job's, which is what makes stripping it strip every job's.
+#: Since the jobs became one file it is the prefix they all share rather than
+#: any one job's, which is what makes stripping it strip every job's.
 SYNC_VARIABLE_PREFIX = os.path.commonprefix(
     [variable for variable, _ in TEMPLATE_CONSTANTS.values()])
 
 #: What the shared constants are named, which is the whole of the claim that
-#: the three jobs no longer each carry their own copy of them.
+#: no job carries its own copy of them.
 PROJECT_CONSTANT = "L5_TRACKER_PROJECT"
 PROJECT_OWNER_CONSTANT = "L5_TRACKER_PROJECT_OWNER"
 STATUS_FIELD_CONSTANT = "L5_TRACKER_STATUS_FIELD"
@@ -491,7 +494,10 @@ SPAWN_BOUND_SECONDS = 5.0
 #: sleep: both leave the process table, and only the second leaves the marker
 #: behind. Nothing waits out the sleep to prove an absence: the kill case
 #: decides by the pid and reads the marker once, and only the control, which
-#: waits for the marker to *appear*, sits through it.
+#: waits for the marker to *appear*, sits through it. The marker separates the
+#: two only where the kill landed inside the sleep, so a kill case whose call
+#: came back no sooner than the sleep reports inconclusive rather than
+#: reading it.
 CHILD_SLEEP_SECONDS = 8
 PATIENCE_SECONDS = 20.0
 
@@ -1090,13 +1096,45 @@ def spawned_child_pid(child_pid: Path) -> int:
     return int(child_pid.read_text(encoding="utf-8").strip())
 
 
+def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None:
+    """Nothing where the kill landed inside the child's sleep, and an
+    inconclusive report where it may not have.
+
+    A kill case decides "killed with the group" by the child's marker being
+    absent, and that absence means something only where the kill reached the
+    group before the child's `CHILD_SLEEP_SECONDS` sleep could end: a kill
+    landing later meets a child that has already written its marker and gone,
+    which is exactly what a kill that never reached the group leaves too. The
+    child is started after the call is made, and the kill is sent before the
+    call returns, so a call that came back in less than the sleep is a kill
+    that landed inside it. A call that came back later is a machine that held
+    the kill past the sleep -- the bound expired and nothing was scheduled to
+    act on it -- and has told the test nothing about the group either way.
+
+    So that is reported through the one route, naming the sleep and how long
+    the call took, rather than failed. `came_back_after` is measured around
+    the whole call, including whatever it did before launching the command,
+    which can only make the report more frequent and never lets a late kill
+    be read as one that landed in time.
+    """
+    if came_back_after >= CHILD_SLEEP_SECONDS:
+        machine_load.inconclusive(
+            f"the call came back {came_back_after:.1f}s after it was made, not "
+            f"inside the {CHILD_SLEEP_SECONDS:g}s the child sleeps before "
+            f"writing its marker, so the kill may have landed after the child "
+            f"had written and its marker says nothing about the group")
+
+
 def test_the_kill_reaches_the_children_the_command_spawned(tmp_path):
     """The command is killed as a process group, so its children go with it.
 
     Decided by the process table rather than by waiting: the child's pid is
     polled out of it, so a kill that lands in a millisecond costs a
     millisecond, and a slower machine only makes the pid's absence more
-    certain rather than less.
+    certain rather than less. The marker is read only where the query came
+    back inside the child's sleep, so the kill provably landed before the
+    child could write; a query the machine held past that sleep reports
+    inconclusive through `the_kill_landed_before_the_child_could_write`.
 
     The absence is controlled below rather than beside itself: the same child,
     spawned by a command that is *not* killed, is seen still running once its
@@ -1110,10 +1148,13 @@ def test_the_kill_reaches_the_children_the_command_spawned(tmp_path):
         tmp_path / "killed", marker, name="killed-leader.sh",
         then=f"sleep {LONGER_THAN_ANY_BOUND}\n", child_pid=child_pid)
 
+    started = time.monotonic()
     answer = asked(command, tmp_path, **{TIMEOUT_KEY: str(SPAWN_BOUND_SECONDS)})
+    came_back_after = time.monotonic() - started
     assert knows_nothing(answer)
 
     pid = spawned_child_pid(child_pid)
+    the_kill_landed_before_the_child_could_write(came_back_after)
     assert wait_until(lambda: not alive(pid)), (
         f"the child {pid} of the killed command was still running once the "
         f"query had come back")
@@ -1516,7 +1557,7 @@ def test_the_marker_comparison_reports_a_pair_that_drifted(tmp_path):
 
 def test_the_merged_script_states_every_contract_it_satisfies():
     """Its header is the documentation a target writing its own script reads,
-    and it now carries all three contracts rather than one.
+    and it now carries the contract of each job it answers rather than one.
 
     The three headers said things the harness relies on and cannot enforce, so
     none of them could be lost in the merge: the file states each contract and
@@ -1739,6 +1780,21 @@ GRAPHQL_CALL = "api-graphql"
 ISSUE_LIST_CALL = "issue-list"
 BATCHED_SEARCH_CALL = "batched-search"
 
+#: How the ledger names a read of one commit's statuses and a status posted on
+#: one — the read the reference script's lookup job makes and the write its
+#: publishing job makes. Neither is a project subcommand, so, like the label
+#: calls above, each carries a name of the stub's rather than one taken from an
+#: argument, and a test names either in FAIL_VARIABLE to refuse it.
+STATUS_READ_CALL = "status-read"
+STATUS_CREATE_CALL = "status-create"
+
+#: Who a status the stub is asked to post is created by. An environment
+#: variable rather than a ledger field, so a test says who posts on the one
+#: invocation that posts. Where it is unset the creator is `STUB_ACCOUNT`, an
+#: account no repository a test names is owned by.
+POSTS_AS_VARIABLE = "L5_STUB_POSTS_AS"
+STUB_ACCOUNT = "the-stubs-own-account"
+
 #: What makes that read answer with no such node while the item is in fact on
 #: the board. That is what a tracker whose read has not caught up with an add
 #: looks like, and it is the case the script must answer transiently rather
@@ -1853,6 +1909,18 @@ second implementation:
                       after -- its name with the spaces removed and the case
                       lowered -- so a board carrying five fields is read back
                       field by field rather than as one column.
+  api (statuses)      a commit's statuses, read with a GET of
+                      repos/<owner>/<name>/commits/<sha>/statuses and answered
+                      newest first, as GitHub lists them; and one status posted
+                      with --method POST to repos/<owner>/<name>/statuses/<sha>,
+                      kept under that repository and that commit, carrying the
+                      url GitHub gives a status in that repository and, as its
+                      creator, the account POSTS_AS_VARIABLE names or
+                      STUB_ACCOUNT where it names none. --hostname is accepted
+                      and recorded. Each status call is recorded under
+                      `status_calls` before it is answered or refused, so the
+                      host a call named and a call that was refused are both
+                      readable.
 
 The ledger holds the issues, the repository's labels, the projects and every
 board invocation that was made — the project subcommands under their own names
@@ -1939,6 +2007,37 @@ def told_to_answer_nothing(call):
     return call in (os.environ.get("EMPTY_VARIABLE", "") or "").split(",")
 
 
+STATUS_ENDPOINT = re.compile(
+    r"^repos/(?P<repository>[^/]+/[^/]+)/"
+    r"(?:commits/(?P<read>[^/?]+)/statuses|statuses/(?P<create>[^/?]+))"
+    r"(?:[?].*)?$")
+
+
+def status_call(argv):
+    """The status call one `gh api` invocation makes, or None.
+
+    Answered as (name, repository, commit): STATUS_READ_CALL for a GET of a
+    commit's statuses and STATUS_CREATE_CALL for a POST to a repository's
+    statuses. Any other api invocation, and either endpoint asked with the
+    other method, is not a status call this stub answers.
+    """
+    if argv[:1] != ["api"] or argv[1:2] == ["graphql"]:
+        return None
+    posting = (flag(argv, "--method", "GET") or "GET").upper() == "POST"
+    for word in argv[1:]:
+        found = STATUS_ENDPOINT.match(word)
+        if found is None:
+            continue
+        if found.group("read") and not posting:
+            return ("STATUS_READ_CALL", found.group("repository"),
+                    found.group("read"))
+        if found.group("create") and posting:
+            return ("STATUS_CREATE_CALL", found.group("repository"),
+                    found.group("create"))
+        return None
+    return None
+
+
 def call_name(argv):
     """What one invocation is recorded under.
 
@@ -1947,6 +2046,9 @@ def call_name(argv):
     because none of them is a subcommand of anything the ledger already keys
     by.
     """
+    status = status_call(argv)
+    if status is not None:
+        return status[0]
     named = {
         ("issue", "create"): "ISSUE_CREATE_CALL",
         ("issue", "view"): "ISSUE_VIEW_CALL",
@@ -2133,6 +2235,38 @@ elif argv[:2] == ["api", "graphql"]:
             if held:
                 nodes.append({"name": held, "field": {"name": field["name"]}})
         print(json.dumps({"data": {"node": {"fieldValues": {"nodes": nodes}}}}))
+elif status_call(argv) is not None:
+    name, repository, commit = status_call(argv)
+    # Recorded before the refusal below, for the reason the board calls are:
+    # a call a test told the stub to fail is still a call the test can see.
+    state["status_calls"].append({"command": name, "argv": argv,
+                                  "host": flag(argv, "--hostname", "") or ""})
+    save()
+    if told_to_fail(name):
+        refuse("the stub was told to fail at %s" % name)
+    held = state["statuses"].setdefault(repository, {}).setdefault(commit, [])
+    if name == "STATUS_READ_CALL":
+        # Newest first, which is the order GitHub lists a commit's statuses in.
+        print(json.dumps(list(reversed(held))))
+    else:
+        fields = dict(pair.split("=", 1)
+                      for index, pair in enumerate(argv)
+                      if index and argv[index - 1] in ("-f", "-F") and "=" in pair)
+        status = {
+            # The url GitHub gives a status: in the repository it was posted
+            # in, which is what lets a reader tell where a status lives.
+            "url": "https://api.tracker.invalid/repos/%s/statuses/%s"
+                   % (repository, commit),
+            "state": fields.get("state"),
+            "context": fields.get("context"),
+            "description": fields.get("description"),
+            "creator": {"login": os.environ.get("POSTS_AS_VARIABLE")
+                                 or "STUB_ACCOUNT"},
+            "created_at": "2026-01-01T00:00:%02dZ" % len(held),
+        }
+        held.append(status)
+        save()
+        print(json.dumps(status))
 elif argv[:1] == ["project"]:
     subcommand = argv[1]
     # Recorded before the refusal below, so a call a test told the stub to fail
@@ -2289,10 +2423,17 @@ def stub_tracker(tmp_path: Path) -> tuple[dict, Path]:
                         .replace("BATCHED_SEARCH_CALL", BATCHED_SEARCH_CALL)
                         .replace("ISSUE_CREATE_CALL", ISSUE_CREATE_CALL)
                         .replace("ISSUE_VIEW_CALL", ISSUE_VIEW_CALL)
-                        .replace("ISSUE_LIST_CALL", ISSUE_LIST_CALL))
+                        .replace("ISSUE_LIST_CALL", ISSUE_LIST_CALL)
+                        .replace("STATUS_READ_CALL", STATUS_READ_CALL)
+                        .replace("STATUS_CREATE_CALL", STATUS_CREATE_CALL)
+                        .replace("POSTS_AS_VARIABLE", POSTS_AS_VARIABLE)
+                        .replace("STUB_ACCOUNT", STUB_ACCOUNT))
     ledger.write_text(json.dumps(
         {"issues": [], "labels": [], "projects": seeded_board(),
          "calls": [], "issue_calls": [],
+         # Every status posted, by repository and then by commit, and every
+         # status call made, refused ones included.
+         "statuses": {}, "status_calls": [],
          # One entry per `issue list --search`, in the order the searches were
          # made, so how many searches a scope cost is readable rather than
          # inferred from how long the script took.
@@ -4400,7 +4541,7 @@ def test_that_scan_reports_a_provider_named_in_the_module(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# One file, three jobs: the dispatcher, and the failure vocabularies
+# One file, every job: the dispatcher, and the failure vocabularies
 # --------------------------------------------------------------------------
 
 
@@ -4474,8 +4615,9 @@ def test_the_shared_declarations_are_stated_once_and_no_job_keeps_a_copy():
 
     The project, its owner and the Status field's name are assigned once under
     the shared names, and none of the six per-job names the three scripts used
-    to carry survives — which is what makes one project constant serve all
-    three branches, and a status move stop reporting a failure on a deployment
+    to carry survives — which is what makes one project constant serve every
+    branch that works against the board, and a status move stop reporting a
+    failure on a deployment
     whose filings land.
     """
     shipped = TEMPLATE_SCRIPT.read_text(encoding="utf-8")

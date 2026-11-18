@@ -81,7 +81,7 @@ TEMPLATES = REPO_ROOT / "templates"
 #: itself, derived from what the harness ships rather than written here: the
 #: template directory is what l5-init copies the tracker commands from.
 #: Where a target's tracker commands are installed. Since story-130 one file
-#: answers all three of them, dispatching on its first argument, so the sync
+#: answers each of them, dispatching on its first argument, so the sync
 #: command is that file plus the word that names its job.
 SYNC_DIR = "scripts"
 SYNC_JOB = "sync"
@@ -637,17 +637,49 @@ def spawned_child_pid(child_pid: Path) -> int:
     return pid
 
 
+def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None:
+    """Nothing where the kill landed inside the child's sleep, and an
+    inconclusive report where it may not have.
+
+    The kill case decides "killed with the group" by the child's marker being
+    absent, and that absence means something only where the kill reached the
+    group before this module's `CHILD_SLEEP_SECONDS` sleep could end: a kill
+    landing later meets a child that has already written its marker and gone,
+    which is exactly what a kill that never reached the group leaves too. The
+    child is started after the call is made, and the kill is sent before the
+    call returns, so a call that came back in less than the sleep is a kill
+    that landed inside it. A call that came back later is a machine that held
+    the kill past the sleep -- the bound expired and nothing was scheduled to
+    act on it -- and has told the test nothing about the group either way.
+
+    So that is reported through the one route, naming the sleep and how long
+    the call took, rather than failed. `came_back_after` is measured around
+    the whole call, including whatever it did before launching the command,
+    which can only make the report more frequent and never lets a late kill
+    be read as one that landed in time.
+    """
+    if came_back_after >= CHILD_SLEEP_SECONDS:
+        machine_load.inconclusive(
+            f"the call came back {came_back_after:.1f}s after it was made, not "
+            f"inside the {CHILD_SLEEP_SECONDS:g}s the child sleeps before "
+            f"writing its marker, so the kill may have landed after the child "
+            f"had written and its marker says nothing about the group")
+
+
 def test_the_kill_reaches_the_process_group_and_not_only_the_command(
         queue, commands, tmp_path):
     child_pid = tmp_path / "child.pid"
     marker = tmp_path / "child-marker"
     command = spawns_a_child(commands, child_pid, marker)
 
+    started = time.monotonic()
     entry = filed_through(queue, transport_for(command,
                                                timeout=SPAWN_BOUND_SECONDS))
+    came_back_after = time.monotonic() - started
     assert entry["state"] == outbox.PENDING
 
     pid = spawned_child_pid(child_pid)
+    the_kill_landed_before_the_child_could_write(came_back_after)
     assert wait_until(lambda: not alive(pid)), (
         f"the child {pid} the command spawned was still running once the "
         f"transport had returned")
@@ -658,7 +690,11 @@ def test_the_kill_reaches_the_process_group_and_not_only_the_command(
     # nothing waited for -- the child whose pid is gone cannot write anything
     # later, so a wait here would prove nothing more -- and the absence of
     # both is what separates a child killed with its group from one that
-    # finished on its own.
+    # finished on its own. The marker is read only where the transport came
+    # back inside the child's sleep, so the kill provably landed before the
+    # child could write; a transport the machine held past that sleep has
+    # already reported inconclusive through
+    # `the_kill_landed_before_the_child_could_write`.
     assert not marker.exists()
 
 

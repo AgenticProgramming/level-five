@@ -49,15 +49,17 @@ def initialize(target: Path, test_command: str = DEFAULT_TEST_COMMAND,
     _install(templates / "standards", "*.md", harness_dir / "standards")
 
     # The reference tracker commands, installed executable because the harness
-    # launches one as a command rather than reading it. One file answers all
-    # three jobs — it dispatches on its first argument — so the sync, query and
-    # item commands cannot be installed apart from each other: they are one
-    # family over one item, the sync job records a path and a payload in a
-    # tracker item, the query job searches for what it recorded, and the item
-    # job publishes a planned story onto that same item without disturbing
-    # either marker. A target opts in by naming one in sync_command,
-    # filed_query_command or item_update_command; installing the file files
-    # nothing, asks nothing and publishes nothing.
+    # launches one as a command rather than reading it. One file answers every
+    # job — it dispatches on its first argument — so the tracker commands
+    # cannot be installed apart from each other: the sync job records a path
+    # and a payload in a tracker item, the query job searches for what it
+    # recorded, the item job publishes a planned story onto that same item
+    # without disturbing either marker, and the pass and lookup jobs record a
+    # passing suite run on a commit and find one, sharing one declaration of
+    # what such a record looks like. A target opts in by naming a job in
+    # sync_command, filed_query_command, item_update_command or
+    # suite_pass_command; installing the file files nothing, asks nothing and
+    # publishes nothing.
     _install(templates / "scripts", "*.sh", harness_dir / "scripts", mode=0o755)
 
     install_brief_categories(target, harness_root)

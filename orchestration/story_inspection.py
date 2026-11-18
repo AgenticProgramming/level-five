@@ -80,10 +80,29 @@ stage raised itself is decided by the same rule, recorded while the run leaves
 it, so it can be filed from the classification the checking stage gave it,
 and recorded by its key where a verdict acted on it, so a resumed run does not
 file an earlier stretch's copy of a defect a later stretch fixed. Declining a
-finding stays correct; declining no longer deletes it.
+finding stays correct; declining no longer deletes it. A decline may drop the
+finding instead, by one of two explicit fields carrying words — as too small
+to be worth either cheap route, or as wrong on the evidence — and may restate
+it in the verification's own words; a drop field or a restatement present
+without words does nothing but be reported. Which findings were dropped, and
+on which ground, is derived once, by `dropped_findings`, for the accounting,
+its line and the filing alike.
+
+**What the verification made of a finding outlives the run.** Every brief
+filed for a finding a verification of the run was given closes with what that
+verification made of it, worded by `judgement_passage`, and carries its
+restatement where the latest declining verdict gave one; a finding about a
+file beside the change was examined by no reviewer and is filed exactly as
+the Inspector wrote it. At completion `keep_judgements` appends one record
+per finding the run's verifications left to the judgement log the cross-run
+history declares, so the completion commit carries what the verification
+said after the run directory holding its accounting is deleted.
 
 **Nothing an inspection finds during a run reaches the queue until the run
 completes.** A run of several attempts inspects once per attempt, and a
+second time within one attempt only where a paused run that paused at, or is
+resumed at, the stage the inspection precedes is continued, the earlier
+reading being set aside; and a
 defect re-found on a later attempt is the Inspector's second reading of it —
 under a slug, a category and a path set rephrased the way a title is — so a
 brief filed per attempt was filed once per attempt under keys nothing could
@@ -107,7 +126,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import harness_config
@@ -578,12 +597,16 @@ def _announce(run_dir: Path, story_id: str, scope_files: int, *,
               retrying: bool = False) -> None:
     """Say the inspection has started and what the wait is worth.
 
-    A run says "story completed" and then goes quiet for about as long as a
-    stage, which is the one moment a developer has been told they may stop
-    watching — so the silence reads as a hang rather than as work. This is the
-    idiom the suite reruns already use, reached through the coordinator's own
-    announcer so the announcement convention has one home and this module
-    spells no event kind of its own.
+    An inspection is as long as a stage, and it runs outside every stage in
+    both of its positions: before the start line of the stage that declares
+    it, after the previous stage completed, and — where no stage declares one —
+    after the run has said "story completed", the one moment a developer has
+    been told they may stop watching. Either way a silence there reads as a
+    hang rather than as work. This is the idiom the suite reruns already use,
+    reached through the coordinator's own announcer so the announcement
+    convention has one home and this module spells no event kind of its own;
+    the announcer's estimate says the inspection's time comes on top of the
+    stages, since no stage's clock is running while it does.
 
     `retrying` says this is the second invocation for one inspection, made
     because the first produced no findings artifact. A retry that said nothing
@@ -863,10 +886,15 @@ def findings_artifact_file(artifact: str, attempt: int) -> str:
     already establish, and it is keyed for their reason turned to this
     mechanism's: an attempt is inspected once, and a retry means the code
     changed, so the two readings must not land on one name. The presence of
-    this file is also the whole of the once-per-attempt rule — a re-entry into
-    the declaring stage within one attempt finds it and renders it rather than
-    inspecting again — so nothing counts invocations and no state field is
-    added for it.
+    this file is also the whole of the once-per-attempt rule — a self-route or
+    a correction pass re-entering the declaring stage within one attempt finds
+    it and renders it rather than inspecting again — so nothing counts
+    invocations and no state field is added for it. The one re-entry within an
+    attempt that does not find it is a paused run that paused at, or is
+    resumed at, the declaring stage: the coordinator sets the attempt's records
+    aside on that resume, by their names and never by what they say, because a
+    pause can land during the inspection's own call, and the stage's next
+    entry inspects again.
     """
     stem, _, suffix = str(artifact).rpartition(".")
     if not stem:
@@ -1548,7 +1576,11 @@ def inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
     inspection is entered, and once per attempt — the artifact this writes is
     what says the attempt has been inspected, so a self-route or a correction
     pass re-entering that stage within the attempt renders what is already
-    there and a retry, which means the code changed, inspects again.
+    there and a retry, which means the code changed, inspects again. A paused
+    run that paused at, or is resumed at, that stage inspects again too: the
+    coordinator sets the attempt's records aside on that resume, by their names
+    and never by what they say, so this is called once more for the same
+    attempt.
 
     What it does with what it finds is the whole of the difference from the
     post-story mode. A finding whose subject is among the files the story
@@ -1728,10 +1760,9 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
 # --------------------------------------------------------------------------
 #
 # A finding routed to the story is written to the artifact above and read by
-# the stage that judges the change — and by nothing after the verdict. A
-# finding the verifier declines to act on, which its prompt permits because a
-# finding can be correct and still be too small to fail a run, was therefore
-# neither fixed nor filed. What follows records a declined finding as the
+# the stage that judges the change — and, before what follows existed, by
+# nothing after the verdict. A finding the verifier declined to act on was
+# therefore neither fixed nor filed. What follows records a declined finding as the
 # remainder, and the filing at the run's completion sends the final attempt's
 # remainder where a declined finding went before the inspection was moved
 # ahead of the verifier: to the backlog, as a brief, through the same call
@@ -1747,7 +1778,20 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
 # finding the default and declining the exception that is recorded; this is
 # where the record lands. It enforces nothing and stops no run: a finding left
 # with a reason and one left in silence are both the remainder, both filed at
-# completion, and told apart only in the artifact and the event.
+# completion, and told apart in the artifact, the event and — since story-238
+# — the brief itself, which closes with what the verification made of it.
+#
+# A declined entry may also drop the finding rather than leave it to be filed,
+# through one of two explicit fields that must carry words: not_worth_filing,
+# for a correct finding too small to be worth either cheap route, and
+# wrong_on_the_evidence, for a finding the verification established does not
+# hold. It may restate the finding, so the brief carries the verification's
+# words in place of the Inspector's under the key it always had. A drop field
+# or a restatement present without words drops and restates nothing and is
+# recorded as unreadable, so the finding is filed and every place that reports
+# it says a drop was asked for and could not be read. The verdict's judgement
+# of every finding it left lives in the run directory only until completion,
+# when the judgement log takes a copy that outlives it.
 
 
 #: What a location must name for a routed finding to count as acted on: the
@@ -1950,35 +1994,120 @@ def declined_reasons(verdict) -> dict:
     return reasons
 
 
-def not_worth_filing_texts(verdict) -> dict:
-    """What the verdict's `declined_findings` said was not worth filing, by slug.
+#: The two fields of a declined entry that drop the finding, each mapped to the
+#: drop reason the filing at completion names it under: the drop for a correct
+#: finding too small to be worth either cheap route, and the drop for a finding
+#: the verification established is wrong on the evidence.
+NOT_WORTH_FIELD = "not_worth_filing"
+WRONG_FIELD = "wrong_on_the_evidence"
+DROP_FIELDS = {
+    NOT_WORTH_FIELD: inspection.NOT_WORTH_FILING,
+    WRONG_FIELD: inspection.WRONG_ON_THE_EVIDENCE,
+}
 
-    A mapping from slug to the text of that entry's `not_worth_filing`, read
-    defensively on the terms `declined_reasons` beside it states, and the
-    first entry naming a slug wins there too. The presence of a slug here is
-    the whole of the drop: a finding whose slug this mapping carries is
-    dropped rather than filed, and one it does not is filed exactly as it was
-    before the field existed. The drop is never read out of the prose of a
-    reason — only the explicit field — so the coordinator stays deterministic.
+#: The field of a declined entry that restates the finding in the
+#: verification's own words: a body, and a title where the framing is in the
+#: title too. The brief filed for the finding carries them in place of the
+#: Inspector's; the slug, category and paths it is filed under are untouched.
+RESTATEMENT_FIELD = "restatement"
+
+
+def _readable_text(value):
+    """A drop field's words, or None where it carries none it can be read by."""
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _readable_restatement(value):
+    """A restatement as the brief will carry it, or None where it is unusable:
+    not a mapping, no body with words, or a title given that is not text with
+    words. An unusable restatement leaves the Inspector's words filed.
     """
+    if not isinstance(value, dict):
+        return None
+    body = _readable_text(value.get("body"))
+    if body is None:
+        return None
+    readable = {"body": body}
+    if "title" in value:
+        title = _readable_text(value.get("title"))
+        if title is None:
+            return None
+        readable["title"] = title
+    return readable
+
+
+_FIELD_READERS = {
+    NOT_WORTH_FIELD: _readable_text,
+    WRONG_FIELD: _readable_text,
+    RESTATEMENT_FIELD: _readable_restatement,
+}
+
+
+def declined_field(verdict, field: str) -> tuple[dict, frozenset]:
+    """What the verdict's `declined_findings` carry under one named field, by
+    slug, and the slugs for which that field was present and could not be read.
+
+    The one defensive reader of an optional field of a declined entry, so the
+    two drops and the restatement are read by one rule rather than three
+    copies of it. An entry that is not a mapping, or whose slug is not a
+    non-empty string, contributes nothing, on the terms `declined_reasons`
+    states; the first entry whose field can be read wins. A field present on an
+    entry and unreadable — a drop field empty or only whitespace, a
+    restatement with no body carrying words — is reported in the second value
+    for its slug, unless another entry naming the slug carries the field in a
+    form that can be read. A value of the wrong type is read as unreadable too,
+    defensively, though a run never hands one here: the verdict schema types
+    each field, and a verdict carrying one is refused before any accounting. The presence of a slug in the first value is the
+    whole of what the field does: a drop or a restatement is never read out of
+    the prose of a reason, so the coordinator stays deterministic, and a field
+    present without words does nothing but be reported.
+    """
+    read = _FIELD_READERS[field]
     if not isinstance(verdict, dict):
-        return {}
-    texts: dict = {}
+        return {}, frozenset()
+    values: dict = {}
+    unreadable: set = set()
     for entry in verdict.get("declined_findings") or ():
         if not isinstance(entry, dict):
             continue
         slug = entry.get("slug")
-        text = entry.get("not_worth_filing")
-        if not (isinstance(slug, str) and slug):
+        if not (isinstance(slug, str) and slug) or field not in entry:
             continue
-        if not (isinstance(text, str) and text.strip()):
-            continue
-        texts.setdefault(slug, text)
-    return texts
+        value = read(entry.get(field))
+        if value is None:
+            unreadable.add(slug)
+        else:
+            values.setdefault(slug, value)
+    return values, frozenset(unreadable - set(values))
+
+
+def not_worth_filing_texts(verdict) -> dict:
+    """What the verdict's `declined_findings` said was not worth filing, by slug.
+
+    `declined_field` over `not_worth_filing`: a finding whose slug this mapping
+    carries is dropped rather than filed, as a correct finding too small to be
+    worth either cheap route. It is one of the two drops — the other is the
+    drop as wrong on the evidence, read by the same reader — and a field
+    present without words drops nothing.
+    """
+    return declined_field(verdict, NOT_WORTH_FIELD)[0]
+
+
+def unreadable_fields(verdict) -> dict:
+    """For each slug, the optional fields of its declined entry that were
+    present and could not be read — either drop, or the restatement — in the
+    order `_FIELD_READERS` names them. Empty where every field could be read.
+    """
+    found: dict = {}
+    for field in _FIELD_READERS:
+        for slug in declined_field(verdict, field)[1]:
+            found.setdefault(slug, []).append(field)
+    return {slug: tuple(fields) for slug, fields in found.items()}
 
 
 def declined_accounting(remainder, reasons, dropped=None,
-                        abandoned=None) -> list:
+                        abandoned=None, wrong=None, restated=None,
+                        unreadable=None) -> list:
     """One entry per finding the verdict left, saying why or that nothing said.
 
     Each carries the finding's slug and `reason_given`; the reason itself is
@@ -2008,15 +2137,26 @@ def declined_accounting(remainder, reasons, dropped=None,
     verdict declined rather than in place of them, and the two markers say
     which of the two it was. A caller passing none records every left finding
     as not abandoned, which is what a verdict meeting no spent allowance means.
+
+    `wrong`, `restated` and `unreadable` are the mappings `declined_field` and
+    `unreadable_fields` return for the drop as wrong on the evidence, the
+    restatement and the fields present but unreadable, recorded on the terms
+    `_left_entry` states; a caller passing none records none of them.
     """
     dropped = dropped or {}
     abandoned = abandoned or {}
+    wrong = wrong or {}
+    restated = restated or {}
+    unreadable = unreadable or {}
     return [
         _left_entry(
             slug,
             reason=reasons.get(slug, "") if slug in reasons else "",
             not_worth_filing=dropped.get(slug, "") if slug in dropped else "",
             abandoned_because=abandoned.get(slug, "") if slug in abandoned else "",
+            wrong_on_the_evidence=wrong.get(slug, "") if slug in wrong else "",
+            restatement=restated.get(slug) if slug in restated else None,
+            unreadable=unreadable.get(slug, ()) if slug in unreadable else (),
         )
         for slug in (_slug_of(one) for one in remainder)
     ]
@@ -2024,7 +2164,9 @@ def declined_accounting(remainder, reasons, dropped=None,
 
 def _left_entry(slug: str, *, reason: str = "", not_worth_filing: str = "",
                 abandoned_because: str = "", refused_files=(),
-                decision_rejected: bool = False) -> dict:
+                decision_rejected: bool = False,
+                wrong_on_the_evidence: str = "", restatement=None,
+                unreadable=()) -> dict:
     """The one shape of a left finding's entry, whichever verdict left it.
 
     Every writer of the accounting builds its entries here, so the fields a
@@ -2035,11 +2177,20 @@ def _left_entry(slug: str, *, reason: str = "", not_worth_filing: str = "",
     decision was rejected, which absence could not tell apart from an entry
     written before the fields existed. Whether a later verdict can bring the
     finding back is read off these two fields and never off a reason's prose.
+
+    The drop as wrong on the evidence, the restatement and what could not be
+    read are written on the same terms: `dropped_as_wrong`, `restated` and
+    `unreadable` on every entry, the evidence and the restatement only where
+    given. `dropped` stays true for either drop, so every reader that asks
+    whether a left finding is filed reads one field; which drop it was is
+    `dropped_as_wrong`. An entry written before these fields existed carries
+    none of them, and every reader takes their absence as a false, an empty
+    list and no restatement.
     """
     entry = {"slug": slug, "reason_given": bool(reason)}
     if reason:
         entry["reason"] = reason
-    entry["dropped"] = bool(not_worth_filing)
+    entry["dropped"] = bool(not_worth_filing or wrong_on_the_evidence)
     if not_worth_filing:
         entry["not_worth_filing"] = not_worth_filing
     entry["abandoned"] = bool(abandoned_because)
@@ -2048,7 +2199,127 @@ def _left_entry(slug: str, *, reason: str = "", not_worth_filing: str = "",
     entry["refused_files"] = sorted(
         {one for one in refused_files if isinstance(one, str) and one})
     entry["decision_rejected"] = bool(decision_rejected)
+    entry["dropped_as_wrong"] = bool(wrong_on_the_evidence)
+    if wrong_on_the_evidence:
+        entry["wrong_on_the_evidence"] = wrong_on_the_evidence
+    restatement = _readable_restatement(restatement)
+    entry["restated"] = restatement is not None
+    if restatement is not None:
+        entry["restatement"] = restatement
+    entry["unreadable"] = [one for one in _FIELD_READERS if one in set(unreadable)]
     return entry
+
+
+@dataclass(frozen=True)
+class Dropped:
+    """One left finding a verdict dropped: its slug, the drop reason the filing
+    names it under, and the verdict's own words for it — and, beside those, the
+    left entry the drop was read from and the finding as written, both from
+    the one attempt whose drop this is, so whoever keeps the drop keeps the
+    finding it is about. The last two take no part in comparing two drops.
+    """
+
+    slug: str
+    kind: str
+    words: str = ""
+    entry: dict | None = field(default=None, compare=False)
+    finding: dict | None = field(default=None, compare=False)
+
+
+def dropped_findings(declined, findings=None) -> tuple:
+    """Which left findings the verdict dropped, each with its drop's kind and
+    words, derived once over a list of left entries — an accounting's
+    `declined` entries, or the checking stage's own left entries.
+
+    The accounting artifact's lists and counts of dropped findings, the counts
+    on the inspection-accounted line, and the drops the filing at completion,
+    the completion report and the judgement log name — the inspection's and
+    the checking stage's own alike — all read this, so none of them can
+    disagree with another about which findings were dropped or on which
+    ground. An entry whose slug is not a non-empty string is not a drop —
+    nothing could exclude it from the filing by name, and filing it is the
+    loss-free reading — and a slug's first entry wins. An entry carrying both
+    drops is the drop as wrong, the stronger of the two judgements.
+
+    Each drop carries the entry it was read from, and the finding as written:
+    the entry's own `finding` where it holds one, as a left entry of the
+    checking stage's own does, and otherwise the one `findings` — a mapping
+    from slug to the finding, read from the same attempt — holds for its slug.
+    """
+    found: list = []
+    seen: set = set()
+    for entry in declined or ():
+        if not isinstance(entry, dict):
+            continue
+        if not (entry.get("dropped") or entry.get("dropped_as_wrong")):
+            continue
+        slug = entry.get("slug")
+        if not (isinstance(slug, str) and slug) or slug in seen:
+            continue
+        seen.add(slug)
+        field_name = (WRONG_FIELD if entry.get("dropped_as_wrong")
+                      else NOT_WORTH_FIELD)
+        words = entry.get(field_name)
+        written = entry.get("finding")
+        if not isinstance(written, dict):
+            written = (findings or {}).get(slug)
+        found.append(Dropped(slug, DROP_FIELDS[field_name],
+                             words if isinstance(words, str) else "",
+                             entry=entry,
+                             finding=written if isinstance(written, dict)
+                             else None))
+    return tuple(found)
+
+
+def _unreadable_slugs(declined) -> tuple[list, list]:
+    """The slugs of the left entries recording a drop asked for and not read,
+    and of those recording a restatement given and not read, each in the
+    order the entries were recorded, with no usable slug skipped.
+    """
+    drop: list = []
+    restatement: list = []
+    for entry in declined or ():
+        if not isinstance(entry, dict):
+            continue
+        slug = entry.get("slug")
+        if not (isinstance(slug, str) and slug):
+            continue
+        fields = set(entry.get("unreadable") or ())
+        if fields & set(DROP_FIELDS) and slug not in drop:
+            drop.append(slug)
+        if RESTATEMENT_FIELD in fields and slug not in restatement:
+            restatement.append(slug)
+    return drop, restatement
+
+
+def _drop_kind(entry) -> str:
+    """Which drop a left entry records — the drop reason — or "" for none, so
+    a later verdict moving a finding between the two drops is noticed.
+    """
+    if not isinstance(entry, dict):
+        return ""
+    if entry.get("dropped_as_wrong"):
+        return DROP_FIELDS[WRONG_FIELD]
+    return DROP_FIELDS[NOT_WORTH_FIELD] if entry.get("dropped") else ""
+
+
+def _drop_unread(entry) -> bool:
+    """Whether a left entry records a drop field asked for and not read — so
+    a later decline newly asking for a drop it gives no words for is noticed
+    even where it leaves which drop the finding has as it was.
+    """
+    return (isinstance(entry, dict)
+            and bool(set(entry.get("unreadable") or ()) & set(DROP_FIELDS)))
+
+
+def _drop_moved(prior, entry) -> bool:
+    """Whether a later decline changed what a left finding's entry says of its
+    drop: which drop it has, or a drop it newly asked for and gave no words
+    for. Either changes what the run does with the finding or why, so either
+    is named in the amendment event.
+    """
+    return (_drop_kind(prior) != _drop_kind(entry)
+            or (_drop_unread(entry) and not _drop_unread(prior)))
 
 
 def routed_findings_named(locations, routed_slugs) -> int:
@@ -2143,9 +2414,16 @@ def write_accounting(run_dir: Path, artifact: str, attempt: int,
     say how many were declined each way; a caller passing none records every
     left finding as declined without a reason, which is what a verdict
     carrying no `declined_findings` means. Beside them `dropped_slugs` names
-    the left findings the verdict judged not worth filing, which the filing at
+    the left findings the verdict dropped, by either drop, which the filing at
     completion reads back and excludes from what it files — the counterpart of
-    `remainder_slugs`, read through the same accessor the acted-on slugs are.
+    `remainder_slugs`, read through the same accessor the acted-on slugs are —
+    and `dropped_as_wrong_slugs` the ones of those it found wrong on the
+    evidence; both come from `dropped_findings`, the one derivation the line
+    and the filing read too. `unreadable_drop_slugs` and
+    `unreadable_restatement_slugs` name the left findings whose drop or
+    restatement was present and could not be read, so they were filed in the
+    Inspector's words, each with its count beside the count of declines
+    carrying no reason.
     Beside those, `abandoned_slugs` names the left findings a spent pass
     allowance refused a pass for, read back through that same accessor: they
     are in the remainder and are filed like every other left finding, and the
@@ -2178,8 +2456,11 @@ def write_accounting(run_dir: Path, artifact: str, attempt: int,
     if declined is None:
         declined = declined_accounting(remainder, {})
     with_reason = sum(1 for one in declined if one.get("reason_given"))
-    dropped_by_verdict = [one["slug"] for one in declined
-                          if one.get("dropped") and one.get("slug")]
+    drops = dropped_findings(declined)
+    dropped_by_verdict = [one.slug for one in drops]
+    dropped_as_wrong = [one.slug for one in drops
+                        if one.kind == DROP_FIELDS[WRONG_FIELD]]
+    unreadable_drop, unreadable_restatement = _unreadable_slugs(declined)
     abandoned_by_allowance = [one["slug"] for one in declined
                               if one.get("abandoned") and one.get("slug")]
     try:
@@ -2197,8 +2478,15 @@ def write_accounting(run_dir: Path, artifact: str, attempt: int,
             "declined": declined,
             "declined_with_reason": with_reason,
             "declined_without_reason": len(declined) - with_reason,
+            # A left finding a drop field asked to drop and could not be read
+            # for is filed as declined, and said here beside where the record
+            # already says a decline carried no reason.
+            "unreadable_drop_slugs": unreadable_drop,
+            "declined_with_unreadable_drop": len(unreadable_drop),
             "dropped_slugs": dropped_by_verdict,
             "dropped_by_verdict": len(dropped_by_verdict),
+            "dropped_as_wrong_slugs": dropped_as_wrong,
+            "dropped_as_wrong_by_verdict": len(dropped_as_wrong),
             "abandoned_slugs": abandoned_by_allowance,
             "abandoned_by_spent_allowance": len(abandoned_by_allowance),
             "filed": filed,
@@ -2207,6 +2495,12 @@ def write_accounting(run_dir: Path, artifact: str, attempt: int,
         }
         if own_left:
             record["own_left"] = list(own_left)
+        # A restatement given and not read is said only where there is one, so
+        # a verdict that restated nothing writes the record it wrote before.
+        if unreadable_restatement:
+            record["unreadable_restatement_slugs"] = unreadable_restatement
+            record["declined_with_unreadable_restatement"] = len(
+                unreadable_restatement)
         if not_started:
             record[NOT_STARTED] = list(not_started)
         if own_acted_on:
@@ -2347,9 +2641,8 @@ def own_acted_on_keys(directory: Path, artifact: str, attempt: int) -> tuple:
 
 
 def dropped_slugs(directory: Path, artifact: str, attempt: int) -> tuple:
-    """The slugs the accounting artifact records the verdict as having judged
-    not worth filing — a finding the run drops rather than sends to the
-    backlog.
+    """The slugs the accounting artifact records the verdict as having dropped,
+    by either drop — a finding the run drops rather than sends to the backlog.
 
     Read by the filing at completion, which excludes them from what it
     assembles on the terms it already excludes the slugs a newer entry
@@ -2404,33 +2697,31 @@ def declined_grounds(directory: Path, artifact: str, attempt: int) -> dict:
 
 def _gather_drops(into: dict, directory: Path, artifact: str,
                   attempt: int) -> None:
-    """Add to `into` the slug and the verdict's own words for each finding one
-    attempt's accounting records as dropped, first occurrence winning.
+    """Add to `into`, keyed by slug, the `Dropped` record of each finding one
+    attempt's accounting records as dropped, by either drop, a slug already
+    there winning — so a caller gathering the newest attempt first keeps the
+    latest drop of a finding several attempts dropped.
 
-    The slugs come from `dropped_slugs`, the one accessor that answers which
-    were dropped, and the words from the `declined` entry beside them, so the
-    exclusion and the report cannot disagree about which findings they are
-    about. A slug whose entry carries no readable text is recorded with an
-    empty one: a drop with no words is still a drop and is still named.
+    Read through `dropped_findings`, the one derivation the accounting's own
+    lists and the inspection-accounted line are read through, so the exclusion,
+    the report and the line cannot disagree about which findings were dropped
+    or on which ground. Each drop carries the finding as the Inspector wrote
+    it, read off this same attempt's findings record, so a finding dropped on
+    an attempt the run's last did not route again is still kept in its own
+    words. In the order the accounting recorded them rather than a set's, so
+    what the completion line names is the same on every run. An accounting
+    written before the drop as wrong existed reads as carrying drops of the
+    other kind alone.
     """
-    named = dropped_slugs(directory, artifact, attempt)
-    if not named:
-        return
-    # In the order the accounting recorded them rather than a set's, so what
-    # the completion line names is the same on every run.
-    wanted = dict.fromkeys(named)
     record = _read_record(
         Path(directory) / accounting_artifact_file(artifact, attempt))
-    words: dict = {}
-    for entry in (record or {}).get("declined") or ():
-        if not isinstance(entry, dict):
-            continue
-        slug = entry.get("slug")
-        text = entry.get("not_worth_filing")
-        if isinstance(slug, str) and slug in wanted:
-            words.setdefault(slug, text if isinstance(text, str) else "")
-    for slug in wanted:
-        into.setdefault(slug, words.get(slug, ""))
+    declined = (record or {}).get("declined")
+    if not declined:
+        return
+    written = {_slug_of(one): one for one in _findings_in(
+        _read_findings_record(directory, artifact, attempt))}
+    for one in dropped_findings(declined, written):
+        into.setdefault(one.slug, one)
 
 
 # The same guarantee a third time, for the caller that runs after the verdict
@@ -2676,7 +2967,7 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
             if not first and (prior is None) != (entry is None):
                 moves.append(_Move(slug, entry is not None, cause, prior))
             elif (not first and cause == "declined" and prior is not None
-                    and bool(prior.get("dropped")) != bool(entry.get("dropped"))):
+                    and _drop_moved(prior, entry)):
                 moves.append(_Move(slug, True, cause, prior, drop_changed=True))
         entry = decided_here[slug]
         if entry is None:
@@ -2717,7 +3008,7 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
             if prior is None and entry is not None and key in own_acted_before:
                 moves.append(_Move(key, True, cause, prior, own=True))
             elif (prior is not None and entry is not None
-                    and bool(prior.get("dropped")) != bool(entry.get("dropped"))):
+                    and _drop_moved(prior, entry)):
                 moves.append(_Move(key, True, cause, prior, drop_changed=True,
                                    own=True))
         finding = own_words.get(key)
@@ -2803,7 +3094,15 @@ def _say_split(run_dir: Path, label: str, attempt: int, routed, acted,
     """The first verdict's line: the split, in the words it has always had."""
     with_reason = sum(1 for one in declined if one["reason_given"])
     without_reason = len(declined) - with_reason
-    dropped_by_verdict = sum(1 for one in declined if one["dropped"])
+    # The drops are counted off the one derivation the accounting artifact's
+    # lists and the filing's report read, so the line and the artifact cannot
+    # disagree about which findings were dropped.
+    drops = dropped_findings(declined)
+    dropped_by_verdict = sum(1 for one in drops
+                             if one.kind == DROP_FIELDS[NOT_WORTH_FIELD])
+    dropped_as_wrong = [one.slug for one in drops
+                        if one.kind == DROP_FIELDS[WRONG_FIELD]]
+    unreadable_drop, _ = _unreadable_slugs(declined)
     abandoned_count = sum(1 for one in declined if one["abandoned"])
     # "left by the verdict" rather than "held", because `held` is already this
     # module's word for the *other* set — the findings about files beside the
@@ -2821,6 +3120,18 @@ def _say_split(run_dir: Path, label: str, attempt: int, routed, acted,
     if dropped_by_verdict:
         line += (f"; {dropped_by_verdict} of those the verdict judged not "
                  f"worth filing, so nothing is filed for them")
+    # The two clauses below are named on the same terms, each only where there
+    # is one, and each names its findings: a drop as wrong is a judgement the
+    # developer may overrule, and a drop that could not be read is a finding
+    # filed that the verdict meant to drop.
+    if dropped_as_wrong:
+        line += (f"; {len(dropped_as_wrong)} of those the verdict found wrong "
+                 f"on the evidence, so nothing is filed for them: "
+                 + ", ".join(dropped_as_wrong))
+    if unreadable_drop:
+        line += (f"; for {len(unreadable_drop)} of those a drop was asked for "
+                 f"and could not be read, so they are filed: "
+                 + ", ".join(unreadable_drop))
     # Named only where an allowance was spent, on the same terms: a run that
     # abandoned nothing writes exactly the line it wrote before this clause.
     if abandoned_count:
@@ -2973,6 +3284,13 @@ class _Facts:
     reasons: dict
     refusal_reasons: dict
     not_worth: dict
+    #: The drop as wrong on the evidence and the restatement, by key, and the
+    #: optional fields each key's declined entry carried and could not be
+    #: read, all through `declined_field`. Defaulted so a construction made
+    #: before they existed means what it meant.
+    wrong: dict = None
+    restated: dict = None
+    unreadable: dict = None
 
     @classmethod
     def of(cls, verdict, *, refused_slugs=(), abandoned=None, rejected=None,
@@ -2998,7 +3316,34 @@ class _Facts:
             reasons=declined_reasons(verdict),
             refusal_reasons=_refusal_reasons(verdict, refused),
             not_worth=not_worth_filing_texts(verdict),
+            wrong=declined_field(verdict, WRONG_FIELD)[0],
+            restated=declined_field(verdict, RESTATEMENT_FIELD)[0],
+            unreadable=unreadable_fields(verdict),
         )
+
+    def declines(self) -> frozenset:
+        """Every key a declined entry of this verdict names with something the
+        rule reads: a reason, either drop, a restatement, or a field present
+        and unreadable.
+        """
+        return frozenset(set(self.reasons) | set(self.not_worth)
+                         | set(self.wrong or {}) | set(self.restated or {})
+                         | set(self.unreadable or {}))
+
+    def words(self, key: str, *, drops: bool = True) -> dict:
+        """What this verdict's decline of `key` says beyond its reason, as
+        `_left_entry` takes it: either drop where `drops`, the restatement, and
+        the fields that could not be read. A cause the coordinator decided —
+        a refusal, a spent allowance, a rejected decision — is filed whatever
+        the verdict said, so it takes the restatement and no drop.
+        """
+        return {
+            "not_worth_filing": self.not_worth.get(key, "") if drops else "",
+            "wrong_on_the_evidence": (
+                (self.wrong or {}).get(key, "") if drops else ""),
+            "restatement": (self.restated or {}).get(key),
+            "unreadable": (self.unreadable or {}).get(key, ()),
+        }
 
     def leaving(self) -> frozenset:
         """Every key a cause on this verdict leaves: the coordinator's causes
@@ -3009,7 +3354,7 @@ class _Facts:
                 | frozenset(key for key in self.rejected
                             if key not in self.decided)
                 | self.postponed
-                | frozenset(key for key in set(self.reasons) | set(self.not_worth)
+                | frozenset(key for key in self.declines()
                             if not self.names(key)))
 
     def names(self, key: str) -> bool:
@@ -3054,7 +3399,12 @@ def _decide(key: str, prior, *, default: bool, facts: _Facts):
     its decision was rejected. A verdict that declines it by name is the
     exception: the latest decline decides, on every verdict, as the first
     verdict's decline always did, so that verdict's words replace the earlier
-    ones and a finding an earlier verdict acted on is left by it.
+    ones and a finding an earlier verdict acted on is left by it. Its words are
+    everything `_Facts.words` reads off the decline — its reason, either drop,
+    its restatement and the fields it carried that could not be read — so a
+    later decline replaces an earlier drop and restatement as it replaces an
+    earlier reason. A cause the coordinator decided files the finding whatever
+    the verdict said, so it takes the restatement and never a drop.
 
     Whichever cause leaves a finding, the entry records a rejection this same
     verdict made: a refusal or a spent allowance meeting a rejected decision
@@ -3078,6 +3428,7 @@ def _decide(key: str, prior, *, default: bool, facts: _Facts):
             key,
             reason=facts.refusal_reasons.get(key) or facts.reasons.get(key, ""),
             refused_files=owed, decision_rejected=rejected,
+            **facts.words(key, drops=False),
         ), "refused"
     if key in facts.abandoned:
         rejected = was_rejected or key in facts.rejected
@@ -3086,7 +3437,7 @@ def _decide(key: str, prior, *, default: bool, facts: _Facts):
         return _left_entry(
             key, reason=facts.reasons.get(key, ""),
             abandoned_because=facts.abandoned[key], refused_files=owed,
-            decision_rejected=rejected,
+            decision_rejected=rejected, **facts.words(key, drops=False),
         ), "abandoned"
     if key in facts.rejected and key not in facts.decided:
         # A repair naming it without a decision is the restoring a rejection
@@ -3095,16 +3446,15 @@ def _decide(key: str, prior, *, default: bool, facts: _Facts):
             return {**prior, "decision_rejected": True}, "rejected"
         return _left_entry(
             key, reason=facts.rejected[key], refused_files=owed,
-            decision_rejected=True,
+            decision_rejected=True, **facts.words(key, drops=False),
         ), "rejected"
     if key in facts.postponed:
         rejected = facts.still_rejected(key, was_rejected)
         if prior is not None:
             return {**prior, "decision_rejected": rejected}, "postponed"
         return _left_entry(
-            key, reason=facts.reasons.get(key, ""),
-            not_worth_filing=facts.not_worth.get(key, ""), refused_files=owed,
-            decision_rejected=rejected,
+            key, reason=facts.reasons.get(key, ""), refused_files=owed,
+            decision_rejected=rejected, **facts.words(key),
         ), "postponed"
     if facts.names(key):
         if was_rejected and key not in facts.decided:
@@ -3114,26 +3464,26 @@ def _decide(key: str, prior, *, default: bool, facts: _Facts):
             return {**prior, "refused_files": sorted(owed),
                     "decision_rejected": False}, ""
         return None, "named"
-    if key in facts.reasons or key in facts.not_worth:
+    if key in facts.declines():
         # The latest verdict to decline a finding by name decides what became
         # of it, whatever an earlier verdict of the attempt did with it: its
-        # words — its reason, or its judgement that the finding is not worth
-        # filing — replace what an earlier verdict recorded. The parts of a fix
-        # still owed and a rejected decision carry over, because a decline
-        # undoes neither; a spent-allowance marker does not, because the
-        # decline is now the latest word. Naming the finding in an accepted
-        # entry, above, still beats declining it on the same verdict. On the
-        # first verdict this yields exactly what the default below yields.
+        # words — its reason, either drop, its restatement and what it asked
+        # for that could not be read — replace what an earlier verdict
+        # recorded. The parts of a fix still owed and a rejected decision
+        # carry over, because a decline undoes neither; a spent-allowance
+        # marker does not, because the decline is now the latest word. Naming
+        # the finding in an accepted entry, above, still beats declining it on
+        # the same verdict. On the first verdict this yields exactly what the
+        # default below yields.
         return _left_entry(
             key, reason=facts.reasons.get(key, ""),
-            not_worth_filing=facts.not_worth.get(key, ""),
             refused_files=owed,
             decision_rejected=facts.still_rejected(key, was_rejected),
+            **facts.words(key),
         ), "declined"
     if prior is None and default:
         return _left_entry(
-            key, reason=facts.reasons.get(key, ""),
-            not_worth_filing=facts.not_worth.get(key, ""),
+            key, reason=facts.reasons.get(key, ""), **facts.words(key),
         ), ""
     return prior, ""
 
@@ -3144,9 +3494,13 @@ class _Move:
     the cause that moved it, and what the accounting recorded before.
 
     `drop_changed` marks a finding that was left before and is left still,
-    whose drop a later decline changed — judged not worth filing where it was
-    to be filed, or the other way round. It is named in the event beside the
-    findings that moved, because what reaches the backlog moved with it.
+    whose drop a later decline changed — dropped where it was to be filed, filed
+    where it was dropped, or moved between the two drops, judged not worth
+    filing where it was found wrong on the evidence or the other way round —
+    or newly asked for a drop it gave no words for. It is decided by
+    `_drop_moved`, so a move between the drops is noticed, and is named in the
+    event beside the findings that moved, because what reaches the backlog,
+    or the judgement log, or why, moved with it.
 
     `own` marks a finding of the checking stage's own rather than a routed
     one. Only a later decline moves one into the event, and it is named in a
@@ -3215,14 +3569,26 @@ def _move_clauses(moves, facts: _Facts) -> list:
     clauses: list = []
 
     def changed(one) -> str:
+        unread = _unread_drop_clause(one.slug, facts)
+        wrong = (facts.wrong or {}).get(one.slug)
+        if wrong:
+            return (f"{one.slug}: now dropped as wrong on the evidence, so "
+                    f"nothing is filed for it: {wrong}" + unread)
         now = facts.not_worth.get(one.slug)
         if now:
             return (f"{one.slug}: now judged not worth filing, so nothing "
-                    f"is filed for it: {now}")
-        return (f"{one.slug}: no longer judged not worth filing, so it is "
-                f"sent to the backlog: "
-                + (facts.reasons.get(one.slug) or "the verdict records "
-                   "no reason"))
+                    f"is filed for it: {now}" + unread)
+        reason = (facts.reasons.get(one.slug)
+                  or "the verdict records no reason")
+        if not _drop_kind(one.prior):
+            # Left before and left still, filed either way: what changed is
+            # the drop this decline asked for and gave no words for.
+            return f"{one.slug}: {reason}" + unread
+        was = ("dropped as wrong on the evidence"
+               if _drop_kind(one.prior) == DROP_FIELDS[WRONG_FIELD]
+               else "judged not worth filing")
+        return (f"{one.slug}: no longer {was}, so it is "
+                f"sent to the backlog: {reason}" + unread)
 
     if out:
         causes: list = []
@@ -3294,10 +3660,35 @@ def _move_clauses(moves, facts: _Facts) -> list:
 
 def _declined_words(slug: str, facts: _Facts) -> str:
     """One finding a later decline left, with that decline's words."""
+    unread = _unread_drop_clause(slug, facts)
+    wrong = (facts.wrong or {}).get(slug)
+    if wrong:
+        return (f"{slug}: dropped as wrong on the evidence, so nothing is "
+                f"filed for it: {wrong}" + unread)
     now = facts.not_worth.get(slug)
     if now:
-        return f"{slug}: judged not worth filing, so nothing is filed for it: {now}"
-    return f"{slug}: {facts.reasons.get(slug) or 'the verdict records no reason'}"
+        return (f"{slug}: judged not worth filing, so nothing is filed for "
+                f"it: {now}" + unread)
+    return (f"{slug}: {facts.reasons.get(slug) or 'the verdict records no reason'}"
+            + unread)
+
+
+def _unread_drop_clause(key: str, facts: _Facts) -> str:
+    """What an amendment adds of a finding where this verdict's decline of it
+    carried a drop field present without words: a drop was asked for and
+    could not be read. Said in the first verdict's line's words, and "" where
+    no such field was carried, so a decline carrying none is named as before.
+    Where the same decline also dropped the finding through the other field,
+    the field without words still drops nothing, and that is what is said.
+    Parenthesised rather than parted off, so it stays in the clause naming
+    the finding it is about.
+    """
+    if not set((facts.unreadable or {}).get(key, ())) & set(DROP_FIELDS):
+        return ""
+    if (facts.wrong or {}).get(key) or facts.not_worth.get(key):
+        return (" (a further drop was asked for and could not be read, and "
+                "drops nothing)")
+    return " (a drop was asked for and could not be read, so it is filed)"
 
 
 # --------------------------------------------------------------------------
@@ -3494,9 +3885,12 @@ def remainder_findings(directory: Path, artifact: str, attempt: int) -> list:
     """The routed findings one attempt's verdict left unanswered.
 
     Read back off the attempt's findings record by the slugs its accounting
-    recorded as the remainder, so what is filed is the finding as the
+    recorded as the remainder, so what is returned is the finding as the
     Inspector wrote it and what decides which are filed is the record the
-    verdict was accounted in. A routed finding whose fix a verdict asked for
+    verdict was accounted in. What is filed is that finding as `as_judged`
+    makes it — in the latest declining verdict's restated words where it gave
+    any, and closing with what the verification made of it — which `_assemble`
+    applies, keeping these words for the judgement log. A routed finding whose fix a verdict asked for
     and the run never started is among them, since it was not repaired. An
     accounting that records no remainder and no fix not started — or no
     accounting at all — leaves nothing. The directory is the run root or an
@@ -3534,7 +3928,13 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
     holding a held artifact or an accounting artifact — the final attempt whose
     inspection read the tree — and files that attempt's held findings and the
     remainder its accounting recorded through `inspection.file_findings` with
-    the floor and the cap `inspection.bounds` resolves. An event of kind
+    the floor and the cap `inspection.bounds` resolves. A routed finding is
+    filed as `as_judged` makes it — restated where the latest declining verdict
+    restated it, under the key it always had, and closing with what that
+    verification made of it — and a finding about a file beside the change is
+    filed exactly as the Inspector wrote it. A finding a verdict dropped, by
+    either drop, is not filed and is named as a drop under that drop's own
+    reason. An event of kind
     `inspection-filed` says how many were filed and dropped, each drop reason
     named with its count, and the same record reaches the cross-run
     inspection log.
@@ -3628,8 +4028,11 @@ class _Assembly:
     assembled: tuple
     #: How many of those came from an earlier entry of this run.
     from_earlier: int
-    #: Slug to the verdict's own words, for each finding a verdict judged not
-    #: worth filing, over every attempt of every entry.
+    #: Slug to its `Dropped` record — the drop it took, the verdict's own
+    #: words, the left entry and the finding as written — for each finding a
+    #: verdict dropped, by either drop, over every attempt of every entry.
+    #: Where several attempts dropped a finding the record is the latest
+    #: one's, and its entry and finding come from that same attempt.
     dropped_why: dict
     #: The area suggestions and the refused ones, ordered as the report's area
     #: gate reads them.
@@ -3657,6 +4060,14 @@ class _Assembly:
     #: not among them. Empty for a run that left none, which is every run the
     #: filing and the account read exactly as before.
     own: tuple = ()
+    #: Slug to the routed finding as the Inspector wrote it, for every routed
+    #: finding a verification of the run left — sent on or dropped — over the
+    #: same attempts and entries, this entry's first; a dropped finding's is
+    #: read from the attempt whose drop `dropped_why` reports. The findings in
+    #: `assembled` that were routed carry the restatement and the judgement
+    #: passage; this is what they were before, which the judgement log keeps
+    #: wherever nothing else will.
+    as_written: dict = field(default_factory=dict)
 
 
 def own_left_entries(directory: Path, artifact: str, attempt: int) -> list:
@@ -3739,27 +4150,107 @@ def own_classification_problem(entry, vocabulary: dict) -> str:
     return ""
 
 
+def judgement_passage(entry) -> str:
+    """The passage closing every brief filed for a finding a verification of
+    the run was given: what that verification made of it.
+
+    The one wording, shared by the brief for a routed finding and `own_brief`,
+    so the two cannot come to say a left finding's ground two ways. It carries
+    the ground the accounting recorded — the latest declining verdict's own
+    words, or the coordinator's ground for an abandonment, a refusal, a
+    rejected decision or a fix never started — or says the verification was
+    given the finding and recorded none, and says where a drop was asked for
+    and could not be read, or a restatement given and could not be read. A
+    finding about a file beside the change is put to no verification and gets
+    no passage, so a brief carrying none is one no reviewer examined.
+    """
+    entry = entry if isinstance(entry, dict) else {}
+    ground = _recorded_ground(entry).strip()
+    if ground:
+        said = f"What this run's verification made of it: {ground}"
+        if not said.endswith((".", "!", "?")):
+            said += "."
+    else:
+        said = ("This run's verification was given this finding and recorded "
+                "no reason for leaving it.")
+    unreadable = set(entry.get("unreadable") or ())
+    if unreadable & set(DROP_FIELDS):
+        said += (" It asked for a drop that could not be read, so the finding "
+                 "is filed.")
+    if RESTATEMENT_FIELD in unreadable:
+        said += (" It gave a restatement that could not be read, so the "
+                 "finding is filed in its original words.")
+    return said
+
+
+def _restated(entry):
+    """The restatement a left entry records, or None, read on the terms it
+    was written by so an entry from any writer is read alike.
+    """
+    if not isinstance(entry, dict):
+        return None
+    return _readable_restatement(entry.get(RESTATEMENT_FIELD))
+
+
+def as_judged(finding, entry) -> dict:
+    """A routed finding as its brief is filed: the latest declining verdict's
+    restatement, where it gave one, in place of the Inspector's title and
+    body, and the judgement passage closing the body.
+
+    A copy, so the finding as the Inspector wrote it is left for the judgement
+    log; the slug, category and paths are never touched, so the key the brief
+    is filed under is the key it would have had without the restatement. A
+    finding whose workflow the harness supplied keeps the sentence saying so
+    after a restated body, so its body reads in the order the unrestated
+    brief's does: the words, the supplied-workflow sentence, the passage.
+    """
+    judged = dict(finding)
+    restatement = _restated(entry)
+    if restatement is not None:
+        said = restatement["body"].strip()
+        supplied = finding.get("workflow")
+        if inspection._supplied(finding) and isinstance(supplied, str):
+            said += "\n\n" + inspection.SUPPLIED_WORKFLOW_SENTENCE.format(
+                workflow=supplied)
+        judged["body"] = said
+        if "title" in restatement:
+            judged["title"] = restatement["title"].strip()
+    body = judged.get("body")
+    if isinstance(body, str):
+        judged["body"] = body.rstrip() + "\n\n" + judgement_passage(entry)
+    return judged
+
+
 def own_brief(entry, story_id: str, workflow: str) -> dict:
     """The brief a left finding of the checking stage's own is filed as,
     built from what the checking stage wrote: its classification, the
-    finding and the correction it describes, its path, why the run left it,
-    and the run's workflow. Only for an entry `own_classification_problem`
-    found usable.
+    finding and the correction it describes, its path, and the run's
+    workflow, closing with `judgement_passage` — the wording a routed
+    finding's brief closes with, so a left finding's ground is said one way.
+    A restatement the latest declining verdict gave replaces the title and
+    the finding's own words, as it does for a routed finding. Only for an
+    entry `own_classification_problem` found usable.
     """
     finding = entry["finding"]
     classification = finding[CLASSIFICATION]
-    why = _ground_of(entry) or "the verdict recorded no ground"
+    restatement = _restated(entry)
     path = finding.get("path")
+    said = (restatement["body"] if restatement is not None else "\n\n".join(
+        part for part in (
+            str(finding.get("finding") or "").strip(),
+            f"The correction it describes: "
+            f"{str(finding.get('correction') or '').strip()}",
+        ) if part))
     body = "\n\n".join(part for part in (
-        str(finding.get("finding") or "").strip(),
-        f"The correction it describes: "
-        f"{str(finding.get('correction') or '').strip()}",
-        f"Why the run left it unfixed: {why}.",
+        said.strip(),
         f"The verification of {story_id} raised this itself, at "
         f"{finding.get('location')}, rather than the inspection.",
+        judgement_passage(entry),
     ) if part)
+    title = (restatement["title"] if restatement is not None
+             and "title" in restatement else classification["title"])
     return {
-        "title": classification["title"].strip(),
+        "title": title.strip(),
         "slug": classification["slug"].strip(),
         "body": body,
         "category": classification["category"],
@@ -3804,6 +4295,12 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
     attempt = attempts[-1] if attempts else 0
     held = held_findings(run_dir, artifact, attempt) if attempts else []
     remainder = remainder_findings(run_dir, artifact, attempt) if attempts else []
+    # The routed findings as the Inspector wrote them, before a restatement or
+    # the judgement passage is applied below and before anything is dropped,
+    # so the judgement log can keep a dropped or restated finding's own words.
+    as_written: dict = {}
+    for one in remainder:
+        as_written.setdefault(_slug_of(one), one)
 
     # The area suggestions travel with the findings they are about, so a brief
     # recovered from an earlier entry carries that entry's own suggestion
@@ -3871,11 +4368,18 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
               ((one, _attempts_holding(one, artifact))
                for one in entry_directories(run_dir))
               if found]
+    #
+    # Newest first — the current entry before the earlier ones, which
+    # `entry_directories` already orders most recent first, and within each
+    # entry its latest attempt first — so where several attempts dropped a
+    # finding, the latest drop is the one the filing line, the report and the
+    # judgement log name, with that attempt's words and that attempt's copy of
+    # the finding: the reading that was last made of it.
     dropped_why: dict = {}
-    for one in attempts:
+    for one in reversed(attempts):
         _gather_drops(dropped_why, run_dir, artifact, one)
     for directory, found in closed:
-        for one in found:
+        for one in reversed(found):
             _gather_drops(dropped_why, directory, artifact, one)
     dropped_by_verdict = set(dropped_why)
 
@@ -3919,6 +4423,13 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
                       for one in held_findings(run_dir, artifact, attempt))
         grounds.update(declined_grounds(run_dir, artifact, attempt))
         abandoned.update(abandoned_slugs(run_dir, artifact, attempt))
+    # Every routed finding a verification of the run was given is filed with
+    # what that verification made of it, and in its restated words where the
+    # latest declining verdict restated it — read off the ground the accounting
+    # of the very attempt it came from recorded. A finding about a file beside
+    # the change was put to no verification and is filed as the Inspector
+    # wrote it.
+    remainder = [as_judged(one, grounds.get(_slug_of(one))) for one in remainder]
     # What a verdict acted on is read as one set of keys, whichever kind of
     # finding it was: the routed slugs and the keys of the checking stage's
     # own findings, which that stage derives by the rule the Inspector's slugs
@@ -3940,8 +4451,13 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
                 own.append(entry)
     earlier: list = []
     for directory, found in closed:
+        earlier_grounds = declined_grounds(directory, artifact, found[-1])
+        earlier_left = remainder_findings(directory, artifact, found[-1])
+        for one in earlier_left:
+            as_written.setdefault(_slug_of(one), one)
         contributed = (held_findings(directory, artifact, found[-1])
-                       + remainder_findings(directory, artifact, found[-1]))
+                       + [as_judged(one, earlier_grounds.get(_slug_of(one)))
+                          for one in earlier_left])
         earlier.extend(one for one in contributed
                        if _slug_of(one) not in repaired
                        and _slug_of(one) not in dropped_by_verdict)
@@ -3973,6 +4489,11 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
     # were read off the same attempts and entries in the same order and
     # deduped by key, first winning, which is that rule said for a key rather
     # than a queue key.
+    # A dropped finding is kept as written by the attempt whose drop is the
+    # one reported, which need not be an attempt the readings above came from.
+    for slug, dropped in dropped_why.items():
+        if isinstance(dropped.finding, dict):
+            as_written[slug] = dropped.finding
     current = _deduped(held + remainder)
     assembled = _deduped(held + remainder + earlier)
     return _Assembly(
@@ -3990,6 +4511,7 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
         beside_the_change=frozenset(beside),
         grounds=grounds,
         abandoned=frozenset(abandoned),
+        as_written=as_written,
     )
 
 
@@ -4012,18 +4534,19 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     suggestions = list(read.suggestions)
     refused = list(read.refused)
 
-    # One named drop per finding the verdict judged not worth filing, carrying
-    # the verdict's own words, so the line below says how many were dropped and
-    # why rather than reporting a smaller filing with nothing to account for
-    # the difference. They are drops of this filing and not of the inspection
-    # that found them: the inspection counted them among what it routed, and
-    # this is where they stopped.
+    # One named drop per finding a verdict dropped, under the reason of the
+    # drop it took — judged not worth filing, or found wrong on the evidence —
+    # and carrying the verdict's own words, so the line below says how many
+    # were dropped, on which ground and why, rather than reporting a smaller
+    # filing with nothing to account for the difference. They are drops of
+    # this filing and not of the inspection that found them: the inspection
+    # counted them among what it routed, and this is where they stopped.
     drops = [
         inspection.Drop(
-            inspection.NOT_WORTH_FILING,
-            f"{slug}: {why}" if why else slug,
+            one.kind,
+            f"{slug}: {one.words}" if one.words else slug,
         )
-        for slug, why in dropped_why.items()
+        for slug, one in dropped_why.items()
     ]
     # The checking stage's own findings the run left, filed through the same
     # call as a brief built from the classification the checking stage gave
@@ -4031,27 +4554,29 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     # and one left without a usable classification is dropped under a reason
     # of its own, named here and in the completion report, rather than filed
     # with judgements the coordinator made up.
+    # Classified by `left_findings`, the classification the completion report
+    # and the judgement log read, so which drop one of these took is read
+    # through `dropped_findings` here as it is there.
     if read.own:
         workflow = _run_workflow(run_dir, config)
         vocabulary = _brief_vocabulary(
             harness_root,
             harness_config.brief_categories_file(target_root, config, harness_root),
         )
-        for entry in read.own:
-            slug = entry["slug"]
-            if entry.get("dropped"):
-                why = entry.get("not_worth_filing")
+        for left in left_findings(read, vocabulary):
+            if not left.own:
+                continue
+            if left.drop:
                 drops.append(inspection.Drop(
-                    inspection.NOT_WORTH_FILING,
-                    f"{slug}: {why}" if isinstance(why, str) and why else slug,
+                    left.drop,
+                    f"{left.slug}: {left.words}" if left.words else left.slug,
                 ))
                 continue
-            problem = own_classification_problem(entry, vocabulary)
-            if problem:
+            if left.problem:
                 drops.append(inspection.Drop(
-                    UNCLASSIFIED_OWN_FINDING, f"{slug}: {problem}"))
+                    UNCLASSIFIED_OWN_FINDING, f"{left.slug}: {left.problem}"))
                 continue
-            assembled.append(own_brief(entry, story_id, workflow))
+            assembled.append(own_brief(left.entry, story_id, workflow))
         assembled = _deduped(assembled)
     # A run whose whole remainder was dropped has nothing to assemble and
     # something to say, so the event is written on what there is to report
@@ -4092,8 +4617,8 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
         # bound, and handled anyway: nothing is filed on a bound the target got
         # wrong, and the record says so rather than obeying a default.
         line = f"{head}; 0 filed, {len(assembled) + len(drops)} dropped: {problem}"
-        if drops:
-            line += (f"; {inspection.NOT_WORTH_FILING}: {len(drops)}")
+        for reason, count in _drops_by_reason(drops).items():
+            line += f"; {reason}: {count}"
         write_problem = _say(
             run_dir, line,
             kind=FILED_EVENT, filed=0, dropped=len(assembled) + len(drops))
@@ -4246,12 +4771,17 @@ class AccountedFinding:
     started it, and empty where none of those did. `beside_the_change` is a finding the inspection made about a
     file beside the change rather than one routed to the story: it was never
     put to the verdict, so it has no ground and the report says so rather than
-    reporting an absent one as a verdict that said nothing.
+    reporting an absent one as a verdict that said nothing. `unreadable` names
+    the optional fields the verdict's decline carried and could not be read —
+    a drop asked for that drops nothing, or a restatement left unused — so the
+    report can say a finding filed after an unreadable drop was meant to be
+    dropped.
     """
 
     slug: str
     ground: str = ""
     beside_the_change: bool = False
+    unreadable: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -4286,15 +4816,17 @@ class FindingsAccount:
     """What became of every problem a completed run found in its own work, and
     every decision it made on the developer's behalf.
 
-    Five dispositions, disjoint by construction, so a finding is named once:
+    The dispositions are disjoint by construction, so a finding is named once:
     `repaired` is what the run's own verdicts acted on and the run started a
     fix for — the checking stage's own findings among them — `to_the_backlog`
     is what is being sent on, `discarded` is what a verdict judged not worth
-    filing, `abandoned` is what a spent pass allowance left no pass to run
-    for, and `unclassified` is a finding of the checking stage's own the run
-    left without a classification a brief can be filed from, so it was left
-    unfixed and nothing can be filed for it — each carrying, as its ground,
-    what is wrong with the classification and why the run left it.
+    filing, `wrong` is what a verdict dropped as wrong on the evidence, each
+    carrying that evidence as its ground, `abandoned` is what a spent pass
+    allowance left no pass to run for, and `unclassified` is a finding of the
+    checking stage's own the run left without a classification a brief can be
+    filed from, so it was left unfixed and nothing can be filed for it — each
+    carrying, as its ground, what is wrong with the classification and why the
+    run left it.
     `decisions` is every decision the run recorded, each an
     `AccountedDecision`, already in the order the report gives them; a
     decided finding is still named under the disposition it reached, so a
@@ -4306,6 +4838,12 @@ class FindingsAccount:
     this existed. `problem` is why the account could not be derived, and an
     account carrying one carries nothing else: the report says that in place
     of the account, and the run completes.
+
+    `judged` is whether the run leaves at least one finding the judgement log
+    gets a record for — read off `judgement_records`, the one deciding which
+    findings get one — so the report speaks of that log only where the run
+    appends to it: a run that repaired everything it was asked about, or left
+    only findings about files beside the change, appends nothing there.
 
     Every field defaults to empty, so an account constructed without
     decisions means exactly what it meant before they were carried.
@@ -4319,9 +4857,22 @@ class FindingsAccount:
     abandoned: tuple = ()
     decisions: tuple = ()
     unclassified: tuple = ()
+    wrong: tuple = ()
+    judged: bool = False
 
 
 def _ground_of(entry) -> str:
+    """The ground one accounting `declined` entry recorded, as the account in
+    the completion report reads it, or "" for none.
+
+    `_recorded_ground` is the one reading; this is the account's own door to
+    it, so a fault met while the account is derived costs the account and
+    never the filing or the judgement log, which read it through the other.
+    """
+    return _recorded_ground(entry)
+
+
+def _recorded_ground(entry) -> str:
     """The ground one accounting `declined` entry recorded, or "" for none.
 
     The abandonment's own words first, because a finding a spent allowance
@@ -4532,52 +5083,48 @@ def account_for_the_report(run_dir: Path, stages, *,
         if not artifact:
             return FindingsAccount(decisions=decisions)
         read = _assemble(run_dir, artifact)
-        sent: list = []
-        abandoned: list = []
-        for one in read.assembled:
-            slug = _slug_of(one)
-            beside = slug in read.beside_the_change
-            entry = AccountedFinding(
-                slug=slug,
-                # A finding about a file beside the change was never put to
-                # the verdict, so it has no ground rather than an empty one.
-                ground="" if beside else _ground_of(read.grounds.get(slug)),
-                beside_the_change=beside,
-            )
-            (abandoned if slug in read.abandoned else sent).append(entry)
-        discarded = [
-            AccountedFinding(slug=slug, ground=why)
-            for slug, why in read.dropped_why.items()
-        ]
-        # The checking stage's own findings the run left, named in the same
-        # clauses by their own keys: one judged not worth filing is
-        # discarded, one left without a usable classification is named in a
-        # clause of its own — it was judged by nobody, and nothing can be
-        # filed for it — one a spent allowance abandoned is abandoned, and the
-        # rest are being sent on.
-        unclassified: list = []
+        # Each finding the run left, under the disposition matching the
+        # judgement `left_findings` decided for it — the classification the
+        # judgement log reads too, so the report and the log cannot disagree
+        # about which way a finding went. A finding being sent on carries the
+        # ground the accounting recorded, or none where it is about a file
+        # beside the change and was never put to the verdict; a dropped one
+        # carries the verdict's own words for its drop; one of the checking
+        # stage's own left without a usable classification is named in a
+        # clause of its own, because it was judged by nobody and nothing can
+        # be filed for it.
         kinds_file = (
             harness_config.brief_categories_file(target_root, config or {})
             if target_root is not None else None
         )
         vocabulary = _brief_vocabulary(kinds_file=kinds_file) if read.own else {}
-        for own in read.own:
-            ground = _ground_of(own)
-            if own.get("dropped"):
-                discarded.append(AccountedFinding(
-                    slug=own["slug"],
-                    ground=str(own.get("not_worth_filing") or "")))
+        sent: list = []
+        abandoned: list = []
+        discarded = []
+        wrong: list = []
+        unclassified: list = []
+        for left in left_findings(read, vocabulary):
+            if left.drop:
+                (wrong if left.judgement == DROPPED_WRONG else discarded).append(
+                    AccountedFinding(slug=left.slug, ground=left.words))
                 continue
-            problem = own_classification_problem(own, vocabulary)
-            if problem:
+            if left.problem:
+                ground = _ground_of(left.entry)
                 unclassified.append(AccountedFinding(
-                    slug=own["slug"],
-                    ground=(f"{problem}; the run left it because "
+                    slug=left.slug,
+                    ground=(f"{left.problem}; the run left it because "
                             f"{ground or 'of no ground recorded'}"),
                 ))
                 continue
-            (abandoned if own.get("abandoned") else sent).append(
-                AccountedFinding(slug=own["slug"], ground=ground))
+            beside = not left.judgement
+            (abandoned if left.judgement == ABANDONED_AND_LEFT_TO_BE_FILED
+             else sent).append(AccountedFinding(
+                slug=left.slug,
+                ground="" if beside else _ground_of(left.entry),
+                beside_the_change=beside,
+                unreadable=() if beside else tuple(
+                    (left.entry or {}).get("unreadable") or ()),
+            ))
         discarded = tuple(discarded)
         # What the run repaired is what some verdict of it acted on and the
         # run started a fix for — the routed slugs and the checking stage's
@@ -4588,6 +5135,7 @@ def account_for_the_report(run_dir: Path, stages, *,
         elsewhere = ({one.slug for one in sent}
                      | {one.slug for one in abandoned}
                      | {one.slug for one in discarded}
+                     | {one.slug for one in wrong}
                      | {one.slug for one in unclassified})
         repaired = tuple(
             AccountedFinding(slug=slug)
@@ -4601,9 +5149,261 @@ def account_for_the_report(run_dir: Path, stages, *,
             abandoned=tuple(abandoned),
             decisions=decisions,
             unclassified=tuple(unclassified),
+            wrong=tuple(wrong),
+            judged=bool(judgement_records(read, vocabulary)),
         )
     except Exception as error:  # noqa: BLE001 - the report must still be written
         return FindingsAccount(
             inspected=inspected,
             problem=str(error) or error.__class__.__name__,
         )
+
+
+# --------------------------------------------------------------------------
+# The judgement log
+# --------------------------------------------------------------------------
+#
+# What a verification made of each finding the run left — which way it went,
+# in the verification's own words, with any restatement — is decided in the
+# accounting, and the accounting lives in the run directory, which is deleted
+# when the story is cleaned up. So at completion one record per left finding
+# is appended through the coordinator's shared append, under an event kind the
+# cross-run history declaration routes to the judgement log, and the
+# completion commit carries it. It is a record, never a decision: nothing reads
+# it back to route, and a record that cannot be written is said and the run
+# completes. It is read through `_assemble`, so it names exactly the findings
+# the filing and the report do.
+
+#: The event kind of one record of what a verification made of a finding the
+#: run left. The judgement log's declaration names it, and no other log does.
+JUDGEMENT_EVENT = "finding-judged"
+
+#: Which way a verification decided a left finding, as its record says. A
+#: record states the verification's decision and never the filing's outcome:
+#: the records are appended before the completion commit and the filing runs
+#: after it, and the filing can still drop a left finding — beneath the
+#: severity floor, past the brief cap, or as already filed — which it names
+#: in the run's own events.log and the inspection log's filing record.
+LEFT_TO_BE_FILED = "left_to_be_filed"
+ABANDONED_AND_LEFT_TO_BE_FILED = "abandoned_and_left_to_be_filed"
+DROPPED_NOT_WORTH = "dropped_as_not_worth_filing"
+DROPPED_WRONG = "dropped_as_wrong_on_the_evidence"
+LEFT_UNCLASSIFIED = "left_unclassified"
+
+#: Every value a record's judgement may take, stated once here; any prose
+#: that lists them is held to this.
+JUDGEMENTS = (LEFT_TO_BE_FILED, ABANDONED_AND_LEFT_TO_BE_FILED,
+              DROPPED_NOT_WORTH, DROPPED_WRONG, LEFT_UNCLASSIFIED)
+
+#: The judgement each drop reason is recorded under.
+_DROP_JUDGEMENTS = {DROP_FIELDS[NOT_WORTH_FIELD]: DROPPED_NOT_WORTH,
+                    DROP_FIELDS[WRONG_FIELD]: DROPPED_WRONG}
+
+#: The words a record carries where the verification gave none.
+NO_WORDS = "the verification recorded no reason"
+
+
+def _drop_words(words: str, entry) -> str:
+    """A drop's own words, with the reason the decline gave beside them where
+    it says something else, or that none were given.
+    """
+    reason = _recorded_ground(entry).strip()
+    words = (words or "").strip()
+    if words and reason and reason != words:
+        return f"{words} (the decline's reason: {reason})"
+    return words or reason or NO_WORDS
+
+
+@dataclass(frozen=True)
+class _Left:
+    """One finding the run left, classified once.
+
+    `judgement` is which way the verifications decided it — one of
+    `JUDGEMENTS` — or "" for a finding about a file beside the change, which
+    was put to no verification. `entry` is the accounting's left entry the
+    judgement was read from: the routed finding's declined entry, or the
+    checking stage's own left entry. `finding` is the finding as written,
+    where one is at hand. `drop` is the drop reason a dropped finding is named
+    under and `words` the verdict's own words for that drop; `problem` is why
+    a finding of the checking stage's own can be filed from no classification.
+    """
+
+    slug: str
+    judgement: str
+    entry: dict | None = None
+    finding: dict | None = None
+    drop: str = ""
+    words: str = ""
+    problem: str = ""
+    own: bool = False
+
+
+def left_findings(read: _Assembly, vocabulary: dict) -> tuple:
+    """Every finding one `_assemble` reading says the run left, classified
+    once, for the filing at completion, the completion report and the
+    judgement log alike.
+
+    In the order those three have always named them: the findings being sent
+    on — the inspection's, those about a file beside the change included —
+    then the inspection's findings a verdict dropped, then the checking
+    stage's own leftovers in the order the accounting kept them. Which drop a
+    finding took, and the words for it, are read through `dropped_findings`
+    for both kinds of finding, so no reader decides a drop's kind or words for
+    itself. `vocabulary` is the list of brief kinds a finding of the checking
+    stage's own is classified against, and is consulted only for those.
+    """
+    lefts: list = []
+    for one in read.assembled:
+        slug = _slug_of(one)
+        if slug in read.beside_the_change:
+            lefts.append(_Left(slug, ""))
+            continue
+        lefts.append(_Left(
+            slug,
+            ABANDONED_AND_LEFT_TO_BE_FILED if slug in read.abandoned
+            else LEFT_TO_BE_FILED,
+            entry=read.grounds.get(slug),
+            finding=read.as_written.get(slug)))
+    for slug, dropped in read.dropped_why.items():
+        lefts.append(_Left(
+            slug, _DROP_JUDGEMENTS[dropped.kind],
+            entry=dropped.entry or read.grounds.get(slug),
+            finding=dropped.finding or read.as_written.get(slug),
+            drop=dropped.kind, words=dropped.words))
+    own_drops = {one.slug: one for one in dropped_findings(read.own)}
+    for own in read.own:
+        slug = own["slug"]
+        finding = own.get("finding")
+        finding = finding if isinstance(finding, dict) else None
+        dropped = own_drops.get(slug)
+        if dropped is not None:
+            lefts.append(_Left(slug, _DROP_JUDGEMENTS[dropped.kind], entry=own,
+                               finding=finding, drop=dropped.kind,
+                               words=dropped.words, own=True))
+            continue
+        problem = own_classification_problem(own, vocabulary)
+        if problem:
+            lefts.append(_Left(slug, LEFT_UNCLASSIFIED, entry=own,
+                               finding=finding, problem=problem, own=True))
+            continue
+        lefts.append(_Left(
+            slug,
+            ABANDONED_AND_LEFT_TO_BE_FILED if own.get("abandoned")
+            else LEFT_TO_BE_FILED,
+            entry=own, finding=finding, own=True))
+    return tuple(lefts)
+
+
+def judgement_records(read: _Assembly, vocabulary: dict) -> list:
+    """One record per finding the run's verifications left, whatever became of
+    it, read off one `_assemble` reading through `left_findings` — the
+    classification the completion report reads too, so the two cannot
+    disagree about which way a finding went.
+
+    Each carries the finding's slug, which way the verifications decided it,
+    their words or that none were given, any restatement and — wherever
+    nothing else will hold it — the finding as written: a finding dropped
+    either way, one of the checking stage's own left without a classification
+    a brief can be filed from, and one whose words a restatement replaced. A
+    finding about a file beside the change was put to no verification and has
+    no record. Total over what it reads: it decides nothing and raises on
+    nothing it could have been handed by the accounting.
+    """
+    records: list = []
+    for left in left_findings(read, vocabulary):
+        if not left.judgement or not left.slug:
+            continue
+        if not (left.own or left.drop or left.slug in read.as_written):
+            continue
+        if left.drop:
+            words = _drop_words(left.words, left.entry)
+        elif left.problem:
+            words = f"{_recorded_ground(left.entry) or NO_WORDS}; {left.problem}"
+        else:
+            words = _recorded_ground(left.entry)
+        restatement = _restated(left.entry)
+        one = {"slug": left.slug, "judgement": left.judgement,
+               "judgement_words": words or NO_WORDS}
+        if restatement is not None:
+            one["restatement"] = restatement
+        keep = bool(left.drop or left.problem) or restatement is not None
+        if keep and isinstance(left.finding, dict):
+            one["finding_as_written"] = left.finding
+        records.append(one)
+    return records
+
+
+def _keep_judgement(run_dir: Path, one: dict) -> str:
+    """Append one judgement record through the coordinator's shared append,
+    answering "" where it returned and the exception's text where it raised.
+
+    The append writes events.log first and the cross-run log last, so a
+    history log that cannot be written still leaves the line in events.log.
+    Imported inside the body and guarded for the reasons `_say` is.
+    """
+    try:
+        from story_coordinator import append_event
+
+        append_event(
+            Path(run_dir),
+            f"judgement kept for {one['slug']}: {one['judgement']}; "
+            f"{one['judgement_words']}",
+            kind=JUDGEMENT_EVENT,
+            slug=one["slug"],
+            judgement=one["judgement"],
+            judgement_words=one["judgement_words"],
+            restatement=one.get("restatement"),
+            finding_as_written=one.get("finding_as_written"),
+        )
+    except Exception as error:  # noqa: BLE001 - recording may not become the failure
+        return str(error) or error.__class__.__name__
+    return ""
+
+
+# The same guarantee once more, for the caller in `_complete` that runs after
+# the staging question is answered and before the story-completed entry, so
+# the completion commit carries what it writes. It returns nothing, raises on
+# no path, and declares no parameter by which a caller could be told to stop:
+# a record that cannot be written is said on stderr and in events.log, and the
+# completion goes on exactly as it would have.
+def keep_judgements(run_dir: Path, stages, *, target_root: Path | None = None,
+                    config: dict | None = None) -> None:
+    """Append to the judgement log one record per finding this run's
+    verifications left, read through `_assemble` — the reading the filing and
+    the report take — so a verification's judgement outlives the run
+    directory. A run whose workflow declares no inspection, or whose
+    verifications left no finding, writes nothing and leaves events.log as it
+    was. `target_root` and `config` classify a finding of the checking stage's
+    own against the target's list of brief kinds, as the report does.
+    """
+    try:
+        from story_coordinator import inspection_declaration
+
+        artifact = inspection_declaration(stages or []).get("result")
+        if not artifact:
+            return
+        read = _assemble(run_dir, artifact)
+        kinds_file = (
+            harness_config.brief_categories_file(target_root, config or {})
+            if target_root is not None else None
+        )
+        vocabulary = _brief_vocabulary(kinds_file=kinds_file) if read.own else {}
+        problems = [problem for problem in (
+            _keep_judgement(run_dir, one)
+            for one in judgement_records(read, vocabulary)) if problem]
+        if problems:
+            _not_kept(run_dir, problems[0])
+    except Exception as error:  # noqa: BLE001 - the completion must go on
+        _not_kept(run_dir, str(error) or error.__class__.__name__)
+
+
+def _not_kept(run_dir: Path, problem: str) -> None:
+    """Say on stderr and in events.log that the judgement records were not
+    kept, and why; the run completes either way.
+    """
+    print(f"the verification's judgements were not kept in the judgement "
+          f"log: {problem}", file=sys.stderr)
+    _note(run_dir,
+          f"the verification's judgements of the findings this run left were "
+          f"not kept in the judgement log: {problem}; the lines above, where "
+          f"there are any, say what each judgement was")

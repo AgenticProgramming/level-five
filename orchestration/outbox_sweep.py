@@ -240,7 +240,8 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
     problem is carried into the summary's notes rather than raised.
 
     When `run_dir` names a run directory the sweep says it has started, where
-    the queue holds anything to drain, and reports what it did afterwards —
+    the drain will attempt to file anything — counted once the transport and
+    the limit are resolved — and reports what it did afterwards —
     both into that run's events.log through the coordinator's shared append.
     The sweep given no run directory does neither. Nothing about the count, the
     announcement or the result is read by either coordinator call site: no
@@ -248,14 +249,6 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
     """
     try:
         queue = outbox.queue_dir(target_root)
-        # Counted before the drain, because after it the queue is whatever the
-        # drain left. Announced only where there is something to drain and
-        # somewhere to say it: a run over an empty queue writes no line at all,
-        # and the completion sweep, which is given no run directory, announces
-        # nothing whatever the queue holds — its silence is an existing
-        # decision with reasons of its own and this does not reopen it.
-        if run_dir is not None:
-            _announce(run_dir, queue)
         transport, problem = build_transport(config, target_root)
         limit, limit_problem = sweep_limit(config)
         if problem or limit_problem:
@@ -264,6 +257,16 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
             # a developer sees the queue and the reason in one place.
             transport = None
             limit = None
+        # Counted after the transport and the limit are resolved, because what
+        # the drain attempts depends on both, and before the drain, because
+        # after it the queue is whatever the drain left. Announced only where
+        # there is something to file and somewhere to say it: a run over a
+        # queue with nothing to attempt writes no line at all, and the
+        # completion sweep, which is given no run directory, announces nothing
+        # whatever the queue holds — its silence is an existing decision with
+        # reasons of its own and this does not reopen it.
+        if run_dir is not None:
+            _announce(run_dir, queue, transport, limit, harness_root)
         summary = drain(
             queue,
             transport,
@@ -339,31 +342,74 @@ def worth_saying(summary: outbox.Summary) -> bool:
     )
 
 
-def _announce(run_dir: Path, queue: Path) -> None:
-    """Say the sweep has started, where there is anything to drain.
+def attempts_to_file(queue: Path, transport, limit: int | None,
+                     harness_root: Path | None = None) -> int:
+    """How many entries a drain of `queue` will attempt to file.
+
+    The pending entries in the queue and the claims the drain will reclaim
+    from a killed sweep — those `outbox.claim_past_bound` says are past the
+    bound `reclaim_bound` derives from `transport`, the rule the drain's own
+    reclaim decides by — counted once each and at most `limit`. Entries the
+    drain will not attempt are not counted: failed and landed ones, an entry
+    that cannot be read, which reaches no transport, and every entry where
+    there is no transport, since then the drain files nothing. Reads only;
+    an unlistable queue or in-flight directory raises for the caller.
+    """
+    if transport is None:
+        return 0
+    keys: set[str] = set()
+    for path in outbox.entry_files(queue):
+        entry, _ = outbox.read_entry(path, harness_root)
+        if entry is not None and entry.get("state") == outbox.PENDING:
+            keys.add(entry["key"])
+    reclaim_after = reclaim_bound(transport)
+    in_flight = outbox.in_flight_beside(queue)
+    if in_flight.is_dir():
+        for path in outbox.entry_files(in_flight):
+            try:
+                if not outbox.claim_past_bound(path, reclaim_after):
+                    continue
+            except OSError:
+                continue
+            entry, _ = outbox.read_entry(path, harness_root)
+            if entry is not None:
+                keys.add(entry["key"])
+    count = len(keys)
+    return count if limit is None else min(count, limit)
+
+
+def _announce(run_dir: Path, queue: Path, transport, limit: int | None,
+              harness_root: Path | None = None) -> None:
+    """Say the sweep has started, where there is anything to file.
 
     The sweep sits at the top of a run above the first stage line and runs the
-    configured sync command once per queued entry under a per-entry timeout, so
-    a run with a full queue opened in silence at exactly the moment a developer
-    is watching for it to start. Announced through the coordinator's own
-    announcer, so the convention has one home and this module spells no event
-    kind of its own.
+    configured sync command once per entry it attempts to file under a
+    per-entry timeout, so a run with a full queue opened in silence at exactly
+    the moment a developer is watching for it to start. Announced through the
+    coordinator's own announcer, so the convention has one home and this
+    module spells no event kind of its own.
+
+    Called once the transport and the limit are resolved, with the count
+    `attempts_to_file` gives — what the drain then attempts, not what the
+    queue holds — so the line promises no filing the sweep will not make.
+    Where there is no transport the drain runs no sync command and attempts
+    nothing, so nothing is announced and no command is promised.
 
     Both the count and the announcement are guarded, and neither is read by
     either call site: a queue that cannot be listed is still swept and still
-    reported afterwards, and a run over an empty queue writes nothing at all,
-    on the rule `worth_saying` beside it already follows.
+    reported afterwards, and a run with nothing to attempt writes nothing at
+    all, on the rule `worth_saying` beside it already follows.
     """
     try:
-        queued = len(outbox.entry_files(queue))
+        attempts = attempts_to_file(queue, transport, limit, harness_root)
     except Exception:  # noqa: BLE001 - counting may not become the failure
         return
-    if not queued:
+    if not attempts:
         return
     try:
         from story_coordinator import outbox_sweep_started
 
-        outbox_sweep_started(Path(run_dir), queued)
+        outbox_sweep_started(Path(run_dir), attempts)
     except Exception:  # noqa: BLE001 - announcing may not become the failure
         pass
 

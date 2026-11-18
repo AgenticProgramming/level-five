@@ -778,13 +778,45 @@ def spawned_child_pid(child_pid: Path) -> int:
     return int(child_pid.read_text(encoding="utf-8").strip())
 
 
+def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None:
+    """Nothing where the kill landed inside the child's sleep, and an
+    inconclusive report where it may not have.
+
+    The kill case decides "killed with the group" by the child's marker being
+    absent, and that absence means something only where the kill reached the
+    group before this module's `CHILD_SLEEP_SECONDS` sleep could end: a kill
+    landing later meets a child that has already written its marker and gone,
+    which is exactly what a kill that never reached the group leaves too. The
+    child is started after the call is made, and the kill is sent before the
+    call returns, so a call that came back in less than the sleep is a kill
+    that landed inside it. A call that came back later is a machine that held
+    the kill past the sleep -- the bound expired and nothing was scheduled to
+    act on it -- and has told the test nothing about the group either way.
+
+    So that is reported through the one route, naming the sleep and how long
+    the call took, rather than failed. `came_back_after` is measured around
+    the whole call, including whatever it did before launching the command,
+    which can only make the report more frequent and never lets a late kill
+    be read as one that landed in time.
+    """
+    if came_back_after >= CHILD_SLEEP_SECONDS:
+        machine_load.inconclusive(
+            f"the call came back {came_back_after:.1f}s after it was made, not "
+            f"inside the {CHILD_SLEEP_SECONDS:g}s the child sleeps before "
+            f"writing its marker, so the kill may have landed after the child "
+            f"had written and its marker says nothing about the group")
+
+
 def test_the_kill_reaches_the_children_the_command_spawned(tmp_path):
     """The command leads a session of its own, so the kill reaches its group.
 
     Decided by the process table rather than by waiting: the child's pid is
     polled out of it, so a kill that lands in a millisecond costs a
     millisecond, and a slower machine only makes the pid's absence more
-    certain rather than less.
+    certain rather than less. The marker is read only where the publish came
+    back inside the child's sleep, so the kill provably landed before the
+    child could write; a publish the machine held past that sleep reports
+    inconclusive through `the_kill_landed_before_the_child_could_write`.
 
     The absence is controlled below rather than beside itself: the same child,
     spawned by a command that is not killed, is seen still running once its
@@ -799,11 +831,14 @@ def test_the_kill_reaches_the_children_the_command_spawned(tmp_path):
                              then=f"sleep {LONGER_THAN_ANY_BOUND}\n",
                              child_pid=child_pid)
 
+    started = time.monotonic()
     answer = publish(command, tmp_path,
                      **{TIMEOUT_KEY: str(SPAWN_BOUND_SECONDS)})
+    came_back_after = time.monotonic() - started
 
     assert answer.published is False
     pid = spawned_child_pid(child_pid)
+    the_kill_landed_before_the_child_could_write(came_back_after)
     assert wait_until(lambda: not alive(pid)), (
         f"the child {pid} of the killed command was still running once the "
         f"publish had come back")

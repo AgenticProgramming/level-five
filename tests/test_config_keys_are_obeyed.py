@@ -62,6 +62,8 @@ a model: every run below goes through a fake runner.
 from __future__ import annotations
 
 import ast
+import contextlib
+import io
 import json
 import shutil
 import subprocess
@@ -87,6 +89,7 @@ import output_check
 import run_status
 import schema_validator
 import story_coordinator
+import suite_pass
 import worktrees
 from agent_runner import AgentResult, CapacityStop
 from test_workflow_proposal import (  # noqa: F401 - planning_harness is a
@@ -162,6 +165,11 @@ TOKEN_EXEMPT: dict[str, str] = {
         "the value is a duration in seconds, parsed to a positive number and "
         "reported as the reason a publish did not happen when it is not one, "
         "so it cannot carry a word"
+    ),
+    "suite_pass_timeout_seconds": (
+        "the value is a duration in seconds, parsed to a positive number and "
+        "reported as the reason no suite pass was published when it is not "
+        "one, so it cannot carry a word"
     ),
     "inspect_max_findings": (
         "the value is a count of briefs one inspection may file, parsed to a "
@@ -407,6 +415,33 @@ ITEM_COMMAND_REL = "xyzzy-item/publishes-the-plan.sh"
 ITEM_KEY = "xyzzy-planned-from-item"
 ITEM_PROJECTION = "xyzzy-projection: the plan as it was committed"
 
+#: How long the fixture allows a suite-pass command to run. Not a whole number
+#: of seconds, which no harness would pick: the default written in harness
+#: source is a minute and this repository configures none. It stands in for the
+#: token the value cannot carry, and its proof pins it from both sides — a
+#: command asked to sleep for longer than it and less than the default is
+#: killed at this bound, where under the default it would finish and publish.
+#: Only the killed half is a proof, for the reason given at
+#: `ITEM_UPDATE_TIMEOUT`.
+SUITE_PASS_TIMEOUT = 2.3
+PASS_SLEEPS_PAST_THE_BOUND = 9
+
+#: The default the fallback comparison and the ordering above are stated
+#: against, read off the module that reads the key rather than written here.
+DEFAULT_SUITE_PASS_TIMEOUT = suite_pass.DEFAULT_TIMEOUT_SECONDS
+
+#: The bound the pass proof that is *not* about the bound configures instead of
+#: `SUITE_PASS_TIMEOUT`, for the reason kept above
+#: `BOUND_THE_OTHER_QUERY_PROOFS_RUN_UNDER`.
+BOUND_THE_OTHER_PASS_PROOFS_RUN_UNDER = DEFAULT_SUITE_PASS_TIMEOUT
+
+#: Where the fixture's suite-pass command lives inside the target, and the
+#: name of the clean-clone record its proofs hand the publish. The path carries
+#: the token, so a question recorded by it can only have come from the harness
+#: running the configured command.
+PASS_COMMAND_REL = "xyzzy-pass/publishes-the-pass.sh"
+PASS_RECORD = "xyzzy-clean-clone-result.json"
+
 #: The shape a finding the fixture writes must satisfy, loaded as it ships so
 #: this module spells no enum member of its own — the severity the findings
 #: carry and the floor the fixture configures are both read off it.
@@ -543,6 +578,8 @@ VARYING: dict[str, object] = {
     "source_dirs": [INSPECT_SOURCE_DIR],
     "standards_dir": ".harness/xyzzy-standards",
     "stories_dir": ".harness/xyzzy-stories",
+    "suite_pass_command": PASS_COMMAND_REL,
+    "suite_pass_timeout_seconds": str(SUITE_PASS_TIMEOUT),
     "sweep_max_entries": str(SWEEP_MAX_ENTRIES),
     "sync_command": SYNC_COMMAND_REL,
     "sync_timeout_seconds": str(SYNC_TIMEOUT),
@@ -602,6 +639,10 @@ FALLBACKS: dict[str, object] = {
     "source_dirs": None,
     "standards_dir": ".harness/standards",
     "stories_dir": ".harness/stories",
+    # No command at all is the ordinary case: unset, nothing is invoked and
+    # nothing is said after a completed run's push.
+    "suite_pass_command": None,
+    "suite_pass_timeout_seconds": DEFAULT_SUITE_PASS_TIMEOUT,
     "sweep_max_entries": DEFAULT_SWEEP_MAX_ENTRIES,
     "sync_command": None,
     "sync_timeout_seconds": DEFAULT_SYNC_TIMEOUT,
@@ -730,6 +771,13 @@ KEY_PROOFS: dict[str, Proof] = {
         BEHAVIOURAL),
     "stories_dir": Proof(
         "test_stories_dir_is_where_the_story_artifact_is_read_from",
+        BEHAVIOURAL),
+    "suite_pass_command": Proof(
+        "test_suite_pass_command_is_the_command_a_pass_is_published_by",
+        BEHAVIOURAL),
+    # The killed half, for the reason given at `item_update_timeout_seconds`.
+    "suite_pass_timeout_seconds": Proof(
+        "test_a_pass_command_sleeping_past_the_bound_is_killed_and_publishes_nothing",
         BEHAVIOURAL),
     "sweep_max_entries": Proof(
         "test_sweep_max_entries_is_the_bound_on_what_one_sweep_attempts",
@@ -951,6 +999,18 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("orchestration/story_coordinator.py",
          'config.get("stories_dir", ".harness/stories")',
          '".harness/stories"'),
+    ),
+    # The two pass keys are read in the module that holds the publish decision,
+    # which the coordinator asks for both; nothing else reads either.
+    "suite_pass_command": (
+        ("orchestration/suite_pass.py",
+         "command = config.get(COMMAND_KEY)",
+         "command = None"),
+    ),
+    "suite_pass_timeout_seconds": (
+        ("orchestration/suite_pass.py",
+         "declared = config.get(TIMEOUT_KEY)",
+         "declared = None"),
     ),
     # The three sweep keys are read in the seam rather than in the script.
     # story-092 moved the transport build out of `scripts/l5-sync` and into
@@ -1752,6 +1812,9 @@ def test_every_token_exempt_key_states_why_and_carries_a_value_of_its_own():
     # configured value kills where the default would let it publish.
     assert 0 < ITEM_UPDATE_TIMEOUT < ITEM_SLEEPS_PAST_THE_BOUND \
         < DEFAULT_ITEM_UPDATE_TIMEOUT
+    # And the suite-pass bound, pinned the same way and for the same reason.
+    assert 0 < SUITE_PASS_TIMEOUT < PASS_SLEEPS_PAST_THE_BOUND \
+        < DEFAULT_SUITE_PASS_TIMEOUT
     # And the inspection cap, pinned the same way: what the invocation writes
     # sits between the configured bound and the default, so the configured
     # value excludes findings where the default would file every one of them.
@@ -2370,6 +2433,122 @@ def test_an_item_command_sleeping_past_the_bound_is_killed_and_publishes_nothing
     assert answer.published is False
     assert str(ITEM_UPDATE_TIMEOUT) in answer.reason
     assert not recorded.exists()
+
+
+@dataclass
+class PublishedPass:
+    """What one suite-pass publish said, and where its command recorded."""
+
+    said: str
+    recorded: Path
+    commit: str
+
+
+def not_about_the_pass_bound() -> dict[str, object]:
+    """The departure a pass proof that says nothing about the bound makes.
+
+    The key is read off the suite-pass module rather than written here, so it
+    is the key the harness reads. See `BOUND_THE_OTHER_QUERY_PROOFS_RUN_UNDER`
+    for why these proofs configure a bound of their own.
+    """
+    return {suite_pass.TIMEOUT_KEY: BOUND_THE_OTHER_PASS_PROOFS_RUN_UNDER}
+
+
+def published_pass_from(tmp_path: Path, *, sleeps: int = 0,
+                        **overrides) -> PublishedPass:
+    """A fixture target whose push landed, its pass command, and one publish.
+
+    The target is pushed to a bare repository standing in for its remote, and
+    the clean-clone record beside it is an unnarrowed pass of exactly the
+    pushed tip, so the one thing between the publish and the command is the
+    configuration. The command is a file this fixture writes at the path the
+    configuration names, recording the question it was handed outside the
+    target. Nothing reaches a tracker.
+
+    The two keys are read in `orchestration/suite_pass.py` and the coordinator
+    acts on them after a completed run's push, so their proofs are driven at
+    that publish rather than through `run_story`: the fixture workflow strips
+    the clean-clone check, because the fixture's test command does not exist.
+    """
+    values = fixture_config(**overrides)
+    target = build_target(tmp_path, values)
+    remote = tmp_path / "xyzzy-remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(target, "remote", "add", "origin", str(remote))
+    _git(target, "push", "-q", "origin", "main")
+    commit = _git(target, "rev-parse", "HEAD").stdout.strip()
+    config = harness_config.load_config(target)
+
+    tree = suite_pass.tree_of(target, commit)
+    run_dir = target / str(values["runs_dir"]) / STORY_ID
+    run_dir.mkdir(parents=True)
+    _write_json(run_dir / PASS_RECORD, {
+        "ran": True, "command": str(values["test_command"]),
+        "runner": str(values["verification_runner"]), "scope": [],
+        "exit_code": 0, "tree": tree,
+        "fingerprint": suite_pass.fingerprint(target, tree, target_root=target,
+                                              config=config),
+    })
+
+    command = target / str(values["suite_pass_command"])
+    command.parent.mkdir(parents=True, exist_ok=True)
+    recorded = tmp_path / "xyzzy-published-pass.json"
+    command.write_text(
+        "#!/bin/sh\n"
+        + (f"sleep {sleeps}\n" if sleeps else "")
+        + f'cat > "{recorded}"\n',
+        encoding="utf-8")
+    command.chmod(0o755)
+
+    standing = story_coordinator.RemoteStanding(
+        remote="origin", branch="main", local_tip=commit, remote_tip=commit)
+    said = io.StringIO()
+    with contextlib.redirect_stderr(said):
+        story_coordinator._publish_suite_pass(
+            story_coordinator.RunState(story_id=STORY_ID, branch="main"),
+            target, config,
+            [{"name": "xyzzy-verifier", "clean_clone": {"result": PASS_RECORD}}],
+            story_coordinator.BranchPush(remote="origin", branch="main",
+                                         standing=standing),
+            "origin", run_dir)
+    return PublishedPass(said.getvalue(), recorded, commit)
+
+
+def test_suite_pass_command_is_the_command_a_pass_is_published_by(tmp_path):
+    """The configured command is the one that published, observed at its record.
+
+    The question the fixture's own script recorded is the one the harness
+    handed it, and that script sits at the configured path and nowhere else. A
+    harness that had stopped reading the key would invoke nothing at all, and
+    there would be no record to read.
+
+    Nothing here is about how long a command may run, so the publish is not
+    held to the tight bound the proof below pins.
+    """
+    published = published_pass_from(tmp_path, **not_about_the_pass_bound())
+
+    question = json.loads(published.recorded.read_text(encoding="utf-8"))
+    assert question["commit"] == published.commit
+    assert question["story_id"] == STORY_ID
+    assert question["remote"] == "origin"
+
+
+def test_a_pass_command_sleeping_past_the_bound_is_killed_and_publishes_nothing(
+        tmp_path):
+    """The half that separates the configured value from the harness default.
+
+    A command asked to sleep for longer than the configured bound and less than
+    the default is killed at the configured bound, and the line the run says
+    names that bound. A loaded machine makes the command slower and the kill
+    more certain, so this never reports inconclusive. Its control is the test
+    above: the same command with no sleep in it, which publishes and is
+    recorded.
+    """
+    published = published_pass_from(tmp_path,
+                                    sleeps=PASS_SLEEPS_PAST_THE_BOUND)
+
+    assert not published.recorded.exists()
+    assert str(SUITE_PASS_TIMEOUT) in published.said
 
 
 def inspection_finding(ordinal: int) -> dict:

@@ -24,7 +24,12 @@ of `l5-plan`, and when `l5-run` approves a plan planning left unapproved, both
 through the one publish `plan_approval` holds — and the coordinator's status
 move, which a run calls at the moments it reports and `l5-plan` calls, through
 `plan_approval`, when a session planned from a brief is about to start; no
-resume, sweep or pre-flight check reaches it.
+resume, sweep or pre-flight check reaches it. Since story-235 the coordinator
+also runs the suite-pass command through `invoke`, the one invocation below:
+that command reads its own key and bound and composes its own question, and
+shares the launch, the bound, the kill and the reading of the exit code rather
+than carrying a copy of them. Nothing about the item-update command's question,
+key or answer changed for it.
 
 **One command rather than two, because the status half shares it.** The command
 takes an optional status beside an optional document, and a question carries
@@ -177,28 +182,38 @@ def _tail(text: str) -> str:
     return "…" + text[-ERROR_TAIL_LENGTH:]
 
 
-def _bound(config: dict):
-    """The time bound a publish runs under, or the reason it has none.
+def bound_from(declared, key: str, default: float, what: str):
+    """The time bound a configured command runs under, or why it has none.
 
     Returns `(timeout, problem)`. A value that is not a positive number does
     not fall back to the default, for the reason the filed query's own bounds
     do not: a bound that cannot be read is a bound the target did not declare,
     and obeying the default in its place would obey a number nobody wrote.
     Unset is not a problem — it is the ordinary case, and it takes the default.
+
+    Shared by the item-update command and the suite-pass command, each reading
+    its own key and handing the declared value here, so the two bounds are
+    judged by one rule and refused in the same words.
     """
-    declared = config.get(TIMEOUT_KEY)
     if declared is None:
-        return DEFAULT_TIMEOUT_SECONDS, ""
+        return default, ""
     try:
         timeout = float(declared)
     except (TypeError, ValueError):
         timeout = 0.0
     if timeout <= 0:
         return None, (
-            f"{TIMEOUT_KEY}: {declared!r} is not a positive number of seconds, "
-            "and an item-update command must be bounded in time"
+            f"{key}: {declared!r} is not a positive number of seconds, "
+            f"and {what} must be bounded in time"
         )
     return timeout, ""
+
+
+def _bound(config: dict):
+    """The time bound a publish runs under, or the reason it has none."""
+    declared = config.get(TIMEOUT_KEY)
+    return bound_from(declared, TIMEOUT_KEY, DEFAULT_TIMEOUT_SECONDS,
+                      "an item-update command")
 
 
 def projection(story_id: str, artifact: str) -> str:
@@ -300,6 +315,27 @@ def publish(key: str, story_id: str, document: str | None, config: dict,
     if status is not None:
         question["status"] = status
 
+    return invoke(command, timeout, question, target_root,
+                  environment={KEY_ENVIRONMENT_VARIABLE: key})
+
+
+def invoke(command: str, timeout: float, question: dict,
+           target_root: Path | None = None, *,
+           environment: dict[str, str] | None = None) -> Published:
+    """Run one configured command with `question` on stdin, under `timeout`.
+
+    The invocation both configured commands that say something to a tracker
+    and read nothing back go through — the item-update command and the
+    suite-pass command — so the split of the command line, the launch in a
+    session of its own, the bound, the process-group kill, the bounded tail of
+    stderr and the reading of the exit code are written once. Each caller reads
+    its own key and bound and composes its own question; what an answer means
+    is the same for both: zero was done, anything else was not, and no code is
+    a retry. `environment` is added to the command's environment, from values
+    the caller already holds.
+
+    Raises on nothing, as `publish` does not.
+    """
     try:
         argv = shlex.split(command)
     except ValueError as error:
@@ -313,8 +349,8 @@ def publish(key: str, story_id: str, document: str | None, config: dict,
             "argument list"
         )
 
-    environment = dict(os.environ)
-    environment[KEY_ENVIRONMENT_VARIABLE] = key
+    child_environment = dict(os.environ)
+    child_environment.update(environment or {})
 
     with tempfile.TemporaryFile() as err:
         try:
@@ -327,7 +363,7 @@ def publish(key: str, story_id: str, document: str | None, config: dict,
                 stdout=subprocess.DEVNULL,
                 stderr=err,
                 cwd=str(target_root) if target_root is not None else None,
-                env=environment,
+                env=child_environment,
                 start_new_session=True,
             )
         except OSError as error:

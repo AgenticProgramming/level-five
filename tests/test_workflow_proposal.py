@@ -96,6 +96,7 @@ from test_plan_commit import (Planning, bare_remote, drain, kept_worktree_in,
                               writes)
 
 import context_assembler
+import harness_config
 import schema_validator
 import story_coordinator
 import workflow_selection
@@ -894,9 +895,12 @@ OUTSIDE_THE_WORKSPACE = ("I need your approval to create a file outside this "
 
 #: A stub `claude` that serves both invocations. It appends one JSON line per
 #: invocation — the argument list, the working directory, whether its streams
-#: are a terminal, and the system prompt it was handed — so how many
-#: invocations a session made and what each carried are read off the log rather
-#: than inferred.
+#: are a terminal, the system prompt it was handed, and the harness root it
+#: inherited in the variable the shipped skills read, or null where it
+#: inherited none — so how many invocations a session made and what each
+#: carried are read off the log rather than inferred. The variable is recorded
+#: since story-239, which starts the planning interview with it and the
+#: classifying turn without it.
 #:
 #: Phase one is recognised by the answer path in the prompt it was given rather
 #: than by a flag this test sets, so the recognition is the script's own doing:
@@ -923,6 +927,7 @@ with open(os.environ["L5_STUB_LOG"], "a", encoding="utf-8") as log:
         "cwd": os.getcwd(),
         "tty": [os.isatty(0), os.isatty(1), os.isatty(2)],
         "prompt": prompt,
+        "harness_root": os.environ.get(HARNESS_ROOT_VARIABLE),
     }) + "\\n")
 answer_path = re.search(r"(\\S+" + re.escape(ANSWER_NAME) + ")", prompt)
 if answer_path:
@@ -953,10 +958,14 @@ def stub_source() -> str:
     The answer file's name is `workflow_selection`'s declaration rather than a
     second spelling here: the stub recognises phase one by the path it was
     asked to write to, and what that file is called is the module's to decide.
+    The variable it records is named where `harness_config` defines it, for the
+    same reason.
     """
     declared = "".join(
         f"{name} = {value!r}\n"
         for name, value in (("ANSWER_NAME", workflow_selection.SELECTION_ANSWER),
+                            ("HARNESS_ROOT_VARIABLE",
+                             harness_config.HARNESS_ROOT_VARIABLE),
                             ("OUTSIDE_THE_WORKSPACE", OUTSIDE_THE_WORKSPACE),
                             ("STUB_STDOUT", STUB_STDOUT),
                             ("STUB_STDERR", STUB_STDERR)))
