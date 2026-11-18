@@ -484,8 +484,9 @@ CLASSIFICATION = {
 #: test_command_transport.py and the item module carry their own copies of
 #: both, each judged against the sleep and the bound that module declares;
 #: and one reading a child's output until it says it is at a point, which
-#: test_plan_run_offer.py borrows from test_plan_commit.py. A module reaching the route this way names the helper rather than the module,
-#: and these are the only other spellings the rule below admits.
+#: test_plan_run_offer.py borrows from test_plan_commit.py. A module reaching
+#: the route this way names the helper rather than the module, and these are
+#: the only other spellings the rule below admits.
 SHARED_ROUTES = ("wait_for_the_session_to_write",
                  "wait_for_the_planning_session_to_write",
                  "spawned_child_pid",

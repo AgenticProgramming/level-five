@@ -24,8 +24,9 @@ loaded.
 This module holds that behaviour in the halves it actually has:
 
   * the derivation as a pure function over parsed records — one total per
-    story counting each minute once, a stage that waited for its turn at the
-    suite spanning that wait as well as its duration, the stories of the
+    story counting each minute once, a stage record that carries a wait for
+    the suite, as those written while runs took turns at it do, spanning
+    that wait as well as its duration, the stories of the
     loaded workflow alone, the split on the first stage's record count, the
     stories the execution log counts, the window and the ordering by record
     timestamp, and the records that are not observations;
@@ -45,8 +46,9 @@ This module holds that behaviour in the halves it actually has:
   * the declarations — the kind in the run's own event enum, named by no
     cross-run log, spelled at one site — the constants that are constants
     rather than configuration, the duration log's declaration, which no
-    longer claims a single reader, and the operations the total reads as no
-    stage, held to the operations the system times outside a stage;
+    longer claims a single reader and still declares the wait the records
+    written while runs took turns carry, and the operations the total reads
+    as no stage, held to the operations the system times outside a stage;
   * what may read the figures, which is the one announcement and nothing
     else.
 
@@ -153,9 +155,10 @@ ON_TOP = story_coordinator.CLEAN_CLONE_OPERATION
 INSIDE = story_coordinator.SUITE_RUN_OPERATION
 INSPECTION = story_coordinator.INSPECTION_OPERATION
 
-#: The field the record of a stage's completion carries the suite wait in —
-#: the seconds its duration leaves out — read from where the coordinator
-#: declares it.
+#: The field a stage record written while runs took turns at the suite, from
+#: story-233's merge until story-241's, carries the wait in — the seconds its
+#: duration leaves out — read from where the coordinator declares it. No run
+#: writes it now; the total still reads it where a record carries it.
 SUITE_WAIT = story_coordinator.SUITE_WAIT_FIELD
 
 #: A stage no workflow these runs load declares, which a story run under
@@ -340,12 +343,13 @@ def test_a_record_lying_within_a_stage_record_adds_nothing_to_the_total():
         [stages_and_on_top + NESTED_SECONDS]
 
 
-#: A stage that ran a check and then waited for its turn at the suite — the
-#: revert check, then the declared suite run queueing behind another run's.
-#: The stage's duration leaves the wait out and the check ended before the
-#: wait began, so the check lies outside the span the duration alone gives
-#: and inside the one the wait extends. The wait is long beside the duration,
-#: so which of the two spans the total reads shows in the total.
+#: A stage, recorded while runs took turns at the suite, that ran a check and
+#: then waited for its turn — the revert check, then the declared suite run
+#: queued behind another run's. Its record's duration left the wait out and
+#: the check ended before the wait began, so the check lies outside the span
+#: the duration alone gives and inside the one the wait extends. The wait is
+#: long beside the duration, so which of the two spans the total reads shows
+#: in the total.
 WORKED = 1440.0
 WAITED = 1200.0
 CHECKED = 420.0
@@ -356,7 +360,7 @@ CHECK_BEGAN_AFTER = 10.0
 
 def waited(record: dict, seconds) -> dict:
     """`record` as the completion of a stage that waited `seconds` for its
-    turn at the suite leaves it in the duration log."""
+    turn at the suite, written to the duration log while runs took turns."""
     return {**record, SUITE_WAIT: seconds}
 
 
@@ -396,6 +400,30 @@ def test_a_check_that_ran_before_its_stage_waited_for_the_suite_is_counted_once(
     assert totals_of(others + [unreadable, check],
                      {"story-201"}).straight_through == \
         [stages_and_on_top + CHECKED]
+
+
+def test_the_duration_log_still_declares_the_wait_those_records_carry(monkeypatch):
+    """No run writes the field now, but the duration log keeps declaring it,
+    because records already in committed history — the stage records written
+    while runs took turns — carry it, and a record a repository has kept
+    should carry only what the log it sits in names and conform to it. The
+    declaration is not what the total above reads by: the history is parsed
+    line by line as plain JSON and the total reads the field by its name,
+    whatever the declaration says.
+
+    The control is the same predicate over the declaration with the field
+    taken out, which reports the record's wait as a field the log does not
+    name, so the silence above is the declaration and not a predicate that
+    cannot see the field."""
+    stage = waited(of(a_story("story-201", [WORKED], index=0), FIRST_STAGE),
+                   WAITED)
+    assert cross.undeclared_fields(stage, DURATION_LOG) == set()
+    assert schema_validator.validate(stage, cross.DECLARATIONS[DURATION_LOG]) == []
+
+    stripped = json.loads(json.dumps(cross.DECLARATIONS[DURATION_LOG]))
+    del stripped["properties"][SUITE_WAIT]
+    monkeypatch.setitem(cross.DECLARATIONS, DURATION_LOG, stripped)
+    assert cross.undeclared_fields(stage, DURATION_LOG) == {SUITE_WAIT}
 
 
 def test_an_inspection_inside_a_verifier_record_made_before_story_233_adds_nothing():

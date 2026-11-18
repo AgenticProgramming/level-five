@@ -1204,16 +1204,14 @@ def set_history_dir(directory: Path | None) -> None:
     bound is void here: the counts are cleared until this run's own read
     establishes them, and a caller establishing none — a hand-built run
     directory outside any run — owes no end-of-run note. For the same reason no
-    stage's clock is running at the start of a run, and no wait for the suite
-    is held against one: a run in a process that ran another starts from
-    nothing.
+    stage's clock is running at the start of a run: a run in a process that
+    ran another starts from nothing.
     """
     global _history_dir
     _history_dir = directory
     set_history_past_bound({})
     set_duration_estimates({})
     _stage_clock_stopped()
-    reset_suite_wait()
 
 
 def set_history_past_bound(counts: dict[str, int], bound: object = None) -> None:
@@ -1248,18 +1246,19 @@ def set_history_past_bound(counts: dict[str, int], bound: object = None) -> None
 #
 # Time nests, and every estimate says how. The suite run a stage declares, the
 # revert check's whole-suite run and the suite census are part of the stage
-# whose clock is running when they start; the inspection before its stage, the
-# inspection after a completed story and the clean-clone check after a passing
-# verdict come on top of the stages; and waiting for a turn at the suite is in
-# no estimate at all, because a stage's recorded duration leaves it out. The
-# entry completing a stage carries the wait it left out beside its duration,
-# and only the whole-run total reads it, to rebuild the stage's span.
+# whose clock is running when they start; and the inspection before its stage,
+# the inspection after a completed story and the clean-clone check after a
+# passing verdict come on top of the stages. Nothing waits for another run's
+# suite, so no wait is left out of any stage's time. Stage records written
+# while runs of one repository took turns at the suite (from story-233's merge
+# until story-241's) left that wait out of their duration and carry it beside
+# it; only the whole-run total reads it, to rebuild such a stage's span, and no
+# run writes it now.
 #
-# The estimate is a report to a person and never a bound. No timeout reads it
-# but the suite-turn wait's bound, no check compares against it, and a step
-# that runs past it is a step, running. Where too few observations of the
-# right kind exist the step says exactly what it said before, so a fresh
-# target announces nothing invented.
+# The estimate is a report to a person and never a bound. No timeout reads it,
+# no check compares against it, and a step that runs past it is a step,
+# running. Where too few observations of the right kind exist the step says
+# exactly what it said before, so a fresh target announces nothing invented.
 #
 # The same records answer a second question, which a run says once at its
 # start: how long the whole story takes. Adding the per-step figures up gives
@@ -1269,7 +1268,8 @@ def set_history_past_bound(counts: dict[str, int], bound: object = None) -> None
 # workflow this run loaded, split by whether the story was sent back. A record
 # whose time lies within a stage record of the same story is already in that
 # stage's time and is not added again, a stage record spanning from its start
-# line — its duration with the suite wait it carries added back. That line is
+# line — its duration, with the suite wait added back where a record written
+# while runs took turns carries one. That line is
 # a report to a person on exactly the terms above: nothing routes, waits,
 # stops or compares on it.
 
@@ -1326,12 +1326,14 @@ NON_STAGE_OPERATIONS = frozenset({
     INSPECTION_OPERATION,
 })
 
-#: The field the entry that completes a stage carries the suite wait in — the
-#: seconds its duration_seconds leaves out — and the duration log's record of
-#: that completion carries beside its duration. The whole-run total adds it
-#: back to rebuild the stage's span from its start line, so a check that ran in
-#: the stage before the wait still lies within it. Absent where no wait was
-#: held, and on every record made before the field existed.
+#: The field a duration-log stage record carries a wait for the suite in — the
+#: seconds its duration_seconds leaves out. Only records written while runs of
+#: one repository took turns at the suite, from story-233's merge until
+#: story-241's, carry it; no run writes it now, because no run waits for
+#: another's suite. The whole-run total adds it back to rebuild such a stage's
+#: span from its start line, so a check that ran in the stage before the wait
+#: still lies within it. Absent on every record written before story-233 and
+#: after story-241, and on one whose stage waited for nothing.
 SUITE_WAIT_FIELD = "suite_wait_seconds"
 
 #: The two kinds of pass a stage is estimated by: its first completion in a
@@ -1543,7 +1545,8 @@ def history_duration_records(reading: "HistoryReading") -> list[object]:
     and then no estimate is established. A record made before estimates were
     told apart by pass keeps the measurement it was made under and is read as
     it is: a verifier record then included the inspection that preceded it,
-    and any stage record included any wait for its turn at the suite.
+    and a stage record made while runs of one repository took turns at the
+    suite, before that wait was recorded apart, included the wait.
     """
     log = duration_log_name(history_log_declarations())
     if log is None:
@@ -1594,10 +1597,6 @@ STAGE_ESTIMATE_GIVEN = ", which its start line estimated at {figure}"
 #: The words an estimate carries when no stage's clock is running, so its
 #: time comes on top of the stages' rather than inside any of them.
 ON_TOP_OF_STAGES = "on top of the stages' time"
-
-#: What a wait for a turn at the suite says about its time: it is left out of
-#: the running stage's recorded duration and out of every estimate.
-COUNTED_IN_NO_ESTIMATE = "this wait is counted in no estimate"
 
 #: The stage whose clock is running and the estimate its start line rendered,
 #: or None where no stage's clock is running. Set by the start line, cleared
@@ -1671,8 +1670,9 @@ class WholeStoryTotals:
     operation of that story's run added up, each minute once: a record whose
     time lies within a stage record of the same story is already in that
     stage's time and adds nothing, a stage record spanning from its start line
-    — its duration with the suite wait it carries added back, since the
-    duration leaves that wait out. The split is by how many records the story
+    — its duration, with the suite wait added back where a record written
+    while runs took turns carries one, since that duration leaves the wait
+    out. The split is by how many records the story
     holds for the workflow's first stage: one and it went straight through,
     more than one and it went round again. A story holding none of that
     stage's records is in neither group and in neither denominator, since
@@ -1747,9 +1747,11 @@ def _lies_within(when: float, took: float,
 def _suite_wait_of(record: object) -> float:
     """The suite wait a stage record carries, in seconds, or zero.
 
-    A wait that is absent, boolean, not a number or negative reads as zero, so
-    a record made before the field existed — whose duration still included any
-    wait — keeps the span of its duration.
+    Only a record written while runs took turns at the suite carries one. A
+    wait that is absent, boolean, not a number or negative reads as zero, so a
+    record made before the field existed — whose duration still included any
+    wait — and every record made since no run waits keep the span of their
+    duration.
     """
     if not isinstance(record, dict):
         return 0.0
@@ -1777,10 +1779,12 @@ def whole_story_totals(
 
     Each minute is counted once. A stage record spans from its start line to
     its timestamp: its timestamp less its duration and less the suite wait it
-    carries (`SUITE_WAIT_FIELD`), since the duration leaves the wait out and a
-    check that ran in the stage before the wait would otherwise fall outside
-    the span. A record carrying no wait — every record made before the field
-    existed, whose duration still included any wait — spans its duration. A
+    carries (`SUITE_WAIT_FIELD`). Only a record written while runs took turns
+    at the suite carries one, and its duration leaves the wait out, so a check
+    that ran in the stage before the wait would otherwise fall outside the
+    span. A record carrying no wait — every record made before the field
+    existed, whose duration still included any wait, and every record made
+    since no run waits — spans its duration. A
     record of the same story that is not a stage record and lies within such a
     span — `_lies_within`, allowing for whole-second timestamps — adds nothing,
     because its time is already in the stage's: the suite run a stage
@@ -2333,7 +2337,6 @@ def append_event(
     acted_on: int | None = None,
     abandoned: int | None = None,
     operation: str | None = None,
-    suite_wait_seconds: float | None = None,
     finding: str | None = None,
     question: str | None = None,
     answer: str | None = None,
@@ -2440,13 +2443,6 @@ def append_event(
         # under, so the two are one string. Absent on every entry that
         # completes nothing timed.
         "operation": operation,
-        # The seconds a stage waited for its turn at the suite, which its
-        # duration_seconds leaves out, on the entry that completes the stage —
-        # stage-completed, verification-passed or verification-failed — and
-        # only where a wait was held, so an uncontended run's entries are what
-        # they were. Read only by the whole-run total, which adds it back to
-        # rebuild the stage's span from its start line; nothing routes on it.
-        SUITE_WAIT_FIELD: suite_wait_seconds,
         # A decision a repair pass carries, recorded where that pass is routed:
         # the finding it was made for, by its location, and the decision's own
         # words, which the decision log keeps because nothing else outlives
@@ -5140,8 +5136,8 @@ def _announcement(message: str, cost: str, *, estimate: float | None = None) -> 
     The lines composed here are the suite runs the coordinator makes — the
     suite run a stage declares, the revert check's whole-suite run and the
     nomination selector it may make instead, and the clean-clone check — the
-    suite census, the inspection in both of its positions, the outbox sweep's
-    opening line, and the wait for a turn at the suite. Each passes a cost
+    suite census, the inspection in both of its positions, and the outbox
+    sweep's opening line. Each passes a cost
     clause, so each says what its wait is worth; a step added later carries
     the convention by calling this rather than by imitating a neighbour's
     f-string.
@@ -5165,9 +5161,6 @@ def _announcement(message: str, cost: str, *, estimate: float | None = None) -> 
     nothing, and no nesting words, because a stage's own time is what the
     others are part of or on top of; `_stage_started_line` renders it with
     the same estimate clause and records that the stage's clock is running.
-    The wait for a turn at the suite carries no estimate and says instead that
-    its time is counted in none, since a stage's recorded duration leaves it
-    out.
 
     An empty cost clause raises whether or not an estimate is given, on the
     fail-loudly standard: a line that says a step started and not what the wait
@@ -5199,12 +5192,11 @@ def _timing(operation: str, duration_seconds: float | None) -> dict:
     keys no observation.
     Splatted into `append_event` beside the entry's other fields. A stage's
     completion is not built here: `run_story` appends it directly, with
-    `operation` set to the stage's own name, `duration_seconds` set to its
-    elapsed time from its start line — after any pre-stage inspection — less
-    any time it spent waiting for its turn at the suite, so neither is in a
-    stage's estimate, and that wait carried beside the duration in
-    `SUITE_WAIT_FIELD`, so the whole-run total can rebuild the stage's span
-    from its start line.
+    `operation` set to the stage's own name and `duration_seconds` set to its
+    elapsed time from its start line — after any pre-stage inspection, so the
+    inspection is not in a stage's estimate. Nothing is subtracted from that
+    time and nothing is carried beside it: no run waits for another run's
+    suite, so a stage's recorded duration is the whole of its time.
     """
     if duration_seconds is None:
         return {}
@@ -5276,38 +5268,6 @@ def _suite_rerun_started(
         stage=stage_name,
         artifacts=[artifact],
     )
-
-
-# How long a run waited for its turn is in no estimate. It is a fact about
-# which other runs were in flight rather than about the work, so a stage's
-# recorded duration leaves it out: `suite_turn` adds each wait to the wait
-# held for the running stage, the stage clock subtracts it, and the entry
-# completing the stage carries it so the whole-run total can add it back to
-# the stage's span — and to nothing else.
-
-#: Seconds the running stage has spent waiting for its turn at the suite.
-#: Added to by `suite_turn` and nowhere else, read by the stage clock to leave
-#: the wait out of the stage's recorded duration and to carry it on the entry
-#: completing the stage, and reset at each stage's
-#: start line and at the start of each run, so the next stage, entry or run in
-#: the same process starts from nothing. Nothing routes on it.
-_suite_wait_seconds: float = 0.0
-
-
-def reset_suite_wait() -> None:
-    """Start the wait held against a stage from nothing."""
-    global _suite_wait_seconds
-    _suite_wait_seconds = 0.0
-
-
-def suite_wait_held() -> float:
-    """The seconds the running stage has waited for its turn at the suite."""
-    return _suite_wait_seconds
-
-
-def _add_suite_wait(seconds: float) -> None:
-    global _suite_wait_seconds
-    _suite_wait_seconds += max(0.0, seconds)
 
 
 def inspection_started(run_dir: Path, story_id: str, scope_files: int,
@@ -13667,8 +13627,7 @@ def run_story(
         history_read.past_bound, config.get(HISTORY_RETENTION_KEY))
     # The per-operation estimates every announcement in this run reads, from
     # the one startup read above and never re-read: a report to a person that
-    # no timeout, bound, check or routing decision consults but the suite-turn
-    # wait's bound, which reads the suite-run estimate. Handed the loaded
+    # no timeout, bound, check or routing decision consults. Handed the loaded
     # workflow's stage names, so each stage holds one estimate over its first
     # completions in a story and one over its later ones.
     set_duration_estimates(
@@ -13996,9 +13955,9 @@ def run_story(
     # Stage timing: started where the stage-started event is appended — below
     # the stage's declared pre-stage inspection, so the inspection's time is on
     # top of the stage's rather than inside it — and read at whichever event
-    # ends the stage, less any time the stage spent waiting for its turn at the
-    # suite, so a completed or escalated stage carries a duration that leaves
-    # both out.
+    # ends the stage, so a completed or escalated stage carries a duration that
+    # leaves the inspection out. Nothing in a stage waits for another run's
+    # suite, so nothing else is left out of it.
     stage_started_at: float | None = None
 
     # What routed the attempt now running, for the stage receiving it to read.
@@ -14022,15 +13981,7 @@ def run_story(
     def elapsed() -> float | None:
         if stage_started_at is None:
             return None
-        return round(max(0.0, time.monotonic() - stage_started_at
-                         - suite_wait_held()), 3)
-
-    def waited() -> float | None:
-        # The wait `elapsed()` leaves out, carried on the entry that completes
-        # the stage so the whole-run total can rebuild the stage's span from
-        # its start line; None where no wait was held, so the field is omitted.
-        held = round(suite_wait_held(), 3)
-        return held if held > 0 else None
+        return round(time.monotonic() - stage_started_at, 3)
 
     # Whether the iteration about to begin is a stage re-running itself. Every
     # other way of entering a stage — advancing, a retry's reroute, the first
@@ -14118,10 +14069,8 @@ def run_story(
         # decided from the run's own history by the rule the history's records
         # are classified by, and no estimate where that cannot be read. The
         # line records that this stage's clock is running with that estimate,
-        # so an announcement inside the stage says its time is part of it, and
-        # the wait held against the stage starts from nothing.
+        # so an announcement inside the stage says its time is part of it.
         stage_started_at = time.monotonic()
-        reset_suite_wait()
         append_event(
             run_dir,
             _stage_started_line(name, duration_estimate(
@@ -15479,7 +15428,6 @@ def run_story(
                     # stage-completed one, so its operation — its own name,
                     # as every stage's is — travels here for the duration log.
                     operation=name,
-                    suite_wait_seconds=waited(),
                     verifier_outcome=verdict["status"],
                 )
                 # This entry completes the verifier, so what is announced after
@@ -16096,7 +16044,6 @@ def run_story(
                     # As on the passing entry: the verifier's own name, so a
                     # failed verification is an observation of the stage too.
                     operation=name,
-                    suite_wait_seconds=waited(),
                     verifier_outcome=verdict.get("status"),
                     retry_decision="retry",
                     retry_reason=(
@@ -16152,7 +16099,6 @@ def run_story(
                 # A stage's operation is its own name, which is what the
                 # duration log records the stage's observation under.
                 operation=name,
-                suite_wait_seconds=waited(),
             )
             _stage_clock_stopped()
 

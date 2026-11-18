@@ -2902,7 +2902,10 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "wait for a turn at the suite, because what a person reading either "
         "file is told is a fact about the file this deployment ships. A "
         "fixture configuration could say only what the module had written "
-        "into it",
+        "into it. The configuration schema and the execution-history schema "
+        "it loads by name are subjects on the same terms: whether this "
+        "deployment still declares that key, or a kind and a field for the "
+        "wait, is a fact about what it ships",
     "test_the_assist_agent_files_a_brief.py":
         "everything the filing decides is driven against a harness root it "
         "mirrors and a target repository it builds, because the workflow set, "

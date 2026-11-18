@@ -46,7 +46,7 @@ Every absence asserted here sits beside a demonstration that it can fail:
   * "the old lock file is as it was" sits beside the same comparison over the
     same file once something has written to it, which it reports;
   * "no history entry or duration record carries a wait" sits beside an entry
-    of the retired kind and a record carrying the retired field, which the
+    of the retired kind and a record carrying the wait's field, which the
     same reading reports;
   * "no lock file was made beside the worktrees" sits beside the same reading
     over a worktree root with one planted, which it reports;
@@ -99,11 +99,18 @@ ORCHESTRATION = REPO_ROOT / "orchestration"
 
 RERUN_STARTED = "suite-rerun-started"
 
-#: The kind and the field the turn's wait was recorded under. The run's own
-#: vocabulary, retired by this story, and spelled here because what is
-#: asserted is that nothing declares them any longer.
+#: The kind of history entry the turn's wait was recorded under. Retired by
+#: this story and declared nowhere since, so it is spelled here: what is
+#: asserted is that no run writes it and the run's vocabulary declares it no
+#: longer.
 RETIRED_KIND = "suite-turn-waited"
-RETIRED_FIELD = "suite_wait_seconds"
+
+#: The field a wait for the suite was carried in. Read from the coordinator,
+#: which still declares it — and so does the duration log's schema — because
+#: the stage records written while runs took turns carry it and the whole-run
+#: total reads it there. What is asserted is that no run writes it now, and
+#: that the run's own event vocabulary no longer declares it.
+WAIT_FIELD = story_coordinator.SUITE_WAIT_FIELD
 
 #: The key that bounded the wait, and the minute bound it replaced in
 #: story-190. A configuration still carrying either is refused rather than
@@ -150,10 +157,10 @@ def kinds_of(run_dir: Path) -> list[str]:
 
 def carrying_a_wait(entries: list[dict]) -> list[dict]:
     """Every history entry or duration record in `entries` that records a
-    wait for the suite: one of the retired kind, or one carrying the retired
+    wait for the suite: one of the retired kind, or one carrying the wait's
     field."""
     return [entry for entry in entries
-            if entry.get("event") == RETIRED_KIND or RETIRED_FIELD in entry]
+            if entry.get("event") == RETIRED_KIND or WAIT_FIELD in entry]
 
 
 def config_of(target: Path) -> dict:
@@ -525,7 +532,7 @@ def test_the_overlap_reading_reports_a_constructed_pair_that_does_overlap():
 
 def test_the_wait_reading_reports_an_entry_or_a_record_that_carries_one():
     """The control for "no entry or record carries a wait": an entry of the
-    retired kind and a duration record carrying the retired field are each
+    retired kind and a duration record carrying the wait's field are each
     reported, and the ordinary suite-run entry and duration record beside
     them are not."""
     plain_entry = {"event": RERUN_STARTED, "message": "re-running the suite"}
@@ -534,7 +541,7 @@ def test_the_wait_reading_reports_an_entry_or_a_record_that_carries_one():
     assert carrying_a_wait([plain_entry, plain_record]) == []
 
     waited = {"event": RETIRED_KIND, "message": "waiting for the suite"}
-    recorded = {**plain_record, RETIRED_FIELD: 30.0}
+    recorded = {**plain_record, WAIT_FIELD: 30.0}
     assert carrying_a_wait([plain_entry, waited, plain_record, recorded]) == [
         waited, recorded]
 
@@ -752,12 +759,13 @@ def test_neither_retired_key_is_declared_or_set_by_anything_this_repository_ship
 
 
 def declared_for_a_wait(schema: dict) -> list[str]:
-    """The retired kind and field, wherever the run's history schema still
-    declares either: the event enum, or the entry's properties."""
+    """The retired kind and the wait's field, wherever the run's history
+    schema still declares either: the event enum, or the entry's
+    properties."""
     item = schema["items"]
     found = [kind for kind in item["properties"]["event"]["enum"]
              if kind == RETIRED_KIND]
-    found += [name for name in item["properties"] if name == RETIRED_FIELD]
+    found += [name for name in item["properties"] if name == WAIT_FIELD]
     return found
 
 
@@ -772,8 +780,8 @@ def test_the_runs_event_vocabulary_declares_no_kind_and_no_field_for_a_wait():
 
     planted = json.loads(json.dumps(history))
     planted["items"]["properties"]["event"]["enum"].append(RETIRED_KIND)
-    planted["items"]["properties"][RETIRED_FIELD] = {"type": "number"}
-    assert declared_for_a_wait(planted) == [RETIRED_KIND, RETIRED_FIELD]
+    planted["items"]["properties"][WAIT_FIELD] = {"type": "number"}
+    assert declared_for_a_wait(planted) == [RETIRED_KIND, WAIT_FIELD]
 
 
 # --------------------------------------------------------------------------
