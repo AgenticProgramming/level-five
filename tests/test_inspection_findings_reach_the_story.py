@@ -133,7 +133,6 @@ import story_coordinator
 import story_inspection
 from agent_runner import AgentResult
 from conftest import StageRef, workflow_stage
-from test_suite_turns import FakeClock
 
 
 class FakeClock:
