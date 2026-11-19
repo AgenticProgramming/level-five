@@ -54,7 +54,12 @@ asserts something, a comparison loosened, an expected set widened, a case
 dropped from a parametrization. That is the gap the census leaves and the gap
 you are here to close, so read the diff of every edit to an existing test and
 say, for each, whether it carries the test across or quietly narrows what it
-checks. An edit that narrows it is a defect in the change.
+checks. An edit that narrows it is a defect in the change. One edit can look
+like a narrowing and is not: a test that held a declared value to a copy
+typed into it, which the change broke, rewritten so that it accepts any value
+and still asserts the behaviour that value governs, is carried across rather
+than narrowed, as the repository standards say; retyped to the new value, it
+is still a copy.
 
 A passing test is evidence only if it could have failed. An assertion that
 claims an absence — that a path was not changed, that a name does not
@@ -109,6 +114,23 @@ any other ground, not dropped as not worth filing, and not passed with a
 finding recorded. A copy the run's change neither added nor edited — carried
 unchanged to a new place, or left untouched in a file the run edited
 elsewhere — is not this rule's to act on.
+
+What makes a test not needed is the repository standards' to say as well,
+injected below; where they say nothing about a test that is not needed, this
+paragraph has nothing to act on. A test this run wrote or changed that meets
+one of their criteria is a repairable finding naming the category above that
+owns the code, because under this workflow the stage that changes the code
+changes the tests, not a reason to fail the verdict. An existing test this run
+removed is weakening, and fails the verdict — status failed, a retry
+recommended, and retry_target naming that same category — whether or not the
+story asked for it, because this workflow carries no planned removal: a story
+removing tests is planned under a workflow whose stages may carry the
+removal, and wherever a census is taken it refuses a run whose count fell
+before verification is reached. Where the
+story asked for wording to be removed, establish the removal from the diff
+rather than asking for a standing test that the wording is gone. All of this
+holds on every verification of this run, as the paragraph above does: the
+first, one a correction or repair pass returned to, and one following a retry.
 
 Some work cannot be finished by retrying it. When what remains against the
 story's declared scope cannot plausibly close in the attempts that are left —

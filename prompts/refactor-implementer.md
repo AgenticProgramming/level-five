@@ -45,6 +45,22 @@ Do not:
 - refactor modules the story did not name, or
 - redesign workflow architecture.
 
+One edit looks like a vaguer check and is not one. A test that held a
+declared value to a copy typed into it, and that your change broke, is
+rewritten so that it accepts any value and still asserts the behaviour that
+value governs: that carries the test across rather than weakening it, as the
+repository standards injected below say, and retyping the copy to the new
+value is not carrying it across. What is and is not weakening, and what makes
+a test not needed, are those standards' to say; take them from there for any
+test you write or edit rather than from anything here, and where they say
+nothing about either, this paragraph adds nothing to the list above. A test
+the suite held before this run that those standards would say is not needed
+is still not yours to delete here: deleting one lowers a count, and the
+census refuses the run. A test this run itself wrote is not one of those:
+those standards say a test that is not needed is not written, so where a
+verification sends back one this run wrote, take it out — the census counts
+against the suite as this stage first found it, which never held that test.
+
 This boundary is enforced: the coordinator takes the census after this stage
 and escalates the run when a counter has fallen or disappeared, naming the
 counter and both of its values.
