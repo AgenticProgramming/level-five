@@ -93,6 +93,13 @@ INSPECTION_LOG = next(name for name, shape in DECLARATIONS.items()
 #: every log but the inspection's.
 DECISION_LOG = next(name for name, shape in DECLARATIONS.items()
                     if "rejection" in shape["properties"])
+#: Since story-238, told apart by the words only a judgement record carries.
+#: A run reaches it only where a stage of its workflow declares an inspection
+#: and the run's verifications leave a finding that inspection routed to them,
+#: which no run here does, so it is asked to be absent on the terms the
+#: decision log is.
+JUDGEMENT_LOG = next(name for name, shape in DECLARATIONS.items()
+                     if "judgement_words" in shape["properties"])
 
 #: Which logs a run reaches, derived from the run's own event declaration.
 RUN_KINDS = set(
@@ -626,19 +633,23 @@ def test_a_run_writes_every_log_under_its_own_segment_and_nothing_at_the_root(
     no root-level file. Asked of a run that reached every run-produced log a
     run that decides nothing reaches, so each of those logs is found in the
     segment; the decision log, which only a run that decided something
-    reaches, is asked to be absent rather than skipped. The absence at the
+    reaches, is asked to be absent rather than skipped, and so is the
+    judgement log, which only a run whose workflow declares an inspection on a
+    stage and whose verifications left a finding reaches. The absence at the
     root has the control below.
     """
     _, _, first, _ = two_completed
     segment = segment_of(first, FIRST_STORY)
     assert segment.parent == history_dir_of(first)
     assert segment.name == FIRST_STORY
-    assert DECISION_LOG in RUN_PRODUCED_LOGS
-    for log in RUN_PRODUCED_LOGS - {DECISION_LOG}:
+    unreached = {DECISION_LOG, JUDGEMENT_LOG}
+    assert unreached <= RUN_PRODUCED_LOGS
+    for log in RUN_PRODUCED_LOGS - unreached:
         records = parse_records((segment / log).read_text(encoding="utf-8"))
         assert records, log
         assert {r["story_id"] for r in records} == {FIRST_STORY}, log
-    assert not (segment / DECISION_LOG).exists()
+    for log in unreached:
+        assert not (segment / log).exists(), log
     assert root_level_files(history_dir_of(first)) == set()
     assert {path.name for path in history_dir_of(first).iterdir()} == \
         {FIRST_STORY}

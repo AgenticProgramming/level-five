@@ -10,28 +10,54 @@ Planning sessions and runs work in trees of their own beside the repository,
 so the listing is built from every working tree the repository has
 (`worktrees.working_trees`) and every story branch this clone knows
 (`story_ids.story_branch_refs`), not from the run folders of the tree it was
-invoked from:
+invoked from. The trees planning created (`plan_approval.planning_trees`) are
+read once per listing, and every decision about a plan below is made over that
+one reading:
 
   * a tree standing on a story branch holds that story's run folder, read
     through `story_coordinator.load_state` and rendered as the state records it
-    — this module names no run status of its own — or, where no tree holds the
-    story's run folder, the story is waiting for approval where the tree holds
-    that story's plan uncommitted — which is what a run-time approval that
-    failed after placing the plan leaves — and approved and not yet run
-    otherwise;
-  * a tree standing on no branch that planning created
-    (`plan_approval.planning_trees`) is a planning tree. Each plan it holds is
-    put to `plan_approval.waiting_among`, the decision the run-time lookup
-    makes, so a plan is listed as waiting for approval, under the id it
-    carries, only where running that id would offer it; a plan the lookup
-    would refuse is not listed as waiting, and the listing's notes say why,
-    naming the plan, the tree, and either the id it must carry or, where the
-    tree also holds that id's own plan, the id whose run offers it; or else
-    each tree holding the id. The id the tree holds is listed as being planned
-    wherever no plan in the tree is offered under it;
+    — this module names no run status of its own. Where no tree holds the
+    story's run folder, the story is put to `plan_approval.waiting_among`, the
+    decision the run-time lookup makes: where it offers the story's plan
+    unrefused, the story is waiting for approval in the tree it offers the
+    plan from, which may be this tree — what a run-time approval that failed
+    after placing the plan leaves — or another planning tree. Otherwise the
+    story is labelled by the branch rule below. A plan sitting uncommitted in
+    a tree planning did not create, the developer's own checkout among them,
+    is one the lookup never offers, so it is never listed as waiting;
+  * a tree planning created is a planning tree, standing on a branch or not.
+    Each plan it holds is put to `waiting_among`, so a plan is listed as
+    waiting for approval, under the id it carries, only where running that id
+    would offer it; a plan the lookup would refuse is not listed as waiting,
+    and the listing's notes say why, naming the plan, the tree, and either the
+    id it must carry or, where the tree also holds that id's own plan, the id
+    whose run offers it; or else each tree holding the id. A planning tree
+    standing on no branch has the id it holds listed as being planned wherever
+    no plan in the tree is offered under it. A planning tree standing on a
+    branch is never listed as being planned: its story's row is the branch's;
   * a story branch no tree stands on that carries commits the base does not
-    have is the story's work too: finished and waiting to be merged where it
-    carries the story's completion commit, approved and not yet run otherwise.
+    have is the story's work too, labelled by the branch rule.
+
+The branch rule labels a story with no run folder from what its branch
+carries, and is the same rule whether or not a tree stands on the branch:
+finished and waiting to be merged where the branch carries the story's
+completion commit (`story_coordinator.completion_commits`); otherwise stopped
+or paused, by whether the newest of the story's escalation and pause commits on
+the branch is an escalation (a subject `story_coordinator.escalated_story`
+reads as naming the story) or a pause (`story_coordinator.paused_story`);
+otherwise approved and not yet run where the branch carries the story's plan
+committed (`story_coordinator.story_on_branch`); otherwise no plan on its
+branch, which is what the developer's own checkout standing on a story branch
+with nothing committed reads as, and what a tree a failed approval left with
+its plan deleted reads as. These rows are aged from the branch's tip commit.
+
+Waiting for approval means the run-time lookup, `find_waiting_plan`, would find
+the plan and offer it. It does not mean the checks the approval makes once it
+is asked would pass — a terminal to ask at, the planning lock, nothing else
+changed in the planning worktree, a readable planning record, a loadable
+workflow, a usable base and remote, a story branch carrying nothing the base
+lacks. Those are the approval's and not this listing's: the lock is never
+taken or probed and the network is never reached.
 
 A story's run folder is the one in the tree standing on its branch, and
 otherwise the one in any tree's runs directory, the primary checkout's
@@ -76,6 +102,9 @@ BEING_PLANNED = "being planned"
 WAITING_FOR_APPROVAL = "waiting for approval"
 APPROVED_NOT_RUN = "approved, not yet run"
 FINISHED_NOT_MERGED = "finished, waiting to merge"
+STOPPED_NO_RUN_FOLDER = "stopped, no run folder found"
+PAUSED_NO_RUN_FOLDER = "paused, no run folder found"
+NO_PLAN_ON_BRANCH = "no plan on its branch"
 MERGED = "merged"
 NO_RECORDED_RUN = "no recorded run"
 UNREADABLE = "unreadable"
@@ -419,20 +448,26 @@ def _planning_rows(
     """A planning tree's rows, and the notes saying why a plan in it is not
     listed as waiting.
 
-    Each plan the tree holds is put to `plan_approval.waiting_among`, the
-    decision the run-time lookup makes, over every tree planning created: a
-    plan the lookup would offer from this tree is listed as waiting for
-    approval under the id it carries, and a plan it would refuse is not listed
-    as waiting — the refusal, naming the plan, the tree, and either the id it
-    must carry or, where the tree also holds that id's own plan, the id whose
-    run offers it; or else each tree holding the id, is returned as a note
-    keyed by the id it is about. The text is the lookup's own, read from
-    `waiting.refused`. The id the tree holds is listed as being planned
-    wherever no plan in the tree is offered under it. No planning lock is
-    taken or probed.
+    Asked of every tree planning created, standing on a branch or not. Each
+    plan the tree holds is put to `plan_approval.waiting_among`, the decision
+    the run-time lookup makes, over every tree planning created: a plan the
+    lookup would offer from this tree is listed as waiting for approval under
+    the id it carries, and a plan it would refuse is not listed as waiting —
+    the refusal, naming the plan, the tree, and either the id it must carry or,
+    where the tree also holds that id's own plan, the id whose run offers it;
+    or else each tree holding the id, is returned as a note keyed by the id it
+    is about. The text is the lookup's own, read from `waiting.refused`.
+
+    A tree standing on no branch has the id it holds listed as being planned
+    wherever no plan in the tree is offered under it, and is listed as gone
+    where it is missing from disk. A tree standing on a branch gets neither
+    row: the story of a story branch is the branch's row, which says where the
+    tree is gone too. No planning lock is taken or probed.
     """
     tree = planning.worktree
     if not tree.exists():
+        if planning.branch:
+            return [], {}
         return [Row(planning.held_id, TREE_MISSING, where=str(tree))], {}
     rows: list[Row] = []
     notes: dict[str, str] = {}
@@ -449,36 +484,92 @@ def _planning_rows(
         if _same(waiting.worktree, tree):
             rows.append(Row(carried, WAITING_FOR_APPROVAL,
                             age=_since(_mtime(path), now), where=str(tree)))
-    if planning.held_id not in {row.story_id for row in rows}:
+    if not planning.branch and planning.held_id not in {row.story_id for row in rows}:
         record, _ = plan_approval._git_path(tree, plan_approval.PLANNING_RECORD)
         rows.append(Row(planning.held_id, BEING_PLANNED,
                         age=_since(_mtime(record), now), where=str(tree)))
     return rows, notes
 
 
+def branch_label(root: Path, ref: str, story_id: str, config: dict) -> str:
+    """The branch rule: what a story with no run folder is, read off what its
+    branch carries.
+
+    The one rule for both paths that label such a story — a tree standing on
+    the branch and a branch no tree stands on — so the label does not change
+    with whether some folder has the branch checked out. In order: finished
+    and waiting to be merged where the branch carries the story's completion
+    commit; otherwise stopped or paused, by whether the newest of the story's
+    escalation and pause commits on the branch is an escalation or a pause;
+    otherwise approved and not yet run where the branch carries the story's
+    plan committed; otherwise no plan on its branch.
+
+    Each kind of commit is recognised through the coordinator's own reader —
+    `completion_commits`, `escalated_story`, `paused_story` and
+    `story_on_branch` — and the subjects put to the two subject readers come
+    from `_commit_records`, the read of a ref's history `completion_commits`
+    itself makes, newest first, so no second pattern for any of them is
+    written here. A commit of neither kind after an escalation
+    or a pause changes nothing: the newest of the two kinds decides.
+    """
+    if story_coordinator.completion_commits(root, ref, story_id):
+        return FINISHED_NOT_MERGED
+    for _, subject, _ in story_coordinator._commit_records(root, ref):
+        if story_coordinator.escalated_story(subject) == story_id:
+            return STOPPED_NO_RUN_FOLDER
+        if story_coordinator.paused_story(subject) == story_id:
+            return PAUSED_NO_RUN_FOLDER
+    stories = config.get("stories_dir", ".harness/stories")
+    plan = story_coordinator.story_on_branch(root, ref, f"{stories}/{story_id}.yaml")
+    return APPROVED_NOT_RUN if plan is not None else NO_PLAN_ON_BRANCH
+
+
+def _offered_plan(
+    waiting: plan_approval.Waiting,
+    planning_trees: list[plan_approval.PlanningTree],
+) -> Path | None:
+    """The file of the plan `waiting` offers, read from the planning tree it
+    offers it from."""
+    for planning in planning_trees:
+        if _same(planning.worktree, waiting.worktree):
+            return planning.plans.get(waiting.story_id)
+    return None
+
+
 def _branch_tree_row(
     story_id: str,
     tree: Path,
     branch: str,
+    target_root: Path,
     config: dict,
     trees: list[tuple[Path, str]],
+    planning_trees: list[plan_approval.PlanningTree],
     now: float,
     kinds: frozenset[str],
 ) -> Row:
-    """The row of a story whose branch a tree stands on."""
+    """The row of a story whose branch a tree stands on.
+
+    The run folder comes first. Where there is none, the story is put to
+    `plan_approval.waiting_among` over the planning trees the listing read
+    once, and is waiting for approval exactly where that decision offers its
+    plan unrefused, in the tree it offers the plan from — this tree, which is
+    what a run-time approval that failed after placing the plan leaves, or
+    another planning tree — aged from when that plan file was last written. A
+    plan the lookup refuses is noted by the planning pass, which reads this
+    tree too where planning created it. Otherwise the story is labelled by the
+    branch rule, `branch_label`, aged from the branch's tip commit.
+    """
     if not tree.exists():
         return Row(story_id, TREE_MISSING, where=str(tree))
     folder, _ = find_run_folder(story_id, config, trees, home=tree)
     if folder is not None:
         return _run_row(story_id, folder, now, kinds)
-    # The story's plan uncommitted in a tree on its branch is what a run-time
-    # approval that failed after placing the plan leaves; the next run offers
-    # it again, so it is waiting rather than approved.
-    plan = plan_approval.plans_in(tree, config).get(story_id)
-    if plan is not None:
+    waiting = plan_approval.waiting_among(planning_trees, target_root, config, story_id)
+    if waiting is not None and not waiting.refused:
         return Row(story_id, WAITING_FOR_APPROVAL,
-                   age=_since(_mtime(plan), now), where=str(tree))
-    return Row(story_id, APPROVED_NOT_RUN,
+                   age=_since(_mtime(_offered_plan(waiting, planning_trees)), now),
+                   where=str(waiting.worktree))
+    return Row(story_id, branch_label(tree, branch, story_id, config),
                age=_since(_tip_time(tree, branch), now), where=str(tree))
 
 
@@ -492,14 +583,16 @@ def _branch_row(
     now: float,
     kinds: frozenset[str],
 ) -> Row:
-    """The row of a story whose unmerged branch no tree stands on."""
+    """The row of a story whose unmerged branch no tree stands on: its run
+    folder's where some tree holds one, and otherwise the branch rule,
+    `branch_label`, the rule a tree standing on the branch is labelled by
+    too, aged from the branch's tip commit."""
     folder, _ = find_run_folder(story_id, config, trees)
     if folder is not None:
         return _run_row(story_id, folder, now, kinds)
-    finished = story_coordinator.completion_commits(target_root, ref, story_id)
     return Row(
         story_id,
-        FINISHED_NOT_MERGED if finished else APPROVED_NOT_RUN,
+        branch_label(target_root, ref, story_id, config),
         age=_since(_tip_time(target_root, ref), now),
         where=f"branch {short}",
     )
@@ -523,9 +616,17 @@ def _invoked_tree_rows(
 def in_flight(target_root: Path, config: dict, now: float) -> Listing:
     """Every story still in flight, wherever its work lives, one row each.
 
-    A tree standing on a story branch is read first, then a planning tree, then
-    a story branch no tree stands on, so each story appears once. A story whose
-    finishing commit the base carries is left out, wherever its work is.
+    A tree standing on a story branch is read first, then every planning tree,
+    then a story branch no tree stands on, so each story appears once. The
+    planning trees are read once, before anything else is decided, and that
+    one reading is handed to every decision about a plan: the row of a tree
+    on a story branch and the planning pass alike ask
+    `plan_approval.waiting_among` over it, so every row of one listing is
+    decided over the same trees, and a plan is listed as waiting for approval
+    exactly where running its story would offer it. A story with no run
+    folder and no plan offered is labelled by `branch_label` on both paths. A
+    story whose finishing commit the base carries is left out, wherever its
+    work is.
     """
     kinds = state_changing_kinds()
     trees = worktrees.working_trees(target_root)
@@ -554,18 +655,19 @@ def in_flight(target_root: Path, config: dict, now: float) -> Listing:
         if story_id is not None and story_id not in on_branch:
             on_branch[story_id] = (tree, branch)
 
+    # The trees planning created are read once, and every decision about a
+    # plan below — the row of a tree on a story branch and the planning pass
+    # alike — is put to the run-time lookup's own decision over that reading.
+    planning_trees = plan_approval.planning_trees(target_root, config)
+
     for story_id, (tree, branch) in on_branch.items():
         if story_id not in base.merged:
             rows[story_id] = _branch_tree_row(
-                story_id, tree, branch, config, trees, now, kinds)
+                story_id, tree, branch, target_root, config, trees,
+                planning_trees, now, kinds)
 
-    # The trees planning created are read once, and every plan in them is put
-    # to the run-time lookup's own decision over that same reading.
-    planning_trees = plan_approval.planning_trees(target_root, config)
     refusals: dict[str, str] = {}
     for planning in planning_trees:
-        if planning.branch:
-            continue
         found, refused = _planning_rows(
             planning, planning_trees, target_root, config, now)
         for row in found:

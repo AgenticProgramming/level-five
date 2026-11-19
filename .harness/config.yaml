@@ -32,19 +32,6 @@ interactive_permission_mode: auto
 # committed before any sleep begins, so a process killed while waiting leaves a
 # run a fresh l5-run resumes at the stage it paused on.
 max_pause_wait_seconds: 18000
-# How many suite runs' worth of time a run waits for this repository's turn
-# at the whole suite when another run of it holds the turn. The coordinator
-# takes an exclusive lock around each whole-suite run so two runs queue for
-# the suite instead of sharing every core; the test command below is not
-# touched. The value counts suite runs as measured on this machine: the bound
-# is the count times what a suite run has taken here, and sixty minutes where
-# too few suite runs have been measured yet to know. It is a count of suite
-# runs and not a duration or a core count because what it governs is waiting
-# for another suite to end, and how long one takes is measured, not
-# configured: each suite still uses every core, and this only bounds how long
-# a suite hung in another run can delay this one before this run takes the
-# turn from it. Zero takes the turn only when it is free; unset is 5.
-suite_turn_wait_suite_runs: 5
 stories_dir: .harness/stories
 runs_dir: .harness/runs
 logs_dir: .harness/logs
@@ -122,7 +109,7 @@ test_command: .venv/bin/python -m pytest tests/ -q -n auto --durations=50
 # reference as the last non-empty line of stdout, and an exit code saying
 # landed (0), retry (75) or stop (anything else). The command is idempotent
 # given the key, which is what makes a lost response safe to retry, and it
-# does not commit. One file answers all three of this target's tracker
+# does not commit. One file answers every one of this target's tracker
 # commands, dispatching on its first argument; read .harness/scripts/github.sh
 # for the whole contract.
 sync_command: .harness/scripts/github.sh sync
@@ -149,7 +136,7 @@ filed_query_command: .harness/scripts/github.sh query
 # raised beside it: the query answers a full scope in under ten seconds at the
 # page limit the script now carries, so the default holds.
 filed_query_max_items: 200
-# The third member of that family: how this repository publishes a planned
+# Another member of that family: how this repository publishes a planned
 # story onto the item it was planned from. Without it the tracker item a
 # developer has been watching still shows the brief and nothing about the plan
 # approved from it, and anyone reading it to see what was decided has to be
@@ -169,6 +156,17 @@ filed_query_max_items: 200
 # markers those two depend on. Read
 # .harness/scripts/github.sh for the whole contract.
 item_update_command: .harness/scripts/github.sh item
+# How a completed run publishes the passing whole-suite run its clean-clone
+# check made, so .github/workflows/tests.yml can trust that pass rather than
+# run the suite again on the same files. After the run's push lands, and only
+# where the clean-clone record shows the configured test command ran
+# unnarrowed, exited zero and tested exactly the files the pushed commit holds
+# outside .harness/history/ (the only record directory this repository
+# tracks), the pass job puts a commit status on the pushed commit naming its
+# tree and the runner's version. A failure is one line on stderr and refuses
+# nothing. The posting account needs permission to write commit statuses on
+# this repository. Read .harness/scripts/github.sh for the whole contract.
+suite_pass_command: .harness/scripts/github.sh pass
 # How long that command may run before it is killed, in seconds. The kill
 # reaches its process group, so a command that spawned children of its own
 # leaves none behind, and the entry is left pending rather than failed —

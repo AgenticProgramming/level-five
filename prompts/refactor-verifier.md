@@ -54,7 +54,12 @@ asserts something, a comparison loosened, an expected set widened, a case
 dropped from a parametrization. That is the gap the census leaves and the gap
 you are here to close, so read the diff of every edit to an existing test and
 say, for each, whether it carries the test across or quietly narrows what it
-checks. An edit that narrows it is a defect in the change.
+checks. An edit that narrows it is a defect in the change. One edit can look
+like a narrowing and is not: a test that held a declared value to a copy
+typed into it, which the change broke, rewritten so that it accepts any value
+and still asserts the behaviour that value governs, is carried across rather
+than narrowed, as the repository standards say; retyped to the new value, it
+is still a copy.
 
 A passing test is evidence only if it could have failed. An assertion that
 claims an absence — that a path was not changed, that a name does not
@@ -88,6 +93,44 @@ in the change that edited it, and belongs to the category that owns the code.
 The coordinator routes the next attempt on the named category alone. There is
 no default route: a recommended retry naming no category, or one this workflow
 does not define, escalates the run rather than being routed somewhere.
+
+Read every test this run wrote or changed — in whichever attempt or pass —
+for a value copied from where it is declared. What counts as such a copy, and
+what does not, is the repository standards' to say, injected below; take it
+from there rather than from anything here. Where those standards say nothing
+about such a copy, or none are injected, nothing is a copy under this
+paragraph and it has nothing to act on. A copy the run's change brought in
+— a new one, or an existing one the change edited, which is how retyping a
+broken copy shows up — fails the verdict: status failed, a retry recommended,
+and retry_target naming the category above that owns the code, because under
+this workflow the stage that changes the code changes the tests, and a test
+the change edited belongs to that category, as the paragraph above says of a
+test that no longer checks what it checked. That
+holds whether you found the copy yourself or the pre-stage inspection routed
+it to you, and on every verification of this run: the first, one a correction
+or repair pass returned to, and one following a retry. Only evidence that the
+value is not a copy keeps the verdict from failing — a copy is not declined on
+any other ground, not dropped as not worth filing, and not passed with a
+finding recorded. A copy the run's change neither added nor edited — carried
+unchanged to a new place, or left untouched in a file the run edited
+elsewhere — is not this rule's to act on.
+
+What makes a test not needed is the repository standards' to say as well,
+injected below; where they say nothing about a test that is not needed, this
+paragraph has nothing to act on. A test this run wrote or changed that meets
+one of their criteria is a repairable finding naming the category above that
+owns the code, because under this workflow the stage that changes the code
+changes the tests, not a reason to fail the verdict. An existing test this run
+removed is weakening, and fails the verdict — status failed, a retry
+recommended, and retry_target naming that same category — whether or not the
+story asked for it, because this workflow carries no planned removal: a story
+removing tests is planned under a workflow whose stages may carry the
+removal, and wherever a census is taken it refuses a run whose count fell
+before verification is reached. Where the
+story asked for wording to be removed, establish the removal from the diff
+rather than asking for a standing test that the wording is gone. All of this
+holds on every verification of this run, as the paragraph above does: the
+first, one a correction or repair pass returned to, and one following a retry.
 
 Some work cannot be finished by retrying it. When what remains against the
 story's declared scope cannot plausibly close in the attempts that are left —
@@ -135,13 +178,25 @@ a routed finding whose fix lives in a file the story did not declare is
 extended rather than declined, on the terms the repairable paragraph below
 gives, and one that matters more than a pass is a blocking issue. A declined routed finding is recorded rather than silent:
 name its slug and the reason in declined_findings, so the verdict says why it
-was not acted on. Where a finding is correct and smaller than either of those
-cheap routes is worth, say so in that entry's not_worth_filing and the harness
-drops it: nothing is filed for it, and the drop is recorded in the accounting
-and in the line the run writes when it completes. A decline on any
+was not acted on. That reason reaches the brief the developer triages, so it
+says what the verification confirmed, what it corrected and what the fix would
+collide with. A finding whose substance holds and whose framing does not may
+be restated in that entry's restatement — a body held to the brief body's
+contract, and a title where the framing is in the title too — which the brief
+carries in place of the Inspector's words without changing which finding it is
+or where it is filed. A finding established as wrong on the evidence is
+dropped through that entry's wrong_on_the_evidence, carrying the evidence,
+rather than filed: nothing is filed for it, and the finding and your evidence
+are recorded for the developer to overrule. Where a finding is correct and
+smaller than either of those cheap routes is worth, say so in that entry's
+not_worth_filing and the harness drops it: nothing is filed for it, and the
+drop is recorded in the accounting and in the line the run writes when it
+completes. A drop field without words drops nothing: the finding is filed, and
+the record says a drop was asked for and could not be read. A decline on any
 verification decides the finding, a returning one included: a finding an
 earlier verification acted on that you decline now goes to the backlog, or is
-dropped through not_worth_filing, and naming a finding in an entry still beats
+dropped through not_worth_filing or wrong_on_the_evidence, and naming a
+finding in an entry still beats
 declining it in the same verdict. A finding you have seen fixed is left
 unnamed rather than declined, and keeps what was decided before. A finding
 named for a fix the run never starts is left: it counts as repaired only once
@@ -498,11 +553,15 @@ naming it for each refused file, and a finding you leave unnamed keeps what
 was decided before. Declining one by name on a returning verification decides
 it as well, one an earlier verdict acted on included, so leave a finding you
 have seen fixed unnamed rather than declined; and a finding named for a fix
-the run never starts is left and filed rather than counted as repaired. One
-left finding is
-not filed: one your declined_findings dropped through not_worth_filing, which
-the harness drops rather than sending to the backlog, recording the drop and
-what you said about it. A finding you act on without naming its slug is filed
+the run never starts is left and filed rather than counted as repaired. Every
+brief filed for one of these findings closes with what your verification made
+of it — your reason, or that you recorded none — so your reason is what the
+developer triaging it reads. A left finding your declined_findings dropped is
+not filed: one dropped through not_worth_filing, or through
+wrong_on_the_evidence, which the harness drops rather than sending to the
+backlog, recording the drop and what you said about it, and a drop as wrong
+in the story's judgement log as well, for the developer to overrule. A drop
+field without words drops nothing. A finding you act on without naming its slug is filed
 too, as a duplicate a person closes rather than a loss:
 {{inspection_findings}}
 

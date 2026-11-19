@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -1662,6 +1663,28 @@ def answering_guidance(verdict: dict, run_dir: Path, *,
     if not entries or verdict.get("status") != "failed":
         return verdict
     return {**verdict, "guidance_outcomes": echo_guidance(entries, unmet=unmet)}
+
+
+class TimeModuleWith:
+    """The time module as one orchestration module reads it, with the
+    functions named here replaced and every other one the real module's.
+
+    Installed with `monkeypatch.setattr(module, "time", ...)`, so only that
+    module's reads move: a stage clock read off a counter a test advances, or
+    the moment a claim is judged against, without anything here waiting and
+    without reaching into the clock every other module in the process reads.
+    It replaces readings rather than reading anything itself, which is what
+    keeps a module using it off `tests/test_no_test_bounds_the_machine.py`'s
+    list of modules that read a clock.
+    """
+
+    def __init__(self, **replaced):
+        self._replaced = dict(replaced)
+
+    def __getattr__(self, name: str):
+        if name in self._replaced:
+            return self._replaced[name]
+        return getattr(time, name)
 
 
 @pytest.fixture

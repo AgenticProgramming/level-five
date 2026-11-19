@@ -1042,6 +1042,21 @@ def _counted(problems: list) -> list[tuple[str, int]]:
     return list(counts.items())
 
 
+def claim_past_bound(path: Path, reclaim_after: float,
+                     now: float | None = None) -> bool:
+    """Whether the in-flight claim at `path` is older than the reclaim bound,
+    so a sync given that bound reclaims it.
+
+    The one statement of which claims are past the bound: `reclaim_stale`
+    decides by it, and the sweep counting what its drain will attempt reads
+    it rather than restating the rule. A claim's time is its file's change
+    time, which the rename that claimed it set. Read-only — it changes
+    nothing, and a stat that fails raises for the caller to decide about.
+    """
+    cutoff = (now if now is not None else time.time()) - reclaim_after
+    return path.stat().st_ctime <= cutoff
+
+
 def reclaim_stale(queue: Path, reclaim_after: float, now: float | None,
                   tally: _Tally, harness_root: Path | None = None) -> None:
     """Return every in-flight entry claimed longer ago than the bound.
@@ -1050,9 +1065,10 @@ def reclaim_stale(queue: Path, reclaim_after: float, now: float | None,
     what no handler can cover is a sweep killed outright, and this is the
     cover for it. An entry's claim time is its file's change time — the
     rename that claimed it set that, so no second write stands between the
-    claim and its timestamp — and one older than `now - reclaim_after` is
-    held by nobody, because one filing is killed at the timeout the bound is
-    derived from. It goes back into the queue as pending with its attempt
+    claim and its timestamp — and one older than `now - reclaim_after`, as
+    `claim_past_bound` decides, is held by nobody, because one filing is
+    killed at the timeout the bound is derived from. It goes back into the
+    queue as pending with its attempt
     counted and a last_error saying so, write first and unlink second, so the
     next offer asks the provider before filing. One younger than the bound is
     left exactly where it is — a sweep is holding it — and is counted as
@@ -1074,10 +1090,10 @@ def reclaim_stale(queue: Path, reclaim_after: float, now: float | None,
         tally.notes.append(
             f"the in-flight directory could not be listed: {error}")
         return
-    cutoff = (now if now is not None else time.time()) - reclaim_after
+    moment = now if now is not None else time.time()
     for path in files:
         try:
-            if path.stat().st_ctime > cutoff:
+            if not claim_past_bound(path, reclaim_after, moment):
                 tally.claimed_elsewhere += 1
                 tally.pending.append(path.stem)
                 continue

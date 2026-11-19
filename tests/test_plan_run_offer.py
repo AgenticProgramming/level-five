@@ -29,7 +29,8 @@ observation reporting the violation it exists to catch:
     single-artifact run on the same kind of terminal, which does offer;
   * "stdin that is not a terminal exits rather than blocking" sits beside a
     harness whose offer asks regardless of the terminal and reads from a fifo
-    nothing writes to, where the same bounded wait reports the block;
+    nothing writes to, where the same invocation is heard asking and a bounded
+    wait then reports the block;
   * "the launch passes no capture or redirect argument" sits beside the same
     reading of that call with `capture_output=True` planted in it;
   * "the planner prompt no longer tells the planner to print the run command"
@@ -46,6 +47,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -68,6 +70,7 @@ from test_plan_commit import (  # noqa: F401 - fixtures used by name
     make_planning,
     planning,
     remote_refs,
+    wait_for_the_pty_to_say,
     writes,
 )
 
@@ -206,6 +209,12 @@ def harness(tmp_path: Path) -> Harness:
     return stubbed_harness(tmp_path / "harness")
 
 
+def plan_command(harness: Harness, *args: str) -> list[str]:
+    """The l5-plan invocation both runners without a terminal start."""
+    return [sys.executable, str(harness.plan), "--workflow", PLANNED_WORKFLOW,
+            *args]
+
+
 def plan_without_a_terminal(harness: Harness, planning: Planning, *args: str,
                             timeout: int = 120,
                             **stub) -> subprocess.CompletedProcess:
@@ -217,10 +226,27 @@ def plan_without_a_terminal(harness: Harness, planning: Planning, *args: str,
     """
     with open(os.devnull, "rb") as devnull:
         return subprocess.run(
-            [sys.executable, str(harness.plan),
-             "--workflow", PLANNED_WORKFLOW, *args],
+            plan_command(harness, *args),
             cwd=planning.root, env=harness.env(planning, **stub),
             stdin=devnull, capture_output=True, text=True, timeout=timeout,
+        )
+
+
+def start_without_a_terminal(harness: Harness, planning: Planning, *args: str,
+                             **stub) -> subprocess.Popen:
+    """Start l5-plan the way `plan_without_a_terminal` runs it, stdin from
+    /dev/null, without waiting for it: its output comes back on a pipe the
+    caller reads as it is written, so the caller can hear what l5-plan says
+    on its way into a question before deciding anything about the wait.
+
+    Started in a session of its own, so the caller can end it and anything
+    it started together."""
+    with open(os.devnull, "rb") as devnull:
+        return subprocess.Popen(
+            plan_command(harness, *args),
+            cwd=planning.root, env=harness.env(planning, **stub),
+            stdin=devnull, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            start_new_session=True,
         )
 
 
@@ -552,15 +578,35 @@ def test_stdin_that_is_not_a_terminal_is_never_prompted_and_exits(
     assert not offered_now(result.stdout, "story-900")
 
 
+#: How long the control below lets the blocked offer stand before it asks
+#: whether l5-plan returned. It is reached only once l5-plan has said it is at
+#: the offer, so the only thing it bounds is a read from a fifo nothing writes
+#: to, which no machine finishes inside any limit.
+BLOCKED_OFFER_LIMIT = 20
+
+#: What l5-plan prints on its way into the offer, before it reads the reply:
+#: the end of the question the offer asks. Hearing it is l5-plan saying it is
+#: at the offer, past the commit and the push.
+AT_THE_OFFER = "now?"
+
+
 def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
                                                           planning: Planning):
     """The control for the test above.
 
     The harness here carries an offer that asks whatever stdin is and reads
     from a fifo nothing ever writes to — the version the terminal check exists
-    to prevent. The same runner, given the same /dev/null stdin, does not
-    return, and the bounded wait says so. Without this, "it exited" would be a
-    claim about a wait that has never had anything to wait for.
+    to prevent. The same invocation, given the same /dev/null stdin, is heard
+    asking the question, and then does not return, and the bounded wait says
+    so. Without this, "it exited" would be a claim about a wait that has never
+    had anything to wait for.
+
+    The commit and the push are established from what l5-plan says on its way
+    into the offer rather than from l5-plan finishing everything ahead of it
+    inside the limit: the question is printed only after both, so they are
+    read once it has been heard. A machine that did not let l5-plan get that
+    far is reported inconclusive by the helper that listens for it, and the
+    limit is reached only by the blocked offer.
     """
     blocking = stubbed_harness(
         tmp_path / "blocking",
@@ -572,16 +618,27 @@ def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
     # Held open read-write so opening it does not itself block; nothing is ever
     # written to it, so the offer's read is what blocks.
     keep_open = os.open(fifo, os.O_RDWR)
+    process = start_without_a_terminal(blocking, planning, "add a thing",
+                                       L5_STUB_WRITE=wrote(),
+                                       L5_BLOCK_FIFO=str(fifo))
     try:
+        heard = wait_for_the_pty_to_say(process.stdout.fileno(), AT_THE_OFFER)
+        assert offered_now(heard, "story-900"), heard
+        # The commit and the push happened: the block is at the offer, after
+        # everything this story leaves alone.
+        assert planning.planned_paths() == [".harness/stories/story-900.yaml"]
         with pytest.raises(subprocess.TimeoutExpired):
-            plan_without_a_terminal(blocking, planning, "add a thing",
-                                    timeout=20, L5_STUB_WRITE=wrote(),
-                                    L5_BLOCK_FIFO=str(fifo))
+            process.wait(timeout=BLOCKED_OFFER_LIMIT)
     finally:
+        # The group, named by the leader's pid, so the stub session and
+        # anything else l5-plan started go with it.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        process.wait()
+        process.stdout.close()
         os.close(keep_open)
-    # The commit and the push still happened: the block is at the offer, after
-    # everything this story leaves alone.
-    assert planning.planned_paths() == [".harness/stories/story-900.yaml"]
 
 
 # --------------------------------------------------------------------------

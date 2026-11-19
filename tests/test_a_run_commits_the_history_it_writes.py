@@ -571,24 +571,39 @@ def invert_budget_stop(tmp_path):
 
 
 def invert_capacity_pause(tmp_path):
-    """The pause path putting its record after both of the commits it makes."""
+    """The pause path putting its record after both of the commits it makes.
+
+    Since story-232 the pause writes one of two records — the capacity pause's
+    or the login pause's — from one branch, so the whole branch is moved past
+    the commits. The capacity record is still the one the run below writes.
+    """
     return conftest.load_mutant(
         COORDINATOR_PATH,
         [(
-            '    _capacity_paused(run_dir, state.current_stage, capacity, reason)\n'
-            '    message = pause_commit_message(state, reason)\n'
+            '    if login is not None:\n'
+            '        _login_paused(\n'
+            '            run_dir, state.story_id, state.current_stage, login, reason\n'
+            '        )\n'
+            '    else:\n'
+            '        _capacity_paused(run_dir, state.current_stage, capacity, reason)\n'
+            '    message = pause_commit_message(state, reason, login)\n'
             '    committed = commit_escalated_work(\n'
             '        target_root, state, reason, run_dir=run_dir, message=message\n'
             '    )\n'
             '    if committed:\n'
             '        commit_escalated_tree(target_root, state, reason, message=message)\n',
-            '    message = pause_commit_message(state, reason)\n'
+            '    message = pause_commit_message(state, reason, login)\n'
             '    committed = commit_escalated_work(\n'
             '        target_root, state, reason, run_dir=run_dir, message=message\n'
             '    )\n'
             '    if committed:\n'
             '        commit_escalated_tree(target_root, state, reason, message=message)\n'
-            '    _capacity_paused(run_dir, state.current_stage, capacity, reason)\n',
+            '    if login is not None:\n'
+            '        _login_paused(\n'
+            '            run_dir, state.story_id, state.current_stage, login, reason\n'
+            '        )\n'
+            '    else:\n'
+            '        _capacity_paused(run_dir, state.current_stage, capacity, reason)\n',
         )],
         name="coordinator_pausing_before_it_records", tmp_path=tmp_path)
 

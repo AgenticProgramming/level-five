@@ -88,6 +88,17 @@ routed to the verifier again. What the split, the once-per-attempt rule and
 the resume hold is unchanged. `tests/test_one_defect_found_on_several_
 attempts_is_filed_once.py` holds the criterion itself.
 
+story-233 makes the inspection a step before its stage rather than a part of
+it. The stage's start line used to come first, so the judging stage was
+announced and then the inspection ran under it, inside its recorded time.
+The section after the position cases reads the run's own history for the
+new order — on every entry the inspection runs, its announcement and summary
+come before the stage's start line, and the start line before the stage's
+agent is invoked; on an entry where it does not run, the start line follows
+the previous stage's completion directly — and reads the judging stage's
+recorded duration on a controlled clock, which the inspection's own time is
+no longer in.
+
 Nothing here reaches a model. `agent_runner.run_agent` is replaced for every
 test in this module by a fake that fails the test if it is called without
 having been installed deliberately, and the stages run through a fake runner
@@ -122,6 +133,32 @@ import story_coordinator
 import story_inspection
 from agent_runner import AgentResult
 from conftest import StageRef, workflow_stage
+
+
+class FakeClock:
+    """A clock read through `now` and a sleep that advances it, with a hook.
+
+    Nothing waits: each sleep asked for is recorded and added to the clock.
+    `on_advance` is called with the new time after each sleep, which is how a
+    test acts partway through a wait. Moved here from
+    `tests/test_suite_turns.py`, where the turn at the suite it was written to
+    observe has gone.
+    """
+
+    def __init__(self, on_advance=None):
+        self.now_at = 1000.0
+        self.slept: list[float] = []
+        self.on_advance = on_advance
+
+    def now(self) -> float:
+        return self.now_at
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now_at += seconds
+        if self.on_advance is not None:
+            self.on_advance(self.now_at)
+
 
 REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
 ORCHESTRATION = REPO_ROOT / "orchestration"
@@ -492,11 +529,16 @@ class Runner:
         # returned answers a different question from what the judge saw; the
         # cases about where a finding goes before the verdict read this.
         self.queue_at_judging: list[list[dict]] = []
+        # How many entries the run's own history held at each invocation, by
+        # stage: what had been written before the stage's agent was invoked,
+        # which only the invocation can see.
+        self.history_at: list[tuple[str, int]] = []
 
     def __call__(self, prompt, *, stage, cwd=None, log_path=None,
                  permission_mode=None, model=None, **declared):
         self.calls.append(stage)
         self.prompts.setdefault(stage, []).append(prompt)
+        self.history_at.append((stage, len(_history_of(self.run_dir))))
         with self.journal.open("a", encoding="utf-8") as handle:
             handle.write(f"stage {stage}\n")
         tree = Path(cwd) if cwd else self.target_root
@@ -542,6 +584,13 @@ class Runner:
 def _write(path: Path, payload) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def _history_of(run_dir: Path) -> list[dict]:
+    """The run's own history as it stands, empty before its first entry."""
+    if not (run_dir / "execution-history.json").is_file():
+        return []
+    return story_coordinator.load_history(run_dir)
 
 
 class Run:
@@ -657,7 +706,8 @@ class Run:
 
 def drive(target: Path, harness: Path, tmp_path: Path, *,
           findings=(), verdicts=(PASS,), raises: str = "",
-          creates=(), name: str = "journal") -> Run:
+          creates=(), name: str = "journal",
+          inspector_type=Inspector, runner_type=Runner) -> Run:
     """One run of the fixture with the Inspector installed, ready to read.
 
     The Inspector is put in place of the guard the autouse fixture installed.
@@ -665,11 +715,15 @@ def drive(target: Path, harness: Path, tmp_path: Path, *,
     runner is what is restored when the test ends, whatever this leaves there —
     which is why nothing here has to undo it, and why nothing here can leave a
     fake behind for the next module.
+
+    `inspector_type` and `runner_type` take a subclass of either fake, for a
+    case that needs one to do something more when it is called — a clock
+    moved, say — and are the fakes above unless one is named.
     """
     journal = tmp_path / f"{name}.txt"
-    inspector = Inspector(target, journal, findings=findings, raises=raises)
+    inspector = inspector_type(target, journal, findings=findings, raises=raises)
     agent_runner.run_agent = inspector
-    stage_runner = Runner(target, journal, list(verdicts), creates=creates)
+    stage_runner = runner_type(target, journal, list(verdicts), creates=creates)
     code = story_coordinator.run_story(
         STORY_ID, harness, target, stage_runner, sleep=lambda _seconds: None)
     return Run(code, target, journal, inspector, stage_runner)
@@ -908,6 +962,169 @@ def test_a_workflow_declaring_no_inspection_inspects_after_the_run_as_before(
     # "the pre-stage inspection makes no commit" below.
     assert story_inspection.COMMIT_SUBJECT.format(story_id=STORY_ID) \
         in run.subjects
+
+
+# ==========================================================================
+# story-233: the inspection is a step before its stage
+# ==========================================================================
+#
+# The stage's start line used to be written before its inspection, so the
+# line said the judging stage had begun and then the inspection ran under it
+# for as long as a stage, and the stage's recorded duration held both. Now
+# the inspection is a step of its own: its announcement and its summary come
+# first, the start line after them marks where the stage's own work begins,
+# and the stage's clock starts there. Read off the run's own history, and off
+# what that history held at the moment each invocation was made.
+
+#: The kinds a stage's start line and the inspection's announcement carry —
+#: the coordinator's own vocabulary, spelled here as the modules reading the
+#: stream spell theirs.
+STAGE_STARTED = "stage-started"
+INSPECTION_STARTED = "inspection-started"
+
+
+def positions(history: list[dict], kind: str, stage: str | None = None) -> list[int]:
+    """Where each entry of `kind` stands in `history`, of `stage` alone where
+    one is named."""
+    return [index for index, entry in enumerate(history)
+            if entry["event"] == kind
+            and (stage is None or entry.get("stage") == stage)]
+
+
+def completed_before(history: list[dict], index: int, stage: str) -> int:
+    """Where the last entry completing `stage` before `index` stands: the one
+    carrying that stage's own name as its operation, which is what makes it an
+    observation of the stage."""
+    return max(position for position, entry in enumerate(history[:index])
+               if entry.get("operation") == stage)
+
+
+def test_on_every_entry_it_runs_the_inspection_comes_before_its_stages_start_line(
+        driven):
+    """A retry makes the judging stage's inspection run twice. Each time its
+    announcement and then its summary stand after the stage before it
+    completed and before the judging stage's start line — and the start line
+    was already written when the stage's agent was invoked, with no other
+    stage's start line between them."""
+    run = driven(findings=[OWN_FINDING],
+                 verdicts=[failing_into(RETRY_CATEGORY), PASS])
+    assert run.code == 0
+    history = story_coordinator.load_history(run.run_dir)
+
+    starts = positions(history, STAGE_STARTED, JUDGING)
+    announced = positions(history, INSPECTION_STARTED)
+    summarised = positions(history, story_inspection.INSPECTION_EVENT)
+    assert len(run.inspector.invocations) == len(starts) == len(announced) \
+        == len(summarised) == 2
+    for start, said, done in zip(starts, announced, summarised):
+        previous = completed_before(history, start, VALIDATING)
+        assert previous < said < done < start, \
+            [entry["event"] for entry in history]
+
+    invoked = [count for stage, count in run.runner.history_at
+               if stage == JUDGING]
+    assert len(invoked) == len(starts)
+    for start, count in zip(starts, invoked):
+        assert start < count, "the agent was invoked before the start line"
+        assert positions(history[:count], STAGE_STARTED)[-1] == start
+
+
+def test_on_an_entry_it_does_not_run_the_start_line_is_the_first_thing_the_stage_writes(
+        driven):
+    """A correction pass re-enters the judging stage inside the attempt that
+    was already inspected, so no inspection runs, and the entry before the
+    stage's start line is the one completing the stage before it — as it was
+    before story-233.
+
+    The control is the first entry of the same run, where the inspection did
+    run: the same reading finds the inspection's entries between the two, so
+    the adjacency on the second entry is the inspection being absent rather
+    than a reading that cannot see a gap.
+    """
+    run = driven(findings=[OWN_FINDING],
+                 verdicts=[passing_with(CORRECTABLE_FINDING), PASS])
+    assert run.code == 0
+    assert len(run.inspector.invocations) == 1
+    history = story_coordinator.load_history(run.run_dir)
+
+    first, second = positions(history, STAGE_STARTED, JUDGING)
+    assert completed_before(history, second, VALIDATING) == second - 1
+    gap = history[completed_before(history, first, VALIDATING) + 1:first]
+    assert [entry["event"] for entry in gap if entry["event"] in (
+        INSPECTION_STARTED, story_inspection.INSPECTION_EVENT)] == \
+        [INSPECTION_STARTED, story_inspection.INSPECTION_EVENT]
+
+
+#: What one inspection and one entry of the judging stage's own work take on
+#: the clock. The inspection is the longer, as it is in a run, so a duration
+#: that kept it could not be mistaken for one that left it out.
+INSPECTION_TAKES = 900.0
+JUDGING_TAKES = 300.0
+
+
+def taking(fake: type, clock: FakeClock, seconds: float, *,
+           stage: str | None = None) -> type:
+    """`fake` with each invocation — of `stage` alone, where one is named —
+    moving `clock` on by `seconds` before doing what `fake` does."""
+    class Taking(fake):
+        def __call__(self, prompt, **kwargs):
+            if stage is None or kwargs.get("stage") == stage:
+                clock.now_at += seconds
+            return super().__call__(prompt, **kwargs)
+    return Taking
+
+
+def on_a_clock(monkeypatch) -> FakeClock:
+    """The coordinator's stage clock and the inspection's own, both read off
+    one FakeClock that only the fakes move, so a duration either records is
+    exactly what the fakes made it."""
+    clock = FakeClock()
+    for module in (story_coordinator, story_inspection):
+        monkeypatch.setattr(module, "time",
+                            conftest.TimeModuleWith(monotonic=clock.now))
+    return clock
+
+
+def timed_run(target: Path, harness: Path, tmp_path: Path, monkeypatch,
+              verdicts: list[dict]) -> tuple[Run, list[dict]]:
+    clock = on_a_clock(monkeypatch)
+    run = drive(target, harness, tmp_path, findings=[OWN_FINDING],
+                verdicts=verdicts,
+                inspector_type=taking(Inspector, clock, INSPECTION_TAKES),
+                runner_type=taking(Runner, clock, JUDGING_TAKES, stage=JUDGING))
+    history = story_coordinator.load_history(run.run_dir)
+    # The premise: each inspection's own record holds the time it took, so
+    # the clock really did move inside it, on the clock the stage reads too.
+    inspected = [entry["duration_seconds"] for entry in history
+                 if entry.get("operation") == story_coordinator.INSPECTION_OPERATION]
+    assert inspected and inspected == pytest.approx(
+        [INSPECTION_TAKES] * len(inspected))
+    return run, history
+
+
+def test_the_judging_stages_recorded_duration_leaves_out_the_inspection_before_it(
+        target, harness, tmp_path, monkeypatch):
+    """Two entries of the judging stage, each inspected first: each records
+    its own work and not the inspection's."""
+    run, history = timed_run(target, harness, tmp_path, monkeypatch,
+                             [failing_into(RETRY_CATEGORY), PASS])
+    assert run.code == 0
+    judged = [entry["duration_seconds"] for entry in history
+              if entry.get("operation") == JUDGING]
+    assert judged == pytest.approx([JUDGING_TAKES] * 2)
+
+
+def test_an_escalated_judging_stages_duration_leaves_out_the_inspection_too(
+        target, harness, tmp_path, monkeypatch):
+    """The escalated entry carries the stage's elapsed time, measured from the
+    same start line."""
+    not_retried = {**failing_into(RETRY_CATEGORY), "retry_recommended": False}
+    run, history = timed_run(target, harness, tmp_path, monkeypatch,
+                             [not_retried])
+    assert run.code == 2
+    [escalated] = [entry for entry in history if entry["event"] == "escalated"]
+    assert escalated["stage"] == JUDGING
+    assert escalated["duration_seconds"] == pytest.approx(JUDGING_TAKES)
 
 
 # ==========================================================================

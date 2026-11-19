@@ -1,0 +1,282 @@
+story:
+  id: story-247
+  title: The testing standard says which tests are not needed, and every stage that writes or judges tests reads it there
+  description: |
+    The test suite has grown to about 9,000 cases, and some of them no longer
+    earn their place: guards that wording a past story removed is still gone,
+    tests that assert exactly what another test already asserts at the same
+    point, tests that can no longer fail, and tests of helpers that exist only
+    to serve other tests. Nothing tells the stages that write tests not to
+    write more of them. The tester is told to back every "this is absent" check
+    with a planted control, which is how the guards for removed wording get
+    written. And the testing standard says only that tests must not be
+    weakened, so nobody can tell whether removing one of these is allowed. The
+    same gap exists for a test that held a declared value to a typed copy: the
+    standard asks for it to be rewritten to accept any value, and also forbids
+    loosening a test, without saying why the first is not the second.
+
+    This story writes into the testing standard, and into the starter standard
+    a new target receives, when a test is not needed and which tests stay
+    however they look. It also writes one account of what is and is not
+    weakening. Removing a test that meets a criterion, in a story the developer
+    planned and approved for that, is not weakening. Rewriting a broken copy so
+    it accepts any value is not weakening. Removing, skipping or loosening a
+    test of behaviour the change keeps, to get a run through, still is. The
+    stages that write and judge tests (the tester, both implementers, both
+    verifiers and the Inspector) are pointed at those criteria rather than
+    given their own copy. A run that removes tests records each one with the
+    criterion it meets, and the completion report lists them, so a reviewer
+    can check every one.
+
+    It leaves alone the copy rule itself, the verdict on a retyped copy, and
+    the scans that enforce a written rule about how tests are written, together
+    with their planted controls. Each of those stays correct as it is.
+
+    This story is planned from brief 465. It folds in brief 457, which found
+    the same gap for rewriting a broken copy, and 457 is closed as superseded
+    by this story once this artifact is written.
+
+    Where the rules live. .harness/standards/testing.md and
+    templates/standards/testing.md state the criteria, what stays and the
+    account of weakening. prompts/story-tester.md,
+    prompts/story-implementer.md, prompts/refactor-implementer.md,
+    prompts/story-verifier.md, prompts/refactor-verifier.md and
+    prompts/inspector.md point at the standards. schemas/test-results.schema.json
+    gains an optional list of removed tests, each naming the test, the
+    criterion it meets in the standards' own words, and why.
+    orchestration/story_coordinator.py prints that list in completion-report.md
+    when it is non-empty. The harness interprets neither the criterion nor the
+    test name: the criteria are stated once, in the target's standards.
+    .harness/docs/ARCHITECTURE.md records the change.
+
+    Decided in planning. The brief keeps a planted control "where the check it
+    backs reads the harness's own code". That means anything the repository
+    ships (its code, prompts, schemas, workflows and documents) as opposed to
+    input the test built for itself. So a control stays almost everywhere one
+    stands today, and the tester's rule on controls is unchanged in substance.
+    The clause that keeps a scan covers a scan enforcing a written rule about
+    how tests are written, wherever that rule is written, because the
+    shared-baseline scan and the control-shape scan enforce rules that live in
+    the tester's instructions and the README rather than in the standard. A
+    test a run wrote or changed that meets a criterion is a repairable finding
+    for the stage that owns the tests, not a failed verdict. An existing test
+    removed without the story calling for it fails the verdict as weakening.
+
+    A second implementation: found, and fixed in the plan. The criteria are
+    stated once, in the standards: the prompts point at them, and the schema
+    and the coordinator hold no list of them. The new validation reuses the
+    suite's existing text readers, the ones
+    tests/test_a_test_copying_a_declared_value_fails_verification.py imports
+    and declares, rather than writing new ones. The verifier paragraph appears
+    in both verifier prompts, each naming the category its own workflow routes
+    to, as the copy rule's already does. That copy is accepted here: the two
+    prompts already differ at that point, and stating their shared text once is
+    the work of briefs 380 and 383. Where this was searched for: the system
+    itself (orchestration/, prompts/, schemas/, workflows/, templates/,
+    scripts/ and hooks/) and the machinery that validates it
+    (tests/conftest.py, tests/machine_load.py, the shared text readers and
+    tests/test_baseline_honesty.py's registries).
+
+    Another path doing the same job: found. The Inspector's reading of the
+    tests half judges tests, so it is pointed at the same criteria. The planner
+    is handed the whole standard and is left alone. refactor-workflow's census
+    refuses any fall in the count, so a planned removal runs under
+    story-workflow; the refactor implementer's prompt already tells it that
+    deleting a test refuses the run. Looked in the source directories, the
+    architecture document, tests/, README.md,
+    plugin/skills/file-a-brief/SKILL.md and .github/workflows/.
+
+    The second time through: found. The stage that writes validation rewrites
+    test-results.json on every entry (a retry, a correction or repair pass, a
+    resume), so the record lists every removal the run has made so far, not
+    only that entry's. The completion report reads the record the run ends
+    with, and the verifier paragraph holds on every verification, as the copy
+    rule's does.
+
+    Whether the validation can fail. It makes positive assertions over the
+    standard as the assembler renders it, the starter as the installer
+    installs it, and each shipped prompt. Each absence it asserts (that no
+    prompt restates the criteria, and that the starter names no language,
+    toolchain or directory) carries a planted control fed through the same
+    reader, since those checks read shipped files. The completion-report test
+    drives a record listing removals and one listing none, and the schema test
+    shows an entry missing its criterion being refused.
+
+    An absent, unwritable or unreadable value: found. Where a target's
+    standards say nothing about a test that is not needed, each prompt's
+    paragraph has nothing to act on, as the copy rule's does. A record without
+    the list gives no section and an unchanged report. A record the completion
+    step cannot read is reported in a sentence, and the report is still
+    written.
+
+    Written statements made untrue: found, and every one is in scope:
+    - the standard's bar on weakening at .harness/standards/testing.md:8
+    - the starter's bar on deleting tests at templates/standards/testing.md:7-8
+    - the tester's bar on deleting existing tests at prompts/story-tester.md:17
+    - the refactor stages' accounts of weakening at
+      prompts/refactor-implementer.md:39-42 and
+      prompts/refactor-verifier.md:47-58, as brief 457 found
+    - the standard's claim at .harness/standards/testing.md:12 that the census
+      holds the line on the inconclusive route, when story-workflow takes no
+      census
+    - the description of the record in schemas/test-results.schema.json
+    - the typed copy of that record's fields at
+      tests/test_coordinator_runs_the_suite.py:1110
+    - the architecture document's accounts of that record and of the
+      completion report
+    The story implementer's bar on deleting tests at
+    prompts/story-implementer.md:24 stays true, since removal stays another
+    stage's work, and it gains the pointer and the copy reconciliation. Looked
+    in the sweep's places and in README.md, the plugin skill and
+    .github/workflows/.
+
+    Every question found something, so none is answered with nothing found.
+  workflow: story-workflow
+
+tasks:
+  - Write into .harness/standards/testing.md the criteria for a test that is not needed. A test is not needed when it only guards wording a past story already removed, unless the wording is a rule an agent tends to drift back toward; when another test asserts the same behaviour at the same point and fails in every case this one does; when it can no longer fail; or when it tests the behaviour of a test helper. Also write what stays however it looks. A test that is the only thing that would fail if a behaviour broke stays, however old it is. A scan that enforces a written rule about how tests are written across the whole suite stays with its planted controls, wherever that rule is written. A planted control stays where its check reads something the repository ships rather than only input the test built for itself.
+  - Give .harness/standards/testing.md one account of what is and is not weakening, beside the rule against weakening and reconciling it rather than contradicting it. Removing a test that meets a criterion, in a story the developer planned and approved to remove it, is not weakening, and removal under the criteria never happens on a run's own initiative. Rewriting a copy a change broke so it accepts any value is not weakening, and the account says what tells it apart from loosening an assertion. Removing, skipping or loosening a test of behaviour the change keeps, to get a run through, still is weakening.
+  - Make the standard's account of what holds the line on the inconclusive route true under a workflow that takes no census.
+  - Write the criteria, what stays and the account of weakening into templates/standards/testing.md, worded for any target, and reconcile its bar on deleting tests with them.
+  - Point prompts/story-tester.md at the repository standards for what makes a test not needed. A story that removes wording gets no standing test that the wording is gone where those standards say so, because the verifier establishes the removal from the diff. Reconcile its bar on deleting existing tests with removal a story calls for under those criteria. Where a story calls for removals, the stage records each in test-results.json with the criterion it meets, and on every entry the record lists every removal the run has made so far.
+  - Point prompts/story-implementer.md at the same criteria. A copy its change broke, rewritten to accept any value, is not weakening, as the standards say. Removing a test stays the work of the stage that owns validation, and only where the story calls for it.
+  - Bring the account of weakening in prompts/refactor-implementer.md into agreement with the standards on a copy its change broke and rewrote to accept any value, and point it at the criteria for any test it writes or edits.
+  - Give prompts/story-verifier.md a paragraph saying the following. What makes a test not needed is the repository standards' to say, and the paragraph has nothing to act on where they say nothing. A test the run wrote or changed that meets a criterion is a repairable finding naming the category that owns a defect in the tests. An existing test the run removed is weakening, and fails the verdict with a retry naming that category, where the story did not call for removing it, test-results.json does not list it, or it meets no criterion. A removal of wording the story asked for is established from the diff. All of this holds on every verification of the run.
+  - Give prompts/refactor-verifier.md the same paragraph, routed to the category that owns the code. Make its census paragraph agree that a copy the change broke, rewritten to accept any value, is carried across rather than narrowed.
+  - In the guidance prompts/inspector.md gives for reading the tests half, name a test the repository standards say is not needed as a defect in the validation to report, and say that its removal belongs to a story planned for it.
+  - Add to schemas/test-results.schema.json an optional list of removed tests. Each entry carries the test as the target names it, the criterion it meets in the standards' own words, and why; all three are required. Update the schema's description to say what the list is.
+  - Have orchestration/story_coordinator.py print that list in completion-report.md, each removal with its criterion and reason, in a section present only when the list is non-empty. A record that cannot be read is reported in a sentence in that section's place, and the report is still written.
+  - Rewrite the typed copy of the record's fields in tests/test_coordinator_runs_the_suite.py to accept any field set the schema declares, keeping what that test exists to establish. Adapt any other existing test whose reading the text changes move, without weakening it.
+  - Write the validation that the standard, the starter and each prompt carry the rule, and that a removed test is listed in the completion report with the criterion it meets. Declare each new module that reads a live harness artifact in the registry of such modules in tests/test_baseline_honesty.py, with its reason.
+  - Record in .harness/docs/ARCHITECTURE.md where the criteria live, the account of weakening, the record of removed tests and its completion-report section, and the Inspector's pointer.
+
+acceptance_criteria:
+  - This repository's testing standard, read as the stages receive it, states the criteria for a test that is not needed. A test is not needed when it only guards wording a past story already removed, unless the wording is a rule an agent tends to drift back toward; when another test asserts the same behaviour at the same point and fails in every case this one does; when it can no longer fail; or when it tests the behaviour of a test helper.
+  - The standard states what stays however it looks. A test that is the only thing that would fail if a behaviour broke stays, however old it is. A scan that enforces a written rule about how tests are written, across the whole suite, stays with its planted controls, wherever that rule is written. A planted control stays where its check reads something the repository ships rather than only input the test built for itself.
+  - The standard gives one account of what is and is not weakening, beside the rule against weakening and reconciling it. Removing a test that meets a criterion, in a story the developer planned and approved to remove it, is not weakening, and removal under the criteria never happens on a run's own initiative. Rewriting a copy a change broke so it accepts any value is not weakening, and the account says what tells it apart from loosening an assertion. Removing, skipping or loosening a test of behaviour the change keeps, to get a run through, still is weakening.
+  - Every statement the standard makes about what holds the line against weakening is true under both shipped workflows, and none attributes that to the census under a workflow that takes no census.
+  - The starter standard a new target is given states the criteria, what stays and the account of weakening, and names no language, toolchain or directory of this repository.
+  - Each prompt of a stage that writes or judges tests, the Inspector's included, points at the repository standards for what makes a test not needed, and none restates the criteria.
+  - The tester's prompt tells the stage that a story removing wording gets no standing test that the wording is gone where the repository standards say so. It reconciles the stage's bar on deleting existing tests with removal a story calls for under those criteria, and tells the stage to record each removal with the criterion it meets, listing on every entry every removal the run has made so far.
+  - Each verifier prompt says four things. A test the run wrote or changed that meets a criterion is a repairable finding naming the category its own workflow gives to the stage that owns the tests. The paragraph has nothing to act on where the standards say nothing about a test that is not needed. A removal of wording the story asked for is established from the diff. All of this holds on every verification of the run.
+  - The story verifier's prompt says an existing test the run removed is weakening, and fails the verdict with a retry naming the category that owns a defect in the tests, where the story did not call for removing it, the record does not list it, or it meets no criterion.
+  - The refactor stages' accounts of weakening agree with the standard that a copy a change broke, rewritten to accept any value, is carried across rather than weakened.
+  - The schema test-results.json is validated against accepts an optional list of removed tests, each entry naming the test, the criterion it meets and why, and refuses an entry missing any of the three. No schema, prompt or coordinator code holds a list of the criteria.
+  - A completed run whose test-results.json lists removed tests has a completion report listing each one with its criterion and reason. A run whose record lists none has a report byte for byte what it would have been without this story. A record that cannot be read at completion is reported in a sentence, and the report is still written.
+  - The architecture document records where the criteria live, the account of weakening, the record of removed tests and its completion-report section, and the Inspector's pointer.
+
+technical_plan:
+  implementation_steps:
+    - Write the criteria, what stays and the account of weakening into .harness/standards/testing.md beside the bullets they reconcile, and make the inconclusive route's account of what holds the line true under a workflow taking no census.
+    - Write the same into templates/standards/testing.md for any target.
+    - Edit prompts/story-tester.md, prompts/story-implementer.md, prompts/refactor-implementer.md, prompts/story-verifier.md, prompts/refactor-verifier.md and prompts/inspector.md to point at the standards, placing each verifier paragraph after the paragraph that states the rule on copies.
+    - Add the optional list to schemas/test-results.schema.json and the conditional section to the completion report in orchestration/story_coordinator.py, next to the findings account, guarded so that it can never stop the report being written.
+    - Rewrite the typed copy in tests/test_coordinator_runs_the_suite.py and adapt any test whose reading moved. Then run the modules that read the changed texts and the record, among them tests/test_a_test_copying_a_declared_value_fails_verification.py, tests/test_shared_baseline_resolution.py, tests/test_planner_receives_the_standards.py, tests/test_no_target_stack_in_harness_source.py, tests/test_coordinator_runs_the_suite.py, tests/test_artifact_schemas.py, tests/test_a_completed_run_says_what_became_of_its_findings.py, tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py, tests/test_refactor_workflow.py and tests/test_inspection.py.
+    - Write the two new validation modules and declare each live-artifact reader in tests/test_baseline_honesty.py's registry.
+    - Record the change in .harness/docs/ARCHITECTURE.md.
+  likely_file_changes:
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: The criteria, what stays, the account of what is and is not weakening including the rewrite of a broken copy, and a true account of what holds the line on the inconclusive route.
+    - file: templates/standards/testing.md
+      stage: implementer
+      reason: The same criteria, stays and account of weakening for a new target, replacing its bar on deleting tests with the reconciled account.
+    - file: prompts/story-tester.md
+      stage: implementer
+      reason: The pointer at the criteria, no standing guard for removed wording, the reconciled bar on deleting tests, and the record of each removal carried across entries.
+    - file: prompts/story-implementer.md
+      stage: implementer
+      reason: The pointer at the criteria and the reconciliation for a broken copy rewritten to accept any value.
+    - file: prompts/refactor-implementer.md
+      stage: implementer
+      reason: Its account of weakening brought into agreement on a rewritten broken copy, and the pointer at the criteria.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: The paragraph on a test that is not needed, on removals, and on establishing a removal of wording from the diff.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same paragraph routed to the category owning the code, and the census paragraph's agreement on a rewritten broken copy.
+    - file: prompts/inspector.md
+      stage: implementer
+      reason: A test the standards say is not needed named among the defects in the validation the tests half reports.
+    - file: schemas/test-results.schema.json
+      stage: implementer
+      reason: The optional list of removed tests and the description saying what it is.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The completion report's section listing each removed test with its criterion, present only when the record lists any.
+    - file: tests/test_coordinator_runs_the_suite.py
+      stage: implementer
+      reason: Its test of the record's schema holds the schema's field set to a typed copy, which the new optional list turns red; it is rewritten to accept any field set.
+      reverting_breaks_the_suite: The schema this story changes gains a field, so the typed copy of its fields fails against it; reverting the rewrite restores that copy and turns the suite red.
+    - file: tests/test_which_tests_are_not_needed_is_the_standards_to_say.py
+      stage: tester
+      reason: Holds that this repository's standard, the starter and each prompt of a stage writing or judging tests carry the rule, following the way the suite holds the copy rule.
+    - file: tests/test_a_removed_test_is_listed_with_the_criterion_it_meets.py
+      stage: tester
+      reason: Holds the schema's list of removed tests and the completion report's section for it, with and without removals and with an unreadable record.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: Its registry of modules that read a live harness artifact gains each new module that does, with its reason, as its scan requires.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: Records where the criteria live, the account of weakening, the record of removed tests and its report section, and the Inspector's pointer.
+
+scope:
+  modify:
+    - .harness/standards/testing.md
+    - templates/standards/testing.md
+    - prompts/story-tester.md
+    - prompts/story-implementer.md
+    - prompts/refactor-implementer.md
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - prompts/inspector.md
+    - schemas/test-results.schema.json
+    - orchestration/story_coordinator.py
+    - tests/test_which_tests_are_not_needed_is_the_standards_to_say.py
+    - tests/test_a_removed_test_is_listed_with_the_criterion_it_meets.py
+    - tests/test_coordinator_runs_the_suite.py
+    - tests/test_baseline_honesty.py
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - workflows/story-workflow.json and workflows/refactor-workflow.json (their routing already sends a defect in the tests to the stage that owns them, which is where a test that is not needed goes, and their declarations of which stage may write tests and where the census runs are what the rules this story writes rely on)
+    - prompts/planner.md (the planner is handed the whole testing standard, criteria included, and nothing it says is made untrue by them)
+    - prompts/documenter.md (that stage writes and judges no test, and its bar on creating tests stays true)
+    - README.md (its account that a test asserting an absence carries a demonstration that it can fail stays true, because a planted control stays wherever its check reads what the repository ships)
+    - .harness/census.py (it counts tests and assertions as it always has, and a planned removal does not run under the workflow that takes a census)
+    - tests/test_no_test_bounds_the_machine.py, tests/test_a_control_is_decided_by_its_subject.py and tests/test_baseline_resolution_is_single.py (scans that enforce a written rule about how tests are written, which the clause this story writes keeps: the rule each enforces, what each reads and reports, and their planted controls must not change)
+
+verification_requirements:
+  - Read the diff of every changed text against each acceptance criterion.
+  - Confirm against this story's own base and end revisions that the run removed and skipped no existing test, as a one-time check of this story's diff rather than a standing test.
+  - Confirm no test this story wrote asserts that wording this story removed is absent.
+  - Confirm the new validation uses the suite's existing text readers, and that each absence it asserts has a planted control put through the same reader.
+  - Confirm the typed copy of the record's fields in tests/test_coordinator_runs_the_suite.py was rewritten to accept any field set rather than retyped to the new one.
+  - Confirm the copy rule's own bullet in each standard is unchanged, and that the refactor verifier's paragraph stating the rule on copies still directly follows the paragraph on a test that no longer checks what it checked.
+
+constraints:
+  - In each standard the copy rule's own bullet stays as it is; the reconciliation sits beside it, the way the inconclusive route's does beside the rule against weakening.
+  - In prompts/refactor-verifier.md the paragraph stating the rule on copies stays directly after the paragraph saying a test that no longer checks what it checked is a defect in the change that edited it.
+  - The prompts point at the repository standards rather than restating the criteria or the standard's account of what is not a copy, and name no language, toolchain or directory.
+  - The criterion a removal names is held as text, and no schema, prompt or coordinator code holds a list of the criteria.
+  - This run removes and skips no existing test, since removal under the criteria is the work of a story planned and approved to remove tests, which this story is not.
+  - An existing test a change in this story breaks is adapted to the change without weakening it, and a broken copy is rewritten to accept any value, never retyped to the new one.
+  - No test this story writes asserts that wording this story removes is absent.
+  - Nothing added to the completion report may stop it being written, and for a run with no removed tests the report is byte for byte what it was.
+  - New validation reuses the suite's existing text readers instead of writing a second one beside them, and reads no clock, sleeps, or puts a time limit on a wait for a child process.
+
+gaps_left:
+  - Removing the suite's existing tests that meet one of the criteria, criterion by criterion, each listed in the completion report with the criterion it meets (it cannot be done under the story's workflow, because a run renders its tester, verifier and coordinator from the harness installed before this story merges, so this run's tester would be told not to delete existing tests, its verifier would judge each removal without this story's guidance, and its completion report could not list them; carried by brief 466, filed during this planning under key 284e53bbfc79f260fe53ae56498ef9f593e62190619dc51e96afa994720ada00 and marked as blocked by 465)
+  - How long each test takes, which is mostly the coordinator asking git the same questions again and again (it lies in a different part of the system, the coordinator's git calls; carried by brief 464)
+  - Finding, after this story, tests another test fully covers or that can no longer fail, by breaking the code a test runs and seeing which tests notice (it lies in a different part of the system, a weekly CI job; carried by brief 463)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-17 11:24:52
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 465

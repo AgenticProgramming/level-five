@@ -61,7 +61,13 @@ report the violation it exists to catch:
 
 Nothing here invokes a model: every run goes through a fake agent runner, and
 the one test that exercises the real `run_agent` substitutes its `Popen`.
-Nothing here sleeps: the wait is injected into `run_story` and recorded.
+Nothing here sleeps: the wait is injected into `run_story` and recorded. The
+clock the pause decision reads is injected beside it, and every run here that
+is handed a reset time is handed a fixed clock and a reset set against it, so
+no verdict depends on how much real time passes between setting the reset and
+the decision about it — neither which side of the bound the reset falls on nor
+how long the run waits. One test hands no clock, to show the default is the
+real wall clock.
 """
 import ast
 import dataclasses
@@ -95,6 +101,23 @@ REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
 PAUSE_BOUND = 733
 INSIDE_THE_BOUND = PAUSE_BOUND - 11
 BEYOND_THE_BOUND = PAUSE_BOUND + 11
+
+#: The moment a run here reads as the current time, through the clock
+#: `run_story` is handed, and the moment its reset time is set from. Fixed, so
+#: the offsets above are exactly the distance from the decision to the reset:
+#: a machine that takes longer than eleven seconds to reach the decision moves
+#: neither across the bound, which is what made a reset beyond it a wait on a
+#: loaded machine. Years in the past, so a run that read the real clock instead
+#: of the one it was handed would find every reset long gone and wait for
+#: nothing — which the within-bound runs below report, since they are each
+#: required to wait exactly their offset.
+NOW = 1_000_000_000.0
+
+
+def fixed_clock() -> float:
+    """The clock a run here is handed: it reads `NOW` however long the run
+    has taken to reach its decision."""
+    return NOW
 
 #: One capacity signal the agent runner holds, read off the constant rather
 #: than written here: what the CLI says is the runner's fact and this module
@@ -302,15 +325,23 @@ class Runner:
         return AgentResult(ok=True, result_text=f"{stage} done")
 
 
-def stop(offset: float | None) -> CapacityStop:
+def stop(offset: float | None, *, now: float | None = None) -> CapacityStop:
     """A capacity classification whose reset time is `offset` seconds from now.
 
     `None` is the signal that carried no reset time at all, which is the case
     the harness must never guess at.
+
+    `now` is the moment the offset counts from: `NOW` for a run handed
+    `fixed_clock`, so the reset is exactly `offset` seconds from the moment
+    its decision reads. Unset, it is the real clock's reading, which is what a
+    run handed no clock decides against — the modules that import this fake
+    build their stops that way, and a reset set inside the bound like that is
+    still waited for.
     """
+    at = time.time() if now is None else now
     return CapacityStop(
         signal=A_SIGNAL,
-        reset_at=None if offset is None else time.time() + offset)
+        reset_at=None if offset is None else at + offset)
 
 
 @pytest.fixture
@@ -326,12 +357,20 @@ def environment(tmp_path):
 
 
 def run(target: Path, harness: Path, runner: Runner, *, sleep=None,
-        slept: list | None = None) -> int:
-    """One `run_story`, with the wait injected so nothing here actually waits."""
+        slept: list | None = None, clock=None) -> int:
+    """One `run_story`, with the wait injected so nothing here actually waits.
+
+    `clock` is handed on as the clock the pause decision reads, `fixed_clock`
+    for a run whose stop was set against `NOW`. Unset, the run is handed none
+    and reads the real wall clock, as a run outside a test does.
+    """
     if sleep is None:
         sleep = (slept if slept is not None else []).append
+    if clock is None:
+        return story_coordinator.run_story(
+            STORY_ID, harness, target, runner, sleep=sleep)
     return story_coordinator.run_story(
-        STORY_ID, harness, target, runner, sleep=sleep)
+        STORY_ID, harness, target, runner, sleep=sleep, clock=clock)
 
 
 def run_dir_of(target: Path) -> Path:
@@ -395,11 +434,15 @@ def paused_at_the_first_invocation(environment, *, offset=None, bound=PAUSE_BOUN
     The shape almost every assertion below is built on: one stage entered, one
     invocation, one capacity stop. Returns the target, the harness, the runner,
     the exit code and the durations the injected sleep was handed.
+
+    The reset is set against `NOW` and the run is handed `fixed_clock`, so
+    which side of the bound a reset falls on, and how long the run waits for
+    one, depend on the offset alone.
     """
     target, harness = environment(bound=bound, name=name)
-    runner = Runner(target, {0: stop(offset)})
+    runner = Runner(target, {0: stop(offset, now=NOW)})
     slept: list[float] = []
-    code = run(target, harness, runner, slept=slept)
+    code = run(target, harness, runner, slept=slept, clock=fixed_clock)
     return target, harness, runner, code, slept
 
 
@@ -744,7 +787,7 @@ def test_the_pause_event_names_what_was_detected_and_when(environment):
     assert len(entries) == 1
     assert A_SIGNAL in entries[0]["message"]
     assert time.strftime("%Y", time.localtime(
-        time.time() + BEYOND_THE_BOUND)) in entries[0]["message"]
+        NOW + BEYOND_THE_BOUND)) in entries[0]["message"]
 
     untimed, _, _, _, _ = paused_at_the_first_invocation(
         environment, offset=None, name="event-untimed")
@@ -802,9 +845,10 @@ def test_state_json_gains_no_field_and_holds_no_reset_time(environment):
     scan over the same document with the reset time planted into it.
     """
     target, harness = environment(name="no-field")
-    reset = time.time() + BEYOND_THE_BOUND
+    reset = NOW + BEYOND_THE_BOUND
     runner = Runner(target, {0: CapacityStop(signal=A_SIGNAL, reset_at=reset)})
-    assert run(target, harness, runner) == story_coordinator.PAUSE_EXIT_CODE
+    assert run(target, harness, runner, clock=fixed_clock) == \
+        story_coordinator.PAUSE_EXIT_CODE
 
     state = state_of(target)
     declared = {field.name for field in
@@ -953,13 +997,15 @@ def test_a_reset_within_the_bound_is_slept_to_and_the_stage_re_entered(
     one.
     """
     target, harness = environment(name="waits")
-    runner = Runner(target, {0: stop(INSIDE_THE_BOUND)})
+    runner = Runner(target, {0: stop(INSIDE_THE_BOUND, now=NOW)})
     slept: list[float] = []
 
-    assert run(target, harness, runner, slept=slept) == 0
+    assert run(target, harness, runner, slept=slept, clock=fixed_clock) == 0
 
     assert len(slept) == 1
-    assert slept[0] == pytest.approx(INSIDE_THE_BOUND, abs=30)
+    # Exactly the offset: the reset was set against the clock the decision
+    # reads, so nothing the machine did in between shortened the wait.
+    assert slept[0] == float(INSIDE_THE_BOUND)
     assert runner.calls == [WRITING, WRITING, VERIFYING]
     assert state_of(target)["status"] == "completed"
     assert prompt_files(target) == sorted({
@@ -1011,8 +1057,9 @@ def test_the_state_and_the_commit_both_land_before_the_sleep(environment):
         observed["committed"] = git(run_tree(target), "show", "HEAD:src/app.py")
         observed["event"] = [entry["event"] for entry in history(target)]
 
-    runner = Runner(target, {0: stop(INSIDE_THE_BOUND)})
-    assert run(target, harness, runner, sleep=observing_sleep) == 0
+    runner = Runner(target, {0: stop(INSIDE_THE_BOUND, now=NOW)})
+    assert run(target, harness, runner, sleep=observing_sleep,
+               clock=fixed_clock) == 0
 
     assert observed["status"] == "paused"
     assert observed["subject"] == story_coordinator.pause_commit_subject(
@@ -1048,8 +1095,9 @@ def test_a_process_killed_while_waiting_leaves_a_run_that_resumes(environment):
         raise Killed
 
     with pytest.raises(Killed):
-        run(target, harness, Runner(target, {0: stop(INSIDE_THE_BOUND)}),
-            sleep=killer)
+        run(target, harness,
+            Runner(target, {0: stop(INSIDE_THE_BOUND, now=NOW)}),
+            sleep=killer, clock=fixed_clock)
 
     assert state_of(target)["status"] == "paused"
     assert git(run_tree(target), "show", "HEAD:src/app.py") == APP_MID_STAGE
@@ -1090,9 +1138,9 @@ def test_an_absent_bound_waits_for_nothing_at_all(environment):
     assert code == story_coordinator.PAUSE_EXIT_CODE
 
     bounded, harness = environment(name="bounded")
-    runner = Runner(bounded, {0: stop(1)})
+    runner = Runner(bounded, {0: stop(1, now=NOW)})
     waited: list[float] = []
-    assert run(bounded, harness, runner, slept=waited) == 0
+    assert run(bounded, harness, runner, slept=waited, clock=fixed_clock) == 0
     assert len(waited) == 1
 
 
@@ -1104,14 +1152,54 @@ def test_the_harness_obeys_a_bound_it_would_never_have_chosen(environment):
     can only be the number the configuration carries. A harness that had
     stopped reading the key would fall back to never waiting and fail the first
     half.
+
+    Both resets are set against the clock the runs are handed, so eleven
+    seconds either side of the bound is eleven seconds however long the
+    machine took to reach the decision: the just-outside half is not turned
+    into a wait by a slow machine, and the just-inside half waits exactly its
+    offset.
     """
     inside, _, _, inside_code, waited = paused_at_the_first_invocation(
         environment, offset=INSIDE_THE_BOUND, name="just-inside")
-    assert len(waited) == 1 and inside_code == 0
+    assert waited == [float(INSIDE_THE_BOUND)] and inside_code == 0
 
     _, _, _, outside_code, not_waited = paused_at_the_first_invocation(
         environment, offset=BEYOND_THE_BOUND, name="just-outside")
     assert not_waited == [] and outside_code == story_coordinator.PAUSE_EXIT_CODE
+
+
+def test_the_pause_decision_reads_the_clock_the_run_is_handed(environment):
+    """And reads the real wall clock when it is handed none.
+
+    Three runs of one fixture, each stopped for capacity at its first
+    invocation with a reset inside the bound. Set against the handed clock,
+    the reset is waited for exactly. Set against the real clock while the run
+    is handed the fixed one — years earlier — the same offset lies far beyond
+    the bound, so nothing is waited for: the decision is reading the clock it
+    was handed and not the real one. And set against the real clock with no
+    clock handed, it is waited for, and for no longer than its offset, which
+    a decision reading the real wall clock does whatever the machine did in
+    between — and one reading a fixed past moment, like the clock handed
+    above, does not.
+    """
+    handed, harness = environment(name="clock-handed")
+    slept: list[float] = []
+    assert run(handed, harness, Runner(handed, {0: stop(INSIDE_THE_BOUND, now=NOW)}),
+               slept=slept, clock=fixed_clock) == 0
+    assert slept == [float(INSIDE_THE_BOUND)]
+
+    real_reset, harness = environment(name="clock-handed-real-reset")
+    not_slept: list[float] = []
+    assert run(real_reset, harness, Runner(real_reset, {0: stop(INSIDE_THE_BOUND)}),
+               slept=not_slept, clock=fixed_clock) == story_coordinator.PAUSE_EXIT_CODE
+    assert not_slept == []
+
+    defaulted, harness = environment(name="clock-defaulted")
+    waited: list[float] = []
+    assert run(defaulted, harness, Runner(defaulted, {0: stop(INSIDE_THE_BOUND)}),
+               slept=waited) == 0
+    assert len(waited) == 1
+    assert 0.0 <= waited[0] <= INSIDE_THE_BOUND
 
 
 #: Where harness source lives, for the scan that must find no duration in it.
@@ -1319,7 +1407,9 @@ def test_the_capacity_resume_transitions_are_written_once(environment):
     the escalated one in the record.
     """
     waited, harness = environment(name="resume-in-place")
-    assert run(waited, harness, Runner(waited, {0: stop(INSIDE_THE_BOUND)})) == 0
+    assert run(waited, harness,
+               Runner(waited, {0: stop(INSIDE_THE_BOUND, now=NOW)}),
+               clock=fixed_clock) == 0
     in_place = [entry for entry in history(waited) if entry["event"] == "resumed"]
 
     fresh, harness = environment(name="resume-fresh")
