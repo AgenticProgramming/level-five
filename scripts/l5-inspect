@@ -16,8 +16,8 @@ severity, it is not an approved plan, and it never becomes one on its own:
 a human plans it into a story through l5-plan's interview, and the mandate
 is conferred when that human approves the plan the interview writes, at
 the end of the interview or later when running the story offers it.
-Nothing in a run, a resume or
-a sweep invokes an inspection — this command is the only thing that does.
+A run inspects what its own story changed; this command is the only thing
+that inspects a part of the tree on request.
 
 A finding already filed is dropped, and there are two sources that can know
 so. The filed query asks a tracker what is filed against the scope's paths,
@@ -34,10 +34,15 @@ make dedupe complete, because it knows only what this machine filed.
 
 A finding beneath inspect_min_severity is not filed either, and the report
 says which floor the inspection ran under whether or not the floor excluded
-anything. The floor decides what is filed and never what a rating means: a
-finding beneath it is rated exactly as the scale says and is dropped under a
-reason of its own, before the cap, so it is never reported as having been
-crowded out by findings that mattered more.
+anything — the floor its bounds resolved, which the Inspector was told and the
+filing applied. A floor at the lowest severity the scale defines is reported as
+no floor. A floor, cap or cost bound this command cannot read is refused before
+anything is invoked: the problem is printed, the command exits non-zero, and
+nothing is inspected, filed or reported, so no report states a floor nobody
+resolved. The floor decides what is filed and never what a rating
+means: a finding beneath it is rated exactly as the scale says and is dropped
+under a reason of its own, before the cap, so it is never reported as having
+been crowded out by findings that mattered more.
 
 A brief may name the area of the system it concerns, from a vocabulary the
 target declares in its own standards directory. The harness holds no such
@@ -49,7 +54,10 @@ before: no area on any brief, and no line about it.
 
 --dry-run reports exactly what an ordinary invocation would file and
 enqueues nothing. It still makes the invocations, because what would be
-filed is not knowable without them.
+filed is not knowable without them. Its report says what would be filed —
+the briefs that would name no area, those whose workflow would be supplied,
+and a brief that would be refiled over a terminal failure — rather than
+claiming a filing that did not happen.
 
 Filing a brief means putting it in the outbox, the harness's durable local
 queue. Nothing reaches a tracker here: the queue is drained by l5-sync, or
@@ -159,16 +167,21 @@ def report(found, dry_run: bool) -> int:
         print(f"      note: {index.unreadable} file(s) in the queue could not "
               "be read as entries and contributed nothing")
 
-    # Said on every inspection, including one where the floor excluded nothing:
-    # a bound that is silent when it dropped nothing cannot be told from a bound
-    # that is not there, and which findings an inspection was never going to
-    # file is exactly what a reader of the drop list below needs to know.
-    if found.min_severity <= 1:
-        print("  severity floor: none, so a finding is filed whatever its "
-              "severity")
-    else:
-        print(f"  severity floor: {found.min_severity}, so a finding below "
-              f"severity {found.min_severity} is not filed")
+    # Said on every inspection that resolved a floor, including one where the
+    # floor excluded nothing: a bound that is silent when it dropped nothing
+    # cannot be told from a bound that is not there, and which findings an
+    # inspection was never going to file is exactly what a reader of the drop
+    # list below needs to know. The floor is the report's — the one value the
+    # bounds resolved and the filing applied — and a report that resolved
+    # none, its bounds refused, carries none and prints no floor line. Whether
+    # a floor is no floor is read from the declared severity range.
+    if found.min_severity is not None:
+        if inspection.no_floor(found.min_severity):
+            print("  severity floor: none, so a finding is filed whatever its "
+                  "severity")
+        else:
+            print(f"  severity floor: {found.min_severity}, so a finding below "
+                  f"severity {found.min_severity} is not filed")
 
     # A filed brief that named no area, on its own lines and above the list of
     # what was filed, on the same terms the post-story report says it: the list
@@ -179,11 +192,17 @@ def report(found, dry_run: bool) -> int:
     # suggestion is matched to a filed brief by slug, so one naming a finding
     # that was dropped is printed nowhere. Where every filed brief named an
     # area — and on every inspection of a target that declares no vocabulary —
-    # there is nothing here to say and nothing is said.
+    # there is nothing here to say and nothing is said. Worded from the same
+    # dry_run the filed list's verb reads, so a dry run says what would be
+    # filed rather than claiming a filing that did not happen.
     unnamed = found.unnamed_areas
     if unnamed:
-        print("the brief(s) below were filed with no area, so they are "
-              "sorted by nothing on the board:")
+        if dry_run:
+            print("the brief(s) below would be filed with no area, so they "
+                  "would be sorted by nothing on the board:")
+        else:
+            print("the brief(s) below were filed with no area, so they are "
+                  "sorted by nothing on the board:")
         for brief, suggestion in unnamed:
             print(f"  {brief.slug}")
             if suggestion:
@@ -195,12 +214,17 @@ def report(found, dry_run: bool) -> int:
     # so what this says is that the pick between named options was not the
     # Inspector's and is the reader's to change when they plan the brief. Where
     # every filed brief named its own workflow there is nothing here to say and
-    # nothing is said.
+    # nothing is said. Worded for a dry run on the terms the block above is.
     supplied = found.supplied_workflows
     if supplied:
-        print("the brief(s) below were filed under the workflow this target "
-              "configures, which the Inspector did not choose; change it when "
-              "you plan one:")
+        if dry_run:
+            print("the brief(s) below would be filed under the workflow this "
+                  "target configures, which the Inspector did not choose; "
+                  "change it when you plan one:")
+        else:
+            print("the brief(s) below were filed under the workflow this "
+                  "target configures, which the Inspector did not choose; "
+                  "change it when you plan one:")
         for brief in supplied:
             print(f"  {brief.slug}")
 
@@ -214,10 +238,15 @@ def report(found, dry_run: bool) -> int:
             # Beneath the brief it belongs to, in the shape the key line takes.
             # Nothing was suppressed on it: this brief was filed like any other,
             # and what the note says is that filing this identity has failed
-            # terminally before and the record of that is about to be
-            # overwritten at the same key.
-            print("      refiled over a terminal failure: the local queue held "
-                  "this key failed")
+            # terminally before and the record of that was overwritten at the
+            # same key — or, on a dry run, that it would be, since a dry run
+            # enqueues nothing and so overwrote nothing.
+            if dry_run:
+                print("      would be refiled over a terminal failure: the "
+                      "local queue holds this key failed")
+            else:
+                print("      refiled over a terminal failure: the local queue "
+                      "held this key failed")
 
     if found.dropped:
         print(f"dropped {len(found.dropped)}:")

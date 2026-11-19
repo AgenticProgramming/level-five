@@ -1,0 +1,314 @@
+story:
+  id: story-242
+  title: Every path that files a brief counts findings by one rule, says when it filed over a terminal failure and states the floor it ran under; every inspection record says whether dedupe ran; and a routed finding reaches the judging stage in the Inspector's own words
+  description: |
+    The harness files briefs - backlog items describing defects it finds in
+    its own code - by more than one route: an inspection a developer runs by
+    hand over part of the code, the inspection a run makes after its story
+    completes, the filing a run makes when it completes for what its own
+    reviewing inspection held back, and a brief a developer files through
+    the assist session. Several facts about filing come out differently
+    depending on the route. The two kinds of inspection record "how many
+    findings" by different rules, so one event is one finding in one log
+    line and none in the next. Only the hand-run inspection says when it
+    filed a brief over an earlier attempt that failed for good, though that
+    refile erases the only record of why the earlier attempt failed. The
+    severity floor a report prints - the lowest severity an inspection
+    files - is a default sitting beside the filing rather than the floor the
+    filing used, and the permanent records do not carry the floor at all. A
+    record can be written that leaves out whether duplicate-checking ran,
+    though that field exists only to say so. And a finding handed to the
+    stage judging the story's own change carries a sentence the harness
+    added for someone planning a brief, which contradicts the promise that
+    the stage reads the Inspector's own words.
+
+    This story makes every route state each fact one way. Findings are
+    counted by one rule everywhere. Every route that files says when it
+    filed a brief over a terminal failure, and says when it could not tell.
+    The floor stated anywhere - the terminal report, the run's log, the
+    permanent record - is the floor the inspection actually ran under, one
+    value shared with the filing, and an inspection that never got that far
+    states none. Every inspection record says whether duplicate-checking
+    ran and whether the inspection was made, on every path, and nothing can
+    write one without saying both. The sentence saying a workflow was
+    supplied moves from the moment a finding is read to the moment it
+    becomes a filed brief, so the judging stage reads the Inspector's text
+    and the backlog brief still carries the note. The story also corrects
+    l5-inspect's wording on a dry run, which claims filings that did not
+    happen.
+
+    What a finding must carry to be filed stays exactly as it is, and so do
+    the key a brief is filed under, which findings are filed or dropped and
+    why, what the floor means and its default, and the rule that a finding
+    naming no workflow has one supplied and marked rather than being thrown
+    away.
+
+    This story was planned from the brief filed under 298, which folds the
+    briefs filed under 7, 47, 48 and 343, and through them
+    level-five-private 93 and 49. The developer chose in planning to fold in
+    the brief filed under 118 as well (l5-inspect's dry-run wording), which
+    is closed as superseded by this story.
+
+    Defaults applied in planning, each put to the developer in the draft
+    they approved:
+    - The filing a run makes at completion, the route story-workflow runs
+      use, is covered on the same terms as the post-story inspection: the
+      refile report and the floor.
+    - What the floor means on each record. An inspection's report and
+      record state the floor it ran under - the one value its Inspector was
+      told and its filing applied. The completion filing states the floor it
+      applied. The inspection made before the judging stage, which files
+      nothing itself, states the floor it ran under. Anything that resolved
+      no floor - bounds refused, nothing in scope, an inspection that could
+      not run - states none.
+    - Both disagreeing defaults go: file_findings loses its default of no
+      floor and Report its default of the harness floor. story-114 kept the
+      first so callers that predated the parameter filed as before; every
+      caller now passes a floor, so that reason no longer has a caller.
+    - The record field is named min_severity, the name the code already
+      uses for it.
+    - The events.log notes about individual filed briefs - no area named,
+      workflow supplied, and now filed over a terminal failure - are written
+      by one function both run-time filing routes call. Today the first two
+      are copies in each.
+    - Where the local queue cannot be read, the run-time inspections and the
+      completion filing say so in events.log. Today only l5-inspect says it.
+    - A finding that already carries the supplied-workflow sentence, from a
+      run directory written before this change and read by a resumed run,
+      is filed with it once.
+    - The field list tests/test_execution_history.py holds is a typed copy
+      of the history schema's, which the new field turns red; under the
+      standing rule that no test pins a shipped vocabulary it is rewritten
+      to compare the schema with what append_event accepts, read from both,
+      rather than extended.
+
+    Where the work lands.
+    - orchestration/inspection.py: the drop reasons that are not findings
+      and the one derivation of the three counts move here, beside the drop
+      vocabulary they name; record (1983) takes its counts from it and
+      carries the floor; Report (735) stops defaulting min_severity to a
+      floor, and its dedupe_ran answers false over no dedupe entries;
+      inspection_made is derived false for an inspection that made no
+      invocation; file_findings (1645) requires its floor;
+      with_supplied_workflow (1251) supplies the workflow and the mark only,
+      and SUPPLIED_WORKFLOW_SENTENCE (325) is appended where a finding
+      becomes a filed brief, in payload (518), which every filing reaches.
+    - orchestration/story_inspection.py: _counts and NOT_A_FINDING give way
+      to inspection's derivation; the writer of an inspection record
+      requires dedupe_ran and inspection_made, or derives them, where _say
+      defaults both to absent; _summary and the completion filing's line
+      state the floor; the one read of the local queue _invoke makes reaches
+      _inspect_after_story's filing as the failed keys; _file_at_completion
+      reads the queue before it files; one function writes the per-brief
+      notes; the comment above write_findings in _inspect_before_stage says
+      exactly what the judging stage is given.
+    - orchestration/brief_filing.py: Outcome (113) carries whether the
+      brief's own key was held failed before the enqueue, and report (314)
+      says so beneath the key.
+    - orchestration/story_coordinator.py: append_event gains the floor
+      keyword and its comment, and nothing else changes there.
+    - scripts/l5-inspect: report (87) prints no floor line for a report that
+      resolved none, reads "no floor" from the declared severity range
+      rather than a literal, and words the no-area block, the
+      supplied-workflow block and the refile note for a dry run.
+    - schemas/cross-run-history.schema.json and
+      schemas/execution-history.schema.json: the floor field declared, and
+      the sentences that tell a filing record apart by its fields corrected
+      now that it carries the floor too.
+    - plugin/skills/file-a-brief/SKILL.md: tells the assist agent to pass
+      the refile line on. It lives outside the declared source directories;
+      the sweep looked there because it decides which lines reach the
+      developer.
+    - .harness/docs/ARCHITECTURE.md: the documenter's sections.
+
+    What the change could break, from the planning trace.
+    - A second implementation. The story removes the ones it found rather
+      than adding any. The count rule has two derivations - broad mode
+      counts every drop as a finding, the run-time inspections exclude the
+      drops that are not findings - and they become one. The notes about a
+      brief that named no area and a brief whose workflow was supplied are
+      written by copies in _report and _file_at_completion, and become one
+      function the refile note joins. l5-inspect and the hand-filing entry
+      point keep wording their own refile line, because every word a
+      terminal shows belongs to its entry point. Searched in the system
+      (orchestration/, scripts/, plugin/) and in the machinery that
+      validates it - the test helpers and fixtures that plant a failed queue
+      entry, drive a post-story run, drive a pre-stage run and file a brief
+      by hand - and the new tests reuse those rather than adding copies.
+    - Another path doing the same job. The filing at a run's completion is
+      a further filing route with the same refile gap, and is covered.
+      inspection_made has the same can-be-omitted hazard as dedupe_ran, and
+      is held with it. l5-inspect's dry-run notes claim filings that did not
+      happen. The file-a-brief skill decides which lines the assist agent
+      passes on, so without an edit the hand-filing refile line would never
+      reach the developer. Looked in the declared source directories, the
+      architecture document and tests/, and beyond them README.md, plugin/,
+      templates/config.yaml and the installed .harness/scripts/github.sh.
+    - The second time through. A resumed run's completion filing reads run
+      directories written before this change, whose held and routed
+      findings already carry the sentence, so it is appended only where it
+      is absent. Refile evidence is read before the filing it describes on
+      every pass: the post-story inspection's from the queue read it already
+      makes before invoking, the completion filing's immediately before it
+      files.
+    - Whether the validation can fail. The existing broad-record test
+      asserts the counts on a report with no drops, where the two rules
+      agree, so it passes under either; the new assertions use outcomes
+      where the old and the new behaviour differ, each beside a control.
+    - A value absent or unreadable. An unreadable local queue leaves the
+      refile report, and for the inspections the queue's half of dedupe,
+      with nothing to read, and today the run-time routes say nothing; they
+      now say so. Refused bounds state no floor rather than a default. An
+      inspection that asked nothing or invoked nothing records false rather
+      than a vacuous true.
+    - Written statements made untrue. Many, every one in scope and named in
+      the tasks; looked in the same places as for another path doing the
+      same job.
+    No question came back empty.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) Move the count derivation - the three counts, and the drop reasons that name something other than a finding an invocation produced - into orchestration/inspection.py; make record and the run-time summary and record take their counts from it; leave orchestration/story_inspection.py no derivation of its own, a name it keeps resolving to inspection's.
+  - (implementer) Hold an inspection record's booleans, dedupe_ran and inspection_made, in one place - the writer of an inspection record requires both of its caller or derives both from the report it describes, so no call can write a record lacking either; make Report.dedupe_ran answer false for a report holding no dedupe entries, and derive inspection_made false wherever no invocation was made, in the broad record as in the run-time ones; the accounting and the completion filing records still carry neither.
+  - (implementer) Hand _inspect_after_story's filing the failed keys from the one local-queue read the inspection makes before invoking; have _file_at_completion read the local queue immediately before its filing and hand over its failed keys; where the queue could not be read, have each run-time inspection and the completion filing say so in events.log with the reason.
+  - (implementer) Write the events.log notes about individual filed briefs - no area named, workflow supplied, filed over a terminal failure - through one function that _report and _file_at_completion both call, replacing the copies in each.
+  - (implementer) Carry onto brief_filing.Outcome whether the key the brief is enqueued under was held failed before the enqueue, by the same key-level rule the inspection's mark uses; have report print beneath the key that the brief was filed over a terminal failure and that the failed entry's record was overwritten; add to plugin/skills/file-a-brief/SKILL.md that the agent passes that line on.
+  - (implementer) Remove the floor defaults that can state or apply a floor nobody resolved - Report.min_severity defaults to no floor and file_findings requires its floor - and have each route hand the one value its bounds resolved to the filing, the report and the record; make scripts/l5-inspect print no floor line for a report that resolved none, and read "no floor" from the declared severity range.
+  - (implementer) Add the floor keyword to append_event and declare the field in both history schemas; carry it on the broad record, on each run-time inspection record that resolved a floor and on the completion filing record; state it on every run-time summary line and every completion filing line where one was resolved, worded once for both lines; correct the schema sentences that tell a filing record apart by the fields it carries.
+  - (implementer) Make with_supplied_workflow supply the workflow and the mark only; append the sentence where a finding becomes a filed brief, once, only for a finding carrying the mark and not where its body already carries the sentence; restate the comment at the routed-findings site so it says what the judging stage is given.
+  - (implementer) Give scripts/l5-inspect's no-area heading, supplied-workflow heading and refile note wording that is true under --dry-run, as the filed list beneath them already has.
+  - (implementer) Correct every other statement the sweep found - in orchestration/inspection.py the comments and docstrings of Filed.refiled_over_failure, Report.min_severity, file_findings, WORKFLOW_SUPPLIED, SUPPLIED_WORKFLOW_SENTENCE, with_supplied_workflow and record; in orchestration/story_inspection.py those of NOT_A_FINDING, _counts, _say, _summary and _report, and the comments in _inspect_after_story and _file_at_completion; orchestration/brief_filing.py's module docstring and Outcome; scripts/l5-inspect's docstring and comments; and both schemas' descriptions of the inspection log and the filing record, including the sentences that tell a filing record apart by the fields it carries.
+  - (tester) Write the validation that holds each acceptance criterion, building on the existing helpers, and rewrite the existing assertions that state the rules this story changes - the broad record's findings assertion, the supply test that finds the sentence in the supplied finding, the scan of where the floor may be handed so that it admits the record, the field list in tests/test_execution_history.py compared with the writer rather than extended, and any assertion that reads _counts, NOT_A_FINDING or the filing call's former defaults.
+  - (documenter) Bring the architecture document in line - the refile section's account of what was deliberately left out and its statement that story_inspection supplies no failed set; story-114's paragraph on the two defaults differing on purpose and its sentence on Report.min_severity; story-207's account of where the sentence is appended and where the mark is visible; the records paragraphs on the counts and on dedupe_ran - and add a section for this story.
+
+acceptance_criteria:
+  - The broad inspection's record and both run-time inspections' records and summary lines take their findings count from one derivation both producers reach - a drop that names something other than a finding an invocation produced, an invocation that wrote no findings artifact or an area suggestion the reader refused, is counted among the dropped and not among the findings - so the same outcome records the same findings count in either mode.
+  - Every record an inspection writes, in either mode and on every path that writes one - an inspection that was made, one that could not run, one whose file cap or bounds could not be used, one with nothing in scope - carries both dedupe_ran and inspection_made, and the code that writes an inspection record cannot be called in a way that leaves either out; the accounting and the completion filing records still carry neither.
+  - No derivation answers dedupe_ran true for an inspection that asked no filed query or inspection_made true for one that made no invocation; Report.dedupe_ran over a report holding no dedupe entries answers false.
+  - A brief the post-story inspection or the completion filing files under a key the local queue held failed before that filing gets a line in the run's events.log naming it as filed over a terminal failure, and a brief whose key was not held failed gets none; that line, the line for a brief that named no area and the line for a brief whose workflow was supplied are each written in one place both routes reach.
+  - Where the local queue could not be read, each run-time inspection and the completion filing says so in the run's events.log with the reason, so the absence of a refile line is not read as there having been none.
+  - A brief filed by hand over a key the local queue held failed is reported, beneath the key it was filed under, as filed over a terminal failure whose record the filing overwrote; a brief whose key was not held failed gets no such line; and the file-a-brief skill tells the assist agent to pass that line on.
+  - Each route resolves the floor once and takes that one value into whichever of the Inspector's prompt, the filing, the report and the record it has, and neither the report nor the filing call has a default that states or applies a floor nobody resolved; a report of an inspection that resolved no floor, its bounds refused, makes l5-inspect print no floor line.
+  - The broad record, each run-time inspection record that resolved a floor and the completion filing record carry it in a field both history schemas declare; the run-time summary line and the completion filing line state it on every line where one was resolved, including where it excluded nothing; a floor at the lowest severity the scale defines reads as no floor on every surface, l5-inspect's included, decided from the declared range; and a record or line of an inspection or filing that resolved no floor carries none.
+  - A finding the pre-stage inspection routes to the judging stage reaches that stage's findings record with the body the Inspector wrote, unchanged, still carrying the supplied workflow and its mark where one was supplied.
+  - The supplied-workflow sentence is on the filed brief exactly once on every route that files a supplied finding - the broad inspection, the post-story inspection and the completion filing, including a routed finding the verdict left - and a finding whose body already carries it is filed with it once.
+  - Under --dry-run, l5-inspect's block of briefs that named no area, its block of briefs whose workflow was supplied and its note beneath a brief filed over a terminal failure say what would be filed rather than claiming a filing; on a run that files they say what they say today.
+  - Every docstring, comment, schema description, skill passage and architecture-document section the tasks name describes what the code now does and nothing it no longer does.
+
+technical_plan:
+  implementation_steps:
+    - In orchestration/inspection.py, declare beside the drop reasons the reasons that name something other than a finding (NO_ARTIFACT, UNUSABLE_SUGGESTION) and one function returning a report's findings, filed and dropped counts; have record take its three counts from it. In orchestration/story_inspection.py, have _summary and _report take their counts from it, and remove _counts' own derivation and NOT_A_FINDING's own tuple, keeping either name only as a reference to inspection's.
+    - Make Report.dedupe_ran false when its dedupe holds no entries. Derive inspection_made false wherever no invocation was made, in record and wherever the run-time record derives it. Separate the run-time inspection record's write from _say's accounting and filing uses so that the writer of an inspection record takes dedupe_ran and inspection_made with no default, or derives them from the report it describes, and have every call site that writes an inspection record pass or derive them.
+    - Read the local queue once in the run-time inspection, where _invoke reads it for inspect_scope now, and make that index available to the caller; pass failed=index.failed to _inspect_after_story's file_findings call. In _file_at_completion, read inspection.local_index immediately before file_findings and pass failed= from it. Where an index's read is false, write one events.log note carrying its reason on that route - for the inspections in _report, which both share.
+    - Write one function in orchestration/story_inspection.py that, given a label and a Report, writes the per-brief notes - no area named from Report.unnamed_areas, workflow supplied from Report.supplied_workflows, filed over a terminal failure from one Report-level derivation over the filed briefs' refiled_over_failure beside supplied_workflows - and call it from _report and _file_at_completion in place of their copies.
+    - In orchestration/brief_filing.py, record on Outcome whether local_state answered outbox.FAILED for the brief's own key, the one enqueue writes, before the enqueue; in report, print beneath the key line that the brief was filed over a terminal failure and that this filing overwrote the failed entry's attempts and last error. In plugin/skills/file-a-brief/SKILL.md step 5, tell the agent to pass that line on.
+    - Make file_findings' min_severity keyword-only with no default and Report.min_severity default to None, meaning no floor was resolved; Bounds keeps its own default, since bounds() always passes the value. The refused-bounds report inspect returns then carries no floor. In scripts/l5-inspect, print the floor line only for a report carrying one, and decide "no floor" from inspection.MIN_SEVERITY_RANGE's lowest value rather than a literal.
+    - Add a min_severity keyword to append_event in orchestration/story_coordinator.py, with its entry in the optional mapping and a comment, and declare min_severity in schemas/execution-history.schema.json and on inspection-log.jsonl in schemas/cross-run-history.schema.json, each description saying it is the floor the inspection ran under or the filing applied and is absent where none was resolved; correct the sentences in both schemas that say a filing record carries filed and dropped and nothing else an inspection carries. Have record write min_severity where the report carries one, the run-time inspection record carry the report's floor, and _file_at_completion carry its resolved bound's floor on its filing record. Compose the floor clause once in orchestration/story_inspection.py, reading "no floor" from the declared range, and append it in _summary and on the completion filing line.
+    - In orchestration/inspection.py, stop with_supplied_workflow appending the sentence; in payload, which every filing builds a brief's payload through, append SUPPLIED_WORKFLOW_SENTENCE formatted with the finding's workflow to a body that is text, where the finding carries the WORKFLOW_SUPPLIED mark and the body does not already carry that sentence. Restate the comment above write_findings in _inspect_before_stage.
+    - In scripts/l5-inspect, word the no-area heading, the supplied-workflow heading and the refile note for a dry run from the same dry_run the filed list's verb reads.
+    - Correct the statements the tasks name, then write and adapt the validation, then the architecture document, as their tasks say.
+  likely_file_changes:
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: The one count derivation and the reasons that are not findings, record's counts and floor, Report's floor default and dedupe_ran, inspection_made derived false for no invocation, file_findings' required floor, the sentence moved from with_supplied_workflow to payload, and the comments and docstrings that state these.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: Inspection's count in _summary and _report, an inspection-record writer that cannot omit either boolean, the floor on the run-time and completion lines and records, the failed keys handed to both filings, the unreadable-queue note, one function for the per-brief notes, and the routed-site comment.
+    - file: orchestration/brief_filing.py
+      stage: implementer
+      reason: Whether the brief's own key was held failed, carried on Outcome and said beneath the key in report, with the module docstring and Outcome's.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: append_event's min_severity keyword, its entry in the optional mapping and its comment.
+    - file: scripts/l5-inspect
+      stage: implementer
+      reason: No floor line for a report that resolved none, "no floor" read from the declared range, the dry-run wording of the no-area, supplied-workflow and refile lines, and the docstring.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: min_severity declared on inspection-log.jsonl, and the descriptions that tell a filing record apart by its fields.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: min_severity declared on an entry, and the description saying a filing entry carries filed and dropped and nothing else an inspection carries.
+    - file: plugin/skills/file-a-brief/SKILL.md
+      stage: implementer
+      reason: Step 5 tells the assist agent to pass on the line saying a brief was filed over a terminal failure.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The refile, floor, supplied-workflow and record sections the documenter's task names, and a section for this story.
+    - file: tests/test_a_refile_over_a_failure_is_reported.py
+      stage: tester
+      reason: The post-story, completion and hand-filing refile cases, the unreadable queue, and the dry-run refile note.
+    - file: tests/test_an_inspection_records_what_it_cost.py
+      stage: tester
+      reason: The count rule over an outcome the two rules disagree on, and the broad record's findings assertion restated for the one rule.
+    - file: tests/test_a_failed_dedupe_is_visible.py
+      stage: tester
+      reason: Both booleans on every record path, the derivation over no dedupe entries, and an inspection record that cannot be written without them.
+    - file: tests/test_what_the_inspector_files_is_not_noise.py
+      stage: tester
+      reason: The floor on lines and records, the refused-bounds report, the declared-range reading, and the scan of where the floor may be handed admitting the record.
+    - file: tests/test_a_finding_missing_only_its_workflow_is_filed.py
+      stage: tester
+      reason: The routed body unedited, the sentence once on every filed route, and the supply test restated now that the supply appends no sentence.
+    - file: tests/test_the_assist_agent_files_a_brief.py
+      stage: tester
+      reason: The hand-filing refile line and its control.
+    - file: tests/test_execution_history.py
+      stage: tester
+      reason: The typed copy of the schema's field list rewritten to compare the schema with append_event, read from both, rather than extended with the new field.
+    - file: tests/test_a_brief_names_its_area.py
+      stage: tester
+      reason: Its references to the count that moved, and the dry-run wording of the no-area heading.
+
+scope:
+  modify:
+    - orchestration/inspection.py
+    - orchestration/story_inspection.py
+    - orchestration/brief_filing.py
+    - orchestration/story_coordinator.py
+    - scripts/l5-inspect
+    - schemas/cross-run-history.schema.json
+    - schemas/execution-history.schema.json
+    - plugin/skills/file-a-brief/SKILL.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - schemas/story-brief.schema.json (the brief contract - what a finding must carry to be filed - must not change, and its account of the supplied workflow, marked in the brief's body and in the record of what was filed, stays true because the filed brief still carries the sentence)
+    - orchestration/story_brief.py (the identity a brief is filed under and the payload's shape must not move, so no brief filed before this story refiles under a different key)
+    - orchestration/outbox.py (the local index, the per-key state and the enqueue are read as they are - a failed entry stays evidence that suppresses nothing, and the enqueue keeps writing a whole entry at the key)
+    - prompts/inspector.md (its account of what becomes of an omitted workflow - supplied, and marked in the brief's own body, the record of what was filed and the line the report prints - stays true, and the floor block it renders must not change)
+    - prompts/story-verifier.md and prompts/refactor-verifier.md (their account of the routed findings as the Inspector's reading is what this story makes true again, and neither names the sentence or the floor)
+    - orchestration/run_status.py (what l5-status shows for a failed key, its last error beside it, must not change; the refile report is how a developer learns that record was overwritten)
+    - schemas/harness-config.schema.json and templates/config.yaml (what inspect_min_severity means, its default and that it applies before the cap must not change; this story changes where the floor is stated, not what it decides)
+    - README.md (its account of a supplied workflow, filed with the configured one supplied and marked, stays true)
+    - orchestration/brief_fetch.py (refusing a brief fetched for planning that names no workflow must not change)
+
+verification_requirements:
+  - Each acceptance criterion is held by an assertion that reaches no model, driving the routes through the existing fake-runner fixtures or calling the functions directly.
+  - Each new assertion fails on the code at the story's base - the count over an outcome the two rules disagree on, a scope whose invocations wrote no findings artifact beside a malformed finding that is counted; the refile lines with a failed entry planted through the queue's own transitions, beside the same finding whose key was not held failed; the omitted boolean, which at the base writes a record lacking the field; the derivation over no dedupe entries; the floor field and lines; the refused-bounds report, which at the base prints the harness default; the routed body, which at the base carries the sentence; and the dry-run wording.
+  - No test holds a configured value or a shipped vocabulary - the floor is read from where it is declared and fixtures choose their own, and the history field list is compared with the writer rather than extended.
+  - The key a brief is filed under and the brief schema are unchanged against the story's base, checked once against this story's revisions rather than by a standing test.
+  - The statements the tasks name match the code, judged by reading; no test checks prose.
+  - The suite is judged from the coordinator's recorded suite run and clean-clone check.
+
+constraints:
+  - The coordinator stays deterministic and makes no model call.
+  - What each route files and drops, and under which reason, is unchanged; the failed set stays evidence that decides nothing.
+  - The supply and its mark stay on every route, every drop stays, and every report surface keeps its supplied-workflow line with the words it carries on a run that files.
+  - Both run-time inspections and the completion filing stay total - nothing added may block, delay or refuse a run, and the new read of the local queue is guarded like everything else on those routes.
+  - orchestration/story_coordinator.py changes only by append_event gaining the floor keyword and its comment.
+  - One derivation each for the findings count, the per-brief notes, the floor's wording on the run-time lines and the reading of "no floor".
+  - New validation is built on the existing helpers - the failed-entry planting in tests/test_a_refile_over_a_failure_is_reported.py, the run drivers in tests/test_a_completed_story_is_inspected.py, the pre-stage fixtures in tests/test_a_finding_missing_only_its_workflow_is_filed.py and tests/test_one_defect_found_on_several_attempts_is_filed_once.py, and the hand-filing fixtures in tests/test_the_assist_agent_files_a_brief.py - rather than on copies of them.
+  - A test module that reads a shipped artifact for the first time is declared in tests/test_baseline_honesty.py's reader lists in the same story.
+
+gaps_left:
+  - A run-time inspection record does not say which run-time inspection wrote it - the one made before the judging stage or the one made after a completed story - so the two stay indistinguishable in the permanent record (the developer chose not to fold the brief filed under 276, which already covers this beside the cost record's reason and workflows declaring an inspection on two stages, because folding it would roughly double this story; it waits on a decision the developer chooses not to make now)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 22:33:24
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 298

@@ -312,6 +312,16 @@ AREA_SUGGESTIONS = "area_suggestions"
 LOST_BY_THE_QUEUE = "lost by the queue"
 NO_ARTIFACT = "no findings artifact"
 
+#: The drop reasons that name something other than a finding an invocation
+#: produced, so a count of findings does not count them: an invocation that
+#: wrote no findings artifact at all, and an area suggestion the reader refused
+#: — a suggestion reaches no brief and is not a finding whether or not it was
+#: usable. Declared here, beside the drop vocabulary it names, and read by
+#: `counts`, the one derivation of how many findings an inspection had: the
+#: broad record and both run-time records count from it, so the same outcome
+#: records the same findings count in either mode.
+NOT_A_FINDING = (NO_ARTIFACT, UNUSABLE_SUGGESTION)
+
 #: The key the supply below records on a finding it supplied a workflow into.
 #: Recorded on the finding itself rather than beside it because the finding is
 #: what travels: a narrow inspection writes its findings into a run-directory
@@ -319,19 +329,28 @@ NO_ARTIFACT = "no findings artifact"
 #: would be lost between the reading and the filing — and the one fact that
 #: makes a supplied brief distinguishable, that the Inspector named no workflow,
 #: is destroyed by the supply itself. `file_findings` reads it onto the `Filed`
-#: record. It reaches the filed payload as a consequence of the payload being
-#: the brief, which is honest and is routed on by nothing: no check, verdict,
-#: dedupe or identity reads it, and the brief schema admits it like any other
-#: property it does not declare.
+#: record, and `payload` reads it to append the sentence below where the
+#: finding becomes a filed brief. It reaches the filed payload as a consequence
+#: of the payload being the brief, which is honest and is routed on by nothing:
+#: no check, verdict, dedupe or identity reads it, and the brief schema admits
+#: it like any other property it does not declare. A finding the pre-stage
+#: inspection routes to the judging stage carries it too, beside the workflow
+#: that was supplied, so that stage can see which of the Inspector's findings
+#: named none.
 WORKFLOW_SUPPLIED = "workflow_supplied"
 
-#: Appended to the body of a finding the harness supplied a workflow into, so
-#: the person who meets the brief on a board meets the mark on the brief's own
-#: text rather than only in a run's record. It says the choice was not the
+#: Appended to the body of a filed brief whose workflow the harness supplied,
+#: so the person who meets the brief on a board meets the mark on the brief's
+#: own text rather than only in a run's record. It says the choice was not the
 #: Inspector's and that it may be changed, because that is what makes supplying
 #: safe: a workflow is a pick between two named options a human reviews anyway,
 #: and correcting one costs a word where a finding thrown away over a missing
-#: one costs the whole review.
+#: one costs the whole review. It is appended where the finding becomes a
+#: filed brief, in `payload`, and nowhere earlier: a finding routed to the
+#: judging stage reaches it in the Inspector's own words, and this sentence is
+#: written for someone planning a brief. A body that already carries it — a
+#: finding a run directory written before this was moved holds — is filed with
+#: it once.
 SUPPLIED_WORKFLOW_SENTENCE = (
     "The harness supplied this brief's workflow ({workflow}): the finding named "
     "none, so the workflow this target's configuration declares was filled in "
@@ -536,8 +555,40 @@ def payload(finding: dict, scope: Scope) -> dict:
     inspection's briefs carry. It is payload either way and never identity, so
     a finding filed under one and rediscovered under the other collapses onto
     one key.
+
+    This is where a finding becomes a filed brief, and every filing — the broad
+    inspection, the post-story inspection and the completion filing, a routed
+    finding the verdict left among them — reaches it through `file_findings`,
+    so it is where `SUPPLIED_WORKFLOW_SENTENCE` is appended: once, to a body
+    that is text, for a finding carrying the `WORKFLOW_SUPPLIED` mark, and not
+    where the body already carries the sentence.
     """
-    return story_brief.payload(finding, scope.origin or scope.path)
+    return story_brief.payload(_with_supplied_sentence(finding),
+                               scope.origin or scope.path)
+
+
+def _with_supplied_sentence(finding: dict) -> dict:
+    """The finding with the supplied-workflow sentence on its body, once.
+
+    Only for a finding the supply marked, and only where the body is text: a
+    body of another type is the schema's to refuse, and appending to it would
+    be this function deciding what that value meant. A body already carrying
+    the sentence for this workflow is left as it is, so a finding held in a run
+    directory written before the sentence moved here is filed with it once.
+    Appended rather than prepended: the opening paragraphs are what a person
+    reads first and are the Inspector's account of the work, and this is a note
+    about how the brief was filed. A new dict rather than an edit, so the
+    finding the caller holds stays what it was.
+    """
+    if not _supplied(finding):
+        return finding
+    body = finding.get("body")
+    if not isinstance(body, str):
+        return finding
+    sentence = SUPPLIED_WORKFLOW_SENTENCE.format(workflow=finding.get("workflow"))
+    if sentence in body:
+        return finding
+    return {**finding, "body": body.rstrip() + "\n\n" + sentence}
 
 
 # --------------------------------------------------------------------------
@@ -599,14 +650,16 @@ class Filed:
     #: none.
     area: str = ""
     #: Whether the local queue held this brief's key in the terminal failed
-    #: state when the inspection began. Evidence that filing this identity has
-    #: been tried and keeps failing — `enqueue` overwrites the whole entry, so
-    #: the attempt count and the last error do not survive the refile and this
-    #: is the only place a developer meets that fact. It decides nothing: the
-    #: brief is filed either way, and the mark is taken from the index read
-    #: before any filing, so a key this same inspection just overwrote is still
-    #: reported as a refile. Defaulted so every existing construction stays
-    #: valid.
+    #: state before the filing that wrote it. Evidence that filing this
+    #: identity has been tried and keeps failing — `enqueue` overwrites the
+    #: whole entry, so the attempt count and the last error do not survive the
+    #: refile and this is the only place a developer meets that fact. It
+    #: decides nothing: the brief is filed either way. Every route that files
+    #: hands `file_findings` the failed keys from a read made before it files —
+    #: the broad and post-story inspections from the read they make before
+    #: invoking, the completion filing from a read made immediately before it
+    #: files — so a key this same filing just overwrote is still reported as a
+    #: refile. Defaulted so every existing construction stays valid.
     refiled_over_failure: bool = False
     #: Whether the harness supplied this brief's workflow rather than the
     #: Inspector choosing it. The record of what was filed, beside the brief's
@@ -638,11 +691,42 @@ def was_made(dropped) -> bool:
 
     An inspection that made no invocation at all — a bound it could not obey,
     nothing in scope — has no such drop, so this answers true of it. That is
-    why its callers state their own case rather than deriving it from here: a
-    caller that made no invocation knows it, and this answers the narrower
-    question of whether an invocation that was made delivered.
+    why it answers the narrower question of whether an invocation that was
+    made delivered, and why a record never takes its `inspection_made` from
+    here alone: `Report.inspection_made` asks this and whether any invocation
+    was made, and a caller that made none states false.
     """
     return not any(one.reason == NO_ARTIFACT for one in dropped)
+
+
+def counts(report) -> tuple[int, int, int]:
+    """How many findings an inspection had, how many it filed, how many it
+    dropped.
+
+    The one derivation of the three counts, which the broad record, the
+    run-time summary line and the run-time record all take theirs from, so the
+    same outcome records the same findings count in either mode. Every drop is
+    counted as dropped; a drop whose reason is in `NOT_A_FINDING` — an
+    invocation that wrote no findings artifact, an area suggestion the reader
+    refused — is not counted as a finding, because it is not one.
+    """
+    dropped = tuple(report.dropped)
+    findings = len(report.filed) + sum(
+        1 for one in dropped if one.reason not in NOT_A_FINDING
+    )
+    return findings, len(report.filed), len(dropped)
+
+
+def no_floor(min_severity: int) -> bool:
+    """Whether a floor at this severity excludes nothing.
+
+    Decided from the declared range rather than a literal: a floor at the
+    lowest severity the scale defines files every finding, so it is no floor,
+    and every surface that states a floor — the Inspector's prompt, the
+    terminal report, the run's own lines — reads it that way through this.
+    """
+    lowest, _ = MIN_SEVERITY_RANGE
+    return min_severity <= lowest
 
 
 def not_made_detail(dropped) -> str:
@@ -769,11 +853,16 @@ class Report:
     #: How many files were in scope across every invocation. What a cost means
     #: depends on how much was read, so the two are reported together.
     scope_files: int = 0
-    #: The severity floor this inspection ran under, carried so the report can
-    #: say it on every inspection including one where the floor excluded
-    #: nothing: a bound that is silent when it dropped nothing is
-    #: indistinguishable from a bound that is not there.
-    min_severity: int = DEFAULT_MIN_SEVERITY
+    #: The severity floor this inspection ran under — the one value its bounds
+    #: resolved, which its Inspector was told and its filing applied — carried
+    #: so the report can say it on every inspection including one where the
+    #: floor excluded nothing: a bound that is silent when it dropped nothing
+    #: is indistinguishable from a bound that is not there. None is an
+    #: inspection that resolved no floor — its bounds refused, nothing in
+    #: scope — and such a report states none. Defaulted to None rather than to
+    #: the harness's floor, because a default here would state a floor nobody
+    #: resolved.
+    min_severity: int | None = None
     #: What the invocations could name no area for, as they wrote it. Carried
     #: to the report because both report surfaces print it beside the briefs it
     #: is about, and filed by nothing: see `AreaSuggestion`.
@@ -867,15 +956,44 @@ class Report:
         return tuple(brief for brief in self.filed if brief.workflow_supplied)
 
     @property
+    def refiled_over_failures(self) -> tuple[Filed, ...]:
+        """Each filed brief whose key the local queue held failed before the
+        filing that wrote it.
+
+        One derivation beneath every surface that says so, beside
+        `supplied_workflows` and for its reason: the run's own events.log and
+        the terminal report say the same thing on the same terms. Like that
+        one it needs no gate, because a brief filed over a failure is evidence
+        of itself.
+        """
+        return tuple(brief for brief in self.filed if brief.refiled_over_failure)
+
+    @property
     def dedupe_ran(self) -> bool:
-        """Whether every scope's filed query answered.
+        """Whether a filed query was asked and every scope's answered.
 
         A statement about the filed query alone, deliberately: the local index
         is a subset that knows only what this machine filed, so a duplicate
         filed elsewhere is invisible to it and reading it successfully does not
         make dedupe complete.
+
+        False over a report holding no dedupe entries: an inspection that asked
+        no filed query — a bound it could not obey, nothing in scope — did not
+        run dedupe, and the vacuous true an empty list would give says it did.
         """
-        return all(one.ran for one in self.dedupe)
+        return bool(self.dedupe) and all(one.ran for one in self.dedupe)
+
+    @property
+    def inspection_made(self) -> bool:
+        """Whether an invocation was made and every invocation delivered.
+
+        False where no invocation was made at all — the vacuous true
+        `was_made` gives over no drops would say an inspection nobody invoked
+        was made — and false where an invocation produced no findings
+        artifact, which is `was_made`'s own question. The one derivation every
+        inspection record takes this from where it holds a report.
+        """
+        return self.invocations > 0 and was_made(self.dropped)
 
 
 @dataclass
@@ -936,7 +1054,10 @@ class Bounds:
 
     `min_severity` is the lowest severity this inspection files, defaulted here
     to the harness default so that every construction that predates it stays
-    valid and resolves to what a target with the key unset gets.
+    valid and resolves to what a target with the key unset gets. `bounds`
+    always passes the value it resolved, so this default decides nothing a
+    route states: the floor each route hands its Inspector, its filing, its
+    report and its record is the one read off here.
     """
 
     max_findings: int
@@ -1064,8 +1185,7 @@ def _severity_floor_block(min_severity: int) -> str:
     Telling the invocation is not the enforcement: `file_findings` is, and this
     block only saves the effort.
     """
-    lowest, _ = MIN_SEVERITY_RANGE
-    if min_severity <= lowest:
+    if no_floor(min_severity):
         return ("There is no severity floor on this inspection. A finding is "
                 "filed whatever its severity, so write a brief for anything "
                 "worth reporting.")
@@ -1260,7 +1380,7 @@ def _area(finding) -> str:
 
 def with_supplied_workflow(finding, workflow: str):
     """The finding as the loop works with it: a workflow supplied where it named
-    none, marked as supplied, and its body saying so.
+    none, and marked as supplied.
 
     A finding complete in every other respect used to be thrown away whole over
     this one field — the defect, the evidence, the severity and the paths with
@@ -1284,23 +1404,16 @@ def with_supplied_workflow(finding, workflow: str):
     wrote stays what it wrote, and anything this cannot read — a finding that is
     not an object at all — comes back untouched for the validation below to
     refuse.
+
+    The body is left exactly as the Inspector wrote it. The sentence saying the
+    workflow was supplied is written for someone planning the brief, so it is
+    appended where the finding becomes a filed brief, in `payload`; a finding
+    the pre-stage inspection routes to the judging stage reaches that stage in
+    the Inspector's own words, carrying the supplied workflow and the mark.
     """
     if not isinstance(finding, dict) or "workflow" in finding:
         return finding
-    supplied = {**finding, "workflow": workflow, WORKFLOW_SUPPLIED: True}
-    body = finding.get("body")
-    if isinstance(body, str):
-        # Appended rather than prepended: the opening paragraphs are what a
-        # person reads first and are the Inspector's account of the work, and
-        # this is a note about how the brief was filed. A body that is not text
-        # is left as it is — the finding is dropped as malformed for it below,
-        # and a sentence appended to a value of some other type would be this
-        # function deciding what that value meant.
-        supplied["body"] = (
-            body.rstrip() + "\n\n"
-            + SUPPLIED_WORKFLOW_SENTENCE.format(workflow=workflow)
-        )
-    return supplied
+    return {**finding, "workflow": workflow, WORKFLOW_SUPPLIED: True}
 
 
 def _supplied(finding) -> bool:
@@ -1653,7 +1766,7 @@ def capped(found: list, max_findings: int):
 
 
 def file_findings(target_root: Path, found: list, max_findings: int, *,
-                  min_severity: int = 1, dry_run: bool = False,
+                  min_severity: int, dry_run: bool = False,
                   failed: frozenset = frozenset(), reported=(),
                   harness_root: Path | None = None,
                   kinds_file: Path | None = None):
@@ -1671,21 +1784,27 @@ def file_findings(target_root: Path, found: list, max_findings: int, *,
     **before** the cap so that a finding the floor excluded is never reported as
     having been crowded out — the cap may not even have been reached — and so
     that the cap spends its places on findings that were going to be filed. It
-    defaults to 1, which is no floor at all, so every construction that predates
-    it files exactly what it filed before; the callers that have a resolved
-    bound pass it, and both producers reach filing through here, so neither can
-    diverge on it.
+    is required and has no default: every caller holds the bound its route
+    resolved and hands that one value over, so the floor a filing applies is
+    the floor its report and its record state, and no call can apply a floor
+    nobody resolved.
+
+    Each brief's payload is built by `payload`, which is where a supplied
+    workflow's sentence is appended, so every route that files a supplied
+    finding files it with the sentence once.
 
     `dry_run` reports exactly what an ordinary call would file and enqueues
     nothing: the floor and the cap are applied identically and only the call
     into the queue is not made.
 
-    `failed` is the keys the local queue held in the terminal failed state when
-    the inspection began, and it only marks what it files — nothing here drops
-    a finding on it, and a caller that supplies none files exactly what it
-    filed before the field existed. It is read from before any filing rather
-    than as the queue now stands, so a key this call has just overwritten with
-    a pending entry is still reported as a refile.
+    `failed` is the keys the local queue held in the terminal failed state
+    before this filing, and it only marks what it files — nothing here drops a
+    finding on it. Every route hands over the failed keys of a read it made
+    before filing: the broad and post-story inspections the read they make
+    before invoking, the completion filing one made immediately before it
+    files. It is read from before any filing rather than as the queue now
+    stands, so a key this call has just overwritten with a pending entry is
+    still reported as a refile.
 
     Filing a finding is enqueuing it under its own identity and carrying, in
     its queue entry, the keys of the other identities it may already be filed
@@ -2002,6 +2121,12 @@ def record(target_root: Path, config: dict, report: Report) -> Recorded:
     here decides where it goes. It names no work item, because a broad-mode
     inspection is not made by a run and has none.
 
+    Its counts come from `counts`, the derivation the run-time records share;
+    it carries the floor the inspection ran under where the report resolved
+    one; and it states both `dedupe_ran` and `inspection_made` on every line,
+    taken from the report, so neither is ever left out and neither answers a
+    vacuous true for an inspection that asked nothing or invoked nothing.
+
     It is committed because the cross-run history is versioned, so a record left
     in the working tree is a dirty tree the next run's pre-flight refuses on.
     The commit is `commit_record_paths`: staged by name, both return codes
@@ -2023,33 +2148,46 @@ def record(target_root: Path, config: dict, report: Report) -> Recorded:
     import story_coordinator
 
     try:
+        # The three counts from the one derivation the run-time records take
+        # theirs from, so a drop that is not a finding — an invocation that
+        # wrote no findings artifact, a refused area suggestion — is counted
+        # among the dropped and not among the findings in this mode as in
+        # those.
+        findings, filed, dropped = counts(report)
         entry = {
             "event": INSPECTION_EVENT,
             "timestamp": time.strftime(
                 story_coordinator.HISTORY_TIMESTAMP_FORMAT
             ),
             "mode": MODE_BROAD,
-            "findings": len(report.filed) + len(report.dropped),
-            "filed": len(report.filed),
-            "dropped": len(report.dropped),
+            "findings": findings,
+            "filed": filed,
+            "dropped": dropped,
             "scope_files": report.scope_files,
             "invocations": report.invocations,
             # Written on every line rather than only where dedupe failed, so a
             # false is distinguishable from a line written before the field
             # existed. It is the whole of what makes "which inspections ran
             # without dedupe" a question one read of a tracked file answers,
-            # once the report this printed has scrolled away.
+            # once the report this printed has scrolled away. False where no
+            # filed query was asked at all, which is `Report.dedupe_ran`'s own
+            # reading of a report holding no dedupe entries.
             "dedupe_ran": report.dedupe_ran,
             # Written on every record for the reason `dedupe_ran` beside it
             # is: a boolean has a false to say, and absence would mean either
             # that or a line written before the field existed. False here is
-            # an inspection that was not made — every invocation for at least
-            # one scope came back with no findings artifact, twice — which is
-            # the thing this log could not previously be asked about, because
-            # such an inspection recorded zero findings and read as one that
-            # looked and found nothing.
-            "inspection_made": was_made(report.dropped),
+            # an inspection that was not made — no invocation was made, or
+            # every invocation for at least one scope came back with no
+            # findings artifact, twice — which is the thing this log could not
+            # previously be asked about, because such an inspection recorded
+            # zero findings and read as one that looked and found nothing.
+            "inspection_made": report.inspection_made,
         }
+        if report.min_severity is not None:
+            # The floor this inspection ran under, the one value its bounds
+            # resolved; absent where it resolved none, rather than a default
+            # nobody resolved.
+            entry["min_severity"] = report.min_severity
         if report.cost_usd is not None:
             # Absent where nothing was reported, rather than zero: the same
             # distinction the schema states, made here by not writing the key.

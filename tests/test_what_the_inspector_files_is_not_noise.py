@@ -51,7 +51,20 @@ Every absence asserted here carries a demonstration that it can fail:
   * "no second place builds the floor's drop" sits beside a planted source
     where a second function does, which the same scan reports;
   * "the run the floor emptied still completed" sits beside the same run under
-    no floor, which files what it dropped.
+    no floor, which files what it dropped;
+  * "a report whose bounds were refused prints no floor line" sits beside the
+    same report given each severity the scale defines, which gains exactly one
+    line for each;
+  * "a completion filing that resolved no floor states none" sits beside the
+    same filing under a floor it resolved, which states that floor on its line
+    and its record;
+  * "a producer handing the floor to the record and the line is not reported"
+    sits beside planted producers that file without it and partition on it,
+    which the same scan reports.
+
+Since story-242 the floor a route resolved is the one value its report, its
+record and its run-time line state, and a route that resolved none states
+none; those are held below beside what the floor files.
 
 Nothing here invokes a model: every inspection below goes through a fake
 runner, and every run below goes through a fake agent runner installed in its
@@ -60,19 +73,30 @@ place.
 from __future__ import annotations
 
 import ast
+import contextlib
+import dataclasses
+import inspect as introspection
+import io
 import shutil
 from pathlib import Path
 
 import pytest
 
+import conftest
 import harness_config
 import inspection
 import outbox
+import story_coordinator
 import story_inspection
 
 import test_inspection as producer
 import test_a_completed_story_is_inspected as after_story
+import test_an_inspection_records_what_it_cost as cost
+import test_the_post_story_inspection_reports_its_other_outcomes as reports
 from test_a_completed_story_is_inspected import harness  # noqa: F401
+from test_the_post_story_inspection_reports_its_other_outcomes import (  # noqa: F401
+    pre_stage_harness,
+)
 
 REPO_ROOT = producer.REPO_ROOT
 SCRIPTS = producer.SCRIPTS
@@ -604,6 +628,120 @@ def test_the_report_names_the_floors_exclusion_and_never_the_caps(tmp_path):
 
 
 # ==========================================================================
+# The floor stated is the floor resolved, and none where none was
+#
+# Since story-242 a report carries the one floor its bounds resolved, and a
+# report whose bounds were refused carries none: the report's own default no
+# longer states the harness floor for an inspection that never resolved one,
+# and the filing call has no default that could apply a floor nobody resolved.
+# Whether a floor is no floor is read from the declared severity range on
+# every surface, so the reading is shown moving with the range.
+# ==========================================================================
+
+
+def printed(report: inspection.Report) -> str:
+    """What `l5-inspect` prints for a report, through the real script."""
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        conftest.load_script("l5-inspect").report(report, report.dry_run)
+    return buffer.getvalue()
+
+
+def floor_lines(report: inspection.Report, floor: int) -> list[str]:
+    """The lines the script prints for `report` once it carries `floor` and
+    does not print for `report` as it is: the floor's own line, read as the
+    difference rather than by its wording."""
+    without = printed(report).splitlines()
+    return [line for line in printed(
+        dataclasses.replace(report, min_severity=floor)).splitlines()
+            if line not in without]
+
+
+def test_neither_the_report_nor_the_filing_call_defaults_to_a_floor():
+    """A default on either would state or apply a floor nobody resolved."""
+    assert inspection.Report().min_severity is None
+    parameter = introspection.signature(
+        inspection.file_findings).parameters[FLOOR_NAME]
+    assert parameter.default is introspection.Parameter.empty
+    assert parameter.kind is introspection.Parameter.KEYWORD_ONLY
+
+
+def test_a_refused_floor_resolves_no_floor_and_the_script_prints_no_floor_line(
+        tmp_path):
+    """An inspection whose bounds were refused resolved no floor, so its
+    report carries none and the script prints no floor line for it.
+
+    No floor line is shown at every severity the scale defines: setting each
+    on the same report adds exactly one line, which a report already printing
+    that floor's line could not gain — so the absence is the refused report's,
+    and each added line is the control that the reading sees a floor line
+    where there is one.
+    """
+    found = producer.inspecting(
+        tmp_path, name="a-refused-floor", act=producer.writes_nothing,
+        config=producer.configuration(**{MIN_SEVERITY_KEY: "zzz-no-severity"}))
+
+    assert found.invocations == []
+    assert found.report.min_severity is None
+    for floor in SEVERITIES:
+        added = floor_lines(found.report, floor)
+        assert len(added) == 1, (floor, added)
+
+
+def test_the_script_reads_no_floor_from_the_declared_range(monkeypatch):
+    """A floor at the lowest severity the declared range defines is printed as
+    no floor, and which severity that is moves with the range rather than
+    with a literal in the script.
+
+    Under the range as declared, the lowest severity and the middle one print
+    different floor lines; with the range's lowest moved to the middle one,
+    the middle one prints exactly what the lowest printed before.
+    """
+    lowest, highest = inspection.MIN_SEVERITY_RANGE
+    assert lowest == LOWEST and MIDDLE > lowest
+    bare = inspection.Report()
+    at_lowest = floor_lines(bare, lowest)
+    at_middle = floor_lines(bare, MIDDLE)
+    assert at_lowest != at_middle
+    assert names_a_severity("\n".join(at_lowest)) == []
+
+    monkeypatch.setattr(inspection, "MIN_SEVERITY_RANGE", (MIDDLE, highest))
+    assert floor_lines(bare, MIDDLE) == at_lowest
+
+
+def test_the_run_time_floor_clause_reads_no_floor_from_the_declared_range(
+        monkeypatch):
+    """The clause both run-time lines close with: nothing where no floor was
+    resolved, the floor named where it excludes something, and no floor at the
+    lowest severity of the declared range — moving with the range."""
+    clause = story_inspection.floor_clause
+    lowest, highest = inspection.MIN_SEVERITY_RANGE
+
+    assert clause(None) == ""
+    assert names_a_severity(clause(MIDDLE)) == [MIDDLE]
+    assert clause(lowest).strip()
+    assert names_a_severity(clause(lowest)) == []
+
+    at_lowest = clause(lowest)
+    monkeypatch.setattr(inspection, "MIN_SEVERITY_RANGE", (MIDDLE, highest))
+    assert clause(MIDDLE) == at_lowest
+
+
+def test_the_broad_record_carries_the_floor_the_inspection_ran_under(tmp_path):
+    """The broad record states the floor its bounds resolved, beside the
+    report that printed it, on an inspection where it excluded nothing."""
+    only_high = (producer.brief(slug=HIGH, severity=HIGHEST,
+                                confidence=producer.CONFIDENCES[-1]),)
+    found = inspecting_at(tmp_path, MIDDLE, name="broad-records-its-floor",
+                          findings=only_high)
+
+    assert found.dropped(BENEATH_THE_FLOOR) == ()
+    assert found.report.min_severity == MIDDLE
+    (record,) = cost.records(found.target)
+    assert record[FLOOR_NAME] == MIDDLE
+
+
+# ==========================================================================
 # The post-story producer applies the same floor, from the same key
 # ==========================================================================
 
@@ -678,6 +816,91 @@ def test_a_floor_that_excludes_every_finding_still_completes_the_run(
     assert inspector.invocations, "the inspection never ran"
     assert filed_by(target) == []
     assert f"{BENEATH_THE_FLOOR}: 1" in after_story.inspection_line(target)
+
+
+def post_story_record(target: Path) -> dict:
+    """The post-story inspection's own entry in the run's structured history."""
+    (entry,) = [one for one in story_coordinator.load_history(
+        after_story.run_dir_of(target))
+        if one["event"] == inspection.INSPECTION_EVENT]
+    return entry
+
+
+@pytest.mark.parametrize("floor", [MIDDLE, LOWEST],
+                         ids=["a-floor-that-excluded-nothing", "no-floor"])
+def test_the_post_story_line_and_record_state_the_floor_it_ran_under(
+        floor, tmp_path, harness, monkeypatch):
+    """Stated wherever one was resolved, including where it excluded nothing:
+    every finding here is above it, so a line silent about the floor could
+    not be told from one whose bound is not there.
+
+    At the lowest severity the scale defines the line reads as no floor, and
+    names no severity; at the middle one it names that one. The record carries
+    the floor itself in both cases, and the history line is the same entry the
+    cross-run record is projected from.
+    """
+    target, _journal, code, _inspector, _runner = after_story.completing_run(
+        tmp_path, harness, monkeypatch, name=f"post-story-states-{floor}",
+        findings=[after_story.finding(1, severity=HIGHEST)],
+        **{MIN_SEVERITY_KEY: str(floor)})
+
+    assert code == 0
+    line = after_story.inspection_line(target)
+    assert BENEATH_THE_FLOOR not in line
+    clause = story_inspection.floor_clause(floor)
+    assert clause.strip()
+    assert line.endswith(clause), line
+    assert names_a_severity(clause) == ([] if floor == LOWEST else [floor])
+
+    assert post_story_record(target)[FLOOR_NAME] == floor
+    (record,) = [one for one in after_story.history_records(target)
+                 if "invocations" in one]
+    assert record[FLOOR_NAME] == floor
+
+
+@pytest.mark.parametrize("floor", [MIDDLE, LOWEST],
+                         ids=["a-floor-that-excluded-nothing", "no-floor"])
+def test_the_completion_filing_line_and_record_state_the_floor_it_applied(
+        floor, tmp_path, pre_stage_harness):
+    """The filing a run makes at its completion states the floor it applied,
+    on its line and its record, worded by the clause the inspection's summary
+    closes with."""
+    held = {**reports.SIBLING_FINDING, "severity": HIGHEST}
+    _target_root, run_dir = reports.filing_driven(
+        tmp_path, pre_stage_harness, f"completion-states-{floor}",
+        findings=(held,), **{MIN_SEVERITY_KEY: str(floor)})
+
+    line = reports.filed_line(run_dir)
+    assert BENEATH_THE_FLOOR not in line
+    clause = story_inspection.floor_clause(floor)
+    assert clause.strip()
+    assert line.endswith(clause), line
+
+    (record,) = [one for one in story_coordinator.load_history(run_dir)
+                 if one["event"] == story_inspection.FILED_EVENT]
+    assert record[FLOOR_NAME] == floor
+
+
+def test_a_completion_filing_that_resolved_no_floor_states_none(
+        tmp_path, pre_stage_harness):
+    """A filing whose bounds were refused files nothing and states no floor,
+    on its line or its record, rather than a default nobody resolved.
+
+    The control is the case above, where the same filing of the same held
+    finding under a floor it resolved states that floor in both places.
+    """
+    _target_root, run_dir = reports.filing_driven(
+        tmp_path, pre_stage_harness, "completion-resolves-no-floor",
+        findings=({**reports.SIBLING_FINDING, "severity": HIGHEST},),
+        **{MIN_SEVERITY_KEY: "zzz-no-severity"})
+
+    (record,) = [one for one in story_coordinator.load_history(run_dir)
+                 if one["event"] == story_inspection.FILED_EVENT]
+    assert FLOOR_NAME not in record
+    assert record["filed"] == 0
+    for floor in SEVERITIES:
+        assert story_inspection.floor_clause(floor) not in record["message"], \
+            (floor, record["message"])
 
 
 def test_the_post_story_entry_point_still_offers_no_way_to_stop_a_run():
@@ -772,6 +995,27 @@ def test_the_floor_builds_its_drop_in_one_place_and_both_producers_reach_it():
 
 FLOOR_NAME = "min_severity"
 
+#: Every call a producer may hand the floor it resolved to, by name: the shared
+#: filing call that applies it, the report that states it, and — since
+#: story-242 — the writers of the records that carry it and the one function
+#: that words it on a run-time line. Read off the functions themselves, so a
+#: rename fails here rather than leaving the scan below admitting a name
+#: nothing calls.
+FLOOR_CARRIERS = (
+    inspection.file_findings.__name__,
+    inspection.Report.__name__,
+    story_inspection._say_inspection.__name__,
+    story_inspection._say.__name__,
+    story_inspection.floor_clause.__name__,
+)
+
+
+def called_name(call: ast.Call) -> str:
+    """The name a call reaches, whether written bare or as an attribute."""
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    return getattr(call.func, "attr", "")
+
 
 def filing_calls(tree: ast.AST) -> list[ast.Call]:
     """Every call to the shared filing function in the tree."""
@@ -787,8 +1031,9 @@ def producers_not_handing_on_the_floor(source: str) -> set[str]:
 
     Two ways a producer can diverge, both reported here: it reaches the shared
     filing call without giving it the floor it resolved, or it mentions the
-    floor somewhere that is not an argument to the filing call or to the report
-    that states the floor the run used — which is what a partition of its own
+    floor somewhere that is not an argument to one of `FLOOR_CARRIERS` — the
+    filing call, the report and the records that state the floor the run used,
+    and the wording of it on a line — which is what a partition of its own
     would look like.
     """
     offenders: set[str] = set()
@@ -797,9 +1042,7 @@ def producers_not_handing_on_the_floor(source: str) -> set[str]:
             continue
         carriers = [inner for inner in ast.walk(node)
                     if isinstance(inner, ast.Call)
-                    and getattr(inner.func, "attr", "")
-                    in (inspection.file_findings.__name__,
-                        inspection.Report.__name__)]
+                    and called_name(inner) in FLOOR_CARRIERS]
         if any(FLOOR_NAME not in {keyword.arg for keyword in call.keywords}
                for call in filing_calls(node)):
             offenders.add(node.name)
@@ -824,13 +1067,16 @@ def test_every_producer_hands_the_resolved_floor_to_that_one_place():
     The invariant is about all of them and not about how many there are, so it
     is read over every filing call the module makes: each is given the floor,
     and every mention of the floor in the function making it is an argument it
-    hands on, to that call or to the report that states the floor the run ran
-    under. The behavioural half of this is the run above, where the key
-    configured on the target decides what a producer files.
+    hands on, to that call, to the report or the record that states the floor
+    the run ran under, or to the wording of it on a run-time line. The
+    behavioural half of this is the run above, where the key configured on the
+    target decides what a producer files.
 
     The control is a planted source carrying both divergences — a producer that
     files without the floor, and one that partitions on the floor itself —
-    which the same reading reports.
+    which the same reading reports, beside a producer that hands the same
+    floor to the filing, the record and the line and is not reported, so the
+    admission is of those carriers and not of any mention at all.
     """
     source = (REPO_ROOT / "orchestration" / "story_inspection.py").read_text(
         encoding="utf-8")
@@ -854,6 +1100,16 @@ def test_every_producer_hands_the_resolved_floor_to_that_one_place():
         f" if one.severity >= prepared.bound.{FLOOR_NAME}]\n"
         f"    return inspection.{inspection.file_findings.__name__}("
         f"root, kept, prepared.bound.max_findings,"
+        f" {FLOOR_NAME}=prepared.bound.{FLOOR_NAME})\n\n\n"
+        "def hands_it_on(prepared, found, run_dir):\n"
+        f"    filed = inspection.{inspection.file_findings.__name__}("
+        f"root, found, prepared.bound.max_findings,"
+        f" {FLOOR_NAME}=prepared.bound.{FLOOR_NAME})\n"
+        f"    line = 'filed' + {story_inspection.floor_clause.__name__}("
+        f"prepared.bound.{FLOOR_NAME})\n"
+        f"    {story_inspection._say.__name__}(run_dir, line, kind='k',"
+        f" {FLOOR_NAME}=prepared.bound.{FLOOR_NAME})\n"
+        f"    return {story_inspection._say_inspection.__name__}(run_dir, line,"
         f" {FLOOR_NAME}=prepared.bound.{FLOOR_NAME})\n"
     )
     assert producers_not_handing_on_the_floor(planted) == \

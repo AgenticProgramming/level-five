@@ -2345,6 +2345,7 @@ def append_event(
     invocations: int | None = None,
     dedupe_ran: bool | None = None,
     inspection_made: bool | None = None,
+    min_severity: int | None = None,
     routed: int | None = None,
     acted_on: int | None = None,
     abandoned: int | None = None,
@@ -2437,6 +2438,14 @@ def append_event(
         # record zero findings, which is indistinguishable from one that looked
         # and found nothing.
         "inspection_made": inspection_made,
+        # The severity floor an inspection ran under, or the floor a filing at
+        # a run's completion applied: the one value its bounds resolved, which
+        # the Inspector was told and the filing applied. Omitted when absent
+        # on the same terms as the counts above, and absent is an inspection
+        # or a filing that resolved no floor — bounds refused, nothing in
+        # scope, an inspection that could not run — rather than a default
+        # nobody resolved.
+        "min_severity": min_severity,
         # The accounting after a verdict: how many findings the pre-stage
         # inspection routed to the story, and how many of those the verdict
         # acted on. On the same omitted-when-None terms as the counts above;

@@ -170,11 +170,12 @@ def pre_stage_harness(tmp_path) -> Path:
 
 def pre_stage_run(tmp_path: Path, harness_root: Path, name: str, *,
                   findings, suggestions=None, inspector=Suggesting,
-                  runner=PreStageRunner) -> Run:
+                  runner=PreStageRunner, **config_keys) -> Run:
     """One completing run of the pre-stage fixture, with the fake installed
     in place of the guard the imported autouse fixture put there. The two
-    fakes are the classes above unless a case names its own."""
-    target_root = build_pre_stage_target(tmp_path / name)
+    fakes are the classes above unless a case names its own; `config_keys`
+    is whatever the target's configuration departs in."""
+    target_root = build_pre_stage_target(tmp_path / name, **config_keys)
     journal = tmp_path / f"{name}-journal.txt"
     inspecting = inspector(target_root, journal, findings=findings,
                            suggestions=suggestions)
@@ -503,14 +504,17 @@ def history_established(target_root: Path):
 
 def filing_driven(tmp_path: Path, harness_root: Path, name: str, *,
                   refused=(), suggestions=(), findings=(SIBLING_FINDING,),
-                  **config_keys) -> tuple[Path, Path]:
+                  before_filing=None, **config_keys) -> tuple[Path, Path]:
     """`file_at_completion` driven against a run directory whose final
     attempt's held artifact holds one area-less brief beside whatever
     suggestions and refusals the caller names. Returns the target and the run
     directory, named for the story so the record's segment is the story's.
 
     `findings` replaces that one brief for a caller filing others, or none;
-    `config_keys` is whatever the target's configuration departs in."""
+    `before_filing`, where given, is called with the target once the held
+    artifact is written and before the filing reads anything, so a caller can
+    put the target's queue in a state the filing then meets; `config_keys` is
+    whatever the target's configuration departs in."""
     target_root = build_pre_stage_target(tmp_path / name, **config_keys)
     run_dir = tmp_path / f"{name}-runs" / PRE_STAGE_STORY_ID
     run_dir.mkdir(parents=True)
@@ -520,6 +524,8 @@ def filing_driven(tmp_path: Path, harness_root: Path, name: str, *,
         area_suggestions=tuple(inspection.AreaSuggestion(**one)
                                for one in suggestions),
         refused_area_suggestions=tuple(refused))
+    if before_filing is not None:
+        before_filing(target_root)
     with history_established(target_root):
         answered = story_inspection.file_at_completion(
             run_dir, target_root, harness_config.load_config(target_root),
@@ -984,9 +990,10 @@ def test_a_swallowed_write_problem_is_the_cause_where_no_segment_file_holds_the_
     assert unwritten.detail == f"{NOT_WRITTEN}: {RAISED}", unwritten
     assert not_committed_notes(run_dir) == [expected_note(STORY_ID, unwritten)]
 
-    assert story_inspection._say(run_dir, "an earlier line", findings=0,
-                                 filed=0, dropped=0, scope_files=0,
-                                 invocations=0, dedupe_ran=False) == ""
+    assert story_inspection._say_inspection(
+        run_dir, "an earlier line", findings=0, filed=0, dropped=0,
+        scope_files=0, invocations=0, dedupe_ran=False,
+        inspection_made=False) == ""
     assert narrow_record_paths(target, config), "no record was written"
 
     landed = story_inspection.commit_record(
@@ -1023,9 +1030,10 @@ def test_a_raise_after_the_projection_leaves_a_record_that_is_committed(
 
     with monkeypatch.context() as patched:
         patched.setattr(builtins, "print", broken)
-        problem = story_inspection._say(
+        problem = story_inspection._say_inspection(
             run_dir, "the record line", findings=0, filed=0, dropped=0,
-            scope_files=0, invocations=0, dedupe_ran=False)
+            scope_files=0, invocations=0, dedupe_ran=False,
+            inspection_made=False)
 
     assert problem == PIPE_SAID, problem
     assert narrow_record_paths(target, config), "the projection wrote nothing"
@@ -1049,9 +1057,9 @@ def test_say_returns_the_swallowed_exceptions_text_and_nothing_on_success(
     the exception's text where the guard swallowed one."""
     run_dir = tmp_path / STORY_ID
     run_dir.mkdir()
-    assert story_inspection._say(run_dir, "fine", findings=0, filed=0,
-                                 dropped=0, scope_files=0, invocations=0,
-                                 dedupe_ran=False) == ""
+    assert story_inspection._say_inspection(
+        run_dir, "fine", findings=0, filed=0, dropped=0, scope_files=0,
+        invocations=0, dedupe_ran=False, inspection_made=False) == ""
     assert history_of.is_dir(), "the first append wrote no history"
 
     # The history taken away and a file put where the directory was, so the
@@ -1059,9 +1067,9 @@ def test_say_returns_the_swallowed_exceptions_text_and_nothing_on_success(
     shutil.rmtree(history_of)
     history_of.write_text("a file where the directory should be\n",
                           encoding="utf-8")
-    problem = story_inspection._say(run_dir, "not fine", findings=0, filed=0,
-                                    dropped=0, scope_files=0, invocations=0,
-                                    dedupe_ran=False)
+    problem = story_inspection._say_inspection(
+        run_dir, "not fine", findings=0, filed=0, dropped=0, scope_files=0,
+        invocations=0, dedupe_ran=False, inspection_made=False)
     assert problem, "the guard swallowed nothing"
     assert str(history_of) in problem, problem
     # The line itself reached events.log both times: the failure is the
@@ -1189,9 +1197,10 @@ def test_a_landed_commit_adds_no_note(target, tmp_path, history_of):
     run_dir = tmp_path / STORY_ID
     run_dir.mkdir()
     config = harness_config.load_config(target)
-    assert story_inspection._say(run_dir, "the record line", findings=0,
-                                 filed=0, dropped=0, scope_files=0,
-                                 invocations=0, dedupe_ran=False) == ""
+    assert story_inspection._say_inspection(
+        run_dir, "the record line", findings=0, filed=0, dropped=0,
+        scope_files=0, invocations=0, dedupe_ran=False,
+        inspection_made=False) == ""
 
     recorded = story_inspection.commit_record(run_dir, target, config,
                                               STORY_ID)
