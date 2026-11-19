@@ -1,7 +1,26 @@
 #!/usr/bin/env python3
 """Execute an approved story through the story workflow.
 
-Usage: l5-run <story-id> [--stage <stage>] [--base <branch>]
+Usage: l5-run [<brief-key>] [--story <number-or-id>] [--stage <stage>] [--base <branch>]
+
+A story is named by the brief it was planned from: `l5-run 464` runs the story
+planned from brief 464. The key is put once to the target's filed-query command,
+which may answer the canonical key its tracker records, and the story whose
+recorded brief key is that canonical key, or the key as typed, is the one run;
+where the command cannot answer, the key is matched as typed and this says why.
+Only stories this clone knows are searched. A story is named by its number with
+--story instead (`--story 239` or `--story story-239`), which also reaches a
+story planned in another clone and never fetched here; --story and a brief key
+together are refused, and a story id given without --story is looked up as a
+brief key like any other. No story found, or more than one, is refused before
+anything runs, naming each one found and its --story form.
+
+Named nothing, at a terminal, this lists every story it could act on — waiting
+for approval, approved and not yet run, stopped or paused — named by its brief
+with its number in parentheses, to choose from with the arrow keys: Enter runs
+the chosen story by its number and Escape leaves, successfully, having run
+nothing. Without a terminal this prints its usage and fails.
+
 The target repository is found by walking up from the current directory
 to the nearest .harness/config.yaml.
 
@@ -21,10 +40,10 @@ The source directories are only read from — removing a worktree leaves
 them alone — and a word with no root inside the tree links nothing and
 refuses nothing.
 
-A story whose artifact is not in this tree is not refused for that. It is
-the ordinary state of a clone that did not plan the story, because
-planning pushes its artifact on the story branch and removes its own
-worktree; the branch is fetched and the artifact read from it.
+A story whose artifact is not in this tree is not refused for that when it is
+named with --story. It is the ordinary state of a clone that did not plan the
+story, because planning pushes its artifact on the story branch and removes its
+own worktree; the branch is fetched and the artifact read from it.
 
 A run whose state.json says it escalated, or that it paused — because
 capacity ran out, or because a stage's agent could not log in — resumes at
@@ -46,7 +65,8 @@ inspected again before it next reaches that stage.
 
 --base declares what a new story branch is cut from. Unstated, it is the
 repository's own default branch, and the coordinator refuses a run that
-would cut the branch from somewhere else.
+would cut the branch from somewhere else. --stage and --base apply to
+whichever story runs, however it was named.
 
 A run that completes pushes its story branch once its last commit is made,
 to the remote the repository resolves for that branch, never forcing and
@@ -81,8 +101,11 @@ pushed exactly as planning would have done it, published onto the item its
 committed artifact names, and then the run starts there. With no terminal
 nothing is asked: the run is refused, naming where the plan is and saying, in
 the sentence planning prints too, the command that offers it from a terminal.
-A story with no such plan runs exactly as it did before. All of that lives in orchestration; this script makes one call into
-it, passing --base through, before the run.
+A story with no such plan runs exactly as it did before.
+
+All of that lives in orchestration: this script parses its arguments, hands a
+brief key to story_lookup and a bare invocation to story_picker, and then makes
+one call into the run-time approval, passing --base through, before the run.
 """
 import sys
 from pathlib import Path
@@ -90,37 +113,86 @@ from pathlib import Path
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
+import brief_key  # noqa: E402
 import harness_config  # noqa: E402
 import plan_approval  # noqa: E402
+import plan_run_offer  # noqa: E402
 import story_coordinator  # noqa: E402
+import story_ids  # noqa: E402
+import story_lookup  # noqa: E402
+import story_picker  # noqa: E402
+
+PROCESS = "l5-run"
+
+
+def usage() -> int:
+    print(__doc__.strip(), file=sys.stderr)
+    return 1
 
 
 def main() -> int:
     argv = sys.argv[1:]
-    options: dict[str, str | None] = {"--stage": None, "--base": None}
+    story_option = brief_key.STORY_OPTION
+    options: dict[str, str | None] = {"--stage": None, "--base": None, story_option: None}
     positional = []
     index = 0
     while index < len(argv):
         if argv[index] in options:
             if index + 1 >= len(argv):
-                print(__doc__.strip(), file=sys.stderr)
-                return 1
+                return usage()
             options[argv[index]] = argv[index + 1]
             index += 2
         else:
             positional.append(argv[index])
             index += 1
-    if len(positional) != 1:
-        print(__doc__.strip(), file=sys.stderr)
-        return 1
-    target_root = harness_config.find_target_root(Path.cwd())
+    if len(positional) > 1:
+        return usage()
+    if positional and options[story_option] is not None:
+        return story_coordinator.refuse(
+            f"{PROCESS}: a brief key and {story_option} were both given:",
+            [f"brief key {positional[0]}", f"{story_option} {options[story_option]}"],
+            f"Name the story one way: by its brief, or by its number with "
+            f"{story_option}. Nothing was run.",
+        )
+    if options[story_option] is not None:
+        story_id = story_ids.story_id_of(options[story_option])
+        if story_id is None:
+            return story_coordinator.refuse(
+                f"{PROCESS}: {story_option} takes a story number or a story id:",
+                [f"{options[story_option]} is neither"],
+                f"Give it as {story_option} 239 or {story_option} story-239. "
+                f"Nothing was run.",
+            )
+        target_root = harness_config.find_target_root(Path.cwd())
+    elif positional:
+        target_root = harness_config.find_target_root(Path.cwd())
+        config = harness_config.load_config(target_root)
+        found = story_lookup.look_up(positional[0], HARNESS_ROOT, target_root, config)
+        if not found.story_id:
+            return story_lookup.refuse(PROCESS, found)
+        if found.unresolved:
+            print(f"{PROCESS}: {story_lookup.unresolved_note(found)}", file=sys.stderr)
+        story_id = found.story_id
+    else:
+        if not (plan_run_offer.can_prompt(sys.stdin)
+                and plan_run_offer.can_prompt(sys.stdout)):
+            return usage()
+        target_root = harness_config.find_target_root(Path.cwd())
+        config = harness_config.load_config(target_root)
+        choice = story_picker.choose(target_root, config)
+        if choice.interrupted:
+            print(f"{PROCESS}: interrupted; nothing was run.", file=sys.stderr)
+            return plan_approval.INTERRUPTED_EXIT_CODE
+        if not choice.story_id:
+            return 0
+        story_id = choice.story_id
     approval = plan_approval.approve_waiting_plan(
-        positional[0], HARNESS_ROOT, target_root, options["--base"]
+        story_id, HARNESS_ROOT, target_root, options["--base"]
     )
     if not approval.go_on:
         return approval.status
     return story_coordinator.run_story(
-        positional[0],
+        story_id,
         HARNESS_ROOT,
         target_root,
         start_stage=options["--stage"],

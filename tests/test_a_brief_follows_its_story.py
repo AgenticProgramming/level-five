@@ -1768,8 +1768,10 @@ def test_the_success_line_says_the_tracker_was_told_and_claims_no_move(
     status, output = plan_session(publishing, planning_harness, "--brief", KEY)
     assert status == 0, output
 
+    # The line names the story brief-first, its number in parentheses, so it
+    # is found by the act and the number rather than by the number leading.
     lines = [line for line in output.splitlines()
-             if f"published {PLANNED_ID}" in line]
+             if ": published " in line and f"({PLANNED_ID})" in line]
     assert len(lines) == 1, output
     assert KEY in lines[0]
     assert item_update.PLANNED in lines[0]

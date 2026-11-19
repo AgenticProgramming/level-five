@@ -70,7 +70,7 @@ import json
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Sequence, TextIO
 
@@ -155,10 +155,16 @@ class Plan:
     carries_a_mandate: bool
     brief_key: str
     workflow: str
+    brief_label: str = ""
 
     @property
     def story_id(self) -> str:
         return self.path.stem
+
+    @property
+    def name(self) -> str:
+        """The story as every line names it: its brief first, its number after."""
+        return brief_key_field.story_name(self.story_id, self.brief_key, self.brief_label)
 
 
 def plan_of(path: Path, text: str, parsed: dict | None) -> Plan:
@@ -179,6 +185,7 @@ def plan_of(path: Path, text: str, parsed: dict | None) -> Plan:
         plan_mandate.carries_a_mandate(text),
         brief_key_field.key_of(parsed),
         declared if isinstance(declared, str) else "",
+        brief_key_field.label_of(parsed),
     )
 
 
@@ -199,7 +206,9 @@ def show(
 ) -> None:
     """Print what the developer is about to approve, above the question.
 
-    For each artifact: its id and title, its description's opening paragraphs,
+    For each artifact: its name — the brief it was planned from first and its
+    story number in parentheses, or the number alone — and title, its
+    description's opening paragraphs,
     each gap it leaves on a line of its own, its path, whatever `details` adds
     for it, and — when it carries a mandate block nothing committed — a notice
     that approving discards that block. `placement` is said beneath all of
@@ -208,7 +217,7 @@ def show(
     session's own.
     """
     for plan in plans:
-        print(f"{process}: {plan.story_id}" + (f": {plan.title}" if plan.title else ""))
+        print(f"{process}: {plan.name}" + (f": {plan.title}" if plan.title else ""))
         for paragraph in plan.opening:
             print(f"{process}:   {paragraph}")
         for gap in plan.gaps:
@@ -266,6 +275,9 @@ def offer_sentence(harness_root: Path, story_id: str, base: str | None = None) -
     would have started, and the wording is the one the rejection has always
     used. `story_id` is the id the plan is offered under: the id its planning
     worktree holds, which is the id the plan carries wherever it is offered.
+    The command names the story by `--story` and that id rather than by its
+    brief, because the command must reach exactly the plan it names, which
+    `--story` and the id do whatever else records the same brief.
     """
     return (
         f"to approve the plan later, run "
@@ -324,6 +336,23 @@ def head_of(worktree: Path) -> str:
 # --------------------------------------------------------------------------
 
 
+def names_of(plans: Sequence[Plan]) -> dict[str, str]:
+    """Each plan's story id mapped to the name every line names it by.
+
+    The approval acts below are handed this rather than composing a name of
+    their own, because a plan is stamped and its conferral recorded before
+    its brief key is on the artifact: the plans the approval screen showed —
+    named by `with_brief` from the session's or the planning record's key —
+    are what those lines name the story by.
+    """
+    return {plan.story_id: plan.name for plan in plans}
+
+
+def _named(names: dict[str, str] | None, story_id: str) -> str:
+    """The name `names` gives `story_id`, or the composition of the id alone."""
+    return (names or {}).get(story_id) or brief_key_field.story_name(story_id)
+
+
 def stamp(
     process: str,
     target_root: Path,
@@ -332,6 +361,7 @@ def stamp(
     *,
     discarding: bool = False,
     now: float | None = None,
+    names: dict[str, str] | None = None,
 ) -> bool:
     """Confer a mandate on each artifact, naming `process` as what observed it.
 
@@ -354,14 +384,19 @@ def stamp(
             return False
         conferred.append(one)
         print(
-            f"{process}: {one.story_id} runs on a mandate conferred by "
+            f"{process}: {_named(names, one.story_id)} runs on a mandate conferred by "
             f"{one.conferred_by} at {one.conferred_at}"
         )
     return True
 
 
 def record_conferrals(
-    process: str, target_root: Path, config: dict, conferred: Sequence
+    process: str,
+    target_root: Path,
+    config: dict,
+    conferred: Sequence,
+    *,
+    names: dict[str, str] | None = None,
 ) -> bool:
     """Write the conferring record of each stamp into the declared history.
 
@@ -374,36 +409,51 @@ def record_conferrals(
         except OSError as error:
             print(
                 f"{process}: could not record the mandate conferred on "
-                f"{one.story_id}: {error}"
+                f"{_named(names, one.story_id)}: {error}"
             )
             return False
-        print(f"{process}: recorded the mandate on {one.story_id} under {directory}")
+        print(
+            f"{process}: recorded the mandate on {_named(names, one.story_id)} "
+            f"under {directory}"
+        )
     return True
 
 
-def record_keys(process: str, artifacts: Sequence[Path], brief_key: str | None) -> None:
-    """Record the brief's key on each artifact, where there is a key to record.
+def record_keys(
+    process: str,
+    artifacts: Sequence[Path],
+    brief_key: str | None,
+    brief_label: str = "",
+    *,
+    names: dict[str, str] | None = None,
+) -> None:
+    """Record the brief's canonical key and label on each artifact, together.
 
     A plan planned from request text has no key, and its artifact carries the
-    field not at all, which is the ordinary case rather than an omission. An
-    artifact already carrying a key keeps it, which is reported rather than
-    refused: the artifact still goes on to the validation and the commit,
-    carrying whichever key it has. Every judgement is `brief_key`'s.
+    fields not at all, which is the ordinary case rather than an omission. An
+    artifact already carrying a key keeps it and gains no label, which is
+    reported rather than refused: the artifact still goes on to the validation
+    and the commit, carrying whichever key it has. Every judgement is
+    `brief_key`'s.
     """
     if brief_key is None:
         return
     for artifact in artifacts:
-        recorded = brief_key_field.record(artifact, brief_key)
+        recorded = brief_key_field.record(artifact, brief_key, brief_label)
         if recorded.recorded:
             print(
-                f"{process}: {artifact.stem} carries "
-                f"{brief_key_field.FIELD}: {brief_key}, the brief it was "
+                f"{process}: "
+                f"{brief_key_field.story_name(artifact.stem, brief_key, brief_label)} "
+                f"carries {brief_key_field.FIELD}: {brief_key}, the brief it was "
                 f"planned from."
             )
         else:
+            shown = (names or {}).get(artifact.stem) or brief_key_field.story_name(
+                artifact.stem, brief_key, brief_label
+            )
             print(
                 f"{process}: did not record {brief_key_field.FIELD} on "
-                f"{artifact.stem}: {recorded.detail}."
+                f"{shown}: {recorded.detail}."
             )
 
 
@@ -491,6 +541,8 @@ def publish(
     artifacts: Sequence[Path],
     config: dict,
     worktree: Path,
+    *,
+    names: dict[str, str] | None = None,
 ) -> None:
     """Publish each committed artifact onto the item its own brief key names.
 
@@ -512,13 +564,15 @@ def publish(
             committed = artifact.read_text(encoding="utf-8")
         except OSError as error:
             print(
-                f"{process}: did not publish {story_id}: the committed artifact "
+                f"{process}: did not publish {_named(names, story_id)}: the committed artifact "
                 f"could not be read: {error}"
             )
             continue
-        brief_key = brief_key_field.key_of(story_coordinator.read_story(committed).parsed)
+        parsed = story_coordinator.read_story(committed).parsed
+        brief_key = brief_key_field.key_of(parsed)
         if not brief_key:
             continue
+        named = brief_key_field.story_name_of(story_id, parsed)
         # planned rides on the invocation that already publishes the projection
         # rather than being a second one: one item edit happens where one
         # happened before. The cost that arrangement
@@ -538,13 +592,13 @@ def publish(
         )
         if published.published:
             print(
-                f"{process}: published {story_id} onto {brief_key} and told the "
+                f"{process}: published {named} onto {brief_key} and told the "
                 f"tracker it is {item_update.PLANNED}; the projection is a "
                 f"copy, and the artifact in the repository is what runs."
             )
         else:
             print(
-                f"{process}: publishing {story_id} onto {brief_key} as "
+                f"{process}: publishing {named} onto {brief_key} as "
                 f"{item_update.PLANNED} did not succeed: {published.reason}. "
                 f"Whatever the command did before it stopped stands, so the "
                 f"projection may already be on the item. The story is "
@@ -558,6 +612,7 @@ def move_to_planning(
     story_id: str,
     config: dict,
     worktree: Path,
+    brief_label: str = "",
 ) -> None:
     """Tell the tracker the brief's item is being planned, as the session opens.
 
@@ -575,15 +630,15 @@ def move_to_planning(
     )
     if moved is None:
         return
+    named = brief_key_field.story_name(story_id, brief_key or "", brief_label)
     if moved.published:
         print(
-            f"{process}: told the tracker {brief_key} is {item_update.PLANNING} "
-            f"as {story_id}."
+            f"{process}: told the tracker {named} is {item_update.PLANNING}."
         )
     else:
         print(
-            f"{process}: moving {brief_key} to {item_update.PLANNING} for "
-            f"{story_id} did not succeed: {moved.reason}; planning goes on."
+            f"{process}: moving {named} to {item_update.PLANNING} did not "
+            f"succeed: {moved.reason}; planning goes on."
         )
 
 
@@ -619,6 +674,7 @@ def write_planning_record(
     workflow: str,
     brief_key: str | None,
     claimed_id: str | None = None,
+    brief_label: str = "",
 ) -> str:
     """Leave the record of what a planning session was started for.
 
@@ -635,6 +691,8 @@ def write_planning_record(
     record: dict[str, str] = {"workflow": workflow}
     if brief_key is not None:
         record[brief_key_field.FIELD] = brief_key
+        if brief_label:
+            record[brief_key_field.LABEL_FIELD] = brief_label
     if claimed_id is not None:
         record[CLAIMED_ID] = claimed_id
     try:
@@ -661,6 +719,7 @@ class PlanningRecord:
     brief_key: str | None = None
     problems: tuple[str, ...] = ()
     claimed_id: str = ""
+    brief_label: str = ""
 
 
 def read_planning_record(worktree: Path) -> PlanningRecord:
@@ -687,6 +746,7 @@ def read_planning_record(worktree: Path) -> PlanningRecord:
         data["workflow"],
         data.get(brief_key_field.FIELD),
         claimed_id=data.get(CLAIMED_ID, ""),
+        brief_label=data.get(brief_key_field.LABEL_FIELD, ""),
     )
 
 
@@ -780,6 +840,7 @@ def hold_carried_id(
     carried_id: str,
     workflow: str,
     brief_key: str | None,
+    brief_label: str = "",
 ) -> bool:
     """Make the planning worktree hold the id its plan carries, not the reserved one.
 
@@ -800,7 +861,9 @@ def hold_carried_id(
     reserved_branch = story_coordinator.story_branch(config, reserved_id)
     carried_branch = story_coordinator.story_branch(config, carried_id)
     if not remote:
-        unrecorded = write_planning_record(worktree, workflow, brief_key, claimed_id=carried_id)
+        unrecorded = write_planning_record(
+            worktree, workflow, brief_key, claimed_id=carried_id, brief_label=brief_label
+        )
         if unrecorded:
             print(f"{process}: {unrecorded}.")
             return False
@@ -828,7 +891,9 @@ def hold_carried_id(
         f"{process}: the plan carries {carried_id}, not the reserved "
         f"{reserved_id}; claimed {carried_id} on {remote} as {carried_branch}."
     )
-    unrecorded = write_planning_record(worktree, workflow, brief_key, claimed_id=carried_id)
+    unrecorded = write_planning_record(
+            worktree, workflow, brief_key, claimed_id=carried_id, brief_label=brief_label
+        )
     if unrecorded:
         print(f"{process}: {unrecorded}.")
         give_back(
@@ -1214,9 +1279,16 @@ def approve_waiting_plan(
         waiting = find_waiting_plan(invoked_root, config, story_id)
         if waiting is None:
             return Outcome(True)
+        # Every line below names the story brief-first, through the one name
+        # composition, from the key the planning record holds: the plan
+        # itself carries none until it is approved.
+        early = read_planning_record(waiting.worktree)
+        named = brief_key_field.story_name(
+            story_id, early.brief_key or "", early.brief_label
+        ) if early.present and not early.problems else story_id
         command = plan_run_offer.run_command(harness_root, story_id, base)
         sentence = offer_sentence(harness_root, story_id, base)
-        refusing = f"l5-run will not offer the plan for {story_id} for approval:"
+        refusing = f"l5-run will not offer the plan for {named} for approval:"
         nothing = "Nothing was written, committed or pushed, and no run was started."
         if waiting.refused:
             # A plan beside its worktree's own held-id plan is already offered,
@@ -1250,7 +1322,7 @@ def approve_waiting_plan(
             ))
         if not plan_run_offer.can_prompt(stream):
             return Outcome(False, story_coordinator.refuse(
-                f"l5-run found the plan for {story_id} waiting for approval, and "
+                f"l5-run found the plan for {named} waiting for approval, and "
                 f"there is no terminal here to ask at:",
                 [
                     f"{path} is in the planning worktree {waiting.worktree}, "
@@ -1263,7 +1335,7 @@ def approve_waiting_plan(
         lock = take_planning_lock(waiting.worktree)
         if lock.handle is None:
             found = (
-                [f"a planning session for {story_id} is still open in {waiting.worktree}"]
+                [f"a planning session for {named} is still open in {waiting.worktree}"]
                 if lock.held_elsewhere
                 else [lock.problem]
             )
@@ -1290,7 +1362,12 @@ def approve_waiting_plan(
                 f"against, and one that cannot be read is not guessed past. "
                 f"Repair or remove it and run {command} again. {nothing}",
             ))
-        plans = read_plans(waiting.artifacts)
+        as_read = read_plans(waiting.artifacts)
+        plans = [
+            with_brief(plan, record.brief_key, record.brief_label)
+            if record.present else plan
+            for plan in as_read
+        ]
         own = next(plan for plan in plans if plan.story_id == story_id)
         if record.present:
             selected = record.workflow
@@ -1330,7 +1407,7 @@ def approve_waiting_plan(
         unreachable = story_ids.remote_unreachable(invoked_root, remote)
         if unreachable:
             return Outcome(False, story_coordinator.refuse(
-                f"l5-run could not reach {remote}, where the plan for {story_id} "
+                f"l5-run could not reach {remote}, where the plan for {named} "
                 f"would be pushed:",
                 [unreachable],
                 f"An approved plan is pushed before its run starts, so an "
@@ -1346,7 +1423,7 @@ def approve_waiting_plan(
             ))
 
         details = {
-            plan.path: [_key_line(plan, record)] for plan in plans
+            plan.path: [_key_line(plan, record)] for plan in as_read
         }
         placement = [
             f"approving commits the plan on {waiting.branch} at the tip of "
@@ -1370,7 +1447,7 @@ def approve_waiting_plan(
         moved = worktrees.stand_on_branch(waiting.worktree, waiting.branch, resolved_base)
         if moved:
             return Outcome(False, story_coordinator.refuse(
-                f"l5-run could not place the plan for {story_id} on "
+                f"l5-run could not place the plan for {named} on "
                 f"{waiting.branch} at {resolved_base}:",
                 moved,
                 f"The plan is still in {waiting.worktree}; {sentence} {nothing}",
@@ -1383,17 +1460,23 @@ def approve_waiting_plan(
             conferred,
             discarding=any(plan.carries_a_mandate for plan in plans),
             now=approved_at,
+            names=names_of(plans),
         ):
             print(left)
             return Outcome(False, 1)
         if record.present:
-            record_keys(process, artifacts, record.brief_key)
+            record_keys(
+                process, artifacts, record.brief_key, record.brief_label,
+                names=names_of(plans),
+            )
         if not validate(
             artifacts, workflow["stages"], waiting.worktree, harness_root, selected
         ):
             print(left)
             return Outcome(False, 1)
-        if not record_conferrals(process, waiting.worktree, config, conferred):
+        if not record_conferrals(
+            process, waiting.worktree, config, conferred, names=names_of(plans)
+        ):
             print(left)
             return Outcome(False, 1)
         if not commit(process, waiting.worktree, config, artifacts, conferred, harness_root):
@@ -1405,7 +1488,7 @@ def approve_waiting_plan(
         if not push(process, waiting.worktree, remote):
             print(f"{process}: started no run.")
             return Outcome(False, 1)
-        publish(process, artifacts, config, waiting.worktree)
+        publish(process, artifacts, config, waiting.worktree, names=names_of(plans))
         return Outcome(True)
     except KeyboardInterrupt:
         print(
@@ -1419,8 +1502,26 @@ def approve_waiting_plan(
             lock.release()
 
 
+def with_brief(plan: Plan, key: str | None, label: str = "") -> Plan:
+    """`plan` named by the brief it was planned from, where it carries no key yet.
+
+    A plan is approved before its key is recorded on it, so the screen asking
+    for that approval names it by the key the session or the planning record
+    holds. A plan already carrying a key keeps it and gains no label, as
+    recording does; nothing here writes to the artifact.
+    """
+    if plan.brief_key or not key:
+        return plan
+    return replace(plan, brief_key=key, brief_label=label or "")
+
+
 def _key_line(plan: Plan, record: PlanningRecord) -> str:
-    """The brief key an artifact will carry once approved, and why that one."""
+    """The brief key an artifact will carry once approved, and why that one.
+
+    `plan` is the artifact as read, before `with_brief` named it by the
+    record's key, so a key it already carries is told apart from one the
+    planning record will give it.
+    """
     named = record.brief_key if record.present else None
     if plan.brief_key and named and named != plan.brief_key:
         return (
@@ -1429,8 +1530,16 @@ def _key_line(plan: Plan, record: PlanningRecord) -> str:
         )
     if plan.brief_key:
         return f"carries the brief key {plan.brief_key}."
+    if named and record.brief_label:
+        return (
+            f"will carry the brief key {named} ({record.brief_label}), which "
+            f"the planning record names, recorded with its label."
+        )
     if named:
-        return f"will carry the brief key {named}, which the planning record names."
+        return (
+            f"will carry the brief key {named}, which the planning record "
+            f"names; the record holds no label, so none is recorded."
+        )
     if record.present:
         return "carries no brief key, and the planning record names none."
     return "carries no brief key, and there is no planning record to name one."

@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
 """Show a read-only snapshot of the repository's stories.
 
-Usage: l5-status [-d | --details] [story-id]
+Usage: l5-status [-d | --details] [<brief-key> | --story <number-or-id>]
 
 With no arguments, lists every story still in flight wherever its work lives —
 in any working tree of the repository or on a story branch no tree stands on —
-with the stage of its life it is in, how long it has been there, and where its
-work is; a story leaves the listing once the base carries its finished work.
-With -d / --details, every other story the repository knows follows, marked
-merged where the base has finished it. With a story id, shows that story's run
-from whichever tree holds its run folder, and its most recent events.
+named by its brief with its story number in parentheses, with the stage of its
+life it is in, how long it has been there, and where its work is; a story
+leaves the listing once the base carries its finished work. With -d /
+--details, every other story the repository knows follows, marked merged where
+the base has finished it. Neither listing invokes a tracker command.
+
+Given a brief key, shows the run of the story planned from that brief, found
+the way l5-run finds it: the key is put once to the target's filed-query
+command, the story whose recorded key is the canonical key it answered or the
+key as typed is shown, and no story or more than one is refused naming each.
+Given --story with a story number or id, shows that story's run. Either shows
+the run from whichever tree holds its run folder, and its most recent events.
+-d with either is refused.
+
 The target repository is found by walking up from the current directory
 to the nearest .harness/config.yaml.
 """
@@ -20,26 +29,50 @@ from pathlib import Path
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
+import brief_key  # noqa: E402
 import harness_config  # noqa: E402
 import run_status  # noqa: E402
+import story_ids  # noqa: E402
+import story_lookup  # noqa: E402
+
+PROCESS = "l5-status"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="l5-status",
+        prog=PROCESS,
         description=__doc__.strip().splitlines()[0],
     )
     parser.add_argument(
         "-d", "--details", action="store_true",
         help="also list every other story the repository knows",
     )
-    parser.add_argument("story_id", nargs="?", help="show one story's run")
+    parser.add_argument(brief_key.STORY_OPTION, dest="story",
+                        help="show the run of the story with this number or id")
+    parser.add_argument("key", nargs="?", metavar="brief-key",
+                        help="show the run of the story planned from this brief")
     arguments = parser.parse_args()
-    if arguments.details and arguments.story_id is not None:
-        parser.error("-d lists every story and takes no story id")
+    named = arguments.key is not None or arguments.story is not None
+    if arguments.details and named:
+        parser.error(f"-d lists every story and takes no brief key or {brief_key.STORY_OPTION}")
+    if arguments.key is not None and arguments.story is not None:
+        parser.error(f"name the story one way: by its brief, or with {brief_key.STORY_OPTION}")
+    story_id = None
+    if arguments.story is not None:
+        story_id = story_ids.story_id_of(arguments.story)
+        if story_id is None:
+            parser.error(f"{brief_key.STORY_OPTION} takes a story number or id; "
+                         f"{arguments.story} is neither")
     target_root = harness_config.find_target_root(Path.cwd())
-    return run_status.main(
-        target_root, arguments.story_id, details=arguments.details)
+    if arguments.key is not None:
+        config = harness_config.load_config(target_root)
+        found = story_lookup.look_up(arguments.key, HARNESS_ROOT, target_root, config)
+        if not found.story_id:
+            return story_lookup.refuse(PROCESS, found)
+        if found.unresolved:
+            print(f"{PROCESS}: {story_lookup.unresolved_note(found)}", file=sys.stderr)
+        story_id = found.story_id
+    return run_status.main(target_root, story_id, details=arguments.details)
 
 
 if __name__ == "__main__":

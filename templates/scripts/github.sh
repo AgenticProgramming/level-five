@@ -149,8 +149,13 @@
 #            array, each item carrying "key" and "title" and optionally
 #            "summary", "paths" and "category". For the fetch question, the shape of
 #            schemas/fetched-brief.schema.json: an object carrying "brief", or
-#            carrying nothing where the key resolved to nothing — which is an
-#            answer, and is distinguished from failing to answer at all. A debug
+#            carrying no brief where the item records none — which is an
+#            answer, and is distinguished from failing to answer at all. Beside
+#            it, for an issue with or without a recorded brief, "key" is the
+#            issue's number — the canonical key the harness records on a story
+#            and finds the story by, however the key was typed — and "label"
+#            is "#" and that number, the one line the harness names the brief
+#            by on everything it prints. A debug
 #            line, a progress message or a shell trace printed beside it makes
 #            stdout not one document, and the harness reads that as nothing
 #            known rather than parsing what it can. An empty items array is an
@@ -1141,9 +1146,10 @@ BATCH_PATHS
 }
 
 # One item's whole body, which is where the payload the fetch answers with was
-# recorded. Read-only, so a refusal is asked again before the fetch gives up.
-read_brief_body() {
-  gh issue view "$1" --json body --jq '.body' 2>/dev/null
+# recorded, beside its number, which is the canonical key the fetch answers.
+# Read-only, so a refusal is asked again before the fetch gives up.
+read_brief_item() {
+  gh issue view "$1" --json body,number 2>/dev/null
 }
 
 do_query() {
@@ -1160,21 +1166,27 @@ do_query() {
     || fail "the question on stdin is not a JSON document"
 
   if [ -n "$key" ]; then
-    # The key is this branch's own — it is what the dedupe answer reports as an
-    # item's key, which for this implementation is the issue's URL. Fetched
-    # whole: no per-field bound shortens a brief, because a truncated brief is a
-    # brief that plans wrong.
-    body="$(retry_read read_brief_body "$key")" \
+    # The key is the one the harness was given, unchanged: the issue's URL,
+    # which is what the dedupe answer reports as an item's key, or its number,
+    # which is the canonical key this branch answers below and the key a story
+    # records; gh issue view resolves either. Fetched whole: no per-field bound
+    # shortens a brief, because a truncated brief is a brief that plans wrong.
+    body="$(retry_read read_brief_item "$key")" \
       || fail "the item ${key} could not be read, so its brief is not known"
-    # An item that carries no payload — filed before the payload marker
-    # existed, or by something else — is answered with no brief, which the
-    # harness reads as the key not having resolved to one. That is a different
-    # answer from failing to answer, and saying so is this branch's job. The
-    # decoding is the one recorded_payload_jq states, shared with the dedupe
-    # answer's per-item kind.
-    printf '%s' "$body" | jq -R -s -c --arg marker "$PAYLOAD_MARKER_PREFIX" \
-      "$(recorded_payload_jq)"' recorded_payload($marker) as $brief
-       | if $brief == null then {} else {brief: $brief} end' \
+    # The issue's number is the canonical key and "#" and the number its
+    # label, answered whether or not the item carries a brief, so the harness
+    # can find a story planned from it however its key was typed. An item that
+    # carries no payload — filed before the payload marker existed, or by
+    # something else — is answered with no brief, which the harness reads as
+    # the key not having resolved to one. That is a different answer from
+    # failing to answer, and saying so is this branch's job. The decoding is
+    # the one recorded_payload_jq states, shared with the dedupe answer's
+    # per-item kind.
+    printf '%s' "$body" | jq -c --arg marker "$PAYLOAD_MARKER_PREFIX" \
+      "$(recorded_payload_jq)"' (.number | tostring) as $number
+       | ((.body // "") | recorded_payload($marker)) as $brief
+       | {key: $number, label: ("#" + $number)}
+         + (if $brief == null then {} else {brief: $brief} end)' \
       || fail "the payload recorded against ${key} could not be decoded"
     exit 0
   fi

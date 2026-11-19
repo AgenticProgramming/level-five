@@ -891,8 +891,9 @@ def test_the_rendered_request_carries_the_briefs_own_prose(tmp_path):
 
 def test_the_rendered_request_carries_the_key_and_the_instruction_to_record_it(
 ):
-    """The whole of the traceability this adds: the brief is not written into
-    the artifact, so its key as prose is the only trace that survives."""
+    """The prose half of the traceability: the brief is not written into the
+    artifact, and its key is named in the description as prose beside the
+    canonical key and label l5-plan records on it."""
     rendered = brief_fetch.render(a_brief(), ONE_KEY)
 
     assert ONE_KEY in rendered
@@ -924,21 +925,29 @@ def test_a_brief_carrying_neither_optional_list_renders_without_their_headings(
 # ==========================================================================
 
 
-def test_the_fetch_is_imported_by_the_planning_entry_point_and_by_nothing_else(
+def test_the_fetch_is_imported_by_the_planning_entry_point_and_the_lookup_alone(
 ):
-    """The brief is a plan-time input and nowhere else.
+    """The brief is a plan-time input; the lookup asks only for its key.
 
     An exact set equality in both directions over `orchestration/` and
-    `scripts/`, so a second importer fails here and an entry point that
-    stopped importing fails here too. No orchestration module imports it at
-    all, which is what makes "no run, resume or sweep path reaches it" a fact
-    about the whole graph rather than about the three modules a list would
-    name: a module a run reaches cannot reach this one without appearing here.
+    `scripts/`: the planning entry point, which plans from the brief, and the
+    lookup, which reaches the fetch question for the canonical key alone, are
+    the only importers, so a second importer fails here and either one that
+    stopped importing fails here too. The lookup in turn is imported by the two
+    entry points that resolve a typed key and by nothing else, which is what
+    makes "no coordinator, run, resume or sweep path reaches the fetch" a fact
+    about the whole graph: a module a run reaches cannot reach either without
+    appearing here.
 
     Its control is beside it, where the same scan over a throwaway root with an
     importer planted in it reports that importer.
     """
-    assert sources_importing(FETCH_MODULE, REPO_ROOT) == {PLANNING_ENTRY_POINT}
+    lookup = str(Path("orchestration") / "story_lookup.py")
+    assert sources_importing(FETCH_MODULE, REPO_ROOT) == {PLANNING_ENTRY_POINT, lookup}
+    assert sources_importing(Path(lookup).stem, REPO_ROOT) == {
+        str(Path("scripts") / "l5-run"),
+        str(Path("scripts") / "l5-status"),
+    }
 
 
 def test_the_import_scan_reports_an_orchestration_importer_when_there_is_one(

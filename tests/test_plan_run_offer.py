@@ -54,6 +54,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import brief_key
 import context_assembler
 import harness_config
 import plan_approval
@@ -74,6 +75,11 @@ from test_plan_commit import (  # noqa: F401 - fixtures used by name
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 L5_PLAN = HARNESS_ROOT / "scripts" / "l5-plan"
 PLAN_RUN_OFFER = HARNESS_ROOT / "orchestration" / "plan_run_offer.py"
+
+#: The option a story is named to `l5-run` by, read from where it is declared:
+#: the offer launches the story by it, and a command printed for a story with
+#: no brief names the story by it.
+STORY_OPTION = brief_key.STORY_OPTION
 
 #: The workflow the sessions below render against, stated rather than left to
 #: a fallback: since story-072 l5-plan reads no configured workflow key, and
@@ -316,7 +322,7 @@ def test_enter_starts_the_run_for_the_story_that_was_just_committed(
     assert planning.planned_paths() == [".harness/stories/story-900.yaml"]
     assert remote_refs(remote) != refs_before
     launched = harness.launched()
-    assert launched["argv"] == [str(harness.run_script), "story-900"]
+    assert launched["argv"] == [str(harness.run_script), STORY_OPTION, "story-900"]
     # An accepted offer continues in the worktree planning ran in, so the run
     # creates no second worktree and re-cuts no branch.
     worktree = worktrees.find(planning.root, planning.planned_branch())
@@ -400,7 +406,7 @@ def test_a_non_empty_reply_skips_and_starts_nothing(harness: Harness,
     # rather than a stub that never records anything.
     plan_on_a_terminal(harness, planning, "add another thing", reply=b"\n",
                        L5_STUB_WRITE=wrote("story-901"))
-    assert harness.launched()["argv"] == [str(harness.run_script), "story-901"]
+    assert harness.launched()["argv"] == [str(harness.run_script), STORY_OPTION, "story-901"]
 
 
 def test_the_printed_command_taken_verbatim_starts_the_story_unmodified(
@@ -420,7 +426,7 @@ def test_the_printed_command_taken_verbatim_starts_the_story_unmodified(
     subprocess.run(command, shell=True, cwd=planning.root,
                    env=harness.env(planning), check=True, capture_output=True)
 
-    assert harness.launched()["argv"] == [str(harness.run_script), "story-900"]
+    assert harness.launched()["argv"] == [str(harness.run_script), STORY_OPTION, "story-900"]
 
 
 @pytest.mark.parametrize("where, expected", [
@@ -447,13 +453,13 @@ def test_the_command_names_the_script_as_it_must_be_typed(
     command = plan_run_offer.run_command(harness.root, "story-900")
 
     if expected is None:
-        assert command == f"{harness.run_script} story-900"
+        assert command == f"{harness.run_script} {STORY_OPTION} story-900"
     else:
-        assert command == f"{expected} story-900"
+        assert command == f"{expected} {STORY_OPTION} story-900"
     environment = dict(os.environ, L5_RUN_STUB_LOG=str(harness.log))
     subprocess.run(command, shell=True, cwd=cwd, env=environment, check=True,
                    capture_output=True)
-    assert harness.launched()["argv"][1:] == ["story-900"]
+    assert harness.launched()["argv"][1:] == [STORY_OPTION, "story-900"]
 
 
 def test_the_reply_is_read_once_and_never_re_asked():
@@ -594,7 +600,7 @@ def test_base_reaches_the_launched_run(harness: Harness, planning: Planning):
                        reply=b"\n", L5_STUB_WRITE=wrote())
 
     assert harness.launched()["argv"] == [
-        str(harness.run_script), "story-900", "--base", "main"]
+        str(harness.run_script), STORY_OPTION, "story-900", "--base", "main"]
 
 
 def test_base_reaches_the_printed_command(harness: Harness, planning: Planning):
@@ -709,7 +715,7 @@ def test_more_than_one_artifact_prints_a_command_for_each_and_offers_nothing(
     # answer arrives. Answered here so the process ends.
     _, control = plan_on_a_terminal(harness, planning, "add one thing",
                                     reply=b"\n", L5_STUB_WRITE=wrote("story-905"))
-    assert harness.launched()["argv"] == [str(harness.run_script), "story-905"]
+    assert harness.launched()["argv"] == [str(harness.run_script), STORY_OPTION, "story-905"]
 
 
 # --------------------------------------------------------------------------

@@ -1485,7 +1485,7 @@ def test_the_publish_happens_before_the_run_offer(publishing,
     assert status == 0, output
 
     pushed = output.index("l5-plan: pushed ")
-    published = output.index(f"published {PLANNED_ID}")
+    published = output.index(f"({PLANNED_ID}) onto ")
     offered = re.search(r"l5-plan: run .*(now\?|with:)", output)
     assert offered, output
     assert pushed < published < offered.start(), output
@@ -1690,8 +1690,9 @@ def test_the_line_a_successful_publish_prints_says_what_it_is(
     status, output = plan_session(publishing, planning_harness, "--brief", KEY)
     assert status == 0, output
 
+    # The line names the story brief-first, its number in parentheses.
     lines = [line for line in output.splitlines()
-             if f"published {PLANNED_ID}" in line]
+             if ": published " in line and f"({PLANNED_ID})" in line]
     assert len(lines) == 1, output
     assert KEY in lines[0]
     assert re.search(r"(?i)copy", lines[0]), lines[0]

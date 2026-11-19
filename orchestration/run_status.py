@@ -4,7 +4,22 @@ All logic for the l5-status command lives here; the script only parses
 arguments and delegates. Nothing in this module writes anything — no file, ref
 or lock in any tree or git directory — and it fetches nothing, contacts no
 remote, invokes no tracker command and builds no transport. Every question it
-asks of git is a local read.
+asks of git is a local read. That is true of both listings and of the detail
+view: a brief key given to `l5-status` is resolved by `story_lookup` — the one
+place that asks the target's tracker command, once — before anything here is
+asked, and `l5-status` hands this module only a story number. The one function
+here handed a brief key is `recorded_elsewhere`, which `l5-plan` asks: it
+compares that key for equality with the keys stories recorded and asks no
+tracker.
+
+Every row and the detail view name a story the way every line the harness
+prints does, through `brief_key.story_name`: the brief's recorded label, else
+its recorded key, then the story number in parentheses, or the number alone.
+The key and label are read off the story's artifact — committed on its branch,
+in a tree standing on it, or uncommitted in a planning worktree — or, for a
+plan not yet approved, off its planning record, and they ride on each row so
+`story_lookup` and `story_picker` find and name stories from this one
+enumeration rather than building another.
 
 Planning sessions and runs work in trees of their own beside the repository,
 so the listing is built from every working tree the repository has
@@ -81,9 +96,10 @@ import os
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+import brief_key
 import harness_config
 import outbox
 import outbox_sweep
@@ -149,6 +165,14 @@ class Row:
     age: float | None = None
     quiet: float | None = None
     where: str = ""
+    brief_key: str = ""
+    brief_label: str = ""
+    unreadable: str = ""
+
+    @property
+    def name(self) -> str:
+        """The story as every line names it, composed from its recorded fields."""
+        return brief_key.story_name(self.story_id, self.brief_key, self.brief_label)
 
 
 @dataclass(frozen=True)
@@ -689,7 +713,133 @@ def in_flight(target_root: Path, config: dict, now: float) -> Listing:
         rows[story_id] = _branch_row(
             target_root, story_id, ref, short, config, trees, now, kinds)
 
-    return Listing([rows[key] for key in sorted(rows)], notes, base)
+    return Listing(
+        [with_recorded_brief(rows[key], target_root, config, planning_trees)
+         for key in sorted(rows)],
+        notes,
+        base,
+    )
+
+
+def _stories_relative(config: dict, story_id: str) -> str:
+    return f"{config.get('stories_dir', '.harness/stories')}/{story_id}.yaml"
+
+
+def _brief_from_text(text: str) -> tuple[str, str] | None:
+    """The key and label an artifact records, or None where it cannot be read."""
+    parsed = story_coordinator.read_story(text).parsed
+    if parsed is None:
+        return None
+    return brief_key.key_of(parsed), brief_key.label_of(parsed)
+
+
+def _artifact_on_story_branch(
+    target_root: Path, config: dict, story_id: str, relative: str
+) -> tuple[str | None, str]:
+    """The story's artifact as its branch carries it, and where it was read.
+
+    The local story branch first, then each remote-tracking ref that is the
+    story's branch; (None, "") where none carries the artifact. Reads only.
+    """
+    branch = story_coordinator.story_branch(config, story_id)
+    text = story_coordinator.story_on_branch(target_root, branch, relative)
+    if text is not None:
+        return text, f"{relative} on {branch}"
+    for ref in story_ids.story_branch_refs(target_root, config):
+        owner, short = _story_of_ref(config, ref)
+        if owner != story_id or short == branch:
+            continue
+        text = story_coordinator.story_on_branch(target_root, short, relative)
+        if text is not None:
+            return text, f"{relative} on {short}"
+    return None, ""
+
+
+def _recorded_brief(
+    target_root: Path, config: dict, story_id: str, tree: Path | None = None
+) -> tuple[str, str]:
+    """The brief key and label the story's artifact records, ("", "") for none.
+
+    Read from `tree` where it holds the artifact, and otherwise from the
+    story's branch — which is where an unmerged story's artifact is when its
+    run folder sits in a tree standing elsewhere, such as the primary checkout
+    moved back to the base.
+    """
+    relative = _stories_relative(config, story_id)
+    text = None
+    if tree is not None:
+        artifact = tree / relative
+        if artifact.is_file():
+            try:
+                text = artifact.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                text = None
+    if text is None:
+        text, _ = _artifact_on_story_branch(target_root, config, story_id, relative)
+    found = _brief_from_text(text) if text is not None else None
+    return found or ("", "")
+
+
+def with_recorded_brief(
+    row: Row,
+    target_root: Path,
+    config: dict,
+    planning: list | None = None,
+) -> Row:
+    """`row` carrying the brief key and label its story recorded.
+
+    Read off the story's artifact where the row's work is — a tree it names,
+    or the branch it names — falling back to the story's own branch where the
+    tree the row names holds no artifact for it (a run folder in a tree that
+    does not stand on the story's branch, such as the primary checkout moved
+    back to the base), and, where no artifact there records a key, off the
+    planning record of the planning worktree holding the story's id, which is
+    where a plan not yet approved keeps the key it was planned from. Where the
+    row's work is, as its WHERE column shows it, is left as it is. An
+    artifact or planning record that could not be read is said in
+    `unreadable`, so a refusal can name it. Reads only; asks no tracker.
+    """
+    relative = _stories_relative(config, row.story_id)
+    text: str | None = None
+    source = ""
+    if row.where.startswith("branch "):
+        ref = row.where[len("branch "):]
+        text = story_coordinator.story_on_branch(target_root, ref, relative)
+        source = f"{relative} on {ref}"
+    elif row.where:
+        candidate = Path(row.where) / relative
+        if candidate.is_file():
+            source = str(candidate)
+            try:
+                text = candidate.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as error:
+                return replace(row, unreadable=f"{source} could not be read: {error}")
+        else:
+            text, source = _artifact_on_story_branch(
+                target_root, config, row.story_id, relative)
+    key, label, unreadable = "", "", ""
+    if text is not None:
+        found = _brief_from_text(text)
+        if found is None:
+            unreadable = f"{source} could not be read as a story artifact"
+        else:
+            key, label = found
+    if not key:
+        for tree in planning or ():
+            if tree.held_id != row.story_id:
+                continue
+            if tree.record.problems:
+                unreadable = unreadable or (
+                    f"the planning record in {tree.worktree} could not be read: "
+                    + "; ".join(tree.record.problems)
+                )
+            elif tree.record.present and tree.record.brief_key:
+                key = tree.record.brief_key
+                label = tree.record.brief_label
+            break
+    if not (key or label or unreadable):
+        return row
+    return replace(row, brief_key=key, brief_label=label, unreadable=unreadable)
 
 
 # --------------------------------------------------------------------------
@@ -747,6 +897,35 @@ def _recorded(primary: Path, config: dict) -> tuple[dict[str, dict], str]:
     return {story: record for story, (_, record) in latest.items()}, ""
 
 
+def every_story(target_root: Path, config: dict, now: float | None = None) -> list[Row]:
+    """Every story this clone knows, as this module enumerates them, once each.
+
+    The stories in flight first, then every other story the repository knows,
+    so a story `l5-status` lists is a story a brief key can find. This is the
+    one enumeration the lookup, the list and `l5-plan`'s choice of how to name
+    a story in a printed command all read.
+    """
+    listing = in_flight(target_root, config, time.time() if now is None else now)
+    others, _ = every_known(target_root, config, listing)
+    return list(listing.rows) + list(others)
+
+
+def recorded_elsewhere(
+    key: str, story_id: str, target_root: Path, config: dict, now: float | None = None
+) -> bool:
+    """Whether a story other than `story_id` this clone knows records `key`.
+
+    Compared for equality with each story's recorded brief key and for nothing
+    else, over the enumeration a lookup searches — merged stories included —
+    so a printed `l5-run <key>` is one the lookup would not refuse as naming
+    more than one story. Asks no tracker.
+    """
+    return bool(key) and any(
+        row.brief_key == key and row.story_id != story_id
+        for row in every_story(target_root, config, now)
+    )
+
+
 def every_known(
     target_root: Path, config: dict, listing: Listing
 ) -> tuple[list[Row], list[str]]:
@@ -778,7 +957,60 @@ def every_known(
         else:
             state = NO_RECORDED_RUN
         rows.append(Row(story_id, state, retries=retries))
+    texts = _committed_texts(
+        primary, [_stories_relative(config, row.story_id) for row in rows])
+    for index, row in enumerate(rows):
+        relative = _stories_relative(config, row.story_id)
+        text = texts.get(relative)
+        if text is None:
+            continue
+        found = _brief_from_text(text)
+        if found is None:
+            # Said on the row in the form `with_recorded_brief` says it, so a
+            # refusal names an artifact on the base that might be the story a
+            # key was planned from, rather than dropping it without a word.
+            rows[index] = replace(
+                row,
+                unreadable=f"{relative} committed on the base could not be read "
+                f"as a story artifact",
+            )
+        else:
+            rows[index] = replace(row, brief_key=found[0], brief_label=found[1])
     return rows, notes
+
+
+def _committed_texts(root: Path, relatives: list[str]) -> dict[str, str]:
+    """The text HEAD holds at each path, read in one `git cat-file --batch`.
+
+    One process rather than one per story, because the repository may know
+    hundreds of stories; a path HEAD does not hold is simply absent from the
+    answer, and a git that cannot be run answers nothing.
+    """
+    if not relatives:
+        return {}
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "--batch"],
+            input="".join(f"HEAD:{relative}\n" for relative in relatives).encode(),
+            capture_output=True,
+        )
+    except OSError:
+        return {}
+    if result.returncode != 0:
+        return {}
+    out, texts, position = result.stdout, {}, 0
+    for relative in relatives:
+        end = out.find(b"\n", position)
+        if end < 0:
+            break
+        header = out[position:end].split()
+        position = end + 1
+        if len(header) != 3 or header[1] != b"blob":
+            continue
+        size = int(header[2])
+        texts[relative] = out[position:position + size].decode("utf-8", "replace")
+        position += size + 1
+    return texts
 
 
 # --------------------------------------------------------------------------
@@ -795,7 +1027,7 @@ def render_rows(rows: list[Row], highlight: bool) -> list[str]:
     """The rows under the columns, each row a day or more in its state wrapped
     in the highlight where `highlight` is asked for."""
     table = [COLUMNS] + [
-        (row.story_id, row.state, row.stage, row.retries,
+        (row.name, row.state, row.stage, row.retries,
          duration(row.age), duration(row.quiet), row.where)
         for row in rows
     ]
@@ -982,6 +1214,8 @@ def format_detail(
     config = harness_config.load_config(target_root)
     now = time.time() if now is None else now
     trees = worktrees.working_trees(target_root)
+    named = brief_key.story_name(
+        story_id, *_recorded_brief(target_root, config, story_id))
     if trees:
         home = worktrees.find(
             target_root, story_coordinator.story_branch(config, story_id))
@@ -990,17 +1224,20 @@ def format_detail(
         folder, looked = find_run_folder(story_id, config, [(target_root, "")])
     if folder is None:
         raise RunStatusError(
-            f"no run folder for '{story_id}' in any working tree; looked in: "
+            f"no run folder for {named} in any working tree; looked in: "
             + ", ".join(str(path) for path in looked)
         )
     run_dir = folder.path
+    recorded = _recorded_brief(target_root, config, story_id, folder.tree)
+    named = brief_key.story_name(story_id, *recorded)
     state = _try_load_state(run_dir)
     if state is None:
         raise RunStatusError(
-            f"state.json for '{story_id}' at {run_dir} is missing or unreadable")
+            f"state.json for {named} at {run_dir} is missing or unreadable")
     age, quiet = run_figures(run_dir, now, state_changing_kinds())
 
     fields = [
+        ("story", brief_key.story_name(state.story_id, *recorded)),
         ("story id", state.story_id),
         ("status", state.status),
         ("current stage", state.current_stage or "-"),

@@ -2135,8 +2135,14 @@ elif argv[:2] == ["issue", "view"]:
     # view naming no field at all; the url is what the item-update script's
     # status branch asks for, because a board takes an issue by url rather
     # than by body.
+    # The query script's fetch asks for the body and the number together, with
+    # no --jq, and a real gh answers that with one JSON object carrying both.
     asked_for = (flag(argv, "--json", "") or "").split(",")
-    print(found[0]["url"] if asked_for == ["url"] else found[0]["body"])
+    if sorted(asked_for) == ["body", "number"] and "--jq" not in argv:
+        print(json.dumps({"body": found[0]["body"],
+                          "number": found[0]["number"]}))
+    else:
+        print(found[0]["url"] if asked_for == ["url"] else found[0]["body"])
 elif argv[:2] == ["issue", "edit"]:
     # The one edit the sync script makes: a label added beside the ones the
     # issue carries rather than replacing them.

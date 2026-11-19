@@ -2178,7 +2178,7 @@ def test_plan_time_and_pre_flight_print_the_same_text(defect: str,
     (planning.root / relative).write_bytes((kept / relative).read_bytes())
     planning.git("add", "-A")
     planning.git("commit", "-q", "-m", "committed in spite of the refusal")
-    ran = run_script(L5_RUN, planning, "story-900")
+    ran = run_script(L5_RUN, planning, "--story", "story-900")
 
     # Each refusal names the artifact it read, and since story-117 those are two
     # different files: plan time read the one in the worktree the session ran in,
@@ -2434,7 +2434,7 @@ def test_pre_flight_refuses_what_it_refused_before_this_story(
 
     old = run_script(pre_story_harness(tmp_path) / "scripts" / "l5-run",
                      planning, "story-900")
-    new = run_script(L5_RUN, planning, "story-900")
+    new = run_script(L5_RUN, planning, "--story", "story-900")
 
     assert new.returncode == old.returncode == 1
     assert new.stderr == old.stderr
@@ -2452,7 +2452,7 @@ def test_a_refused_run_creates_no_run_directory_state_log_or_branch(
     install(planning, "story-900", DEFECTS["schema"])
     branches_before = branches(planning)
 
-    result = run_script(L5_RUN, planning, "story-900")
+    result = run_script(L5_RUN, planning, "--story", "story-900")
 
     run_dir = planning.root / ".harness" / "runs" / "story-900"
     logs = planning.root / ".harness" / "logs"
@@ -2494,7 +2494,7 @@ def test_pre_flight_does_not_start_refusing_the_strictness_class(
                      harness_config.load_config(planning.root), "story-900"))
     (planning.root / "dirty.txt").write_text("developer's own\n", encoding="utf-8")
 
-    result = run_script(L5_RUN, planning, "story-900")
+    result = run_script(L5_RUN, planning, "--story", "story-900")
 
     assert result.returncode == 1
     assert "dirty.txt" in result.stderr
@@ -2502,7 +2502,7 @@ def test_pre_flight_does_not_start_refusing_the_strictness_class(
     # Control: the same command with a schema-invalid artifact is refused for
     # the artifact instead, so getting past it above means something.
     install(planning, "story-900", DEFECTS["schema"])
-    refused = run_script(L5_RUN, planning, "story-900")
+    refused = run_script(L5_RUN, planning, "--story", "story-900")
     assert "story-900.yaml" in refused.stderr
 
 
@@ -2520,7 +2520,7 @@ def test_pre_flight_does_not_start_refusing_the_scope_reason_class(
                      harness_config.load_config(planning.root), "story-900"))
     (planning.root / "dirty.txt").write_text("developer's own\n", encoding="utf-8")
 
-    result = run_script(L5_RUN, planning, "story-900")
+    result = run_script(L5_RUN, planning, "--story", "story-900")
 
     assert result.returncode == 1
     assert "dirty.txt" in result.stderr
@@ -2534,7 +2534,7 @@ def test_pre_flight_does_not_start_refusing_the_scope_reason_class(
     assert plan_validation.scope_reason_problems(
         story_coordinator.read_story(stamped(DEFECTS[defect])).parsed) != []
     install(planning, "story-900", DEFECTS["schema"])
-    refused = run_script(L5_RUN, planning, "story-900")
+    refused = run_script(L5_RUN, planning, "--story", "story-900")
     assert "story-900.yaml" in refused.stderr
 
 
@@ -2556,7 +2556,7 @@ def test_pre_flight_does_not_start_refusing_the_gap_reason_or_blocked_work_class
                      harness_config.load_config(planning.root), "story-900"))
     (planning.root / "dirty.txt").write_text("developer's own\n", encoding="utf-8")
 
-    result = run_script(L5_RUN, planning, "story-900")
+    result = run_script(L5_RUN, planning, "--story", "story-900")
 
     assert result.returncode == 1
     assert "dirty.txt" in result.stderr
@@ -2568,7 +2568,7 @@ def test_pre_flight_does_not_start_refusing_the_gap_reason_or_blocked_work_class
     assert any(problem.startswith(pointer)
                for problem in plan_time_problems(stamped(DEFECTS[defect])))
     install(planning, "story-900", DEFECTS["schema"])
-    refused = run_script(L5_RUN, planning, "story-900")
+    refused = run_script(L5_RUN, planning, "--story", "story-900")
     assert "story-900.yaml" in refused.stderr
 
 
