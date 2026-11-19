@@ -1,0 +1,395 @@
+story:
+  id: story-232
+  title: A run whose agent cannot log in pauses and says to log in and re-run, and the README tells users to give runs a long-lived token and where to keep it
+  description: |
+    Every stage of a run is a separate Claude agent started through the
+    Claude CLI, and each one logs in with whatever login the machine has. An
+    ordinary interactive login expires now and then and is refreshed. When a
+    refresh fails during a run, the agent stops at once because it cannot
+    log in. The harness treats that like an agent that crashed: it runs the
+    stage once more, which fails a second later for the same reason, and
+    then escalates the run. On 2026-11-15 this stopped two runs overnight.
+    Nothing about either story was wrong, and both had to be restarted by
+    hand the next morning.
+
+    This story makes a login failure pause a run the way running out of
+    usage already does. No retry is spent and nothing escalates. The work so
+    far is committed, and the run says plainly that its agent could not log
+    in, and that logging in and running l5-run for the story again continues
+    it from where it stopped. For that resume to be complete, one more thing
+    changes. Just before the verifier judges a story, the run makes a
+    separate agent call to inspect the change. A login lapse during that
+    call loses the inspection, and a resumed pause, unlike a resumed
+    escalation, would not make it again. So a paused run that resumes at the
+    verifier now makes that inspection again, which also closes the same
+    hole usage pauses have today. The README gains a section written for
+    people new to the harness. It tells them to give runs a long-lived token
+    instead of their interactive login and explains why, shows how to create
+    the token and hand it to runs, and says where to keep it safely.
+
+    The story leaves alone everything else a usage pause does and says: how
+    long it may wait, what it commits and what it records. The one exception
+    is the line recording that a paused run resumed, which stops naming the
+    kind of pause. Anything the Claude CLI does not mark as a login failure
+    still escalates exactly as it does now. Inspections made after a story
+    completes, or run by hand, still report a failed agent call as an
+    inspection that was not made. The harness itself still never reads,
+    stores or passes a credential. The token reaches each agent only through
+    the user's environment, which the harness passes through unchanged.
+
+    This story was planned from the brief filed under 438.
+
+    What the CLI reports. story-230 and story-231 escalated within a minute
+    of each other on 2026-11-15. Their events.log files end with "escalated:
+    tester agent process failed; tester has exhausted its max_self_routes
+    budget of 1" (22:33:19) and "escalated: implementer agent process
+    failed; implementer has exhausted its self-route budget of 1"
+    (22:33:57). Each came a second after a self-route that failed the same
+    way.
+
+    In each run's log, the failing invocation ends with a synthetic
+    assistant message. Its text is "Failed to authenticate: OAuth session
+    expired and could not be refreshed", and it carries "error":
+    "authentication_failed". A result event follows with the same text,
+    is_error true and subtype "success", and the process exits non-zero. So
+    a match on subtype could never have caught it.
+
+    While planning, the CLI (2.1.311) was run through claude -p from a
+    scratch directory, once with a deliberately invalid
+    CLAUDE_CODE_OAUTH_TOKEN and once with a deliberately invalid
+    ANTHROPIC_API_KEY. The first gave "Failed to authenticate. API Error:
+    401 OAuth access token is invalid." and the second "Invalid API key ·
+    Fix external API key". Each of them carried the same
+    authentication_failed flag on its final assistant message, marked its
+    result is_error, and exited non-zero.
+
+    The CLI's own strings hold further wordings under that flag: not logged
+    in, login expired, token revoked, and cloud-provider credentials. So a
+    login stop is recognised by the flag, not by the wording. One refresh
+    failure is different: when another CLI process holds the refresh lock,
+    the CLI flags it server_error and says to retry in a minute. That is not
+    a login failure, and it keeps the self-route it gets today.
+
+    The classification. orchestration/agent_runner.py is the one module
+    that may know what the CLI says; the rule is stated above
+    CAPACITY_SIGNALS, at agent_runner.py:44-55. run_agent's streaming loop
+    already reads every event. It notes the error flag on the assistant
+    message that ended the invocation. At the result event, it records a
+    login stop on AgentResult beside the capacity classification. The field
+    defaults to None, as capacity's does, so every fake runner in the suite
+    stays valid. The flag's spelling is written there and nowhere else.
+    CAPACITY_SIGNALS and capacity_stop are unchanged, and anything neither
+    of them recognises escalates as it does today.
+
+    The pause. It is the existing one. In run_story's stage loop
+    (story_coordinator.py:14194-14234), the branch that pauses on
+    result.capacity, above the self-route decision, takes a login stop too.
+    _pause writes the status, the event and the two commits. A login stop
+    carries no reset time, so pause_wait_seconds never waits for it, and the
+    process exits with PAUSE_EXIT_CODE. resume_from_capacity continues the
+    run, in place or in a fresh process.
+
+    What differs is only what is recorded and said. A login pause has an
+    event kind of its own. It is declared in
+    schemas/execution-history.schema.json and routed to the cross-run
+    execution-log.jsonl by schemas/cross-run-history.schema.json, so no
+    record calls it a capacity stop. Its console line, its events.log line
+    and its pause commit say the agent could not log in, carry what the CLI
+    said, say how to continue, and point to the README. A capacity pause
+    keeps every word it writes today except the note on its resumed line,
+    "after a capacity pause" (story_coordinator.py:11879). That note becomes
+    neutral because a fresh-process resume reads only state.json, which
+    records no cause; story-080 deliberately gave a pause no state field.
+
+    The inspection a pause interrupted. The verifier stage of both shipped
+    workflows declares a pre-stage inspection. It runs once per attempt, and
+    whether it runs is decided by whether that attempt's findings record
+    exists (story_coordinator.py:13797-13838). When the inspection's own
+    call fails, it writes that record with ran false
+    (story_inspection.py:1540-1612).
+
+    Today, a login lapse during that call is followed by the verifier's call
+    failing and an escalation. An escalated resume moves the attempt's
+    inspection records into resumes/resume-K/ (inspection_artifacts,
+    story_coordinator.py:3884-3919), so the resumed run inspects again. A
+    paused resume moves nothing. With the pause alone, the resumed verifier
+    would judge that attempt with no inspection, and the briefs the
+    inspection would have filed about the surrounding code would be lost.
+    Usage pauses have that hole today.
+
+    The fix is in the resume, not the inspection. When a paused run resumes
+    at a stage that declares an inspection, resume_from_capacity sets that
+    attempt's inspection records aside. They are the same set an escalated
+    resume carries, so the stage's next entry inspects. It holds for either
+    kind of pause and on either resume path, since both call that one
+    function. What the resume sets aside is decided by where the run stands
+    and by the records' names, never by what the records say. Where the
+    inspection runs does not change: it still runs just before the verifier
+    on each attempt, and the post-story inspection still runs after the
+    story completes.
+
+    The inspection therefore keeps the guarantee
+    tests/test_inspection_findings_reach_the_story.py holds: it supplies
+    evidence and never stops a run, and the coordinator calls it once per
+    entry and reads nothing back from it.
+
+    The price is that an inspection already made is made again when a pause
+    lands at the verifier. That costs roughly $5, the figure
+    .harness/config.yaml records for one inspection invocation, plus a few
+    minutes. This was preferred to reading the record to tell a made
+    inspection from an unmade one, which would make the coordinator a
+    reader of the inspection's record. The approach first described during
+    planning had the inspection's own call pause the run. That would break
+    the guarantee, and the tests that hold it forbid it.
+
+    The README. It gains a section on how runs log in, pointed to from
+    Prerequisites (README.md:69-77). Its statements about pausing
+    (README.md:6, and the "Pausing and resuming" paragraph at README.md:40)
+    become true of a login pause and of the repeated inspection. Today,
+    neither CLAUDE_CODE_OAUTH_TOKEN nor setup-token appears anywhere in
+    orchestration/, scripts/ or the README. claude setup-token --help
+    describes the command as setting up "a long-lived authentication token
+    (requires Claude subscription)". claude auth status --text names
+    CLAUDE_CODE_OAUTH_TOKEN as the token in use when the variable is set,
+    which gives a reader a way to check. run_agent starts the CLI through
+    subprocess.Popen with no env, so the agent inherits the environment
+    l5-run started from. The README now depends on that, so a test holds
+    it.
+
+    What the sweep found. It searched for every text that states or
+    consumes the rules this story changes: that an agent which cannot log in
+    fails like a crash, that resuming a pause moves nothing, and that the
+    harness says nothing about how runs log in. It covered the declared
+    source directories (orchestration/, scripts/, prompts/, schemas/,
+    workflows/, hooks/, templates/), .harness/docs/ARCHITECTURE.md and
+    tests/, and beyond them README.md, plugin/, .github/ and
+    .harness/config.yaml.
+
+    Changed. In agent_runner.py, the docstrings that say what run_agent
+    reads and returns. In story_coordinator.py, the stage-loop comment above
+    the pause branch; PAUSE_EXIT_CODE's comment; PAUSE_SUBJECT_TEMPLATE and
+    pause_commit_message, which say capacity and now also serve a login
+    pause; the docstrings of _pause, _resumed and resume_from_capacity
+    ("archives nothing, moves nothing"); the comment on the paused-resume
+    branch in run_story; and the once-per-attempt comment at the inspection
+    call. In story_inspection.py, the docstrings of findings_artifact_file
+    and inspect_before_stage that describe a re-entry within an attempt as
+    finding the record. In cross-run-history.schema.json, the status
+    description ("Two of these values do not end an execution"). The
+    scripts/l5-run docstring (lines 29-37). README.md lines 6, 40 and 69-77.
+    In ARCHITECTURE.md, the agent_runner.py entry (187), the third-status
+    paragraph (362), the section "A capacity stop pauses the run rather than
+    ending it" (444-466), the budget-versus-capacity paragraph (967), the
+    pre-stage inspection's once-per-attempt paragraph (2507) and "A resume
+    had to be made to carry its record with it" (2509), and the principles
+    list (3961).
+
+    Checked and still true, and left alone for the reasons under
+    do_not_modify: inspection.py; run_status.py; outbox_sweep.py:10; the
+    pause-wait descriptions in harness-config.schema.json,
+    .harness/config.yaml and templates/config.yaml; prompts/story-verifier.md;
+    and the tests that hold the inspection's guarantee, the checkout
+    ordering, the one-emitter rule and the capacity pause. The rest of
+    prompts/, hooks/, workflows/, plugin/ and .github/ say nothing about
+    pausing, capacity or logging in.
+
+    What the change could break, question by question.
+
+    A second implementation. A login pause written as its own branch would
+    copy the pause sequence of state, event, commits, wait decision and
+    resume, and the new tests would need their own fake runner, target
+    builder and Popen stand-in. The plan avoids both. The login stop rides
+    the existing branch; each text the pause writes has one composer that
+    varies with the kind of stop; the set-aside reuses inspection_artifacts
+    and the move an escalated resume already makes; and the new tests
+    import the fakes tests/test_capacity_pause.py builds, as the suite
+    already shares fixtures between modules. Searched the system
+    (orchestration/, scripts/) and the machinery that validates it:
+    tests/conftest.py, tests/test_capacity_pause.py, and the other modules
+    that build fake runners carrying a capacity stop, which are
+    test_a_run_commits_the_history_it_writes.py,
+    test_a_completed_story_is_inspected.py, test_opportunistic_sweep.py,
+    test_a_completed_run_pushes_its_branch.py, test_story_mandate.py and
+    test_config_keys_are_obeyed.py.
+
+    Another path doing the same job. The coordinator makes its agent calls
+    from one site (story_coordinator.py:14137), so every stage, retry,
+    self-route, correction pass and repair pass is covered. The other agent
+    call inside a run is the pre-stage inspection's, and it is the hole
+    described above, closed by the resume. The post-story inspection and
+    l5-inspect make their own calls: a failed one is made again once and
+    then reported as not made, and once a run has completed there is
+    nothing left to resume, so they stay as they are. Planning's
+    workflow-selection call and the planning session fail in front of the
+    developer at the terminal. Looked in the declared source directories,
+    tests/ and the architecture document, beyond them in README.md,
+    plugin/, .github/ and .harness/config.yaml, and in the installed CLI
+    (2.1.311) for what it reports when a login fails.
+
+    The second time through. Running l5-run again without logging in pauses
+    again at once and spends nothing. A login pause never waits in place,
+    whatever the configured bound. The in-place wait and the fresh-process
+    resume both pass through resume_from_capacity, so either kind of pause,
+    resumed either way, sets the inspection records aside in the same way.
+    A self-route or correction pass within an attempt still reads the
+    record already there. A second pause at the same stage sets aside the
+    record the first resume made, and costs one more inspection.
+
+    Whether the validation can fail. A classifier that matched the observed
+    wording would pass the expired-session case and fail the invalid-API-key
+    one, so the tests drive every shape recorded here. They also drive an
+    unflagged invocation whose text talks about authentication, which must
+    still escalate. Every new assertion of an absence carries a control
+    showing the check reporting a violation: the capacity line naming
+    capacity, a capacity stop inside the bound being slept, a self-route
+    that does not inspect again, and an agent started with an environment
+    of its own losing the variable.
+
+    Absent, unwritable or unreadable values. An invocation the CLI did not
+    flag, or one that ended with no result event, is not a login stop: it
+    escalates as today, and the escalation tells the developer. Without the
+    token in the environment the CLI uses the interactive login, as today.
+    An invalid, expired or revoked token is flagged by the CLI, and the run
+    pauses carrying the CLI's own words. If the run cannot move the
+    set-aside records, it fails loudly before the stage runs, per the coding
+    standards, rather than letting the stage read the interrupted record. A
+    pause commit that cannot be made is handled as a capacity pause's is:
+    the resume's clean-tree check names the uncommitted files.
+
+    Written statements made untrue. These are the texts listed as changed
+    under "What the sweep found". Looked in the same places as for another
+    path.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) In orchestration/agent_runner.py, recognise a login failure from the flag the CLI puts on the message that ended an invocation, record it on AgentResult beside the capacity classification, defaulted so every existing fake runner stays valid, write the flag's spelling there alone, and correct run_agent's docstrings.
+  - (implementer) Route a login stop through the existing pause in run_story's stage loop, so that it spends no self-route, never waits, is recorded under its own event kind, and says in its console line, events.log line and pause commit that the agent could not log in and how to continue.
+  - (implementer) Make the line recording that a paused run resumed name no kind of pause, and correct the comments and docstrings in orchestration/story_coordinator.py that describe the pause and its resume as capacity's alone.
+  - (implementer) In the one resume function both resume paths call, make a paused run that resumes at a stage declaring an inspection set that attempt's inspection records aside, so the inspection is made again, and correct the once-per-attempt comments in orchestration/story_coordinator.py and orchestration/story_inspection.py.
+  - (implementer) Declare the login pause's kind in schemas/execution-history.schema.json and in the cross-run execution log of schemas/cross-run-history.schema.json, and correct that log's description of which statuses do not end an execution.
+  - (implementer) Correct the scripts/l5-run docstring on which runs resume and what a paused resume does.
+  - (implementer) Add the README section on how runs log in, point Prerequisites at it, and make the README's statements about pausing true.
+  - (tester) Write the tests that hold the login pause, its classification, the environment reaching the agent and the inspection made again after a pause, reusing the fakes tests/test_capacity_pause.py builds, and adapt only the tests the deliberate changes force.
+  - (documenter) Bring .harness/docs/ARCHITECTURE.md in line with the login pause and the inspection made again after a pause, correcting the paragraphs the description's sweep lists.
+
+acceptance_criteria:
+  - An agent invocation that ends unsuccessfully, and whose final message the Claude CLI flagged as an authentication failure, is classified by the agent runner as a login stop, whatever its wording. That includes each shape recorded in this story: an expired session that could not be refreshed, an invalid long-lived token and an invalid API key. An invocation the CLI did not flag that way is not a login stop, whatever its text says about logging in or authentication.
+  - What recognises a login failure is written in the agent runner alone. The coordinator decides a login pause from a field of the agent result, never from the CLI's text.
+  - A stage invocation stopped by a login failure leaves the run paused at the stage it stopped in, exiting with the pause exit code. No self-route, retry or counter is spent, no escalation summary is written, no prompt is rendered under a later attempt number, and the work left in the tree is committed as a capacity pause commits it.
+  - A login pause never waits in place, whatever bound on waiting the target configures.
+  - Everything a login pause says, on the console, in events.log and in its pause commit, states that the stage's agent could not log in and carries what the CLI reported. It says that logging in again, or replacing the token runs are given, and running l5-run for the story continues the run from the stage it paused at. It points to the README's guidance on giving runs a long-lived token, and claims nothing about capacity.
+  - A login pause is recorded in the run's history under a kind of its own. The run-history schema declares it, and it reaches the cross-run execution log with a status that log declares. A capacity pause is still recorded under the kind it has today.
+  - A login pause's commit is recognised as a pause by the reader of pause commits and is not taken for an escalation by the reader of escalation commits. The pause reader still answers nothing for an escalation commit.
+  - A run paused for a login failure and resumed in a fresh process continues at the stage it paused at, with every counter as the pause left it. It goes through the same resume a capacity pause takes and can run to completion.
+  - When a run paused for either reason resumes at a stage preceded by an inspection, that inspection is made again for the current attempt before the stage runs, and the stage reads the new record. This holds whether the run waited in place or was resumed in a fresh process. The records it replaces are kept in the run directory, and nothing reads them, not the once-per-attempt rule, not the stage, and not the filing at completion, even after a later resume of either kind. A self-route or correction pass re-entering that stage within the attempt still reads the record already there, without inspecting again.
+  - The pre-stage inspection still supplies evidence and never stops a run. The coordinator calls it once per entry and reads nothing back from it. Whether a resume sets its records aside never depends on what those records say.
+  - A capacity pause writes, says and decides what it does today, its event kind and line, its pause commit's subject and message, and its decision whether to wait, with two exceptions, the inspection made again above, and the line recording that a paused run resumed, which no longer names capacity.
+  - An environment variable present where l5-run starts reaches each agent process the harness starts, unchanged.
+  - The README has a section a reader new to the harness can follow. It tells them to give runs a long-lived token instead of relying on their interactive login, and why, an expired login stops every run in flight until someone logs in again. It shows how to create the token with claude setup-token, and how to supply it as CLAUDE_CODE_OAUTH_TOKEN in the environment l5-plan and l5-run start from. It says to keep the token in the operating system's secret store, the macOS Keychain or a Secret Service tool such as secret-tool on Linux, read into the environment from the shell profile, or failing that in a file only the user can read, kept outside any repository. It warns never to put the token in a repository, in .harness/config.yaml, or in anything a run commits, and says what happens, and what to do, when the token expires or is revoked. Prerequisites points to the section, the README's statements about pausing are true after this story, and no real token, personal path or account detail appears.
+  - No statement the description lists as made untrue by this change still says that an agent which cannot log in escalates the run, that a pause or a resume is capacity's alone, that resuming a pause moves nothing, or that the harness says nothing about how runs log in.
+  - Every existing test passes, together with the tests this story adds, and no existing assertion is weakened or removed.
+
+technical_plan:
+  implementation_steps:
+    - In orchestration/agent_runner.py, add one named constant for the CLI's authentication-failure flag, with a comment saying why the flag is read rather than the wording, which is that each wording recorded in the description carries the same flag. In run_agent's loop, keep the error of the most recent assistant event, and at the result event record a login stop on AgentResult in a new field defaulted to None, a small frozen dataclass beside CapacityStop carrying what the CLI said. Leave CAPACITY_SIGNALS and capacity_stop as they are, and correct run_agent's docstring, which says everything comes off the one result event.
+    - In run_story's stage loop, widen the branch above the self-route decision so it takes a login stop as well; where an invocation reports both kinds of stop, the login stop decides, since waiting cannot clear it. Compose the reason from the stop, hand _pause what to record while keeping its order of status, then event, then commits, and emit the login pause's event from one function under a literal kind of its own. Compute a wait only for a capacity stop; a login stop returns PAUSE_EXIT_CODE.
+    - Make the pause commit's subject and message true of a login pause, and leave the capacity ones exactly as they are. paused_story must still read every subject pause_commit_subject writes, and escalated_story none of them; one way is a single template with a slot for what the run is waiting for, read back with that slot wildcarded.
+    - Make _resumed's note for a pause neutral, and correct the docstrings and comments that say capacity where they now cover both kinds of pause, at PAUSE_EXIT_CODE, _pause, _resumed, resume_from_capacity, the paused-resume branch in run_story, and the stage-loop comment.
+    - In resume_from_capacity, when the stage being resumed declares an inspection, set aside the current attempt's inspection records. Take the names from inspection_artifacts(run_dir, stages, attempt) and move them the way the escalated resume does, to a place in the run directory that neither the once-per-attempt check nor file_at_completion reads, even after a later escalated resume moves the counter-keyed names, which rules out an entry directory and attempts/. Append an event saying the inspection will be made again, and pass the workflow's stages in from both call sites. Correct the once-per-attempt comment at the inspection call (story_coordinator.py:13805-13812), and the docstrings in orchestration/story_inspection.py that say a re-entry within an attempt always finds the record.
+    - Add the login pause's kind to the event enum of schemas/execution-history.schema.json, and to the event and status enums of execution-log.jsonl in schemas/cross-run-history.schema.json, and rewrite that log's status description, which names the values that do not end an execution.
+    - Correct the scripts/l5-run docstring so it says that a run paused because its agent could not log in also resumes, and that a paused resume archives nothing except an interrupted inspection's records, which it sets aside so the inspection is made again.
+    - In README.md, add a section on how runs log in after Prerequisites and point the Prerequisites bullet at it. It covers why, since each stage is its own claude -p process using the machine's login and a refresh that fails mid-run stops every run in flight until someone logs in; creating the token with claude setup-token, which needs a Claude subscription; exporting CLAUDE_CODE_OAUTH_TOKEN in the environment l5-plan and l5-run start from, which the harness passes to each agent without reading it; checking it with claude auth status; keeping it in the macOS Keychain, stored with security add-generic-password with -w placed last so it prompts and the token stays out of shell history, and read back in the shell profile with security find-generic-password -w, or in the Linux Secret Service through secret-tool store and secret-tool lookup, or failing both in a file of mode 600 outside any repository; where it must never go; and what a paused run says, and what to do, when the token expires or is revoked. Then make README.md:6 and the "Pausing and resuming" paragraph true of login pauses and of the repeated inspection.
+    - (tester) Write tests/test_a_run_whose_agent_cannot_log_in_pauses.py and tests/test_a_paused_run_is_inspected_again_on_resume.py, importing the fakes from tests/test_capacity_pause.py, and build the recorded stream shapes in the test, since run logs are not tracked. If the change to _pause moved the text that tests/test_a_run_commits_the_history_it_writes.py's pause-path mutation plants against, re-point the mutation. Register the new modules wherever the suite's standing rules require it.
+    - (documenter) In .harness/docs/ARCHITECTURE.md, describe the login pause, with why the flag is read and not the wording, its own kind, why it never waits, and the neutral resume note, and describe the set-aside on a paused resume, including why it repeats an inspection already made rather than reading the record. Then correct the paragraphs the description's sweep lists.
+  likely_file_changes:
+    - file: orchestration/agent_runner.py
+      stage: implementer
+      reason: The login classification, its constant and the result field, and the docstrings.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The pause branch taking a login stop, the login pause's event, commit wording and neutral resume note, the set-aside on a paused resume, and the comments and docstrings.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The docstrings that describe a re-entry within an attempt as always finding the record.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The login pause's kind.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The kind in the execution log's event and status enums, and the status description.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: The docstring.
+    - file: README.md
+      stage: implementer
+      reason: The section on how runs log in, Prerequisites, and the statements about pausing.
+    - file: tests/test_a_run_whose_agent_cannot_log_in_pauses.py
+      stage: tester
+      reason: New, covering the classification, the pause, what it says and records, its commit, the resume, never waiting, and the environment reaching the agent.
+    - file: tests/test_a_paused_run_is_inspected_again_on_resume.py
+      stage: tester
+      reason: New, covering the inspection made again after either kind of pause, where the set-aside records stay, and the self-route control.
+    - file: tests/test_a_run_commits_the_history_it_writes.py
+      stage: tester
+      reason: Re-point invert_capacity_pause's mutation if _pause's body text moved, keeping what it plants, which is the pause's record written after both of its commits.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: Classify a new module that reads a clock, if one does.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The login pause, the set-aside, and the paragraphs the sweep lists.
+
+scope:
+  modify:
+    - orchestration/agent_runner.py
+    - orchestration/story_coordinator.py
+    - orchestration/story_inspection.py
+    - schemas/execution-history.schema.json
+    - schemas/cross-run-history.schema.json
+    - scripts/l5-run
+    - README.md
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/inspection.py (the pre-stage, post-story and by-hand inspections share how an inspection's agent call is made, and the repeat after a pause needs nothing from it; an inspection whose call fails must still be made again once and then reported as not made)
+    - orchestration/run_status.py (l5-status renders whatever status a run records, so a login pause already shows as paused; it must go on naming no status of its own)
+    - orchestration/outbox_sweep.py (its comment likening one drain serving several call sites to the capacity resumes stays true, and how the outbox drains must not change)
+    - schemas/harness-config.schema.json (its description of max_pause_wait_seconds is about the wait a capacity pause may take, which stays true because a login pause never waits; the key's meaning must not change)
+    - .harness/config.yaml (its pause-wait comment stays true for the same reason and no credential belongs in it; the configured values must not change)
+    - templates/config.yaml (what l5-init installs must keep the same pause-wait bound and comment as this repository's configuration, and must carry no credential)
+    - prompts/story-verifier.md (what it tells the verifier about reading an inspection record stays true, because a resumed pause hands the verifier a freshly made record, never a set-aside one; how the verifier reads the record must not change)
+    - tests/test_inspection_findings_reach_the_story.py (it holds the guarantee that the pre-stage inspection supplies evidence, never stops a run and gives the coordinator nothing to read back; the set-aside keeps that guarantee, so its assertions must pass as they stand)
+    - tests/test_execution_history.py (it holds every event kind to a declaration in the schema and to one emitting function; the login pause's kind must satisfy it as it stands)
+    - tests/test_a_run_stands_on_its_branch_first.py (it holds every act a run takes below the point where the run takes its worktree, reading the acts by name; the pause path keeps its names, so its assertions must pass as they stand)
+    - tests/test_capacity_pause.py (its assertions hold the capacity pause this story leaves alone and must pass as they stand; the new tests import its fakes rather than changing them)
+
+verification_requirements:
+  - Confirm that each criterion is held by a test that fails when the behaviour is wrong, and name the test. Confirm that each new assertion of an absence carries a control showing the check reporting a violation.
+  - Confirm that the classification tests drive event streams shaped as the CLI emitted them in each case recorded in the description, built in the test rather than read from a log, and that they also drive an unflagged stream whose text speaks of authentication.
+  - Confirm from this story's own starting and finishing revisions, as a one-time check rather than a standing test, that a capacity pause's event kind, event line, pause-commit subject and message, and wait decision are unchanged apart from the resumed line's note, and that nothing under orchestration/, scripts/ or hooks/ reads, stores, logs or passes a credential.
+  - Confirm that tests/test_inspection_findings_reach_the_story.py, tests/test_execution_history.py, tests/test_a_run_stands_on_its_branch_first.py and tests/test_capacity_pause.py pass with their assertions unchanged.
+  - Read the README section as someone new to the harness would read it, against its criterion.
+  - Confirm by reading that each text the description lists as made untrue was corrected, and each one it lists as checked and still true was left alone.
+  - Confirm the suite passes in a clean clone.
+
+constraints:
+  - Anything the CLI does not flag as an authentication failure, and anything the capacity vocabulary does not match, escalates exactly as it does today.
+  - The existing pause is reused. A login pause differs from a capacity pause only in what it records and says. There is one branch, one pause sequence, one wait decision and one resume, and each text has one composer that varies with the kind of stop.
+  - The pause path's existing names are kept, among them CapacityStop, capacity_stop, AgentResult.capacity, resume_from_capacity, pause_commit_subject and paused_story, because the suite reads several of them by name. Where a comment on one of them says capacity and the name now serves either kind of pause, the comment is corrected.
+  - state.json gains no field. A pause is still expressed by its status alone, and which kind of pause it was is not stored there.
+  - The harness reads, stores, logs and passes no credential. Agents inherit the environment l5-run started from, unchanged.
+  - The pre-stage inspection gains no way to stop a run and no value the coordinator reads back. Its record is still read only to be rendered. Whether a resume sets its records aside is decided by where the run stands and by the records' names.
+  - A record set aside on resume is never deleted.
+  - Each event kind is emitted from one function and written there as a literal, as tests/test_execution_history.py requires.
+  - orchestration/story_inspection.py changes only where the repeated inspection makes a statement in it untrue. Its behaviour does not change.
+  - No test pins a configurable value or a shipped vocabulary, and none bounds wall-clock time. Tests read the flag's spelling and the pause kinds from where they are declared, and supply their own bound on waiting.
+  - New test modules are named for the behaviour they validate.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 11:34:14
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 438

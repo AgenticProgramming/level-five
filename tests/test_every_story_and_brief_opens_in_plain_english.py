@@ -71,6 +71,24 @@ description and the layer beside the entry, which never carried it, among
 them — and each has a second control: the document with that one statement
 cut out, where it is reported missing and everything else is still found.
 
+story-239 made that qualification true for a brief as well as a story. The
+layer said a known defect is fixed by the work or "set out on its own as a gap
+left", and only a story has that list; it now says such a defect is fixed by
+the work or becomes a brief of its own, and that a story also records it as a
+gap left with its reason. The layer's table is rewritten to that, and the old
+words are shown gone beside the sentence that carried them. The brief schema's
+description of body, the skill's section on the body and the assist prompt's
+account of a brief's opening each gain the rule in their own words; the brief
+schema's description of not_in_scope says an entry is never a defect its
+writer knows of, and corrects who writes the field and what reads it; and the
+assist prompt stops counting the producers of briefs, now that a planning
+session files them too. Each new statement has the same two controls: the
+text with that statement cut out, and a text that never carried it — the
+superseded wording, carried as a literal. What the description of not_in_scope
+says reads the field is also asked of the code: the fetch's render is shown
+carrying a brief's entries, and the field is shown named by no other module of
+the harness's source.
+
 Nothing here invokes a model and nothing here runs the suite.
 """
 from __future__ import annotations
@@ -83,6 +101,7 @@ import pytest
 import conftest
 from conftest import story_diff
 
+import brief_fetch
 import context_assembler
 import filed_query
 import inspection
@@ -94,6 +113,10 @@ import test_a_brief_is_titled_for_its_end_state as titled
 import test_a_question_to_the_developer_is_about_consequences as conversations
 import test_planner_receives_the_standards as standards
 import test_the_assist_agent_files_a_brief as filing
+from test_stage_tool_grants import _non_docstring_string_constants
+from test_the_planning_interview_is_given_the_brief_filing_skill import (
+    harness_sources,
+)
 # The planner prompt as l5-plan hands it to a session, captured whole: the
 # fixture the conversational module built for the same reason, made available
 # to the tests here by being imported into this module's namespace.
@@ -202,19 +225,34 @@ LAYER_STATES = {
 
 #: What the layer has said since story-222 about what a piece of work
 #: deliberately leaves alone: something that stays correct as it is, never a
-#: defect it knows of, which is fixed or set out as a gap left with its
-#: reason. Folded into LAYER_STATES so every assertion that table drives — the
-#: entry, the remainder beside it, each render and each mirror without the
-#: entry — is made of it too.
+#: defect it knows of. Since story-239 such a defect is fixed by the work or
+#: becomes a brief of its own, for a story and a brief alike, and a story also
+#: records it as a gap left with its reason; story-222 had it set out as a gap
+#: left, which only a story has. Folded into LAYER_STATES so every assertion
+#: that table drives — the entry, the remainder beside it, each render and
+#: each mirror without the entry — is made of it too.
 LAYER_LEAVES_ALONE_STATES = {
     "what the work leaves alone stays correct, never a known defect":
         ("what the work deliberately leaves alone is something that stays "
          "correct as it is, never a defect it knows of",),
-    "a known defect is fixed, or set out as a gap left with its reason":
-        ("a defect it knows of is either fixed by the work or set out on its "
-         "own as a gap left, with the reason it is left",),
+    "a known defect is fixed by the work or becomes a brief of its own":
+        ("a defect it knows of is either fixed by the work or becomes a "
+         "brief of its own",),
+    "a story also records it as a gap left, with its reason":
+        ("a story also records it as a gap left, with the reason it is "
+         "left",),
 }
 LAYER_STATES.update(LAYER_LEAVES_ALONE_STATES)
+
+#: What story-222's qualification said a known defect became, which only a
+#: story could do: the words story-239 replaced, and the sentence that
+#: carried them as the layer wrote it.
+LAYER_SET_OUT_BEFORE = "set out on its own as a gap left"
+LAYER_LEAVES_ALONE_BEFORE = (
+    "What the work deliberately leaves alone is something that stays\n"
+    "correct as it is, never a defect it knows of: a defect it knows of is "
+    "either\nfixed by the work or set out on its own as a gap left, with the "
+    "reason it is\nleft.")
 
 PLANNER_DRAFT_STEP_STATES = {
     "the draft opens with the plain paragraphs":
@@ -263,6 +301,65 @@ SKILL_BODY_STATES = {
         ("keep the paths, the stage names, the check names and the field "
          "names for the paragraphs after the opening",),
 }
+
+#: What the skill's section on the body has said since story-239, in its own
+#: words: what the body says the work leaves alone is right as it stands, and
+#: a defect the brief does not take on is written up as a brief of its own
+#: rather than listed. Folded into the table for the reason the layer's is.
+SKILL_LEAVES_ALONE_STATES = {
+    "what the body leaves alone is right as it stands":
+        ("what the body says the work leaves alone must be something that is "
+         "right as it stands",),
+    "a known defect is not listed among what is left alone":
+        ("a defect you know of that this brief does not take on is not "
+         "listed among the things to leave alone",),
+    "it is written up as a brief of its own, filed on the developer's word":
+        ("it is written up as a brief of its own",
+         "shown to the developer and filed on their word like this one"),
+}
+SKILL_BODY_STATES.update(SKILL_LEAVES_ALONE_STATES)
+
+#: What the assist prompt has said since story-239 beside its account of a
+#: brief's opening, in its own words. Not folded into ASSIST_STATES, because
+#: the superseded template that table's controls build restores the body
+#: clause alone and this sentence stands after it.
+ASSIST_LEAVES_ALONE_STATES = {
+    "what a brief leaves alone stays correct":
+        ("whatever a brief leaves alone stays correct as it is",),
+    "a known defect is not set aside inside the brief":
+        ("a defect you know of that the brief's work does not take on is not "
+         "set aside inside it",),
+    "it is offered to the developer as a separate brief":
+        ("offered to the developer as a separate brief of its own",),
+}
+
+#: The passage of the assist template that sentence was added to, as it read
+#: before story-239 — literal, for the reason the other superseded texts are.
+ASSIST_EVIDENCE_PASSAGE_BEFORE = (
+    "Where it names the paths it is about, they are bare repository-relative "
+    "paths, because line-level evidence belongs in the body. Everything else "
+    "a brief carries, and the shape each of those parts takes, is stated "
+    "where it is declared rather than restated here")
+
+#: How the assist prompt says, since story-239, who else produces briefs: the
+#: Inspector, and a planning session for each gap its plan leaves.
+ASSIST_PRODUCERS_STATES = {
+    "the assist agent is one of the producers of briefs":
+        ("you are one of the harness's producers of them",),
+    "a planning session files them too":
+        ("and so does a planning session",),
+}
+
+#: A number of producers written out, which the assist prompt stopped doing
+#: when a planning session became a producer too, and the sentence that did it
+#: before story-239.
+COUNTED_PRODUCERS = re.compile(
+    r"\b(?:one|two|three|four|five|six|both|\d+)\s+producers\b")
+ASSIST_PRODUCERS_BEFORE = (
+    "A brief is a pre-planning artifact and you are one of the harness's two\n"
+    "producers of them — the Inspector, which reads a scope of the code\n"
+    "deliberately, is the other, and both are told the same thing about what "
+    "a\nbrief contains.")
 
 SKILL_SHOW_STEP_STATES = {
     "the opening goes first when it is shown":
@@ -320,6 +417,67 @@ BRIEF_BODY_STATES = {
         ("cited as file:line", "work that does not exist yet has no line to "
          "cite"),
 }
+
+#: What the brief schema's description of body has said since story-239, in
+#: its own words rather than the layer's: what a brief leaves alone stays
+#: correct as it is, never a defect its writer knows of, and such a defect is
+#: written as a brief of its own. Folded into the table for the reason the
+#: layer's is.
+BRIEF_BODY_LEAVES_ALONE_STATES = {
+    "what a brief leaves alone stays correct, never a known defect":
+        ("what the brief deliberately leaves alone is something that stays "
+         "correct as it is, never a defect its writer knows of",),
+    "such a defect is written as a brief of its own":
+        ("such a defect is written as a brief of its own, rather than set "
+         "aside in this one",),
+}
+BRIEF_BODY_STATES.update(BRIEF_BODY_LEAVES_ALONE_STATES)
+
+#: The brief schema's not_in_scope field, whose description story-239
+#: qualified and corrected, named once here for every reading below.
+NOT_IN_SCOPE = "not_in_scope"
+NOT_IN_SCOPE_FIELD = BRIEF_SCHEMA["properties"][NOT_IN_SCOPE]
+
+#: What that description says since story-239. The first two statements it
+#: made before, and keeps.
+NOT_IN_SCOPE_KEPT_STATES = {
+    "what a story planned from the brief should leave alone":
+        ("what a story planned from this brief should deliberately leave "
+         "alone",),
+    "optional, advisory, and weighed by the human planning it":
+        ("optional, and advisory",
+         "the human planning the brief decides what it is worth"),
+}
+NOT_IN_SCOPE_KNOWN_DEFECT_STATES = {
+    "an entry stays correct, never a defect the writer knows of":
+        ("an entry is something that stays correct as it is, never a defect "
+         "the writer knows of",),
+    "such a defect is filed as a brief of its own, not listed here":
+        ("is filed as a brief of its own rather than listed here",),
+}
+NOT_IN_SCOPE_STATES = {
+    **NOT_IN_SCOPE_KEPT_STATES,
+    **NOT_IN_SCOPE_KNOWN_DEFECT_STATES,
+    "entries are in the words of whoever wrote the brief":
+        ("in the words of whoever wrote the brief",),
+    "no check reads it":
+        ("no check reads it",),
+    "the planning request renders it":
+        ("renders it into the request a planning session is given",),
+}
+
+#: The two claims the description made before story-239 that were not true:
+#: that its entries are the Inspector's words, when any writer of a brief
+#: fills the field, and that nothing reads it, when the fetch l5-plan makes
+#: renders it into the planning request.
+NOT_IN_SCOPE_UNTRUE = ("in the inspector's own words", "nothing reads it")
+
+#: The description as it read before story-239 — literal, for the reason the
+#: other superseded texts below are.
+NOT_IN_SCOPE_BEFORE = (
+    "What a story planned from this brief should deliberately leave alone, in "
+    "the Inspector's own words. Optional, and advisory: nothing reads it, and "
+    "the human planning the brief decides what it is worth.")
 
 
 # ==========================================================================
@@ -434,6 +592,23 @@ def test_the_entry_with_story_222s_qualification_cut_lacks_it_and_keeps_the_rest
         expected = list(phrases) if requirement in LAYER_LEAVES_ALONE_STATES \
             else []
         assert missing(cut, phrases) == expected, requirement
+
+
+def test_the_entry_no_longer_has_a_known_defect_set_out_as_a_gap_left():
+    """story-222's qualification had a known defect set out as a gap left,
+    which only a story can do; story-239's has it become a brief of its own,
+    which a story and a brief can both do. The words it replaced are gone from
+    the entry. The control is the sentence as the layer wrote it before, where
+    the same search finds those words and what the sentence kept, and finds
+    none of what replaced them."""
+    assert missing(entry_of(prose_layer()), (LAYER_SET_OUT_BEFORE,)) \
+        == [LAYER_SET_OUT_BEFORE]
+
+    assert missing(LAYER_LEAVES_ALONE_BEFORE, (LAYER_SET_OUT_BEFORE,)) == []
+    kept, *replacing = LAYER_LEAVES_ALONE_STATES.values()
+    assert missing(LAYER_LEAVES_ALONE_BEFORE, kept) == []
+    for phrases in replacing:
+        assert missing(LAYER_LEAVES_ALONE_BEFORE, phrases) == list(phrases)
 
 
 def test_the_entry_sits_after_the_conversational_entry_and_before_the_pair():
@@ -694,6 +869,71 @@ def test_the_same_searches_report_the_assist_render_of_the_superseded_template(
         assert missing(prompt, phrases) == [], requirement
 
 
+#: Where the assist template's account of a brief's opening hands the rest of
+#: what a brief carries to the schema: the sentence the story-239 rule stands
+#: before.
+ASSIST_HANDS_ON = "everything else a brief carries"
+
+
+def producers_counted(text: str) -> list[str]:
+    """Every place `text` writes out how many producers of briefs there are."""
+    return COUNTED_PRODUCERS.findall(collapsed(text))
+
+
+@pytest.mark.parametrize("requirement", sorted(ASSIST_LEAVES_ALONE_STATES),
+                         ids=sorted(ASSIST_LEAVES_ALONE_STATES))
+def test_the_assist_prompt_offers_a_known_defect_as_a_brief_of_its_own(
+        monkeypatch, requirement):
+    assert missing(assist_prompt(monkeypatch),
+                   ASSIST_LEAVES_ALONE_STATES[requirement]) == []
+
+
+def test_the_assist_template_states_that_rule_beside_its_account_of_the_opening():
+    """In the template's own words, in the paragraph giving its account of a
+    brief's opening: after the body clause, and before the sentence that
+    hands the rest of what a brief carries to the schema.
+
+    The controls are the template with the statement cut out, where the same
+    search reports all of it missing and still finds every statement of the
+    opening's account; and the passage as it read before this story, which
+    carried none of it."""
+    template = (PROMPTS / ASSIST_TEMPLATE).read_text(encoding="utf-8")
+    said = collapsed(template)
+    opens = said.index(ASSIST_BODY_CLAUSE_OPENS)
+    hands_on = said.index(ASSIST_HANDS_ON)
+    for requirement, phrases in ASSIST_LEAVES_ALONE_STATES.items():
+        assert missing(template, phrases) == [], requirement
+        assert opens < said.index(phrases[0]) < hands_on, requirement
+
+    cut = cut_as_one_span(template, ASSIST_LEAVES_ALONE_STATES)
+    for requirement, phrases in {**ASSIST_STATES,
+                                 **ASSIST_LEAVES_ALONE_STATES}.items():
+        expected = list(phrases) if requirement in ASSIST_LEAVES_ALONE_STATES \
+            else []
+        assert missing(cut, phrases) == expected, requirement
+
+    for requirement, phrases in ASSIST_LEAVES_ALONE_STATES.items():
+        assert missing(ASSIST_EVIDENCE_PASSAGE_BEFORE, phrases) \
+            == list(phrases), requirement
+
+
+def test_the_assist_prompt_counts_no_producers_and_names_a_planning_session():
+    """A planning session now files a brief for each gap its plan leaves, so
+    the assist prompt no longer says the harness has two producers of briefs:
+    it says the assist agent is one of them and names the planning session
+    among the others. The control for the absence is the sentence as it read
+    before this story, where the same search finds the count."""
+    template = (PROMPTS / ASSIST_TEMPLATE).read_text(encoding="utf-8")
+    for requirement, phrases in ASSIST_PRODUCERS_STATES.items():
+        assert missing(template, phrases) == [], requirement
+    assert producers_counted(template) == []
+
+    assert producers_counted(ASSIST_PRODUCERS_BEFORE) == ["two producers"]
+    for requirement, phrases in ASSIST_PRODUCERS_STATES.items():
+        assert missing(ASSIST_PRODUCERS_BEFORE, phrases) == list(phrases), \
+            requirement
+
+
 # --------------------------------------------------------------------------
 # The entry reaches both prompts from the one file: rendered against a
 # mirrored harness root whose layer lacks it, neither prompt carries it
@@ -863,6 +1103,22 @@ def test_the_body_section_is_one_section_and_the_title_section_is_still_one():
     assert skill.index("### The title") < skill.index("### The body")
 
 
+def test_the_body_section_with_story_239s_rule_cut_keeps_the_rest():
+    """The control for the rule story-239 added to the body section, in the
+    other direction from the section's removal above: cut that one statement
+    out of the section, and every phrase of it is reported missing while every
+    other statement the section makes about the opening is still found — so
+    the rule is a statement of its own beside the opening's form rather than a
+    rewording of it."""
+    cut = cut_as_one_span(section_named(skill_text(), "The body"),
+                          SKILL_LEAVES_ALONE_STATES)
+
+    for requirement, phrases in SKILL_BODY_STATES.items():
+        expected = list(phrases) if requirement in SKILL_LEAVES_ALONE_STATES \
+            else []
+        assert missing(cut, phrases) == expected, requirement
+
+
 # ==========================================================================
 # The two schemas: the description declares the opening, and nothing more
 # ==========================================================================
@@ -915,6 +1171,124 @@ def test_the_story_description_with_story_222s_qualification_cut_keeps_the_rest(
         expected = list(phrases) \
             if requirement in STORY_DESCRIPTION_LEAVES_ALONE_STATES else []
         assert missing(cut, phrases) == expected, requirement
+
+
+def test_the_brief_body_with_story_239s_qualification_cut_keeps_the_rest():
+    """The same control for the brief's body: cut the statement story-239
+    added, and every phrase of it is reported missing while every other
+    statement the description makes — its evidence rule among them — is
+    still found."""
+    cut = cut_as_one_span(BRIEF_BODY_FIELD["description"],
+                          BRIEF_BODY_LEAVES_ALONE_STATES)
+
+    for requirement, phrases in BRIEF_BODY_STATES.items():
+        expected = list(phrases) \
+            if requirement in BRIEF_BODY_LEAVES_ALONE_STATES else []
+        assert missing(cut, phrases) == expected, requirement
+
+
+# --------------------------------------------------------------------------
+# What a brief's not_in_scope holds, who writes it and what reads it
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("requirement", sorted(NOT_IN_SCOPE_STATES),
+                         ids=sorted(NOT_IN_SCOPE_STATES))
+def test_the_not_in_scope_description_says_what_an_entry_is_and_what_reads_it(
+        requirement):
+    assert missing(NOT_IN_SCOPE_FIELD["description"],
+                   NOT_IN_SCOPE_STATES[requirement]) == []
+
+
+def test_the_not_in_scope_description_no_longer_makes_the_claims_found_untrue():
+    """Neither claim the sweep found false is made: that the entries are the
+    Inspector's own words, and that nothing reads the field. The control is
+    the description as it read before this story, where the same search finds
+    both claims and what the description kept, and finds none of what it
+    added."""
+    assert missing(NOT_IN_SCOPE_FIELD["description"], NOT_IN_SCOPE_UNTRUE) \
+        == list(NOT_IN_SCOPE_UNTRUE)
+
+    assert missing(NOT_IN_SCOPE_BEFORE, NOT_IN_SCOPE_UNTRUE) == []
+    for requirement, phrases in NOT_IN_SCOPE_STATES.items():
+        expected = [] if requirement in NOT_IN_SCOPE_KEPT_STATES \
+            else list(phrases)
+        assert missing(NOT_IN_SCOPE_BEFORE, phrases) == expected, requirement
+
+
+def test_the_not_in_scope_description_with_its_known_defect_rule_cut_keeps_the_rest():
+    """Cut the statement that an entry is never a known defect, and every
+    phrase of it is reported missing while every other statement the
+    description makes is still found — so it is a statement of its own, and
+    the searches above find it there."""
+    cut = cut_as_one_span(NOT_IN_SCOPE_FIELD["description"],
+                          NOT_IN_SCOPE_KNOWN_DEFECT_STATES)
+
+    for requirement, phrases in NOT_IN_SCOPE_STATES.items():
+        expected = list(phrases) \
+            if requirement in NOT_IN_SCOPE_KNOWN_DEFECT_STATES else []
+        assert missing(cut, phrases) == expected, requirement
+
+
+def test_the_not_in_scope_field_is_still_optional_and_a_list_of_strings():
+    """Only the description changed. The field is still outside the required
+    list — beside body, which is in it, the control that the list read is the
+    one that decides — and still a list of strings with nothing else
+    constraining it, so a brief validates with entries and without them, and
+    is refused naming the field when it carries something other than a
+    list."""
+    field = NOT_IN_SCOPE
+    assert field not in BRIEF_SCHEMA["required"]
+    assert "body" in BRIEF_SCHEMA["required"]
+    assert set(NOT_IN_SCOPE_FIELD) == {"type", "description", "items"}
+    assert NOT_IN_SCOPE_FIELD["type"] == "array"
+    assert NOT_IN_SCOPE_FIELD["items"] == {"type": "string"}
+
+    assert contract.problems(contract.brief()) == []
+    assert contract.problems(
+        contract.brief(**{field: ["a text that stays correct as it is"]})) == []
+    refused = contract.problems(contract.brief(**{field: "a sentence"}))
+    assert any(f"$.{field}" in problem for problem in refused), refused
+
+
+def names_the_field(source: str, field: str) -> bool:
+    """Whether a module of the harness's source writes the field's name as a
+    value, which is how any code reading a brief's field reaches it. Prose
+    about the field, in a docstring or a comment, reads nothing and is not
+    counted."""
+    return field in _non_docstring_string_constants(source)
+
+
+def test_what_the_not_in_scope_description_says_reads_the_field_is_true():
+    """The description says no check reads the field, and that the fetch
+    l5-plan makes for a brief renders it into the request a planning session
+    is given. Both are asked of the code.
+
+    The render carries a brief's entries, and the same brief carrying none is
+    rendered with none of them — the control that the entries reached the
+    render from the field. Across the harness's source the field is named by
+    the module that renders it and by no other; the control for that absence
+    is the same reading over another module's source with a read of the field
+    planted in it, which is reported."""
+    field = NOT_IN_SCOPE
+    entries = ["the queue's layout, which stays correct as it is"]
+    carried = brief_fetch.render(contract.brief(**{field: entries}), "zzz-1")
+    bare = brief_fetch.render(contract.brief(), "zzz-1")
+    for entry in entries:
+        assert entry in carried
+        assert entry not in bare
+
+    sources = harness_sources()
+    renderer = Path(brief_fetch.__file__).resolve().relative_to(
+        REPO_ROOT).as_posix()
+    assert [path for path, text in sources.items()
+            if names_the_field(text, field)] == [renderer]
+
+    other = Path(inspection.__file__).resolve().relative_to(
+        REPO_ROOT).as_posix()
+    assert not names_the_field(sources[other], field)
+    assert names_the_field(
+        sources[other] + f"\n\nleft_alone = brief.get({field!r})\n", field)
 
 
 @pytest.mark.parametrize("field", [
@@ -1084,6 +1458,40 @@ def test_the_quotation_scan_reports_a_document_with_a_sentence_planted():
     planted = RESTATING[f"prompts/{ASSIST_TEMPLATE}"]() + "\n" + planted_sentence
 
     assert quoted_in(planted) == [planted_sentence]
+
+
+def rule_sentences() -> list[str]:
+    """The long sentences of the two other descriptions story-239 rewrote to
+    carry the rule: the brief schema's not_in_scope and the story schema's
+    gaps_left. Every one of them rather than only the ones it added, because
+    what is asserted is that the documents restating the rule quote none."""
+    return (sentences_of(NOT_IN_SCOPE_FIELD["description"])
+            + sentences_of(STORY_SCHEMA["properties"][standards.GAPS_LEFT][
+                "description"]))
+
+
+def rule_sentences_quoted_in(text: str) -> list[str]:
+    return [sentence for sentence in rule_sentences()
+            if titled.contains_run(text, sentence)]
+
+
+@pytest.mark.parametrize("document", sorted(RESTATING), ids=sorted(RESTATING))
+def test_no_document_quotes_a_whole_sentence_of_not_in_scope_or_gaps_left(
+        document):
+    """Each document states the rule in its own words. An empty list of
+    sentences would make this pass for nothing, so it is asserted to hold
+    some; the control is the test below."""
+    assert rule_sentences()
+    assert rule_sentences_quoted_in(RESTATING[document]()) == []
+
+
+def test_that_scan_reports_a_document_with_a_rule_sentence_planted():
+    """Control: the same scan over a copy of the skill with one of those
+    sentences written into it reports that sentence."""
+    planted_sentence = rule_sentences()[0]
+    planted = RESTATING[filing.SKILL_REL]() + "\n" + planted_sentence
+
+    assert rule_sentences_quoted_in(planted) == [planted_sentence]
 
 
 # ==========================================================================

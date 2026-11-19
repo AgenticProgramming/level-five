@@ -1,0 +1,266 @@
+story:
+  id: story-237
+  title: A copy of a declared value that a run brings into its tests fails verification and goes back to the stage that owns the tests
+  description: |
+    A test that compares a value declared somewhere else - a configured
+    number, the list of names a schema allows, a schema's fields, the name a
+    workflow gives an artifact - against a copy of it typed into the test
+    goes red whenever that value is changed on purpose, though nothing is
+    broken, and retyping the copy to match protects nothing. This
+    repository's testing standard forbids such a copy only for
+    configuration, and nothing in verification looks for one, so a story
+    can add one and pass: story-098 did exactly that.
+
+    This story widens the standard to the developer's rule - no test holds
+    any value declared outside it to a typed copy - and says plainly what is
+    not a copy. It has the verifier, under both workflows, read the tests a
+    run wrote or changed for a copy the run brought in, and fail the
+    verification when it finds one, so the retry goes to the stage that owns
+    the tests: the tester under story-workflow, and the implementer under
+    refactor-workflow, where the implementer owns the tests. Both workflows'
+    routing tables name the case, and the starter testing standard a new
+    project receives gains the rule. A run cannot finish with a new copy in
+    it.
+
+    It leaves alone tests that check what a prompt or a document says, which
+    compare a text with what it states rather than copying a value, and it
+    adds no test that inspects other tests for copies: the verifier's
+    judgement is the safeguard, as it is for every other judgement about a
+    test, and no test checks a test. The story was planned from brief 413.
+
+    .harness/standards/testing.md states the rule in the bullet opening "No
+    test pins a configurable value", which names a workflow's budgets and
+    ceilings, a configuration key's value and an execution rule. The widened
+    rule covers any number, name, key or command, or list of them, that a
+    schema, a workflow definition, the configuration, a prompt, a standards
+    document or a constant in orchestration/ declares, held in a test to a
+    typed copy compared with that declaration or with output it governs. It
+    names what is not a copy - input a test supplies itself, a result it
+    works out by hand for that input, a digest held fixed because every key
+    already filed was built the same way, and a test whose subject is a
+    text, checking what that text states - keeps the guidance the bullet
+    carries, and adds that a copy a change breaks is rewritten to accept any
+    value, never retyped to the new one. templates/standards/testing.md, the
+    starter standard l5-init copies into a new target, gains the rule in
+    starter form, so a new target's stages receive it until the target
+    replaces it.
+
+    prompts/story-verifier.md and prompts/refactor-verifier.md each gain a
+    statement telling the verifier to read every test the run wrote or
+    changed for a value copied from where it is declared, taking what counts
+    as a copy from the repository standards rather than restating it. A
+    copy the run's change brought in - a new one, or an existing one the
+    change edited, which is how retyping a broken copy shows up - fails the
+    verdict, with the retry naming the category that owns it, whether the
+    verifier found it or the pre-stage inspection routed it. Only evidence
+    that it is not a copy keeps the verdict from failing: it is not declined
+    on another ground, not dropped as not worth filing, and not passed with
+    a finding recorded. A copy the change neither added nor edited - carried
+    unchanged to a new place, or untouched in a file the run edited
+    elsewhere - is not this rule's to act on. The statement holds on every
+    verification of the run, including one a correction or repair pass
+    returned to and one after a retry, and for tests any stage wrote or
+    changed in any attempt or pass. Under story-workflow the retry names the
+    category that owns a defect in the tests themselves, which routes to the
+    tester; refactor-workflow declares no such category, so there it names
+    the category that owns the code, beside the sentence that already says
+    a test that no longer checks what it checked is a defect in the change
+    that edited it.
+
+    In workflows/story-workflow.json the validation route sends the tester
+    "a wrong, missing or fragile assertion, an assertion that cannot fail,
+    or coverage that does not exercise what it claims", which covers a copy
+    only if the verifier reads it as fragile, and the implementation route
+    in workflows/refactor-workflow.json does not cover it at all. Each names
+    the case in its when, so the routing table the verifier is handed agrees
+    with its prompt. A copy fails the verdict through the retry fields the
+    verdict schema already declares and the categories the workflows already
+    define, so nothing under orchestration/ or schemas/ changes.
+
+    The tester adapts test_the_testing_standard_says_no_test_pins_a_configurable_value
+    in tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py,
+    which reads the bullet's present sentence, to the widened rule, and
+    writes tests/test_a_test_copying_a_declared_value_fails_verification.py
+    for the two standards, the verifier prompts and the routing tables,
+    deriving every stage, category and directory from the workflow
+    definitions and the configuration. The documenter records the change in
+    .harness/docs/ARCHITECTURE.md.
+
+    What the change would break, question by question.
+
+    A second implementation: the verifier prompts take what counts as a copy
+    from the repository standards rather than defining it, so the definition
+    is stated in the testing standard, and in the starter standard a new
+    target copies, and never a second time in a prompt. prompts/story-tester.md
+    already tells the tester to derive stage names, restricted prefixes and
+    artifact names from the workflow; that is one instance of the widened
+    rule rather than a rival statement of it, and it stays. In the machinery
+    that validates the system, no test is added that looks for copies, and
+    the new module reuses the prose readers the suite already has -
+    verifier_prompts, flowed, paragraph_containing and sentences in
+    tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py,
+    and conftest.repository_config - rather than writing another. I searched
+    both kinds of place: the system (prompts/, workflows/, schemas/,
+    orchestration/, templates/ and .harness/standards/) and the machinery
+    that validates it (tests/conftest.py, the suite's shared prose readers
+    and fixtures, and tests/history-fixtures/).
+
+    Another path doing the same job: each workflow has its own verifier
+    prompt and its own routing table, and all four move together in this
+    story. The pre-stage inspection, the tester and both implementers
+    already receive this repository's testing standard, so the widened rule
+    reaches each with no edit and no stage is judged by a rule it was never
+    given; the starter standard is how a new target's stages receive it. I
+    looked in the places the sweep covers - the source directories, the
+    architecture document and tests/ - and beyond them in
+    .harness/standards/, .harness/scripts/, README.md, plugin/skills/, and
+    at how the harness finds its prompts, which it reads from its own
+    checkout, so there is no installed copy to move.
+
+    The second time through: the statement holds on every verification, not
+    only the first, and for tests written in a retry or a pass, so a copy a
+    repair pass writes is caught by the verification it returns to. The
+    retry a failed verdict routes enters at the stage owning the tests and
+    runs forward to verification again; nothing is kept in state for it, so
+    a resumed run meets the same prompt.
+
+    Whether the validation can fail: the new module's assertions are
+    positive - a statement present, a route naming the case - and fail when
+    it is missing, and any absence it asserts carries a control. Whether
+    the verifier actually finds a copy and fails the verdict is a judgement
+    no deterministic test establishes, and none is written for it: the
+    verifier's judgement is the safeguard, and no test checks a test.
+
+    Written statements made untrue: the standard's configuration-only
+    bullet, the story-workflow validation route that left the case to
+    "fragile", the refactor-workflow implementation route that did not cover
+    it, and the test reading the bullet's present sentence - each is in
+    scope. Checked and left true: the architecture document's accounts that
+    the standard says no test pins a configured value, which the wider rule
+    still says; the tester's rule about deriving names from the workflow;
+    the refactor implementer's "re-deriving a literal a test spelled out",
+    which is the remedy the rule asks for; and the frozen revisions in
+    tests/history-fixtures/, which record what those revisions said. I
+    looked in the same places as for the question above.
+
+    The question about a value that is absent, unwritable or unreadable
+    found nothing to change: a target with no standards directory gives its
+    verifier no rule to apply, as it gives none for every other standard,
+    and that is the target's choice; which tests a run touched comes from
+    the stages' changed-files records, whose absence the existing self-route
+    already handles; and a retry naming a category the workflow lacks
+    escalates, as it does today.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) In .harness/standards/testing.md widen the rule on copied values to every value declared outside a test, name what is not a copy, keep the guidance the rule carries, and add that a copy a change breaks is rewritten to accept any value rather than retyped.
+  - (implementer) In templates/standards/testing.md add the rule in starter form, worded for any target.
+  - (implementer) In prompts/story-verifier.md add the statement that a copy the run brought into its tests fails the verdict, with the retry naming the category that owns a defect in the tests themselves.
+  - (implementer) In prompts/refactor-verifier.md add the same statement, with the retry naming the category that owns the code, beside the sentence saying a test that no longer checks what it checked is a defect in the change that edited it.
+  - (implementer) Name the case in the when of workflows/story-workflow.json's validation route and of workflows/refactor-workflow.json's implementation route.
+  - (tester) Adapt test_the_testing_standard_says_no_test_pins_a_configurable_value in tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py to the widened rule.
+  - (tester) Write tests/test_a_test_copying_a_declared_value_fails_verification.py.
+  - (documenter) Record the change in .harness/docs/ARCHITECTURE.md.
+
+acceptance_criteria:
+  - The repository's testing standard forbids a test from holding any value declared outside it to a copy typed into the test - any number, name, key or command, or list of them, that a schema, a workflow definition, the configuration, a prompt, a standards document or a constant in orchestration/ declares - compared with that declaration or with output it governs, and not only configuration.
+  - The testing standard says what is not a copy - input a test supplies itself, a result it works out by hand for that input, a digest held fixed because every key already filed was built the same way, and a test whose subject is a text, checking what that text states.
+  - The testing standard keeps the guidance its rule carried - read the value from where it is declared or supply one's own in a fixture, assert the behaviour the value governs, and hold a comparison against an older revision to the revisions of the story that made the change rather than to the current file - and says a copy a change breaks is rewritten to accept any value, never updated to the new one.
+  - The starter testing standard l5-init copies into a new target carries the rule that a test reads a value from where it is declared rather than holding it to a typed copy, in words that name no language, toolchain or directory.
+  - Each shipped verifier prompt tells the verifier to read every test the run wrote or changed for a value copied from where it is declared, taking what counts as one from the repository standards, and says a copy the run's change brought in - a new one, or an existing one the change edited - fails the verdict with the retry naming the category that owns it, which is the one owning a defect in the tests themselves under story-workflow and the one owning the code under refactor-workflow.
+  - Each verifier prompt says such a copy fails the verdict whether the verifier found it or the pre-stage inspection routed it, and that only evidence it is not a copy keeps the verdict from failing - it is not declined on any other ground, not dropped as not worth filing, and not passed with a finding recorded.
+  - Each verifier prompt says a copy the run's change neither added nor edited is not this rule's to act on.
+  - Each verifier prompt's statement holds on every verification of the run, including one a correction or repair pass returned to and one following a retry, and for tests any stage wrote or changed in any attempt or pass.
+  - In each shipped workflow, the when of the category the verifier prompt routes a copy to names a test that holds a value declared outside it to a typed copy.
+  - The existing test of the testing standard's rule asserts the widened rule, and fails against the standard as it stood before this story, whose rule covered configuration alone.
+  - tests/test_a_test_copying_a_declared_value_fails_verification.py asserts what the criteria above say of the two standards, the verifier prompts and the routing tables, derives every stage name, category name and directory it needs from the workflow definitions and the configuration, and gives every absence it asserts a control.
+  - No test is added whose subject is the contents of other tests.
+
+technical_plan:
+  implementation_steps:
+    - Widen the bullet in .harness/standards/testing.md and give templates/standards/testing.md the rule in starter form.
+    - Write the statement into each verifier prompt as a paragraph of its own, outside the passages the parity walk in tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py holds identical between the two prompts, and in prompts/refactor-verifier.md place it beside the sentence about a defect in the tests as such without rewording that sentence.
+    - Extend the validation route's when in workflows/story-workflow.json and the implementation route's when in workflows/refactor-workflow.json.
+    - Run the modules that read the verifier prompts and the shipped workflows, and tests/test_no_target_stack_in_harness_source.py, which scans the shipped prompts, workflows and templates for a language, a toolchain or a test-directory path; the test that reads the standard's present sentence goes red until the tester adapts it.
+    - The tester adapts that test and writes the new module, importing verifier_prompts, flowed, paragraph_containing and sentences from tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py and reading the configuration through conftest.repository_config.
+    - The documenter records the change in .harness/docs/ARCHITECTURE.md.
+  likely_file_changes:
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: The rule on copied values widened to every value declared outside a test, with what is not a copy named and a broken copy rewritten rather than retyped.
+    - file: templates/standards/testing.md
+      stage: implementer
+      reason: The starter standard a new target copies gains the rule in starter form.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: The statement that a copy the run brought into its tests fails the verdict, with the retry naming the category owning a defect in the tests themselves.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same statement with the retry naming the category owning the code, beside the sentence about a defect in the tests as such.
+    - file: workflows/story-workflow.json
+      stage: implementer
+      reason: The validation route's when names a test holding a declared value to a typed copy.
+    - file: workflows/refactor-workflow.json
+      stage: implementer
+      reason: The implementation route's when names a test the change wrote or edited that holds a declared value to a typed copy.
+    - file: tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+      stage: tester
+      reason: The test of the standard's rule adapted to the widened rule, since it reads the bullet's present sentence.
+    - file: tests/test_a_test_copying_a_declared_value_fails_verification.py
+      stage: tester
+      reason: The new module for the two standards, the verifier prompts and the routing tables.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The change recorded.
+
+scope:
+  modify:
+    - .harness/standards/testing.md
+    - templates/standards/testing.md
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - workflows/story-workflow.json
+    - workflows/refactor-workflow.json
+    - tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+    - tests/test_a_test_copying_a_declared_value_fails_verification.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - prompts/story-tester.md (its rule that a test derives stage names, restricted prefixes and artifact names from the workflow, and its fixture guidance, both of which the widened standard the tester already receives leaves true)
+    - prompts/refactor-implementer.md (its account of the test edits a refactor makes, re-deriving a literal a test spelled out among them, which is the remedy the widened rule asks for)
+    - prompts/story-implementer.md (its permission to modify an existing test and its bar on adding one, which the rule on copied values does not touch)
+    - prompts/inspector.md (it reads the repository standards whole, so the pre-stage inspection meets the widened rule with no edit, and its triage and filing rules are not what this story changes)
+    - orchestration/ (routing and verdict handling, which carry a failed verdict for a copy through the retry fields and the categories the workflows already declare)
+    - schemas/verification-result.schema.json (its retry fields, which carry a failed verdict for a copy as they carry any other)
+    - tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py (its parity walk over the passages the two verifier prompts share, which the new statement is written outside of, and its prose readers, which the new module imports rather than copies)
+    - tests/test_a_verdict_repairs_a_finding_needing_new_validation.py (its reading of the refactor verifier's sentence about a defect in the tests as such, which this story keeps word for word and extends beside)
+    - tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py (its hold on the verifier prompts' triage paragraph, which states each ground for declining once and which the new statement, a paragraph of its own, leaves unchanged)
+    - tests/history-fixtures/ (frozen copies of earlier revisions of the workflow and the coordinator that tests compare against, which must keep recording what those revisions said)
+
+verification_requirements:
+  - Confirm each criterion by reading the shipped files as the run left them.
+  - Take the whole-suite verdict from the coordinator's suite run and the clean-clone check, and run the modules that read the verifier prompts, the testing standard and the shipped workflows.
+  - Confirm, against the testing standard as it stood at the story's starting revision, that the adapted test and the new module's assertions about the standard would fail there.
+  - Apply the widened rule to this run's own validation - confirm no test this run wrote or changed holds a value declared elsewhere to a typed copy.
+  - Confirm the passages the existing parity test holds identical in the two verifier prompts still read the same in both.
+  - Confirm the text added to the shipped prompts, workflows and starter standard names no language, toolchain, test-directory path or directory of this repository.
+
+constraints:
+  - The verifier prompts take what counts as a copy from the repository standards and do not restate the definition.
+  - The new statement in each verifier prompt sits outside the passages the existing parity test holds identical between the two prompts, so those passages keep reading the same in both.
+  - The refactor verifier's sentence saying a test that no longer checks what it checked is a defect in the change that edited it keeps its words, and the statement about copies is added beside it.
+  - Text added to the shipped prompts, workflows and starter standard names no language, toolchain, test-directory path or directory of this repository - it speaks of a target's own declarations and the code under test.
+  - A copy fails the verdict through the retry fields and categories that already exist - the coordinator, the verdict schema and how a retry is routed are unchanged.
+  - The testing standard's other rules keep their wording and meaning, and only the rule on copied values changes.
+  - The new tests reuse the suite's existing prose readers rather than adding another copy of one.
+
+gaps_left:
+  - The copies of declared values already in the suite - tests that hold a vocabulary, a schema's fields or a configured number to a typed copy, or that stand as a claim that a past story left something unchanged - are left as they are (brief #412 sweeps them; they are the suite's existing contents rather than the verification step this story changes, so they lie in a different part of the system)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 20:28:24
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 413

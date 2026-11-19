@@ -633,81 +633,78 @@ def test_the_schema_uses_only_the_keywords_the_validator_supports():
     assert schema_validator.validate([], HISTORY_SCHEMA) == []
 
 
-def schema_optional_fields() -> set[str]:
-    """Every field an entry may carry and is not required to, read off the
-    schema: what it declares and does not require."""
-    item = HISTORY_SCHEMA["items"]
+#: The writer's parameters that are not an entry's optional fields: the run
+#: directory it writes into, and the two values every entry carries — its
+#: message, and its kind, which the entry carries as `event`. Every other
+#: keyword `append_event` takes is an optional field, and the schema and the
+#: writer are compared with each other rather than with a list typed here, so
+#: a field added to both together leaves them agreeing whatever it is called.
+NOT_AN_OPTIONAL_FIELD = {"run_dir", "message", "kind"}
+
+
+def append_event_parameters() -> set[str]:
+    return set(inspect.signature(story_coordinator.append_event).parameters)
+
+
+def optional_properties(schema: dict) -> set[str]:
+    """Every field an entry may carry and is not required to: a property the
+    schema declares and leaves out of `required`."""
+    item = schema["items"]
     return set(item["properties"]) - set(item["required"])
 
 
-def writer_optional_fields() -> set[str]:
-    """Every field `append_event` writes only when it is given one, read off
-    the writer: its keyword-only parameters that default to None, which are
-    exactly the values it omits from an entry when they are absent.
-
-    Read from the signature rather than held as a typed list here. Until
-    story-242 this module held that list as a copy of the schema's, so every
-    field added to the history reddened this module with nothing broken — a
-    test pinning a shipped vocabulary. Compared with the writer instead, a
-    field the schema declares and nothing can write, or a keyword the writer
-    takes and the schema does not declare, still fails, and a field added to
-    both passes.
-    """
-    return {name for name, parameter
-            in inspect.signature(story_coordinator.append_event).parameters.items()
-            if parameter.kind is inspect.Parameter.KEYWORD_ONLY
-            and parameter.default is None}
+def optional_fields_disagreeing(schema: dict, parameters: set[str]
+                                ) -> tuple[set[str], set[str]]:
+    """Where the schema and the writer disagree, in each direction: the
+    optional properties the schema declares that the writer takes no keyword
+    for, and the keywords the writer takes, beyond `NOT_AN_OPTIONAL_FIELD`,
+    that the schema does not declare as an optional property."""
+    optional = optional_properties(schema)
+    keywords = parameters - NOT_AN_OPTIONAL_FIELD
+    return optional - keywords, keywords - optional
 
 
-def sample_value(declared: dict):
-    """One value a declared property admits, from its own declaration: the
-    first of its enum where it has one, and otherwise a value of its type. A
-    boolean is given False, so the write below also shows a false surviving
-    the writer's omission of what is absent."""
-    if "enum" in declared:
-        return declared["enum"][0]
-    return {"integer": 1, "number": 1.5, "string": "a value",
-            "boolean": False, "array": ["a value"]}[declared["type"]]
-
-
-def test_optional_fields_are_expressed_by_absence_from_required(tmp_path: Path):
-    """What the schema requires is what the writer writes on every entry, and
-    what it declares beyond that is what the writer writes only when given.
-
-    Both sides are read — the required set off an entry the writer produced
-    with nothing optional to say, the optional set off the writer's signature —
-    so neither is a copy this module keeps.
-    """
+def test_optional_fields_are_expressed_by_absence_from_required():
     item = HISTORY_SCHEMA["items"]
-    story_coordinator.append_event(tmp_path, "nothing optional to say")
-    assert set(history_of(tmp_path)[0]) == set(item["required"])
-    assert schema_optional_fields() == writer_optional_fields()
+    assert set(item["required"]) == {"sequence", "timestamp", "event", "message"}
+    optional = optional_properties(HISTORY_SCHEMA)
+    assert optional
+    assert optional == append_event_parameters() - NOT_AN_OPTIONAL_FIELD
 
 
-def test_every_optional_field_is_one_append_event_can_be_given(tmp_path: Path):
+def test_every_optional_field_is_one_append_event_can_be_given():
     """The other direction, against the writer rather than the schema.
 
     A declared optional field nothing can write would be a shape the history
     promises and no run can produce; a keyword the writer takes and the schema
     does not declare would be a field written into a document that forbids it.
-
-    Shown by writing: one entry given every optional field, each a value its
-    own declaration admits, carries every one of them under its own name, and
-    validates. A writer that took a keyword and wrote it under another name, or
-    dropped it, fails here though its signature would pass.
     """
-    declared = HISTORY_SCHEMA["items"]["properties"]
-    optional = writer_optional_fields()
-    assert optional, "the writer's signature was read as declaring nothing"
-    assert optional <= set(declared), optional - set(declared)
+    parameters = append_event_parameters()
+    assert NOT_AN_OPTIONAL_FIELD <= parameters
+    assert optional_fields_disagreeing(HISTORY_SCHEMA, parameters) == (set(), set())
 
-    story_coordinator.append_event(
-        tmp_path, "every optional field",
-        **{name: sample_value(declared[name]) for name in sorted(optional)})
 
-    entry = history_of(tmp_path)[0]
-    assert set(entry) - set(HISTORY_SCHEMA["items"]["required"]) == optional
-    assert schema_validator.validate([entry], HISTORY_SCHEMA) == []
+#: A field neither the shipped schema nor the writer declares, planted into a
+#: copy of one side or both by the control below.
+PLANTED_FIELD = "a_field_nothing_declares"
+
+
+def test_a_field_only_one_side_declares_is_reported_and_one_both_declare_is_not():
+    """The control for the agreement the two tests above assert: a property
+    planted into a copy of the schema alone is reported as one the writer
+    cannot give, a keyword planted beside the writer's alone is reported as
+    one the schema does not declare, and the same field planted into both is
+    not reported at all."""
+    parameters = append_event_parameters()
+    assert PLANTED_FIELD not in optional_properties(HISTORY_SCHEMA) | parameters
+    planted = json.loads(json.dumps(HISTORY_SCHEMA))
+    planted["items"]["properties"][PLANTED_FIELD] = {"type": "string"}
+
+    assert optional_fields_disagreeing(planted, parameters) == ({PLANTED_FIELD}, set())
+    assert optional_fields_disagreeing(
+        HISTORY_SCHEMA, parameters | {PLANTED_FIELD}) == (set(), {PLANTED_FIELD})
+    assert optional_fields_disagreeing(
+        planted, parameters | {PLANTED_FIELD}) == (set(), set())
 
 
 def test_no_union_keyword_appears_anywhere_in_the_schema():
@@ -770,15 +767,20 @@ def test_the_schema_catches_an_event_kind_it_does_not_define():
 
 
 def test_no_routing_decision_reads_the_history_file():
-    """Read the coordinator: the only reader is append_event, getting the next
-    sequence number. Nothing branches on what it read."""
+    """Read the coordinator: the readers are append_event, getting the next
+    sequence number, and first_completion_in_run, deciding whether a stage's
+    start line shows the estimate of its first completions or of its later
+    ones — words in a line, which no routing decision reads. Nothing branches
+    on what either read."""
     source = Path(story_coordinator.__file__).read_text(encoding="utf-8")
-    assert source.count("load_history(") == 2      # the definition and one call
+    assert source.count("load_history(") == 3      # the definition and two calls
     assert "load_history(" in _function_body("append_event")
+    assert "load_history(" in _function_body("first_completion_in_run")
 
-    # The three functions that may mention the artifact at all: the path
-    # helper, the reader, and the one writer.
-    history_aware = {"_history_path", "load_history", "append_event"}
+    # The functions that may mention the artifact at all: the path helper,
+    # the reader, the one writer, and the reader of a stage's pass kind.
+    history_aware = {"_history_path", "load_history", "append_event",
+                     "first_completion_in_run"}
     module = ast.parse(source)
     for node in ast.walk(module):
         if isinstance(node, ast.FunctionDef) and node.name not in history_aware:

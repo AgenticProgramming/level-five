@@ -54,9 +54,18 @@ The subjects, in the order the criteria state them:
     the fixture `test_inspection_findings_reach_the_story` builds — records
     beside each left finding the reason the verdict gave or that none was
     given, says the two counts in the events.log line, leaves a finding
-    declined with a reason in the remainder and files it at completion exactly
-    as before, and accounts a verdict carrying no `declined_findings` as
-    declining everything silently. Nothing here stops or escalates a run.
+    declined with a reason in the remainder and files it at completion under
+    the key it was always filed under, and accounts a verdict carrying no
+    `declined_findings` as declining everything silently. Nothing here stops
+    or escalates a run. Since story-238 the reason also reaches the brief,
+    which closes with what the verification made of the finding, so a reason
+    changes the brief's body and nothing else about the filing.
+
+    A left entry is compared field by field for the fields a case is about,
+    and every other field it carries is held to saying nothing — false, empty
+    or absent — rather than the entry being compared whole: later stories add
+    a marker to every entry, false where nothing happened, and a whole-entry
+    comparison would pin the field list instead of what a field says.
 
 The prompts and the schema are what this harness ships, so those cases read
 the shipped artifacts as their subject. The accounting is a mechanism, so its
@@ -711,6 +720,29 @@ def test_declined_reasons_reads_defensively_and_keeps_the_first_entry():
     assert reasons == {OWN_FINDING["slug"]: "first"}
 
 
+#: Stands for a field an entry does not carry, so a comparison can tell a
+#: field gone missing from one carried with an empty value.
+NOT_CARRIED = object()
+
+
+def as_far_as(entry: dict, expected: dict) -> tuple[dict, dict]:
+    """What `entry` says of the fields `expected` names, and every other field
+    of it that says something.
+
+    The two halves of a comparison that pins no field list. The first is
+    compared with `expected`, and fails on any of those fields carrying
+    another value or going missing; the second with an empty mapping, and
+    fails on any further field the entry carries set — a marker true, a list
+    non-empty, a word written. A field a later story writes on every entry,
+    false or empty where nothing happened, is neither evidence for a case's
+    claim nor against it, and is left out.
+    """
+    named = {key: entry.get(key, NOT_CARRIED) for key in expected}
+    beyond = {key: value for key, value in entry.items()
+              if key not in expected and value}
+    return named, beyond
+
+
 def test_declined_accounting_marks_a_reason_given_or_not_per_left_finding():
     """The marker that no reason was given is the boolean: an entry without
     a reason carries no reason key at all, rather than an empty string a
@@ -727,15 +759,35 @@ def test_declined_accounting_marks_a_reason_given_or_not_per_left_finding():
     # `refused_files` and `decision_rejected` are story-221's, written on
     # every entry on the same terms: a caller that names no refusal and no
     # rejection records that no part of the fix is owed and no decision was
-    # rejected.
-    assert declined == [
+    # rejected. What story-238 writes on every entry — whether it was dropped
+    # as wrong, whether it was restated, what could not be read — says
+    # nothing here for the same reason, which the second half of each
+    # comparison holds.
+    expected = [
         {SLUG: OWN_FINDING["slug"], "reason_given": True,
          REASON: DECLINED_ENTRY[REASON], "dropped": False, "abandoned": False,
          "refused_files": [], "decision_rejected": False},
         {SLUG: BOTH_FINDING["slug"], "reason_given": False, "dropped": False,
          "abandoned": False, "refused_files": [], "decision_rejected": False},
     ]
+    assert len(declined) == len(expected)
+    for entry, said in zip(declined, expected):
+        assert as_far_as(entry, said) == (said, {}), entry
+    assert REASON not in declined[1]
     assert story_inspection.declined_accounting([], reasons) == []
+
+
+def test_the_field_by_field_comparison_reports_a_field_that_says_something():
+    """Control for the comparison above: an entry carrying a further field
+    set, or one of the named fields changed or missing, is reported by the
+    same two halves — so the comparison passing says the entry says what was
+    expected and nothing more, rather than that it looks at nothing."""
+    said = {SLUG: OWN_FINDING["slug"], "reason_given": False, "dropped": False}
+    assert as_far_as({**said, "a_later_marker": False}, said) == (said, {})
+    assert as_far_as({**said, "a_later_marker": True}, said) != (said, {})
+    assert as_far_as({**said, "dropped": True}, said) != (said, {})
+    missing = {key: value for key, value in said.items() if key != "dropped"}
+    assert as_far_as(missing, said) != (said, {})
 
 
 def test_a_left_finding_with_no_slug_is_declined_without_a_reason():
@@ -766,13 +818,17 @@ def test_write_accounting_without_declined_records_every_left_as_silent(
     # beside this one records: a caller that names no dropped slug and no
     # abandoned one records every left finding as one the run files. story-221's
     # `refused_files` and `decision_rejected` are empty and false on the same
-    # terms.
-    assert recorded["declined"] == [
+    # terms, and story-238's markers say nothing on the same terms again.
+    expected = [
         {SLUG: OWN_FINDING["slug"], "reason_given": False, "dropped": False,
          "abandoned": False, "refused_files": [], "decision_rejected": False},
         {SLUG: BOTH_FINDING["slug"], "reason_given": False, "dropped": False,
          "abandoned": False, "refused_files": [], "decision_rejected": False},
     ]
+    assert len(recorded["declined"]) == len(expected)
+    for entry, said in zip(recorded["declined"], expected):
+        assert as_far_as(entry, said) == (said, {}), entry
+        assert REASON not in entry
     assert recorded["declined_with_reason"] == 0
     assert recorded["declined_without_reason"] == 2
 
@@ -879,30 +935,48 @@ def test_a_verdict_carrying_no_declined_findings_is_accounted_as_before(
     assert filings_of(filings, BOTH_FINDING) == 1
 
 
-def test_a_finding_declined_with_a_reason_is_filed_the_same_as_one_declined_silently(
+def test_a_finding_declined_with_a_reason_is_filed_under_the_key_of_one_declined_silently(
         target, harness, tmp_path, filings):
-    """The reason changes the record and nothing about the filing: one run
-    declining the finding with a reason and one saying nothing of it leave
-    the same queue entry and each make one filing call carrying it. The two
-    runs are driven against two targets, so neither reads the other's tree."""
+    """The reason changes what the brief says and nothing about whether or
+    where it is filed: one run declining the finding with a reason and one
+    saying nothing of it each make one filing call carrying it and leave one
+    queue entry, under the same key and the same identity, opening on the
+    Inspector's words.
+
+    Until story-238 the two entries were identical, because the reason was
+    the accounting's and reached no brief. That story's first criterion
+    reverses exactly that: the brief closes with what the verification made
+    of the finding, so the reason is in the brief declined with it and not in
+    the other, and the two payloads differ in their body and in nothing else.
+    The two runs are driven against two targets, so neither reads the other's
+    tree."""
     with_reason = drive(target, harness, tmp_path,
                         findings=[OWN_FINDING],
                         verdicts=[declining(DECLINED_ENTRY)], name="reasoned")
-    reasoned_queue = what_was_filed(with_reason.queue)
     assert filings_of(filings, OWN_FINDING) == 1
     assert accounting(with_reason)["declined_with_reason"] == 1
 
     silent = drive(build_target(tmp_path / "silent-target"), harness, tmp_path,
                    findings=[OWN_FINDING], name="silent")
-    silent_queue = what_was_filed(silent.queue)
     assert accounting(silent)["declined_without_reason"] == 1
     assert filings_of(filings, OWN_FINDING) == 2
 
-    assert reasoned_queue == silent_queue
-    assert len(reasoned_queue) == 1
-    assert OWN_FINDING["body"] in reasoned_queue[0]
-    # The reason is the accounting's and not the brief's: it reaches no entry.
-    assert DECLINED_ENTRY[REASON] not in reasoned_queue[0]
+    assert len(with_reason.queue) == 1
+    assert len(silent.queue) == 1
+    (reasoned,), (quiet,) = with_reason.queue, silent.queue
+    assert reasoned["key"] == quiet["key"]
+    assert reasoned["identity"] == quiet["identity"]
+    for entry in (reasoned, quiet):
+        assert entry["payload"]["body"].startswith(OWN_FINDING["body"])
+    assert DECLINED_ENTRY[REASON] in reasoned["payload"]["body"]
+    assert DECLINED_ENTRY[REASON] not in quiet["payload"]["body"]
+    assert reasoned["payload"]["body"] != quiet["payload"]["body"]
+
+    def beside_the_body(entry: dict) -> dict:
+        return {field: value for field, value in entry["payload"].items()
+                if field != "body"}
+
+    assert beside_the_body(reasoned) == beside_the_body(quiet)
 
 
 def what_was_filed(queue: list[dict]) -> list[str]:

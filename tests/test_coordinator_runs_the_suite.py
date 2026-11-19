@@ -1106,10 +1106,17 @@ REMOVED_FIELDS = ("status", "tests_run", "tests_passed", "tests_failed",
 
 
 def test_the_test_results_schema_asks_only_what_the_author_knows():
+    """The record asks for no count of tests: every field the narrowing
+    removed is absent from what the schema declares. The declared fields are
+    read rather than typed here, so any field set the schema declares is
+    accepted — an optional field added later moves nothing — and what is
+    held is that what the record requires is among what it declares and that
+    none of the removed counts came back."""
     assert TEST_RESULTS_SCHEMA["required"] == ["tests_written"]
-    assert set(TEST_RESULTS_SCHEMA["properties"]) == {"tests_written"}
+    declared = set(TEST_RESULTS_SCHEMA["properties"])
+    assert set(TEST_RESULTS_SCHEMA["required"]) <= declared
     for field in REMOVED_FIELDS:
-        assert field not in TEST_RESULTS_SCHEMA["properties"], field
+        assert field not in declared, field
 
 
 def test_that_schema_accepts_what_the_author_writes_and_refuses_silence():

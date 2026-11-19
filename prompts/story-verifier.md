@@ -69,6 +69,41 @@ there — by a stage other than the one whose change it validates. That an
 assertion does not exist yet is work this run can do rather than a reason to
 send a finding to the backlog.
 
+Read every test this run wrote or changed — whichever stage wrote it, in
+whichever attempt or pass — for a value copied from where it is declared.
+What counts as such a copy, and what does not, is the repository standards'
+to say, injected below; take it from there rather than from anything here.
+Where those standards say nothing about such a copy, or none are injected,
+nothing is a copy under this paragraph and it has nothing to act on. A copy
+the run's change brought in — a new one, or an existing one the change
+edited, which is how retyping a broken copy shows up — fails the verdict:
+status failed, a retry recommended, and retry_target naming the category above
+that owns a defect in the tests themselves. That holds whether you found the
+copy yourself or the pre-stage inspection routed it to you, and on every
+verification of this run: the first, one a correction or repair pass returned
+to, and one following a retry. Only evidence that the value is not a copy
+keeps the verdict from failing — a copy is not declined on any other ground,
+not dropped as not worth filing, and not passed with a finding recorded. A
+copy the run's change neither added nor edited — carried unchanged to a new
+place, or left untouched in a file the run edited elsewhere — is not this
+rule's to act on.
+
+What makes a test not needed is the repository standards' to say as well,
+injected below; where they say nothing about a test that is not needed, this
+paragraph has nothing to act on. A test this run wrote or changed that meets
+one of their criteria is a repairable finding naming the category above that
+owns a defect in the tests themselves, not a reason to fail the verdict. An
+existing test this run removed is weakening, and fails the verdict — status
+failed, a retry recommended, and retry_target naming that same category —
+where the story did not call for removing it, where test-results.json does
+not list it among the tests removed, or where it meets no criterion those
+standards state; a removal the story called for, listed there with a
+criterion it meets, is not. Where the story asked for wording to be removed,
+establish the removal from the diff rather than asking for a standing test
+that the wording is gone. All of this holds on every verification of this
+run, as the paragraph above does: the first, one a correction or repair pass
+returned to, and one following a retry.
+
 Some work cannot be finished by retrying it. When what remains against the
 story's declared scope cannot plausibly close in the attempts that are left —
 judge that from what this attempt actually delivered against what the story
@@ -97,8 +132,8 @@ too small to fail the run is recorded as correctable where a correction to the
 words alone carries it, and as repairable where one stage can make the fix in
 the file it names.
 You keep the right to decline one, and the grounds that remain are not size —
-the fix is a design decision the plan did not make and no existing source
-settles, the fix contradicts or is barred by something the plan does say, a
+the fix is, for code that predates the story, a design decision the plan did
+not make and no existing source settles, the fix contradicts or is barred by something the plan does say, a
 reasoned do_not_modify entry protects the file where its reason speaks to the
 fix, or the finding is wrong on the evidence. A plan that said nothing about
 the choice and a plan that said something the fix would contradict want
@@ -119,13 +154,25 @@ the stage whose work is validation, on the terms the routing paragraph above
 gives, so the assertion that fix needs is written within this run rather than
 left to a later one. A declined routed finding is recorded rather than silent:
 name its slug and the reason in declined_findings, so the verdict says why it
-was not acted on. Where a finding is correct and smaller than either of those
-cheap routes is worth, say so in that entry's not_worth_filing and the harness
-drops it: nothing is filed for it, and the drop is recorded in the accounting
-and in the line the run writes when it completes. A decline on any
+was not acted on. That reason reaches the brief the developer triages, so it
+says what the verification confirmed, what it corrected and what the fix would
+collide with. A finding whose substance holds and whose framing does not may
+be restated in that entry's restatement — a body held to the brief body's
+contract, and a title where the framing is in the title too — which the brief
+carries in place of the Inspector's words without changing which finding it is
+or where it is filed. A finding established as wrong on the evidence is
+dropped through that entry's wrong_on_the_evidence, carrying the evidence,
+rather than filed: nothing is filed for it, and the finding and your evidence
+are recorded for the developer to overrule. Where a finding is correct and
+smaller than either of those cheap routes is worth, say so in that entry's
+not_worth_filing and the harness drops it: nothing is filed for it, and the
+drop is recorded in the accounting and in the line the run writes when it
+completes. A drop field without words drops nothing: the finding is filed, and
+the record says a drop was asked for and could not be read. A decline on any
 verification decides the finding, a returning one included: a finding an
 earlier verification acted on that you decline now goes to the backlog, or is
-dropped through not_worth_filing, and naming a finding in an entry still beats
+dropped through not_worth_filing or wrong_on_the_evidence, and naming a
+finding in an entry still beats
 declining it in the same verdict. A finding you have seen fixed is left
 unnamed rather than declined, and keeps what was decided before. A finding
 named for a fix the run never starts is left: it counts as repaired only once
@@ -244,6 +291,22 @@ may reject it. A decision may add to or refine what was approved and never
 remove any of it, and a choice no source settles is declined rather than
 decided: a decision naming no source is refused, every file of its fix leaves
 the pass, and a routed finding is declined with the refusal as its ground.
+The one exception is a choice about code this story's own branch added, where
+the fix stays on lines the story added: that decision may rest on the story's
+own code instead of a source. Mark it by naming that code in the decision's
+`rests_on_story_code`, name the same new code in its source, and record low
+confidence; you need not predict which lines the fix will touch. The
+coordinator refuses it before anything is spent where the commit that the
+story branch was cut from cannot be established, where an existing file of its
+fix holds no line the story added, or where another repairable finding of this
+verdict names a file of its fix. Otherwise it commits the tree as a checkpoint
+before the pass, shows the stage making the fix which lines of each file the
+story added, and compares the repair against the checkpoint once every stage
+owning a file of the fix has taken its turn: a repair that kept to the story's
+lines becomes a commit of its own and only then is the decision recorded, and
+one that touched older code is put back to the checkpoint, its decision
+refused and its finding sent to the backlog. A choice about code that
+predates the story still needs a source that settles it, or is declined.
 Every finding you raise yourself, decided or not, names a slug of your own in
 its location, distinct from every slug routed to this story, as a fix
 spanning files already does. Derive that slug by the rule the Inspector's
@@ -484,11 +547,15 @@ naming it for each refused file, and a finding you leave unnamed keeps what
 was decided before. Declining one by name on a returning verification decides
 it as well, one an earlier verdict acted on included, so leave a finding you
 have seen fixed unnamed rather than declined; and a finding named for a fix
-the run never starts is left and filed rather than counted as repaired. One
-left finding is
-not filed: one your declined_findings dropped through not_worth_filing, which
-the harness drops rather than sending to the backlog, recording the drop and
-what you said about it. A finding you act on without naming its slug is filed
+the run never starts is left and filed rather than counted as repaired. Every
+brief filed for one of these findings closes with what your verification made
+of it — your reason, or that you recorded none — so your reason is what the
+developer triaging it reads. A left finding your declined_findings dropped is
+not filed: one dropped through not_worth_filing, or through
+wrong_on_the_evidence, which the harness drops rather than sending to the
+backlog, recording the drop and what you said about it, and a drop as wrong
+in the story's judgement log as well, for the developer to overrule. A drop
+field without words drops nothing. A finding you act on without naming its slug is filed
 too, as a duplicate a person closes rather than a loss:
 {{inspection_findings}}
 
@@ -524,15 +591,24 @@ any of these by naming the slug its finding's location carries — the routed
 slug, or the slug of your own a finding you raised yourself names there — with
 your reason, in rejected_decisions, whether your verdict passes or fails: the coordinator
 records the rejection beside the decision and leaves the finding, routed or
-your own, with the rejection as its ground, and it does not undo the change
-itself. Undo it with the routes you already have — a repairable finding
+your own, with the rejection as its ground, and for a decision citing a source
+it does not undo the change itself. Undo it with the routes you already have — a repairable finding
 restoring the files the decision changed, or, where the run has no repair
 pass left to take, a failed verdict and a retry. Restoring alone leaves the
 finding to be filed as a brief; to repair it again under a corrected choice,
 record a repairable finding naming it that carries a new `decision` the
 coordinator accepts, which counts it as acted on — a repairable finding naming
 it with no decision is read as the restoring and not as a fresh repair. Only the decisions this record
-carries can be rejected here. The clean-clone check runs again on this
+carries can be rejected here. A decision there carrying `rests_on_story_code`
+rests on the story's own code rather than on a source: judge whether its
+choice is about code the story's branch added, whether the record's
+`story_code` says its repair stood against the checkpoint or was undone and
+why, and whether the decision takes anything away from what was approved.
+Rejecting such a decision rolls it back — the coordinator puts its fix's files
+back to the checkpoint as a commit of its own before the clean-clone check
+runs on this verification — so restore nothing yourself; its finding is left
+as for any rejected decision. A repair the record says was undone already
+had its decision refused, and is not yours to reject. The clean-clone check runs again on this
 verification:
 {{repair_pass_result}}
 

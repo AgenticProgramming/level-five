@@ -57,7 +57,19 @@ carries the finding the decision was made for, its question, its answer,
 the source it cites, its rationale, its blast_radius and its confidence. A
 record carrying a rejection is a later verification's rejection of the
 decision recorded before it for the same finding and question; that
-decision stays in its place, reported as rejected with the reason.
+decision stays in its place, reported as rejected with the reason. A
+record that also carries rests_on_story_code is a decision resting on
+code the story's own branch added rather than on an existing source; it
+names the checkpoint its repair was compared against and, in repair_commit,
+the commit holding that repair, which the record leaves out where no
+such commit was made — nothing in the fix's files differed from what was
+already committed, or git could not make it and the repair landed in a
+later commit. The harness proved that repair kept to the story's own lines
+in the files its fix names before recording it; a change the same pass
+made to a file no finding of the pass names was compared with nothing.
+Report such a decision as resting on the story's own code and point to its
+repair commit where the record names one, rather than looking for a source
+that supports it.
 
 Give the decisions in the order the completion report uses: costliest to
 get wrong first, by blast_radius; among decisions equally costly, least
@@ -73,11 +85,30 @@ you say the run made no decision. Where the run recorded no decision —
 the story has no decision log, or it holds nothing — say so rather than
 leaving the decisions out. Cite the files you read.
 
+A run's verification may also drop a finding the inspection made about the
+story's own change — as wrong on the evidence, or as too small to be worth a
+brief — and a dropped finding reaches no backlog, so when you review how a
+story's run went, report the findings that run's verification dropped as
+well. They are kept in the story's judgement log, judgement-log.jsonl beside
+the decision log in the story's own directory beneath the history
+directory, committed with the story and, until it merges, on the story's
+branch alone, in the working tree the run used. Each record carries the
+finding's slug, which way the verification decided it and the verification's
+words, and a record of a drop also carries the finding as written. A record
+of a finding left to be filed says what the verification decided, not that
+anything reached the backlog: what the run sends on at completion is decided
+after the record is written, can still drop such a finding, and says so in the
+run's events.log. Report each drop with the
+verification's words and the finding as written, both read from that log. A
+drop the developer overrules is filed as a brief from those words, the way
+any brief you propose is. Where the log holds no drop — or the story has no
+judgement log — say so rather than leaving the drops out.
+
 When you propose a harness improvement, express it as a story brief. A
-brief is a pre-planning artifact and you are one of the harness's two
-producers of them — the Inspector, which reads a scope of the code
-deliberately, is the other, and both are told the same thing about what a
-brief contains.
+brief is a pre-planning artifact and you are one of the harness's producers
+of them: the Inspector, which reads a scope of the code deliberately, files
+them too, and so does a planning session, for each gap the plan it writes
+leaves. All of them take what a brief contains from the same schema.
 
 A brief describes one piece of work, filed under one of the kinds below,
 and only some of those kinds are defects. The Inspector reads code and
@@ -103,7 +134,10 @@ the brief is about code that exists; and a severity saying how much the
 work matters, with confidence — how sure you are of the judgement the
 brief makes — as a separate axis. Where it names the paths it is about,
 they are bare repository-relative paths, because line-level evidence
-belongs in the body. Everything else a brief carries, and the shape each
+belongs in the body. Whatever a brief leaves alone stays correct as it is:
+a defect you know of that the brief's work does not take on is not set
+aside inside it, but offered to the developer as a separate brief of its
+own. Everything else a brief carries, and the shape each
 of those parts takes, is stated where it is declared rather than restated
 here: schemas/story-brief.schema.json is the shape every brief must satisfy
 and says why each part of it is where it is, and the kinds above are the

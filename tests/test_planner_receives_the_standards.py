@@ -145,6 +145,24 @@ segment is a file name, since English joins words with one; that is a change
 to validation, judged where the run is reviewed rather than by a test of its
 own.
 
+story-239 made a gap a plan leaves become a brief of its own, filed during
+planning. The consequence step no longer says such a gap "comes back as a
+brief"; it says the gap becomes a brief of its own, filed during planning, and
+keeps the cost comparison and the conclusion that size is never a reason. The
+step that presents the draft now tells the planner what to do once the
+developer approves it and before the artifact is written: file each gap through
+the brief-filing skill the session carries, showing the brief whole and filing
+it only on the developer's word, with its document kept outside the planning
+worktree, never filing again a gap a filed brief covers, and naming in each
+entry's reason the brief that carries the gap or saying that none was filed and
+why. The paragraph saying what a gaps_left entry is adds that its reason names
+that brief, and the story schema's description of gaps_left says what becomes
+of an entry. The two story-222 tables holding the old wording were rewritten to
+the new, and the section "story-239: a gap a plan leaves is filed as a brief of
+its own" holds the new statements in story-218's idiom. That the session is
+started able to reach the skill is
+tests/test_the_planning_interview_is_given_the_brief_filing_skill.py's subject.
+
 Written from the acceptance criteria rather than from the implementation, and
 preferring observable behaviour where it exists: what `scripts/l5-plan`
 actually hands to `claude --append-system-prompt`, captured by a fake `claude`
@@ -175,6 +193,8 @@ import pytest
 import conftest
 from conftest import (BASELINE, ENDPOINT, coined_name, kinds_used_by,
                       repository_file_at, revision_carrying, story_diff)
+
+import test_the_assist_agent_files_a_brief as filing
 
 import context_assembler
 import filed_query
@@ -2813,7 +2833,8 @@ CONSEQUENCE_OPENING_BEFORE = "the plan can be written around"
 
 #: What the consequence step says of every problem its questions turn up. In
 #: the order the step says it, because `statement_span` builds the cut from the
-#: first phrase and the last.
+#: first phrase and the last. Since story-239 a gap left becomes a brief of its
+#: own, filed during planning, where story-222 wrote that it comes back as one.
 GAP_FIX_STATES = {
     "every problem the questions turn up is fixed in the plan": (
         "Every problem the questions above turn up is fixed in the plan",
@@ -2821,8 +2842,10 @@ GAP_FIX_STATES = {
     "rather than recorded as a limit or left for a brief": (
         "rather than recorded as a limit the plan lives with",
         "left for a brief of its own"),
-    "a gap left comes back as a brief, at a brief's cost": (
-        "A gap the plan leaves comes back as a brief",
+    "a gap left becomes a brief of its own, filed during planning, at a "
+    "brief's cost": (
+        "A gap the plan leaves becomes a brief of its own, filed during "
+        "planning",
         "a planning interview, a whole story run, a review and a merge"),
     "where fixing it in the plan costs a task and a criterion": (
         "fixing it in the plan being written costs a task and a criterion",),
@@ -2972,8 +2995,8 @@ GAPS_LEFT_FIXED_STATES = {
         "A gap the planning finds in the part of the system the story changes "
         "is fixed by the story",),
     "whatever its size": ("whatever its size",),
-    "a gap left comes back as a brief, at a brief's cost": (
-        "a gap left comes back as a brief",
+    "a gap left becomes a brief of its own, at a brief's cost": (
+        "a gap left becomes a brief of its own",
         "a planning interview, a whole story run, a review and a merge"),
     "where fixing it here costs a task and a criterion": (
         "costs a task and a criterion",),
@@ -2989,6 +3012,21 @@ GAPS_LEFT_GROUNDS_STATES = {
     "a decision the developer chooses not to make now": (
         "it waits on a decision the developer chooses not to make now",),
     "the reason names which": ("the reason names which",),
+}
+#: What the description has said since story-239 about the brief a gap left
+#: becomes: when it is filed, or that it is one already filed, and that the
+#: entry's reason names it or says none was filed and why.
+GAPS_LEFT_FILED_STATES = {
+    "that brief is filed during planning": (
+        "That brief is filed during planning",),
+    "once the draft is approved and before the artifact is written": (
+        "once the developer has approved the draft and before the artifact is "
+        "written",),
+    "or is one already filed that covers the gap": (
+        "or is one already filed that covers the gap",),
+    "the entry's reason names it, or says none was filed and why": (
+        "the entry's reason names it",
+        "or says that none was filed and why"),
 }
 GAPS_LEFT_ONE_PLACE_STATES = {
     "the list is the one place a plan records a gap": (
@@ -3015,8 +3053,9 @@ GAPS_LEFT_SHOWN_STATES = {
         "beneath its story's id and title"),
 }
 GAPS_LEFT_STATEMENTS = (GAPS_LEFT_FORM_STATES, GAPS_LEFT_FIXED_STATES,
-                        GAPS_LEFT_GROUNDS_STATES, GAPS_LEFT_ONE_PLACE_STATES,
-                        GAPS_LEFT_REFUSAL_STATES, GAPS_LEFT_SHOWN_STATES)
+                        GAPS_LEFT_GROUNDS_STATES, GAPS_LEFT_FILED_STATES,
+                        GAPS_LEFT_ONE_PLACE_STATES, GAPS_LEFT_REFUSAL_STATES,
+                        GAPS_LEFT_SHOWN_STATES)
 GAPS_LEFT_STATES = {statement: phrases for statements in GAPS_LEFT_STATEMENTS
                     for statement, phrases in statements.items()}
 
@@ -3181,9 +3220,10 @@ def test_the_consequence_step_fixes_every_problem_and_names_the_only_grounds_for
     """On the same prompt, in the consequence step and outside its
     found-nothing rule: every problem the questions turn up is fixed in the
     plan rather than recorded as a limit or left for a brief; a gap the plan
-    leaves comes back as a brief, at the cost of a planning interview, a whole
-    story run, a review and a merge, against a task and a criterion in the
-    plan being written, so its size is never a reason to leave it; the only
+    leaves becomes a brief of its own, filed during planning (story-239), at
+    the cost of a planning interview, a whole story run, a review and a merge,
+    against a task and a criterion in the plan being written, so its size is
+    never a reason to leave it; the only
     grounds a gap may be left on are named; and a gap left is recorded in
     gaps_left and nowhere else — not the description, a do_not_modify reason
     or a constraint. The questions still read as they did: every dashed item
@@ -3432,10 +3472,14 @@ def test_the_story_schema_declares_gaps_left_as_a_list_of_strings_outside_the_re
 def test_the_gaps_left_description_states_the_rule_and_the_refusal():
     """The field the planner is injected whole says, in its own words: the
     form of an entry; that a gap in the part of the system the story changes
-    is fixed by the story whatever its size, because a gap left comes back as
-    a brief at a brief's cost; the grounds a gap may be left on and that the
-    reason names which; that the list is the one place a plan records a gap;
-    that an entry carrying no reason is refused at plan time and not by
+    is fixed by the story whatever its size, because a gap left becomes a
+    brief of its own at a brief's cost; the grounds a gap may be left on and
+    that the reason names which; since story-239, that the brief is filed
+    during planning, once the draft is approved and before the artifact is
+    written, or is one already filed, and that the entry's reason names it or
+    says none was filed and why; that the list is the one place a plan
+    records a gap; that an entry carrying no reason is refused at plan time
+    and not by
     l5-run's pre-flight, and that no check, routing or pre-flight decision
     in a run reads the list, though every stage is handed it as part of the
     story; and that l5-plan shows each entry before the developer approves.
@@ -3494,6 +3538,270 @@ def test_the_session_receives_the_descriptions_this_story_wrote_whole(
         for keys, _, _ in DESCRIPTIONS_THIS_STORY_EXTENDED.values()]
     for description in descriptions:
         assert json.dumps(description, ensure_ascii=False)[1:-1] in prompt
+
+
+# --------------------------------------------------------------------------
+# story-239: a gap a plan leaves is filed as a brief of its own
+#
+# story-222 wrote that a gap the plan leaves "comes back as a brief", and
+# nothing made it come back: nothing filed it and nothing read the list later,
+# so a gap was shown once at approval and then forgotten unless somebody filed
+# it by hand. The consequence step now says the gap becomes a brief of its own,
+# filed during planning; the two story-222 tables that held the old wording
+# are rewritten above, and the old wording is shown absent here beside the
+# sentences that carried it. The step that presents the draft says what
+# happens once the developer approves it and before the artifact is written:
+# each gap is filed through the brief-filing skill the session carries,
+# written, shown whole and filed only on the developer's word, its document
+# kept outside the planning worktree; a gap a filed brief covers is not filed
+# again; and each entry's reason names the brief that carries the gap, or says
+# that none was filed and why. The paragraph saying what a gaps_left entry is
+# adds that its reason names that brief. The story schema's description of
+# gaps_left says the same in its own words, and is held above beside the
+# description's other sentences.
+#
+# Held in story-218's idiom. Each statement is read where it has to stand —
+# the step found by the words it has opened with since before this module's
+# baseline, the reason rule's passage — and has its controls in both
+# directions: the baseline template, which carries none of it, and a copy of
+# the shipped text with the statement cut out as one span, where the same
+# reader reports every part of it missing while everything else that text says
+# is still found. The rewritten wording's control is each superseded sentence,
+# carried below as a literal the way
+# tests/test_every_story_and_brief_opens_in_plain_english.py carries the texts
+# it superseded, because what is asserted is that a text a reader of this file
+# cannot see said it.
+#
+# What this does not establish is meaning, for the reason story-217's section
+# gives, and nothing here asks whether a planner files anything, because the
+# suite invokes no model. That the session can reach the skill it is told to
+# file through is
+# tests/test_the_planning_interview_is_given_the_brief_filing_skill.py's
+# subject, and that the template names no workflow stage, no restricted path
+# and no field's place in the contract is tests/test_planner_injection.py's.
+# --------------------------------------------------------------------------
+
+
+#: What the step that presents the draft said before this story, held beside
+#: the filing instruction so the cut below is shown to take nothing else.
+DRAFT_STEP_KEPT_STATES = {
+    "the draft is presented and iterated until it is approved": (
+        "Present the draft plan and iterate until the developer approves it",),
+    "the draft opens with the plain paragraphs": (
+        "The draft opens with the plain-English paragraphs",),
+    "the paragraphs naming things follow them": (
+        "paths, stages and fields following them",),
+}
+
+#: The filing instruction that step gained. In the order the step says it,
+#: because `statement_span` builds the cut from the first phrase and the last.
+#: The skill is named as the assist module resolves the shipped one rather
+#: than spelled here.
+FILING_STATES = {
+    "once the draft is approved, and before the artifact is written": (
+        "Once the developer approves the draft",
+        "before you write the artifact"),
+    "each gap the plan leaves is filed as a brief of its own": (
+        "file each gap the plan leaves as a brief of its own",),
+    "through the brief-filing skill the session carries": (
+        f"through the {filing.SKILL_NAME} skill this session carries",
+        "the skill an assist session files a brief with"),
+    "the brief is written, shown whole, and filed only on the developer's "
+    "word": (
+        "write the brief that skill describes",
+        "show it to the developer whole",
+        "file it only on their word"),
+    "the brief's document is kept outside the planning worktree": (
+        "Write the brief's document outside this worktree",),
+    "a gap a filed brief covers is not filed again": (
+        "A gap a brief already filed covers is not filed again",),
+    "each entry's reason names the brief that carries the gap": (
+        "Each gap's entry then says, in its reason, which brief carries the "
+        "gap",),
+    "or that none was filed, and why": (
+        "or that no brief was filed and why",
+        "the developer declined it",
+        "the filing did not succeed"),
+    "a filing that did not succeed is reported to the developer": (
+        "tell the developer what the skill reported",),
+    "a gap folded in while the draft is iterated has no brief": (
+        "A gap folded into the plan while the draft is iterated is fixed by "
+        "the plan and has no brief",),
+}
+
+#: What the paragraph saying what a gaps_left entry is says of the reason
+#: since this story. In the order it says it.
+GAP_ENTRY_BRIEF_STATES = {
+    "the reason names the brief that carries the gap": (
+        "It also names the brief that carries the gap",),
+    "the one filed for it during planning, or one already filed covering it": (
+        "the one filed for it during planning, or one already filed that "
+        "covers it",),
+    "or says that none was filed and why": (
+        "or says that none was filed and why",),
+}
+
+#: The words story-222 gave a left gap, which this story replaced in the
+#: consequence step and in the gaps_left description alike, and the words
+#: both say instead.
+GAP_COMES_BACK = "comes back as a brief"
+GAP_BECOMES = "becomes a brief of its own"
+
+#: The two sentences that carried the old words, as the template and the
+#: schema wrote them before this story.
+GAP_FIX_BEFORE = (
+    "   limit the plan lives with or left for a brief of its own. A gap the plan\n"
+    "   leaves comes back as a brief, and a brief costs a planning interview, a\n"
+    "   whole story run, a review and a merge, where fixing it in the plan being\n"
+    "   written costs a task and a criterion; its size is therefore never a\n"
+    "   reason to leave it.\n")
+GAPS_LEFT_FIXED_BEFORE = (
+    "A gap the planning finds in the part of the system the story changes is "
+    "fixed by the story, written into its tasks, criteria and scope, whatever "
+    "its size: a gap left comes back as a brief, which costs a planning "
+    "interview, a whole story run, a review and a merge, where fixing it here "
+    "costs a task and a criterion, so size is never a ground for leaving one.")
+
+
+def gaps_left_description() -> str:
+    return schema_validator.load_schema(
+        "story")["properties"][GAPS_LEFT]["description"]
+
+
+def test_the_draft_step_files_each_gap_once_the_draft_is_approved(
+    plan_capture, tmp_path
+):
+    """On what l5-plan hands the session, in the step that presents the draft
+    — still found by the words it opens with, and still before the step that
+    writes the artifact — and after everything that step said before: once
+    the developer approves the draft, and before the artifact is written, each
+    gap the plan leaves is filed as a brief of its own through the
+    brief-filing skill the session carries; the brief is written, shown whole
+    and filed only on the developer's word; its document is kept outside the
+    planning worktree; a gap a filed brief covers is not filed again; and each
+    entry's reason names the brief that carries the gap, or says that none was
+    filed and why.
+
+    The control is the step with the instruction cut out as one span, where
+    the same reader reports all of it missing while everything the step said
+    before is still found."""
+    prompt = captured_prompt(plan_capture, build_target(tmp_path / "t", STANDARDS))
+    steps = numbered_steps(process_section(prompt))
+    drafting = step_index(steps, DRAFT_STEP)
+    assert drafting < step_index(steps, ARTIFACT_STEP)
+    step = steps[drafting]
+    assert re.match(DRAFT_STEP, step)
+
+    for statement, phrases in {**DRAFT_STEP_KEPT_STATES,
+                               **FILING_STATES}.items():
+        assert unsaid(step, phrases) == [], statement
+    said = one_line(step)
+    said_before = max(said.index(phrases[-1])
+                      for phrases in DRAFT_STEP_KEPT_STATES.values())
+    for statement, phrases in FILING_STATES.items():
+        assert said.index(phrases[0]) > said_before, statement
+
+    cut_reports_only(step, FILING_STATES,
+                     {**DRAFT_STEP_KEPT_STATES, **FILING_STATES})
+
+
+def test_the_filing_instruction_names_the_skill_and_no_file(
+    plan_capture, tmp_path
+):
+    """The step names the skill the planner files through, and neither the
+    entry point that skill runs nor any other file, nor one of the shapes this
+    harness files its own reviews under. The file search's control is the same
+    search over the step with the entry point named in it, which reports that
+    file; the category search's are the consequence step's controls in
+    story-212's section above."""
+    prompt = captured_prompt(plan_capture, build_target(tmp_path / "t", STANDARDS))
+    step = step_of(prompt, DRAFT_STEP)
+    assert filing.SKILL_NAME in one_line(step)
+    assert paths_named_by(step) == []
+    assert brief_categories(), "the brief schema declares no categories"
+    assert categories_named_by(step) == []
+
+    assert paths_named_by(f"{step}\n   run {filing.ENTRY_POINT} to file it") \
+        == [filing.ENTRY_POINT]
+
+
+def test_the_entry_paragraph_says_the_reason_names_the_brief_carrying_the_gap(
+    plan_capture, tmp_path
+):
+    """On the same prompt, in the reason rule's passage and inside the
+    paragraph saying what a gaps_left entry is: the reason also names the
+    brief that carries the gap — the one filed for it during planning, or one
+    already filed that covers it — or says that none was filed and why. The
+    skeleton's gaps_left item is unchanged, which story-222's assertions above
+    hold.
+
+    The control is the passage with the statement cut out, where the same
+    reader reports all of it missing while every other statement of that
+    paragraph and of the reason rule's passage is still found."""
+    prompt = captured_prompt(plan_capture, build_target(tmp_path / "t", STANDARDS))
+    passage = reason_rule_passage(prompt)
+    for statement, phrases in GAP_ENTRY_BRIEF_STATES.items():
+        assert unsaid(passage, phrases) == [], statement
+    entry = list(GAP_ENTRY_STATES.values())
+    opens, closes = passage.index(entry[0][0]), passage.index(entry[-1][-1])
+    for statement, phrases in GAP_ENTRY_BRIEF_STATES.items():
+        assert opens < passage.index(phrases[0]) < closes, statement
+
+    cut_reports_only(passage, GAP_ENTRY_BRIEF_STATES,
+                     {**REASON_PASSAGE_STATES, **GAP_ENTRY_STATES,
+                      **GAP_ENTRY_BRIEF_STATES})
+
+
+def test_neither_the_step_nor_the_description_says_a_gap_comes_back_as_a_brief(
+    plan_capture, tmp_path
+):
+    """The words story-222 gave a left gap are gone from the consequence step
+    the session receives and from the gaps_left description, and each says
+    instead that the gap becomes a brief of its own. The control is each
+    sentence as it was written before this story, where the same reader finds
+    the old words and not the new — so the absence is the sentence having been
+    rewritten, rather than a reader that cannot see the words."""
+    prompt = captured_prompt(plan_capture, build_target(tmp_path / "t", STANDARDS))
+    for now, before in ((consequence_step_of(prompt), GAP_FIX_BEFORE),
+                        (gaps_left_description(), GAPS_LEFT_FIXED_BEFORE)):
+        assert unsaid(now, (GAP_COMES_BACK,)) == [GAP_COMES_BACK]
+        assert unsaid(now, (GAP_BECOMES,)) == []
+        assert unsaid(before, (GAP_COMES_BACK,)) == []
+        assert unsaid(before, (GAP_BECOMES,)) == [GAP_BECOMES]
+
+
+def test_the_template_carries_the_filing_instruction_and_interpolates_nothing_new():
+    """The assertions above read a render; this reads the template, so a
+    regression in either is caught by name. Neither the step that presents the
+    draft nor the reason rule's passage carries a placeholder, so what this
+    story added interpolates nothing; the control that the search sees one is
+    the step that writes the artifact, which does."""
+    template = planner_template()
+    places = (
+        (step_of(template, DRAFT_STEP), (DRAFT_STEP_KEPT_STATES, FILING_STATES)),
+        (reason_rule_passage(template), (GAP_ENTRY_BRIEF_STATES,)),
+        (consequence_step_of(template), (GAP_FIX_STATES,)),
+    )
+    for text, tables in places:
+        for table in tables:
+            for statement, phrases in table.items():
+                assert unsaid(text, phrases) == [], statement
+    assert PLACEHOLDER.findall(step_of(template, DRAFT_STEP)) == []
+    assert PLACEHOLDER.findall(reason_rule_passage(template)) == []
+    assert PLACEHOLDER.findall(step_of(template, ARTIFACT_STEP)) != []
+
+
+def test_the_baseline_template_carried_neither_the_filing_instruction_nor_the_named_brief():
+    """Control in the other direction, in this module's own idiom: the
+    template at this module's baseline carries no phrase of the filing
+    instruction or of the entry paragraph's addition, and never said a gap
+    becomes a brief of its own — so green above is the text having been
+    added."""
+    before = baseline_planner_template()
+    for statements in (FILING_STATES, GAP_ENTRY_BRIEF_STATES):
+        for statement, phrases in statements.items():
+            assert unsaid(before, phrases) == list(phrases), statement
+    assert unsaid(before, (GAP_BECOMES,)) == [GAP_BECOMES]
 
 
 # --------------------------------------------------------------------------

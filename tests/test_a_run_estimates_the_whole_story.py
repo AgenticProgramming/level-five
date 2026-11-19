@@ -5,30 +5,50 @@ to take. It said nothing about the story as a whole, and adding the step
 figures up gives the wrong answer: they cover one pass through the work, and
 some runs are sent back for another. So a fresh run now says one line at its
 start — how long a straight-through run takes, how long one that is sent back
-takes, how often that happens, and that the figures are working time and
-exclude waiting for a turn at the test machine.
+takes, and how often that happens. Since story-241 it no longer adds that the
+figures exclude waiting for the machine, because no run waits for another's
+suite any longer, and a line that said so would describe a wait that is not
+there.
+
+story-233 corrects what the total counts and which stories it is taken
+over. A step inside a stage — the suite run a stage declares, its revert
+check, its census, and in records made before that story the inspection
+inside a verifier record — was recorded once in its own record and again in
+its stage's, so adding every record counted those minutes twice. A story's
+total now adds a record only where its time lies within no stage record of
+the same story. And a story run under a workflow with other stages took a
+different path through different work, so the figures are taken only over
+stories whose stage records name exactly the stages of the workflow the run
+loaded.
 
 This module holds that behaviour in the halves it actually has:
 
   * the derivation as a pure function over parsed records — one total per
-    story, the split on the first stage's record count, the stories the
-    execution log counts, the window and the ordering by record timestamp,
-    and the records that are not observations;
+    story counting each minute once, a stage record that carries a wait for
+    the suite, as those written while runs took turns at it do, spanning
+    that wait as well as its duration, the stories of the
+    loaded workflow alone, the split on the first stage's record count, the
+    stories the execution log counts, the window and the ordering by record
+    timestamp, and the records that are not observations;
   * the execution log located through its declaration rather than by
     filename, and the stories it records as completed;
-  * the renderer, its four parts, its whole minutes and its rate to the
-    nearest five percent, beside the per-operation clause it must not
-    disturb;
+  * the renderer, its parts, its whole minutes and its rate to the nearest
+    five percent, ending at the share with no clause about waiting after it,
+    beside the per-operation clause it must not disturb;
   * the composition, which says nothing at all where either group is thinner
     than the minimum;
   * runs driven with the fake runner: a fresh run over a seeded history
-    saying the line once at its start, a run over no history and a run over a
-    thin one saying nothing, a resumed run saying nothing, and two otherwise
-    identical runs reaching the same stages, retries, exit code and status;
+    saying the line once at its start, the same run over a history that also
+    holds another workflow's stories saying the same line, a run over no
+    history and a run over a thin one saying nothing, a resumed run saying
+    nothing, and two otherwise identical runs reaching the same stages,
+    retries, exit code and status;
   * the declarations — the kind in the run's own event enum, named by no
     cross-run log, spelled at one site — the constants that are constants
-    rather than configuration, and the duration log's declaration, which no
-    longer claims a single reader;
+    rather than configuration, the duration log's declaration, which no
+    longer claims a single reader and still declares the wait the records
+    written while runs took turns carry, and the operations the total reads
+    as no stage, held to the operations the system times outside a stage;
   * what may read the figures, which is the one announcement and nothing
     else.
 
@@ -46,6 +66,7 @@ import ast
 import json
 import re
 import shutil
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -54,6 +75,7 @@ import agent_runner
 import conftest
 import schema_validator
 import story_coordinator
+import story_inspection
 
 import test_cross_run_history as cross
 from test_a_run_announces_what_it_is_waiting_on import history_in, messages_in
@@ -101,10 +123,12 @@ WHOLE_STORY_KIND = "whole-story-estimated"
 #: The line, as the story states it and as a reader meets it. Written here
 #: rather than derived from the renderer, because the claim is that the
 #: renderer produces this form and a pattern read out of it would agree with
-#: itself whatever it rendered.
+#: itself whatever it rendered. It ends at the share: since story-241 nothing
+#: follows it, so a line still saying it excludes waiting for the machine
+#: does not match.
 LINE = re.compile(
     r"^Estimated: (\d+) minutes?, or (\d+) if it is sent back "
-    r"\(about (\d+)% are\)\. Excludes waiting for the machine\.$")
+    r"\(about (\d+)% are\)\.$")
 
 
 @pytest.fixture(autouse=True)
@@ -122,7 +146,38 @@ def no_estimates_held_over():
 # Seeding: the records this module hands the derivation
 # ==========================================================================
 
-AN_OPERATION = "an-operation-this-module-named"
+#: A check whose record lies on top of the stages — the clean-clone check runs
+#: after the verdict that completes the last one — and a check whose record
+#: lies inside the stage that declares it. Both are the coordinator's own
+#: names for its checks: an operation it does not name is read as a stage's,
+#: so a name this module made up would be a stage the workflow does not have.
+ON_TOP = story_coordinator.CLEAN_CLONE_OPERATION
+INSIDE = story_coordinator.SUITE_RUN_OPERATION
+INSPECTION = story_coordinator.INSPECTION_OPERATION
+
+#: The field a stage record written while runs took turns at the suite, from
+#: story-233's merge until story-241's, carries the wait in — the seconds its
+#: duration leaves out — read from where the coordinator declares it. No run
+#: writes it now; the total still reads it where a record carries it.
+SUITE_WAIT = story_coordinator.SUITE_WAIT_FIELD
+
+#: A stage no workflow these runs load declares, which a story run under
+#: another workflow holds records of.
+ANOTHER_WORKFLOWS_STAGE = "a-stage-another-workflow-declares"
+
+#: What each seeded story's judging stage took, in seconds, unless a case says
+#: otherwise.
+JUDGED = 60.0
+
+#: The instant every timestamp this module writes is measured from.
+EPOCH = datetime(2026, 1, 1)
+
+
+def moment(seconds: float) -> str:
+    """A timestamp in the history's own format, `seconds` after the epoch —
+    to the second, where `stamp` gives whole hours."""
+    return (EPOCH + timedelta(seconds=seconds)).strftime(
+        story_coordinator.HISTORY_TIMESTAMP_FORMAT)
 
 
 def duration(story_id: str, operation: str, seconds, when: str) -> dict:
@@ -140,28 +195,59 @@ def execution(story_id: str, status: str, when: str) -> dict:
 
 
 def a_story(story_id: str, first_stage_values, *, index: int,
-            stage: str = FIRST_STAGE, other=()) -> list[dict]:
-    """One story's duration records: its passes at `stage`, then whatever
-    else it did. `index` spaces the stories apart in time, so the story with
-    the larger index is the more recent one."""
-    values = list(first_stage_values)
-    return [duration(story_id, stage, seconds, stamp(index * 8 + position))
-            for position, seconds in enumerate(values)] + \
-           [duration(story_id, AN_OPERATION, seconds,
-                     stamp(index * 8 + len(values) + position))
-            for position, seconds in enumerate(other)]
+            judged=(JUDGED,), on_top=(), extra_stage: str | None = None,
+            first: str = FIRST_STAGE, last: str = VERIFYING) -> list[dict]:
+    """One story's duration records, one an hour: its passes at the first
+    stage, its passes at the judging stage, one pass at `extra_stage` where
+    one is named, and then the checks that came on top of its stages.
+
+    An hour apart and each shorter than one, so no record lies within
+    another: every record here adds its time to the story's total, and a
+    record lying within a stage is built by `inside` below. `index` spaces
+    the stories apart in time, so the story with the larger index is the
+    more recent one.
+    """
+    passes = ([(first, seconds) for seconds in first_stage_values]
+              + [(last, seconds) for seconds in judged]
+              + ([(extra_stage, JUDGED)] if extra_stage else [])
+              + [(ON_TOP, seconds) for seconds in on_top])
+    return [duration(story_id, operation, seconds, stamp(index * 8 + position))
+            for position, (operation, seconds) in enumerate(passes)]
+
+
+def inside(record: dict, seconds: float, operation: str = INSIDE, *,
+           before_end: float = 0.0) -> dict:
+    """A record of `operation` lasting `seconds` and ending `before_end`
+    seconds before `record` ends, so its time lies within `record`'s — the
+    shape a suite run a stage declares leaves beside that stage's record. A
+    stage record carrying a suite wait spans its duration and that wait."""
+    assert seconds + before_end <= (record["duration_seconds"]
+                                    + record.get(SUITE_WAIT, 0.0)), \
+        "the record built would not lie within the one it is built inside"
+    ended = datetime.strptime(record["timestamp"],
+                              story_coordinator.HISTORY_TIMESTAMP_FORMAT)
+    return duration(record["story_id"], operation, seconds,
+                    (ended - timedelta(seconds=before_end)).strftime(
+                        story_coordinator.HISTORY_TIMESTAMP_FORMAT))
+
+
+def of(records: list[dict], operation: str) -> dict:
+    """The one record of `operation` among `records`."""
+    [found] = [record for record in records if record["operation"] == operation]
+    return found
 
 
 #: Six counted stories: three that hold one record of the first stage, whose
-#: totals are 300, 600 and 900 seconds, and three that hold two, whose totals
-#: are 1200, 1800 and 2400. So the medians are 600 and 1800 seconds — ten
-#: minutes and thirty — and half the stories were sent back.
-STRAIGHT_THROUGH = {"story-101": [300.0], "story-102": [600.0],
-                    "story-103": [900.0]}
-SENT_BACK = {"story-111": [600.0, 600.0], "story-112": [900.0, 900.0],
-             "story-113": [1200.0, 1200.0]}
-SEEDED_LINE = ("Estimated: 10 minutes, or 30 if it is sent back "
-               "(about 50% are). Excludes waiting for the machine.")
+#: totals with their judging stage's are 300, 600 and 900 seconds, and three
+#: that hold two, whose totals are 1200, 1800 and 2400. So the medians are 600
+#: and 1800 seconds — ten minutes and thirty — and half the stories were sent
+#: back. The values are the first stage's passes; each story's judging stage
+#: adds `JUDGED` to them.
+STRAIGHT_THROUGH = {"story-101": [240.0], "story-102": [540.0],
+                    "story-103": [840.0]}
+SENT_BACK = {"story-111": [570.0, 570.0], "story-112": [870.0, 870.0],
+             "story-113": [1170.0, 1170.0]}
+SEEDED_LINE = "Estimated: 10 minutes, or 30 if it is sent back (about 50% are)."
 
 #: A seventh story, sent back, enormous, and never recorded as completed. Its
 #: total would move both the sent-back median and the rate if it were counted,
@@ -215,14 +301,167 @@ def reading_over(durations: list, executions: list | None = None,
 # ==========================================================================
 
 
-def test_a_storys_total_is_every_record_it_holds_added_up():
-    """One story, one pass at the first stage and two other timed operations:
-    its total is the sum of all three, not of the stage alone."""
-    records = a_story("story-201", [300.0], index=0, other=[120.0, 60.0])
-    totals = story_coordinator.whole_story_totals(
-        records, {"story-201"}, FIRST_STAGE)
-    assert totals.straight_through == [480.0]
+def totals_of(records: list[dict], counted: set[str],
+              stage_names=STAGE_NAMES) -> story_coordinator.WholeStoryTotals:
+    """The derivation over `records`, handed the stages of the workflow these
+    runs load unless a case hands it others."""
+    return story_coordinator.whole_story_totals(records, counted, stage_names)
+
+
+def test_a_storys_total_adds_every_record_lying_within_no_stage_record():
+    """One story, one pass at each stage and two checks on top of them: its
+    total is the sum of all four, not of the stages alone — a check that runs
+    outside every stage is time the story took on top of them."""
+    records = a_story("story-201", [300.0], index=0, on_top=[120.0, 60.0])
+    totals = totals_of(records, {"story-201"})
+    assert totals.straight_through == [300.0 + JUDGED + 120.0 + 60.0]
     assert totals.sent_back == []
+
+
+#: Long enough beside the stage it lies within that counting it twice would
+#: move a total by more than half a stage.
+NESTED_SECONDS = 1100.0
+
+
+def test_a_record_lying_within_a_stage_record_adds_nothing_to_the_total():
+    """The suite run a stage declares is part of that stage's time, so its
+    own record adds nothing: the stage's record already holds those minutes.
+
+    The control is the same record moved out of the stage — ending after the
+    judging stage, where nothing holds its time — which is added, so the
+    exclusion is the record lying within a stage rather than that operation
+    being skipped wherever it appears.
+    """
+    story = a_story("story-201", [1200.0], index=0, on_top=[240.0])
+    nested = inside(of(story, FIRST_STAGE), NESTED_SECONDS, before_end=60.0)
+    stages_and_on_top = 1200.0 + JUDGED + 240.0
+    assert totals_of(story + [nested], {"story-201"}).straight_through == \
+        [stages_and_on_top]
+
+    outside = duration("story-201", INSIDE, NESTED_SECONDS, stamp(7))
+    assert totals_of(story + [outside], {"story-201"}).straight_through == \
+        [stages_and_on_top + NESTED_SECONDS]
+
+
+#: A stage, recorded while runs took turns at the suite, that ran a check and
+#: then waited for its turn — the revert check, then the declared suite run
+#: queued behind another run's. Its record's duration left the wait out and
+#: the check ended before the wait began, so the check lies outside the span
+#: the duration alone gives and inside the one the wait extends. The wait is
+#: long beside the duration, so which of the two spans the total reads shows
+#: in the total.
+WORKED = 1440.0
+WAITED = 1200.0
+CHECKED = 420.0
+
+#: How long after its stage's start line the check began.
+CHECK_BEGAN_AFTER = 10.0
+
+
+def waited(record: dict, seconds) -> dict:
+    """`record` as the completion of a stage that waited `seconds` for its
+    turn at the suite, written to the duration log while runs took turns."""
+    return {**record, SUITE_WAIT: seconds}
+
+
+@pytest.mark.parametrize("unread", [
+    pytest.param(None, id="no wait carried, as before the field existed"),
+    pytest.param(True, id="a boolean"),
+    pytest.param(str(WAITED), id="not a number"),
+    pytest.param(-WAITED, id="a negative wait"),
+])
+def test_a_check_that_ran_before_its_stage_waited_for_the_suite_is_counted_once(
+        unread):
+    """The stage's record carries the wait its duration left out, and the
+    total adds the stage's duration alone and nothing for the check: the
+    stage records plus the record on top of them, each minute once, and the
+    wait in no total.
+
+    The control is the same records with the stage record carrying no wait
+    it can read — none at all, as every record made before the field existed,
+    or one that is not a number of seconds. The stage then spans its duration
+    alone, the check falls outside it and is added, so the wait the record
+    carries is what moves the span rather than the check being dropped for
+    some other reason.
+    """
+    story = a_story("story-201", [WORKED], index=0, on_top=[240.0])
+    stage = of(story, FIRST_STAGE)
+    others = [record for record in story if record is not stage]
+    after_the_wait = waited(stage, WAITED)
+    check = inside(after_the_wait, CHECKED,
+                   story_coordinator.REVERT_CHECK_OPERATION,
+                   before_end=WORKED + WAITED - CHECKED - CHECK_BEGAN_AFTER)
+    stages_and_on_top = WORKED + JUDGED + 240.0
+
+    assert totals_of(others + [after_the_wait, check],
+                     {"story-201"}).straight_through == [stages_and_on_top]
+
+    unreadable = stage if unread is None else waited(stage, unread)
+    assert totals_of(others + [unreadable, check],
+                     {"story-201"}).straight_through == \
+        [stages_and_on_top + CHECKED]
+
+
+def test_the_duration_log_still_declares_the_wait_those_records_carry(monkeypatch):
+    """No run writes the field now, but the duration log keeps declaring it,
+    because records already in committed history — the stage records written
+    while runs took turns — carry it, and a record a repository has kept
+    should carry only what the log it sits in names and conform to it. The
+    declaration is not what the total above reads by: the history is parsed
+    line by line as plain JSON and the total reads the field by its name,
+    whatever the declaration says.
+
+    The control is the same predicate over the declaration with the field
+    taken out, which reports the record's wait as a field the log does not
+    name, so the silence above is the declaration and not a predicate that
+    cannot see the field."""
+    stage = waited(of(a_story("story-201", [WORKED], index=0), FIRST_STAGE),
+                   WAITED)
+    assert cross.undeclared_fields(stage, DURATION_LOG) == set()
+    assert schema_validator.validate(stage, cross.DECLARATIONS[DURATION_LOG]) == []
+
+    stripped = json.loads(json.dumps(cross.DECLARATIONS[DURATION_LOG]))
+    del stripped["properties"][SUITE_WAIT]
+    monkeypatch.setitem(cross.DECLARATIONS, DURATION_LOG, stripped)
+    assert cross.undeclared_fields(stage, DURATION_LOG) == {SUITE_WAIT}
+
+
+def test_an_inspection_inside_a_verifier_record_made_before_story_233_adds_nothing():
+    """Records made before the inspection was moved ahead of its stage hold it
+    inside the verifier's record, and the rule that drops every step lying
+    inside a stage drops that one at once.
+
+    The control is the inspection as a run makes it now — ending before the
+    verifier's record begins, because it runs before that stage's start line
+    — which is time on top of the stages and is added.
+    """
+    story = a_story("story-201", [300.0], index=0, judged=[1500.0])
+    verifier = of(story, VERIFYING)
+    old = inside(verifier, 500.0, INSPECTION, before_end=60.0)
+    assert totals_of(story + [old], {"story-201"}).straight_through == \
+        [300.0 + 1500.0]
+
+    ended_before_the_verifier = duration(
+        "story-201", INSPECTION, 500.0,
+        moment(1 * 3600 - 1500.0 - 120.0))
+    assert totals_of(story + [ended_before_the_verifier],
+                     {"story-201"}).straight_through == [300.0 + 1500.0 + 500.0]
+
+
+def test_a_record_starting_in_the_same_second_as_its_stage_still_lies_within_it():
+    """Record timestamps are whole seconds and durations are not, so a step
+    that began in the second its stage began can appear to have begun a
+    fraction before it. It still lies within the stage. The control is the
+    same step begun half a minute before the stage, which does not."""
+    story = a_story("story-201", [600.4], index=0)
+    stage = of(story, FIRST_STAGE)
+    same_second = duration("story-201", INSIDE, 600.9, stage["timestamp"])
+    assert totals_of(story + [same_second], {"story-201"}).straight_through == \
+        [600.4 + JUDGED]
+
+    earlier = duration("story-201", INSIDE, 630.4, stage["timestamp"])
+    assert totals_of(story + [earlier], {"story-201"}).straight_through == \
+        [600.4 + JUDGED + 630.4]
 
 
 def test_one_record_of_the_first_stage_is_straight_through_and_more_is_sent_back():
@@ -230,48 +469,51 @@ def test_one_record_of_the_first_stage_is_straight_through_and_more_is_sent_back
     record count and not something else about either story."""
     records = (a_story("story-201", [300.0], index=0)
                + a_story("story-202", [300.0, 300.0], index=1))
-    totals = story_coordinator.whole_story_totals(
-        records, {"story-201", "story-202"}, FIRST_STAGE)
-    assert totals.straight_through == [300.0]
-    assert totals.sent_back == [600.0]
+    totals = totals_of(records, {"story-201", "story-202"})
+    assert totals.straight_through == [300.0 + JUDGED]
+    assert totals.sent_back == [600.0 + JUDGED]
 
 
-def test_a_story_holding_no_record_of_the_first_stage_is_in_neither_group():
-    """Nothing about such a story says which way it went, so it is in neither
-    median and in neither denominator. The control is the same records with
-    one first-stage pass added, which does land in a group."""
-    records = a_story("story-201", [], index=0, other=[300.0])
-    totals = story_coordinator.whole_story_totals(
-        records, {"story-201"}, FIRST_STAGE)
+@pytest.mark.parametrize("shape", ["no first stage", "no judging stage",
+                                   "a stage of another workflow"])
+def test_a_story_whose_stages_are_not_the_loaded_workflows_is_in_neither_group(
+        shape):
+    """A story counts only where its stage records name exactly the stages of
+    the workflow the run loaded: one missing a stage, and one holding a stage
+    that workflow does not declare, ran something else. The checks a story
+    holds are not stages and do not count against it. The control is the
+    same story holding exactly the two stages, which lands in a group."""
+    if shape == "no first stage":
+        records = a_story("story-201", [], index=0, on_top=[300.0])
+    elif shape == "no judging stage":
+        records = a_story("story-201", [300.0], index=0, judged=(),
+                          on_top=[300.0])
+    else:
+        records = a_story("story-201", [300.0], index=0, on_top=[300.0],
+                          extra_stage=ANOTHER_WORKFLOWS_STAGE)
+    totals = totals_of(records, {"story-201"})
     assert totals.straight_through == [] and totals.sent_back == []
 
-    with_a_pass = a_story("story-201", [300.0], index=0, other=[300.0])
-    grouped = story_coordinator.whole_story_totals(
-        with_a_pass, {"story-201"}, FIRST_STAGE)
-    assert grouped.straight_through == [600.0]
+    exactly = a_story("story-201", [300.0], index=0, on_top=[300.0])
+    assert totals_of(exactly, {"story-201"}).straight_through == \
+        [300.0 + JUDGED + 300.0]
 
 
-def test_the_first_stage_is_the_one_it_is_handed_and_not_a_name_of_its_own():
-    """The same records classified against the two stage names the workflow
-    declares: the story holding two records of the first stage is sent back
-    when that stage is named, and is in neither group when the other is —
-    because it holds none of the other's. A name written into the derivation
-    could not do that."""
-    records = a_story("story-201", [300.0, 300.0], index=0, other=[60.0])
+def test_the_first_of_the_stage_names_it_is_handed_classifies_and_not_a_name_of_its_own():
+    """The same records classified against the stage names in the two orders:
+    the story holding two records of the first stage and one of the judging
+    stage is sent back when the first stage is named first, and goes straight
+    through when the judging stage is — because it holds one of those. A name
+    written into the derivation could not do that."""
+    records = a_story("story-201", [300.0, 300.0], index=0, on_top=[60.0])
+    total = 600.0 + JUDGED + 60.0
     assert FIRST_STAGE != VERIFYING
 
-    by_first = story_coordinator.whole_story_totals(
-        records, {"story-201"}, FIRST_STAGE)
-    assert by_first.sent_back == [660.0] and by_first.straight_through == []
+    by_first = totals_of(records, {"story-201"}, [FIRST_STAGE, VERIFYING])
+    assert by_first.sent_back == [total] and by_first.straight_through == []
 
-    by_other = story_coordinator.whole_story_totals(
-        records, {"story-201"}, VERIFYING)
-    assert by_other.sent_back == [] and by_other.straight_through == []
-
-    against_that_stage = a_story("story-202", [300.0], index=1,
-                                 stage=VERIFYING)
-    assert story_coordinator.whole_story_totals(
-        against_that_stage, {"story-202"}, VERIFYING).straight_through == [300.0]
+    by_other = totals_of(records, {"story-201"}, [VERIFYING, FIRST_STAGE])
+    assert by_other.straight_through == [total] and by_other.sent_back == []
 
 
 def test_a_story_the_counted_set_does_not_name_contributes_to_neither_group():
@@ -280,13 +522,11 @@ def test_a_story_the_counted_set_does_not_name_contributes_to_neither_group():
     records being unreadable."""
     records = (a_story("story-201", [300.0], index=0)
                + a_story("story-202", [900.0], index=1))
-    without = story_coordinator.whole_story_totals(
-        records, {"story-201"}, FIRST_STAGE)
-    assert without.straight_through == [300.0]
+    without = totals_of(records, {"story-201"})
+    assert without.straight_through == [300.0 + JUDGED]
 
-    with_both = story_coordinator.whole_story_totals(
-        records, {"story-201", "story-202"}, FIRST_STAGE)
-    assert with_both.straight_through == [300.0, 900.0]
+    with_both = totals_of(records, {"story-201", "story-202"})
+    assert with_both.straight_through == [300.0 + JUDGED, 900.0 + JUDGED]
 
 
 #: One more story than the window holds, each straight through, each total
@@ -305,6 +545,11 @@ def every_story(count: int) -> set[str]:
     return {f"story-3{index:02d}" for index in range(count)}
 
 
+#: The total of the first story `a_window_and_one_more` builds, which no other
+#: story there shares.
+FIRST_BUILT_TOTAL = 60.0 + JUDGED
+
+
 def test_only_the_most_recent_stories_within_the_window_are_counted():
     """One story more than the window, and the oldest is the one dropped.
 
@@ -313,15 +558,13 @@ def test_only_the_most_recent_stories_within_the_window_are_counted():
     the excluding rather than that story being ignored for some other reason.
     """
     counted = every_story(WINDOW + 1)
-    totals = story_coordinator.whole_story_totals(
-        a_window_and_one_more(), counted, FIRST_STAGE)
+    totals = totals_of(a_window_and_one_more(), counted)
     assert len(totals.straight_through) == WINDOW
-    assert 60.0 not in totals.straight_through
+    assert FIRST_BUILT_TOTAL not in totals.straight_through
 
-    reversed_time = story_coordinator.whole_story_totals(
-        a_window_and_one_more(oldest_first=False), counted, FIRST_STAGE)
+    reversed_time = totals_of(a_window_and_one_more(oldest_first=False), counted)
     assert len(reversed_time.straight_through) == WINDOW
-    assert 60.0 in reversed_time.straight_through
+    assert FIRST_BUILT_TOTAL in reversed_time.straight_through
 
 
 def test_the_window_is_taken_by_timestamp_and_not_by_the_order_records_arrive():
@@ -334,8 +577,7 @@ def test_the_window_is_taken_by_timestamp_and_not_by_the_order_records_arrive():
     arrangements = [in_time, list(reversed(in_time)),
                     in_time[1::2] + in_time[::2]]
     assert arrangements[1] != in_time and arrangements[2] != in_time
-    answers = [story_coordinator.whole_story_totals(
-        arrangement, counted, FIRST_STAGE) for arrangement in arrangements]
+    answers = [totals_of(arrangement, counted) for arrangement in arrangements]
     assert answers[0] == answers[1] == answers[2]
     assert len(answers[0].straight_through) == WINDOW
 
@@ -360,19 +602,91 @@ def test_a_record_that_is_not_an_observation_contributes_nothing_and_stops_nothi
     line that is not an object at all is skipped the same way."""
     skipped = not_observations("story-201") + ["not even an object"]
     real = a_story("story-201", [300.0], index=0)
-    totals = story_coordinator.whole_story_totals(
-        skipped + real, {"story-201"}, FIRST_STAGE)
-    assert totals.straight_through == [300.0] and totals.sent_back == []
+    totals = totals_of(skipped + real, {"story-201"})
+    assert totals.straight_through == [300.0 + JUDGED] and totals.sent_back == []
 
     assert len(skipped) > 1, "one skipped line cannot show a group filling"
-    alone = story_coordinator.whole_story_totals(
-        skipped, {"story-201"}, FIRST_STAGE)
+    alone = totals_of(skipped, {"story-201"})
     assert alone.straight_through == [] and alone.sent_back == []
 
 
+def test_a_record_that_is_not_an_observation_lies_within_no_stage_and_moves_no_total():
+    """The rule that drops a step lying inside a stage reads records the way
+    the totals do: one that is not an observation is neither a stage whose
+    span could hold another record nor a step to be dropped or added. The
+    control is the same story with one real step inside its stage, which the
+    rule does drop — so the totals below are the rule passing those records
+    by rather than reading nothing at all."""
+    story = a_story("story-201", [1200.0], index=0)
+    stage = of(story, FIRST_STAGE)
+    not_measured = [
+        duration("story-201", FIRST_STAGE, "the whole day", stage["timestamp"]),
+        duration("story-201", INSIDE, None, stage["timestamp"]),
+        duration("story-201", INSIDE, 300.0, "not a timestamp"),
+    ]
+    assert totals_of(story + not_measured, {"story-201"}).straight_through == \
+        [1200.0 + JUDGED]
+
+    nested = inside(stage, 300.0)
+    assert totals_of(story + not_measured + [nested],
+                     {"story-201"}).straight_through == [1200.0 + JUDGED]
+    assert totals_of(story + [duration("story-201", INSIDE, 300.0, stamp(7))],
+                     {"story-201"}).straight_through == [1200.0 + JUDGED + 300.0]
+
+
 def test_no_records_at_all_yields_no_totals():
-    totals = story_coordinator.whole_story_totals([], set(), FIRST_STAGE)
+    totals = totals_of([], set())
     assert totals.straight_through == [] and totals.sent_back == []
+
+
+# ==========================================================================
+# Stories that ran another workflow
+# ==========================================================================
+
+
+#: Counted stories run under a workflow with a stage this one does not
+#: declare, enough to fill both groups, whose totals are far from the seeded
+#: ones in both: counted, they would move both figures.
+OTHER_WORKFLOWS_STORIES = {
+    "story-501": [5000.0], "story-502": [5000.0], "story-503": [5000.0],
+    "story-511": [9000.0, 9000.0], "story-512": [9000.0, 9000.0],
+    "story-513": [9000.0, 9000.0],
+}
+
+
+def other_workflows_durations(first_index: int = 20) -> list[dict]:
+    """The duration records of those stories, more recent than the seeded
+    ones, so a window would keep them if the workflow did not exclude them."""
+    records: list[dict] = []
+    for offset, (story, passes) in enumerate(OTHER_WORKFLOWS_STORIES.items()):
+        records += a_story(story, passes, index=first_index + offset,
+                           extra_stage=ANOTHER_WORKFLOWS_STAGE)
+    return records
+
+
+def other_workflows_executions(first_index: int = 20) -> list[dict]:
+    return [execution(story, COMPLETED, stamp((first_index + offset) * 8 + 7))
+            for offset, story in enumerate(OTHER_WORKFLOWS_STORIES)]
+
+
+def test_stories_run_under_another_workflow_count_in_neither_group():
+    """Every story here is completed and counted, and the figures are taken
+    over the loaded workflow's stories alone.
+
+    The control is the same reading handed the other workflow's stages
+    instead: its stories then make a line of their own, and a different one,
+    so the line below is the workflow deciding rather than those stories
+    being unreadable or too few.
+    """
+    reading = reading_over(seeded_durations() + other_workflows_durations(),
+                           seeded_executions() + other_workflows_executions())
+    assert story_coordinator.whole_story_estimate(reading, STAGE_NAMES) == \
+        SEEDED_LINE
+
+    theirs = [*STAGE_NAMES, ANOTHER_WORKFLOWS_STAGE]
+    their_line = story_coordinator.whole_story_estimate(reading, theirs)
+    assert their_line is not None and LINE.match(their_line)
+    assert their_line != SEEDED_LINE
 
 
 # ==========================================================================
@@ -441,20 +755,41 @@ def test_a_line_that_is_not_a_record_counts_nothing_and_stops_nothing():
 
 @pytest.mark.parametrize("straight, sent, rate, rendered", [
     (600, 1800, 0.5,
-     "Estimated: 10 minutes, or 30 if it is sent back (about 50% are). "
-     "Excludes waiting for the machine."),
+     "Estimated: 10 minutes, or 30 if it is sent back (about 50% are)."),
     (4500, 12600, 0.4,
-     "Estimated: 75 minutes, or 210 if it is sent back (about 40% are). "
-     "Excludes waiting for the machine."),
+     "Estimated: 75 minutes, or 210 if it is sent back (about 40% are)."),
     (60, 120, 0.0,
-     "Estimated: 1 minute, or 2 if it is sent back (about 0% are). "
-     "Excludes waiting for the machine."),
+     "Estimated: 1 minute, or 2 if it is sent back (about 0% are)."),
 ])
-def test_the_line_carries_its_four_parts_in_the_stated_shape(
+def test_the_line_carries_its_parts_in_the_stated_shape(
         straight, sent, rate, rendered):
     assert story_coordinator.whole_story_run_time(straight, sent, rate) == \
         rendered
     assert LINE.match(rendered)
+
+
+#: The clause story-241 removed from the end of the line, for the reading
+#: below and its control. It said the figures leave out time spent waiting
+#: for a turn at the test machine, and no run waits for one now.
+RETIRED_CLAUSE = "Excludes waiting for the machine."
+
+
+def says_it_excludes_waiting(line: str) -> bool:
+    """Whether a rendered line still claims its figures leave out a wait."""
+    return "waiting for the machine" in line.lower()
+
+
+@pytest.mark.parametrize("straight, sent, rate", [
+    (600, 1800, 0.5), (4500, 12600, 0.4), (60, 120, 0.0)])
+def test_the_line_no_longer_says_it_excludes_waiting_for_the_machine(
+        straight, sent, rate):
+    """Read over the rendered line itself, in any case, so a renderer that
+    put the clause back is reported whether or not the rest of the line
+    still matches. The control is the same rendered line with the retired
+    clause appended, which the same reading reports."""
+    line = story_coordinator.whole_story_run_time(straight, sent, rate)
+    assert not says_it_excludes_waiting(line), line
+    assert says_it_excludes_waiting(f"{line} {RETIRED_CLAUSE}")
 
 
 @pytest.mark.parametrize("seconds, minutes", [
@@ -496,7 +831,7 @@ def test_the_line_is_composed_from_the_two_medians_and_the_share():
     including the story the execution log does not count — whose totals would
     move both the sent-back figure and the rate if it were counted."""
     reading = reading_over(seeded_durations(), seeded_executions())
-    assert story_coordinator.whole_story_estimate(reading, FIRST_STAGE) == \
+    assert story_coordinator.whole_story_estimate(reading, STAGE_NAMES) == \
         SEEDED_LINE
 
     counted_instead = [
@@ -504,13 +839,39 @@ def test_the_line_is_composed_from_the_two_medians_and_the_share():
         if record["story_id"] == UNCOUNTED_STORY else record
         for record in seeded_executions()]
     assert story_coordinator.whole_story_estimate(
-        reading_over(seeded_durations(), counted_instead), FIRST_STAGE) != \
+        reading_over(seeded_durations(), counted_instead), STAGE_NAMES) != \
         SEEDED_LINE
+
+
+def test_the_line_counts_a_step_inside_a_stage_once():
+    """The same stories with a long suite run recorded inside each one's
+    first stage say the same line: those minutes are already in the stage's
+    record. The control is the same steps recorded after each story's
+    judging stage instead, where nothing holds their time, which moves both
+    figures — so the line above is the rule at work rather than steps the
+    derivation never read."""
+    stories = list(STRAIGHT_THROUGH.items()) + list(SENT_BACK.items())
+    durations = seeded_durations()
+    nested, outside = [], []
+    for index, (story, _passes) in enumerate(stories):
+        first_pass = next(record for record in durations
+                          if record["story_id"] == story
+                          and record["operation"] == FIRST_STAGE)
+        seconds = first_pass["duration_seconds"] - 60.0
+        nested.append(inside(first_pass, seconds, before_end=30.0))
+        outside.append(duration(story, INSIDE, seconds, stamp(index * 8 + 6)))
+
+    executions = seeded_executions()
+    assert story_coordinator.whole_story_estimate(
+        reading_over(durations + nested, executions), STAGE_NAMES) == SEEDED_LINE
+    assert story_coordinator.whole_story_estimate(
+        reading_over(durations + outside, executions), STAGE_NAMES) != SEEDED_LINE
 
 
 def a_group(count: int, *, passes: int, index: int = 0) -> tuple[list, list]:
     """`count` counted stories, each holding `passes` records of the first
-    stage, with the execution records that count them."""
+    stage and one of the judging stage, with the execution records that count
+    them."""
     durations: list[dict] = []
     executions: list[dict] = []
     for position in range(count):
@@ -532,7 +893,7 @@ def test_a_group_thinner_than_the_minimum_says_nothing_at_all(straight, sent):
     reading = reading_over(straight_durations + sent_durations,
                            straight_executions + sent_executions)
 
-    line = story_coordinator.whole_story_estimate(reading, FIRST_STAGE)
+    line = story_coordinator.whole_story_estimate(reading, STAGE_NAMES)
     if straight >= MINIMUM and sent >= MINIMUM:
         assert line is not None and LINE.match(line)
     else:
@@ -541,7 +902,7 @@ def test_a_group_thinner_than_the_minimum_says_nothing_at_all(straight, sent):
 
 def test_an_empty_history_says_nothing():
     assert story_coordinator.whole_story_estimate(
-        reading_over([], []), FIRST_STAGE) is None
+        reading_over([], []), STAGE_NAMES) is None
 
 
 # ==========================================================================
@@ -628,7 +989,7 @@ def lines_of_the_kind(run_dir: Path) -> list[str]:
 
 def test_a_fresh_run_over_enough_history_says_the_line_once_at_its_start(
         target_root, harness_root, no_model):
-    """The standing claim: one line, carrying the four parts, before the run
+    """The standing claim: one line, carrying its parts, before the run
     has entered a stage, in the run's structured history and in the events
     log a person watches."""
     seed(target_root, seeded_durations(), seeded_executions())
@@ -644,6 +1005,22 @@ def test_a_fresh_run_over_enough_history_says_the_line_once_at_its_start(
     position = [entry["event"] for entry in entries].index(WHOLE_STORY_KIND)
     started = [entry["event"] for entry in entries].index("stage-started")
     assert position < started, "the line came after the run had begun working"
+
+
+def test_a_run_takes_the_line_over_the_stories_of_the_workflow_it_loaded(
+        target_root, harness_root, no_model):
+    """The same history with six more completed stories, more recent and far
+    longer, run under a workflow with a stage this run's does not declare:
+    the run says the line its own workflow's stories give, because it hands
+    the derivation the stages of the workflow it loaded. The test above, over
+    the seeded stories alone, is the line this one must equal."""
+    seed(target_root, seeded_durations() + other_workflows_durations(),
+         seeded_executions() + other_workflows_executions())
+    code, runner, run_dir = run(target_root, harness_root)
+    assert code == 0 and runner.calls == STAGE_NAMES
+    assert no_model.calls == 0
+
+    assert lines_of_the_kind(run_dir) == [SEEDED_LINE]
 
 
 def test_a_run_over_no_history_says_no_such_line(
@@ -917,6 +1294,95 @@ def test_the_duration_logs_declaration_no_longer_claims_a_single_reader():
     as_it_was = description.replace("read by two things", A_SINGLE_READER)
     assert A_SINGLE_READER in as_it_was, \
         "the control did not reproduce the claim, so the absence proves nothing"
+
+
+#: The one module outside the coordinator that completes a timed operation:
+#: the inspection, whose completion carries an operation of its own.
+INSPECTION_SOURCE = Path(story_inspection.__file__).read_text(encoding="utf-8")
+
+
+def string_constants(source: str) -> dict[str, str]:
+    """Every module-level name `source` binds to a string literal."""
+    found: dict[str, str] = {}
+    for node in ast.parse(source).body:
+        targets = (node.targets if isinstance(node, ast.Assign)
+                   else [node.target] if isinstance(node, ast.AnnAssign)
+                   else [])
+        value = getattr(node, "value", None)
+        if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                found[target.id] = value.value
+    return found
+
+
+def operation_named(node: ast.expr, constants: dict[str, str], where: str) -> str:
+    """The operation `node` names: a literal, or a module constant. One
+    assembled at runtime is refused rather than silently dropped, because the
+    scan could not see it."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    assert isinstance(node, ast.Name) and node.id in constants, (
+        f"an operation assembled at runtime cannot be checked: {where}")
+    return constants[node.id]
+
+
+def timed_outside_a_stage(coordinator: str, inspection: str) -> set[str]:
+    """The operations the system times outside a stage, read off the source.
+
+    The operation handed to every `_timing` call in the coordinator, and the
+    operation the inspection's completion carries in its own module, which
+    takes its constant from the coordinator. A stage's completion names its
+    operation through the running stage's name rather than through either,
+    so no stage is among them.
+    """
+    constants = {**string_constants(inspection), **string_constants(coordinator)}
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(coordinator)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "_timing"):
+            continue
+        named = (node.args[0] if node.args else
+                 next(kw.value for kw in node.keywords if kw.arg == "operation"))
+        found.add(operation_named(named, constants, ast.unparse(node)))
+    for node in ast.walk(ast.parse(inspection)):
+        if isinstance(node, ast.Dict):
+            carried = [value for key, value in zip(node.keys, node.values)
+                       if isinstance(key, ast.Constant) and key.value == "operation"]
+        elif isinstance(node, ast.Call):
+            carried = [kw.value for kw in node.keywords if kw.arg == "operation"]
+        else:
+            continue
+        found |= {operation_named(value, constants, ast.unparse(node))
+                  for value in carried}
+    return found
+
+
+def test_the_operations_read_as_no_stage_are_the_ones_timed_outside_a_stage():
+    """The whole-run total reads every operation outside
+    `NON_STAGE_OPERATIONS` as a stage's — it has to, to recognise the stages
+    of another workflow and leave that workflow's stories out — and the list
+    is written by hand beside the constants it names. A timed check left off
+    it would make every story that ran the check look like another
+    workflow's, and the line would quietly stop counting newer stories while
+    the per-stage estimates carried on. So the list is held to the
+    operations the system times outside a stage, read off the source.
+
+    The control is a copy of the coordinator's source with a check timed
+    under an operation the list does not hold, which the same scan reports.
+    """
+    listed = story_coordinator.NON_STAGE_OPERATIONS
+    assert timed_outside_a_stage(COORDINATOR_SOURCE, INSPECTION_SOURCE) == listed
+
+    planted_operation = "a-check-this-module-planted"
+    assert planted_operation not in listed
+    planted = (f'\n\nPLANTED_OPERATION = "{planted_operation}"\n'
+               '\n\ndef _planted_check(run_dir, seconds):\n'
+               '    append_event(run_dir, "checked", kind="note",\n'
+               '                 **_timing(PLANTED_OPERATION, seconds))\n')
+    assert timed_outside_a_stage(COORDINATOR_SOURCE + planted,
+                                 INSPECTION_SOURCE) - listed == {planted_operation}
 
 
 # ==========================================================================

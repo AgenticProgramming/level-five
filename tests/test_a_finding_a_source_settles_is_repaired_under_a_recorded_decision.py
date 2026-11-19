@@ -169,6 +169,11 @@ CONFIDENCE = "confidence"
 BLAST_RADIUS = "blast_radius"
 LEVELS = DECISION_SHAPE["properties"][CONFIDENCE]["enum"]
 
+#: The field story-240 added beside them, marking a decision that rests on
+#: code the story's own branch added rather than on an existing source — read
+#: off the coordinator, which reads the mark by it.
+STORY_CODE_MARK = story_coordinator.STORY_CODE_MARK
+
 #: The events this story adds, as the execution-history schema enumerates
 #: them. No run-level assertion below spells one except through these names.
 DECISION_RECORDED = "decision-recorded"
@@ -475,7 +480,12 @@ def test_the_fixture_declares_a_repair_pass_on_the_stage_its_inspection_judges()
     assert ROUTES[CATEGORY]["stage"] == WRITING
     for finding in (DECIDED, SIBLING_HALF, UNRELATED, OTHER_REPAIR):
         assert finding["category"] == CATEGORY
-    assert set(CHOSEN) == set(DECISION_SHAPE["properties"])
+    # Every property the decision object declares but one: since story-240 a
+    # decision may also carry the mark that it rests on the story's own code,
+    # which a decision citing a source — every decision this module makes —
+    # does not carry.
+    assert STORY_CODE_MARK in DECISION_SHAPE["properties"]
+    assert set(CHOSEN) == set(DECISION_SHAPE["properties"]) - {STORY_CODE_MARK}
     assert story_inspection.names_a_slug(DECIDED["location"], (SLUG,))
     assert story_inspection.names_a_slug(SIBLING_HALF["location"], (SLUG,))
     assert not story_inspection.names_a_slug(UNRELATED["location"], (SLUG,))
@@ -590,10 +600,14 @@ def test_the_decision_description_says_why_its_source_is_not_required():
 
 
 def test_the_rejection_description_says_what_is_judged_and_who_undoes_it():
+    """Since story-240 the coordinator rolls back a rejected decision resting
+    on the story's own code, so the statement that it does not undo the change
+    is narrowed, in the sentence making it, to a decision citing a source."""
     description = flowed(VERDICT_SCHEMA["properties"][REJECTED]["description"])
     assert "whether the source says what the decision says" in description
     assert "takes anything away from what was approved" in description
-    assert "does not undo the change itself" in description
+    undoing = sentence_carrying(description, "does not undo the change itself")
+    assert "for a decision citing an existing source" in undoing
     assert "failing verdict" in description
     assert "record of its own" in description
 
@@ -1430,16 +1444,24 @@ def test_every_field_a_decision_record_carries_is_one_append_event_accepts():
 
 def test_the_history_declaration_says_why_a_decision_record_copies_its_words():
     """The statement that a record is a summary and never a copy stands, and
-    the decision log is named as its one exception with the reason; the log's
-    own description says it is append-only and routed on by nothing; and the
-    reserved adjudication log stays reserved, beside the decision log, which
-    is declared."""
+    the decision log is named as an exception to it with the reason — since
+    story-238 one of the two logs that keep words, beside the judgement log
+    that story declares, which
+    `tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py`
+    holds; the log's own description says it is append-only and routed on by
+    nothing; and the reserved adjudication log stays reserved, beside the
+    decision log, which is declared."""
     whole = flowed(CROSS_RUN_SCHEMA["description"])
     assert "A record is a summary and never a copy" in whole
     exception = [one for one in sentences(whole) if "decision log" in one]
     assert exception
     assert any("own words" in one for one in exception), exception
     assert any("run directory" in one for one in exception), exception
+    # The exception is stated as the reason words are kept at all, and no
+    # longer as the decision log's alone.
+    assert any("keep words" in one and "run directory" in one
+               for one in sentences(whole)), whole
+    assert "The decision log is the one exception" not in whole
     log = flowed(CROSS_RUN_SCHEMA["properties"][DECISION_LOG]["description"])
     assert "append-only" in log
     assert "never rewritten" in log
@@ -1520,9 +1542,9 @@ def test_each_prompt_tells_the_returning_verification_how_to_judge_a_decision(
         prompt: Path):
     """The paragraph introducing the repair pass record says what the
     verification it reaches judges of each decision, where it rejects one,
-    that the coordinator records the rejection and does not undo the change,
-    which routes undo it, and that only that record's decisions are its to
-    reject."""
+    that the coordinator records the rejection and does not undo the change of
+    a decision citing a source, which routes undo it, and that only that
+    record's decisions are its to reject."""
     slot = repair_slot_paragraph(prompt.read_text(encoding="utf-8"))
     judging = sentence_carrying(slot, "whether the source says what the decision says")
     assert "whether a source settles the question at all" in judging
@@ -1530,6 +1552,9 @@ def test_each_prompt_tells_the_returning_verification_how_to_judge_a_decision(
     naming = sentence_carrying(slot, REJECTED)
     assert "whether your verdict passes or fails" in naming
     assert "does not undo the change itself" in naming
+    # Narrowed by story-240, whose coordinator rolls back a rejected decision
+    # resting on the story's own code.
+    assert "for a decision citing a source" in naming
     undoing = sentence_carrying(slot, "Undo it with the routes you already have")
     assert "a repairable finding restoring the files" in undoing
     assert "a failed verdict and a retry" in undoing
