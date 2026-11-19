@@ -57,7 +57,19 @@ carries the finding the decision was made for, its question, its answer,
 the source it cites, its rationale, its blast_radius and its confidence. A
 record carrying a rejection is a later verification's rejection of the
 decision recorded before it for the same finding and question; that
-decision stays in its place, reported as rejected with the reason.
+decision stays in its place, reported as rejected with the reason. A
+record that also carries rests_on_story_code is a decision resting on
+code the story's own branch added rather than on an existing source; it
+names the checkpoint its repair was compared against and, in repair_commit,
+the commit holding that repair, which the record leaves out where no
+such commit was made — nothing in the fix's files differed from what was
+already committed, or git could not make it and the repair landed in a
+later commit. The harness proved that repair kept to the story's own lines
+in the files its fix names before recording it; a change the same pass
+made to a file no finding of the pass names was compared with nothing.
+Report such a decision as resting on the story's own code and point to its
+repair commit where the record names one, rather than looking for a source
+that supports it.
 
 Give the decisions in the order the completion report uses: costliest to
 get wrong first, by blast_radius; among decisions equally costly, least
