@@ -411,7 +411,9 @@ def run_log_path(target_root: Path, config: dict, story_id: str) -> Path:
     story id, in the shape `history_dir` beside it has. It lives here rather
     than being spelled at each site because there are now two of them — the run
     that creates the directory and appends the agent stream to it, and the
-    post-story inspection that appends its detail to the same file — and two
+    inspection that appends its detail to the same file, whichever of the two
+    a run makes — the one before the judging stage or the one after a
+    completed story — and two
     spellings of one path are two answers about which file that is, one of
     which would append somewhere nobody reads.
     """

@@ -180,6 +180,9 @@ COMPLETION_REPORT = "completion-report.md"
 #: spent-allowance events carry the count in. Spelled once each; every
 #: assertion below derives from these.
 FINDINGS_HEADING = "## Findings"
+
+#: The heading of the completion report's statement of what the run cost.
+COST_HEADING = "## Cost"
 ABANDONED = "abandoned"
 
 #: The event kinds the readings below look for by name — the check that sits
@@ -488,7 +491,14 @@ def account_section(report: str) -> str:
     slice moves with the report instead of going quietly wrong when a section is
     added after it.
     """
-    marker = f"{FINDINGS_HEADING}\n"
+    return section_headed(report, FINDINGS_HEADING)
+
+
+def section_headed(report: str, heading: str) -> str:
+    """The section of `report` opening at `heading`, through the blank line
+    that closes it, or the empty string where the report carries none.
+    """
+    marker = f"{heading}\n"
     if marker not in report:
         return ""
     start = report.index(marker)
@@ -2111,10 +2121,12 @@ def test_a_workflow_declaring_no_inspection_leaves_the_report_it_left_before(
 
     Two runs of the same story, under two harness roots carrying the same
     definition and differing only in whether the inspection is declared: the
-    report of the run with no inspection is byte for byte the other's with the
-    account section removed, so the account is the whole of the difference this
-    story makes to a report — and there is nothing else in it for a run that
-    has no findings to account for.
+    report of the run with no inspection is byte for byte the other's once the
+    account section is removed and each report's cost section is set aside —
+    since story-245 the cost section says on each path what its figure
+    includes, so it differs between the two by design. Otherwise the account is
+    the whole of the difference the accounting makes to a report — and there is
+    nothing else in it for a run that has no findings to account for.
 
     The two targets are separate so neither run reads the other's tree, and the
     findings and the verdict are the same, so what differs between the runs is
@@ -2141,7 +2153,18 @@ def test_a_workflow_declaring_no_inspection_leaves_the_report_it_left_before(
     section = account_section(report_of(inspecting))
     assert section and GROUNDED["slug"] in section
     assert FINDINGS_HEADING not in report_of(without)
-    assert report_of(without) == report_of(inspecting).replace(section, "", 1)
+    # story-245: the cost section says whether its figure includes what an
+    # inspection spent, and a run whose inspection was made before its judging
+    # stage answers that differently from one whose inspection is still to
+    # come after the report, so each report's cost section is set aside and
+    # every other byte is still compared.
+    def without_cost(report: str) -> str:
+        cost = section_headed(report, COST_HEADING)
+        assert cost, report
+        return report.replace(cost, "", 1)
+
+    assert without_cost(report_of(without)) \
+        == without_cost(report_of(inspecting)).replace(section, "", 1)
 
     # And nothing this story writes reaches the undeclared run's own history
     # either: the field the count travels in appears on no entry, and the note

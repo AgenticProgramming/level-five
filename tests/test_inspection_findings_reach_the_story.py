@@ -1827,6 +1827,11 @@ def test_the_cost_reaches_the_runs_record_and_not_the_live_allowance(
     The figure is carried rather than computed, so a runner reporting one is
     what puts it in the record — and the control is a run whose Inspector
     reported none, where no entry appears at all rather than an entry of zero.
+
+    Since story-245 the entry is recorded at the attempt the inspection
+    inspected rather than at attempt 0: this inspection spends during the run,
+    once per attempt, and the attempt is read off the findings record that
+    inspection wrote rather than written here.
     """
     class Costing(Inspector):
         def __call__(self, *args, **keywords):
@@ -1845,7 +1850,7 @@ def test_the_cost_reaches_the_runs_record_and_not_the_live_allowance(
     spends = [one for one in run.cost["invocations"]
               if one["stage"] == story_inspection.COST_STAGE]
     assert [one["cost_usd"] for one in spends] == [1.25]
-    assert [one["attempt"] for one in spends] == [story_inspection.COST_ATTEMPT]
+    assert [one["attempt"] for one in spends] == [run.findings_record()["attempt"]]
     # Recorded, and never charged to the allowance the ceiling reads.
     assert story_inspection.COST_STAGE not in str(run.state.get("entry_cost_usd"))
     assert run.state["entry_cost_usd"] == pytest.approx(
@@ -1864,6 +1869,51 @@ def test_an_inspection_reporting_no_cost_records_none_rather_than_a_zero(
 
     assert [one for one in run.cost["invocations"]
             if one["stage"] == story_inspection.COST_STAGE] == []
+
+
+#: What the costing fake below reports for each invocation it makes.
+INSPECTION_COST = 0.75
+
+
+class ReportsACost(Inspector):
+    """The fixture's Inspector, reporting `INSPECTION_COST` for every
+    invocation it makes."""
+
+    def __call__(self, *args, **keywords):
+        super().__call__(*args, **keywords)
+        return AgentResult(ok=True, result_text="inspected",
+                           cost_usd=INSPECTION_COST)
+
+
+def test_a_retried_run_records_each_inspections_cost_at_the_attempt_it_inspected(
+        driven):
+    """story-245: a retried run is inspected once per attempt, so it records
+    one entry per attempt, each at the attempt that attempt's findings record
+    says it inspected and at the entry the run records — the pair that tells a
+    retried run's entries apart, which at attempt 0 they could not be.
+
+    Neither reaches the allowance the run ceiling reads: the stages here report
+    nothing, so an allowance that had been charged for the inspections would
+    hold their figures rather than the stages' sum.
+    """
+    run = driven(findings=[OWN_FINDING],
+                 verdicts=[failing_into(RETRY_CATEGORY), PASS],
+                 inspector_type=ReportsACost)
+
+    assert run.code == 0
+    assert run.state["retry_count"] == 1
+    spends = [one for one in run.cost["invocations"]
+              if one["stage"] == story_inspection.COST_STAGE]
+    inspected = [run.findings_record(attempt)["attempt"] for attempt in (1, 2)]
+    assert len(set(inspected)) == len(inspected), inspected
+    assert [one["attempt"] for one in spends] == inspected
+    assert [one["entry"] for one in spends] == \
+        [run.state["resume_count"]] * len(inspected)
+    assert [one["cost_usd"] for one in spends] == \
+        [INSPECTION_COST] * len(inspected)
+    assert run.state["entry_cost_usd"] == pytest.approx(
+        sum(one["cost_usd"] for one in run.cost["invocations"]
+            if one["stage"] != story_inspection.COST_STAGE))
 
 
 def test_the_declaration_carries_no_budget_and_grants_no_veto():

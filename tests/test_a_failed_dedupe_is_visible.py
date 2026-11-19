@@ -427,7 +427,7 @@ def test_the_broad_record_of_an_inspection_that_invoked_nothing_says_neither(
 #: What every inspection record also states, so the writer can be called the
 #: way a caller that made no invocation calls it.
 ZERO_COUNTS = {"findings": 0, "filed": 0, "dropped": 0, "scope_files": 0,
-               "invocations": 0}
+               "invocations": 0, "position": inspection.POSITION_POST_STORY}
 
 
 @pytest.mark.parametrize("left_out", (DEDUPE_RAN, INSPECTION_MADE))

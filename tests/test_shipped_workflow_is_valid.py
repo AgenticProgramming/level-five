@@ -27,6 +27,8 @@ pre-flight, before a run spends a stage on a definition that cannot work:
     level and on each stage, is a non-negative number that is not a bool;
   * `effort_problems` — every declared effort, on a stage and on a stage's
     inspection block, is one of the levels the invoked CLI accepts;
+  * `inspection_declaration_problems` — an inspection is declared at most
+    once, on the stage that judges, naming its findings artifact;
   * `stage_exception_problems` — a story's stage exceptions mean something
     against the workflow the run loaded.
 
@@ -436,12 +438,69 @@ def test_the_stage_that_judges_this_deployment_is_the_last_one():
 
 def test_the_verifying_stage_is_the_name_the_coordinator_keys_on():
     """A harness fact rather than a deployment one, and the reason a built
-    workflow whose run must reach a verdict names its last stage this. Asserted
-    against the coordinator's own source, so a rename there fails here rather
-    than silently making every built workflow unverifiable."""
-    source = Path(story_coordinator.__file__).read_text(encoding="utf-8")
-    assert f'"{conftest.VERIFYING_STAGE}"' in source
+    workflow whose run must reach a verdict names its last stage this.
+
+    This used to find the fixture's own copy of the name, as a literal, in the
+    coordinator's source. Since story-245 orchestration declares the name once
+    and the fixture reads that declaration, so what is held here is that the
+    fixture's name is the declared one and that this deployment's judging stage
+    carries it. That orchestration spells it nowhere else is the case beneath
+    this one; that the verdict handling and the declaration check both read it
+    is shown in
+    `tests/test_an_inspection_is_declared_only_on_the_stage_that_judges.py`,
+    which renames it and watches both follow.
+    """
+    assert conftest.VERIFYING_STAGE == story_coordinator.VERIFYING_STAGE
     assert conftest.VERIFYING_STAGE in SHIPPED_NAMES
+
+
+def string_literals_equal_to(source: str, value: str) -> list[int]:
+    """The lines on which `source` writes `value` as a string literal."""
+    return sorted(node.lineno for node in ast.walk(ast.parse(source))
+                  if isinstance(node, ast.Constant) and node.value == value)
+
+
+def declaration_line(source: str, name: str) -> int | None:
+    """The line on which `source` assigns a string literal to `name` at module
+    level, or None where it assigns none."""
+    for node in ast.parse(source).body:
+        if (isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == name
+                        for target in node.targets)
+                and isinstance(node.value, ast.Constant)):
+            return node.value.lineno
+    return None
+
+
+#: The modules the harness runs a story with. Read as source because the claim
+#: is about what they spell: the judging stage's name is declared once among
+#: them, so the verdict handling and the declaration check cannot come to
+#: disagree about which stage judges.
+ORCHESTRATION_SOURCES = sorted((REPO_ROOT / "orchestration").glob("*.py"))
+
+
+def test_orchestration_spells_the_judging_stages_name_once():
+    """Exactly one string literal across orchestration carries the name, and
+    it is the constant's own declaration.
+
+    The control is the coordinator's source with a second spelling planted
+    beside the declaration — the comparison the verdict branch made before
+    story-245 — which the same reading reports.
+    """
+    name = story_coordinator.VERIFYING_STAGE
+    assert ORCHESTRATION_SOURCES, "the glob found no orchestration module"
+    spelled = {path.name: string_literals_equal_to(
+                   path.read_text(encoding="utf-8"), name)
+               for path in ORCHESTRATION_SOURCES}
+    spelled = {module: lines for module, lines in spelled.items() if lines}
+    coordinator = Path(story_coordinator.__file__)
+    source = coordinator.read_text(encoding="utf-8")
+
+    assert spelled == {coordinator.name:
+                       [declaration_line(source, "VERIFYING_STAGE")]}
+
+    planted = source + f"\n\nif __name__ == {name!r}:\n    pass\n"
+    assert len(string_literals_equal_to(planted, name)) == 2
 
 
 def raw_definition() -> dict:
@@ -1358,6 +1417,28 @@ def test_every_shipped_definition_inspects_before_the_stage_that_judges(name):
     declaration = story_coordinator.inspection_declaration(
         definition["stages"])
     assert str(declaration.get(INSPECTION_RESULT_KEY, "")).strip(), name
+
+
+@pytest.mark.parametrize("name", sorted(shipped_definitions()))
+def test_every_shipped_definition_passes_the_inspection_declaration_check(name):
+    """story-245: the pre-flight refuses a declaration on any stage but the one
+    that judges, on more than one stage, or naming no findings artifact, and
+    neither definition this repository ships is refused by it."""
+    assert story_coordinator.inspection_declaration_problems(
+        shipped_definitions()[name]) == [], name
+
+
+def test_the_inspection_declaration_check_reports_a_definition_it_refuses():
+    """The control for the clean sweep above, built rather than mutated from
+    what this repository deploys: a declaration on a stage that does not judge
+    is reported by that stage's name."""
+    built = build_workflow(
+        workflow_stage(**{INSPECTION_KEY: {INSPECTION_RESULT_KEY: "r.json"}}),
+        workflow_stage(name=conftest.VERIFYING_STAGE),
+        name="a-refused-inspection-workflow")
+    problems = story_coordinator.inspection_declaration_problems(built)
+    assert len(problems) == 1, problems
+    assert built["stages"][0]["name"] in problems[0]
 
 
 @pytest.mark.parametrize("name", sorted(shipped_definitions()))

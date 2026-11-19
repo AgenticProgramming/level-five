@@ -229,6 +229,18 @@ INSPECTION_EVENT = "inspection-completed"
 MODE_BROAD = "broad"
 MODE_NARROW = "narrow"
 
+#: Which of a run's two inspections wrote a narrow record: the one made before
+#: the stage that judges each attempt, where the workflow declares one, or the
+#: one made once after the story completes, where it declares none. `mode` says
+#: what an inspection covered and is narrow for both; this says when in the run
+#: it was made, which `mode` cannot. The spellings are the code's own names for
+#: the two and are declared here, beside the modes, so the producer and every
+#: reader of a record use one vocabulary. A broad record carries neither, since
+#: no run makes it, and neither does any record that is not an inspection.
+POSITION_PRE_STAGE = "pre-stage"
+POSITION_POST_STORY = "post-story"
+POSITIONS = (POSITION_PRE_STAGE, POSITION_POST_STORY)
+
 #: The subject the broad-mode record's commit carries. It leads with the
 #: harness and carries no completion marker, so it matches neither the
 #: completion shape `completion_commits` reads nor the escalation and pause
@@ -551,8 +563,10 @@ def payload(finding: dict, scope: Scope) -> dict:
     scoped carries an empty one — so this is the one of the four that is
     reached with an argument of this module's rather than re-exported whole.
     A scope that is a part of the tree carries that part; one that is not
-    carries its own account of where it came from, which is what a post-story
-    inspection's briefs carry. It is payload either way and never identity, so
+    carries its own account of where it came from, which is what the briefs of
+    either of a run's inspections carry — the one before the judging stage and
+    the one after a completed story alike. It is payload either way and never
+    identity, so
     a finding filed under one and rediscovered under the other collapses onto
     one key.
 
@@ -892,8 +906,10 @@ class Report:
         """Each filed brief that named no area, with its suggestion or "", and
         nothing at all from an inspection of a target that declares no areas.
 
-        One derivation beneath both report surfaces, because the post-story
-        report and the broad inspection's report say the same thing on the same
+        One derivation beneath every report surface, because the reports of a
+        run's inspections — before the judging stage, after a completed story,
+        and at the completion filing — and the broad inspection's report say
+        the same thing on the same
         terms and two derivations of one rule are two answers that can
         disagree. A suggestion is matched to a brief **by slug**, so a
         suggestion naming a finding that was dropped rather than filed matches
@@ -2275,8 +2291,9 @@ def inspect(target_root: Path, config: dict, harness_root: Path, *,
     filed, over = file_findings(
         target_root, found, bound.max_findings,
         # The floor the bounds resolved, applied here rather than at each
-        # producer, so this mode and the post-story one file on one set of
-        # terms.
+        # producer, so this mode and the narrow one — whether its briefs are
+        # filed after a completed story or at the completion of a run that
+        # inspected before its judging stage — file on one set of terms.
         min_severity=bound.min_severity, dry_run=dry_run,
         # The index read above every invocation, so a brief whose key this same
         # inspection is about to overwrite is still reported as a refile.

@@ -146,8 +146,12 @@ class RunState:
     #: Defaulted like every field beside it, so a state file written before it
     #: existed still loads and reads as the first entry.
     resume_count: int = 0
-    #: What the current entry of this run has spent, in US dollars, summed
-    #: from what each invocation reported. This is the *live allowance*: it is
+    #: What the current entry's stage invocations have spent, in US dollars,
+    #: summed from what each one reported — not everything the entry spent: an
+    #: inspection's spend, before the judging stage or after a completed story,
+    #: is recorded in cost.json and never added here, so in an entry where one
+    #: spent money the entry's recorded spend is higher than this figure. This
+    #: is the *live allowance*: it is
     #: what the run ceiling is compared against, so it is policy rather than
     #: accounting, and a resume zeroes it exactly as it zeroes the other live
     #: counters — a human typing l5-run is the authorization to spend another
@@ -1001,6 +1005,95 @@ def effort_problems(workflow: dict) -> list[str]:
                     f"which is not one of the levels the CLI accepts: "
                     f"{', '.join(accepted)}"
                 )
+    return problems
+
+
+#: The name of the stage that judges the work: the one stage name the harness
+#: itself keys on. The verdict branch of `run_story` reads its verdict when the
+#: stage of this name has run, and `inspection_declaration_problems` admits an
+#: inspection declaration on this stage and on no other. Declared once, so the
+#: two cannot come to disagree about which stage judges, and read by the test
+#: fixtures that build a workflow whose run must reach a verdict rather than
+#: restated there.
+VERIFYING_STAGE = "verifier"
+
+#: The key a stage's inspection declaration names its findings artifact under:
+#: the run-directory artifact the inspection writes for the judging stage to
+#: read. It is the key every check declaration beside it names its result
+#: under, and the one every reader of the inspection declaration takes the
+#: artifact from; it is named here so the declaration check can say which key
+#: a declaration left empty.
+INSPECTION_RESULT_KEY = "result"
+
+
+def inspection_declaration_problems(workflow: dict) -> list[str]:
+    """Check that a workflow declares an inspection, if at all, once and on
+    the stage that judges the work, naming its findings artifact.
+
+    Beside `effort_problems`, and refused before the run creates anything for
+    its reason: a declaration the run cannot honour is a defect every run under
+    that definition carries. Three things are wrong with a declaration, and
+    each is named with the stage concerned.
+
+    - It sits on a stage other than `VERIFYING_STAGE`. No shipped prompt shows
+      any other stage what an inspection found about the story's own change,
+      and nothing after the verdict accounts for what such a stage was handed,
+      so the findings routed to it would be neither shown nor filed.
+    - More than one stage declares one, which a workflow naming two stages
+      alike could otherwise do whatever the stages are called. Every reader of
+      the declaration outside the stage loop takes the first declaring stage
+      as the workflow's answer — see `inspection_declaration` — and a second
+      declaration would inspect again before its stage while those readers
+      went on reading only the first, pulling the run's completion filing
+      away from what the second inspection held.
+    - It names no findings artifact under `INSPECTION_RESULT_KEY`. The run
+      cannot honour it: the inspection before the stage has no file to write
+      what it finds for the stage to read. Where the declaration is a
+      non-empty block whose name is missing or empty, it also switches both
+      inspections off at once: the stage loop inspects nothing without an
+      artifact to write, and `_complete` makes no post-story inspection
+      because a declaration exists.
+
+    A workflow declaring no inspection anywhere is not checked at all, and
+    runs its inspection after the story completes exactly as before.
+    """
+    problems = []
+    declaring = [
+        (position, stage) for position, stage
+        in enumerate(workflow.get("stages", []), start=1)
+        if stage.get("inspection") is not None
+    ]
+    for position, stage in declaring:
+        name = stage.get("name")
+        if name != VERIFYING_STAGE:
+            problems.append(
+                f"stage '{name}' (stage {position}) declares an inspection, "
+                f"which only the stage that judges the work, "
+                f"'{VERIFYING_STAGE}', may declare: no other stage is shown "
+                f"what the inspection found or accounts for it afterwards"
+            )
+        declaration = stage.get("inspection")
+        result = (declaration.get(INSPECTION_RESULT_KEY)
+                  if isinstance(declaration, dict) else None)
+        if not isinstance(result, str) or not result.strip():
+            problems.append(
+                f"stage '{name}' (stage {position}) declares an inspection "
+                f"that names no findings artifact under "
+                f"'{INSPECTION_RESULT_KEY}': it found {declaration!r}, and "
+                f"the run cannot honour a declaration naming none, because "
+                f"the inspection before the stage then has no file to write "
+                f"what it finds for the stage to read"
+            )
+    if len(declaring) > 1:
+        named = ", ".join(
+            f"'{stage.get('name')}' (stage {position})"
+            for position, stage in declaring
+        )
+        problems.append(
+            f"stages {named} each declare an inspection: at most one stage "
+            f"may, because every reader of the declaration outside the stage "
+            f"loop takes the first declaring stage as the workflow's answer"
+        )
     return problems
 
 
@@ -2340,6 +2433,7 @@ def append_event(
     filed: int | None = None,
     dropped: int | None = None,
     mode: str | None = None,
+    position: str | None = None,
     cost_usd: float | None = None,
     scope_files: int | None = None,
     invocations: int | None = None,
@@ -2419,6 +2513,14 @@ def append_event(
         # invocation that reported no cost is recorded — a zero there would be
         # indistinguishable from an inspection that genuinely cost nothing.
         "mode": mode,
+        # Which of the run's two inspections wrote the entry — the one before
+        # the judging stage or the one after a completed story, spelled as
+        # `inspection.POSITIONS` declares — beside `mode`, which is narrow for
+        # both and so cannot say. On the same omitted-when-None terms: absent
+        # on every entry that is not an inspection, and on a broad record,
+        # which no run makes. The producer of an inspection record requires
+        # it, so an inspection entry without one is not written at all.
+        "position": position,
         "cost_usd": cost_usd,
         "scope_files": scope_files,
         "invocations": invocations,
@@ -5184,8 +5286,9 @@ def run_clean_clone(
     )
 
 
-#: What the post-story inspection's wait is worth. An agent invocation, so a
-#: stage's rather than a suite run's.
+#: What an inspection's wait is worth, in either position — before the judging
+#: stage or after a completed story. An agent invocation, so a stage's rather
+#: than a suite run's.
 INSPECTION_COST = "this takes about as long as a stage"
 
 #: What the pre-flight outbox sweep's wait is worth. One invocation of the
@@ -5773,20 +5876,51 @@ def suite_run_declaration(stages: list[dict]) -> dict:
 
 
 def inspection_declaration(stages: list[dict]) -> dict:
-    """The workflow's pre-stage inspection declaration, wherever it is carried.
+    """The workflow's pre-stage inspection declaration: the first stage's that
+    carries one.
 
     Read off the loaded definition in the shape `suite_run_declaration` and
-    `correction_pass_declaration` established, so the trigger for inspecting a
-    story's own change is a position in the *workflow* rather than a position
-    in the coordinator: a workflow that declares none behaves exactly as it did
-    before the key existed, and one that moves the declaration to another stage
-    inspects before that stage instead, with no edit here.
+    `correction_pass_declaration` established, so a workflow that declares
+    none behaves exactly as it did before the key existed and is inspected
+    once, after the story completes.
 
-    Its one reader outside the stage loop is `_complete`, which invokes the
-    post-story inspection **only** where this returns nothing — so the two call
-    sites cannot both fire and no run inspects the same diff twice. The stage
-    loop reads each stage's own declaration rather than this, because which
-    stage is about to be entered is exactly what it is deciding about.
+    Every reader outside the stage loop takes its answer from here:
+
+    - the resume clean-up, `inspection_artifacts`, which `entry_artifacts`
+      calls to carry an ending entry's inspection records into its entry
+      directory, and which `set_aside_interrupted_inspection` calls to set an
+      interrupted attempt's records aside on a paused resume;
+    - `_complete`'s choice between the post-story inspection and the
+      completion filing, which invokes the post-story inspection **only**
+      where this returns nothing — so the two cannot both fire and no run
+      inspects the same diff twice — and the completion report's cost line,
+      which reads the same answer to say whether its figure includes what an
+      inspection spent;
+    - the completion filing, `story_inspection._file_at_completion`, which
+      files the final attempt's held findings and remainder under the
+      artifact this names;
+    - the report's account, `story_inspection.account_for_the_report`, which
+      reads the same artifacts to say what became of each finding;
+    - the judgement log written at completion, `story_inspection.keep_judgements`,
+      which records what the verifications made of each finding left under
+      the artifact this names;
+    - the check of repairs resting on the story's own code, which reads the
+      artifact this names after a verdict to find the fixes it must check
+      against their checkpoint.
+
+    The stage loop reads each stage's own declaration rather than this,
+    because which stage is about to be entered is exactly what it is deciding
+    about.
+
+    The first declaring stage is the workflow's answer because there is at
+    most one, and it is the stage every completed run passes through:
+    `inspection_declaration_problems` refuses at pre-flight a declaration on
+    any stage but `VERIFYING_STAGE`, on more than one stage, or naming no
+    findings artifact. That is what makes each reader above right by
+    construction rather than each having to learn about several declarations.
+    So the declaration cannot be moved to another stage, or added to a second
+    one, without a change here and in every reader above — the pre-flight
+    refuses either until then.
     """
     for stage in stages:
         declaration = stage.get("inspection")
@@ -6010,7 +6144,9 @@ def recorded_by_all_stages(run_dir: Path, stages: list[dict]) -> set[str]:
     stages declare in the workflow. Two questions are asked of it and both are
     asked here rather than each reading the records for itself: what *another*
     stage touched, which the baseline merge turns on, and what the *run*
-    touched, which is what a post-story inspection takes into scope.
+    touched, which is what either of a run's inspections takes into scope —
+    the one before the judging stage on each attempt, or the one after a
+    completed story.
 
     A record that is absent or unreadable contributes nothing rather than
     raising — the question is what a stage is *known* to have touched, and an
@@ -6215,8 +6351,9 @@ def governed_edits(
 # recorded_by_other_stages derives from the same reading which stage created a
 # governed path — which is what the baseline merge and the revert check turn
 # on. A file missing from a record is therefore a file the revert check does
-# not consider governed, a file the post-story inspection never takes into
-# scope, and a file no reader of the run can see was touched at all.
+# not consider governed, a file neither of a run's inspections — before the
+# judging stage or after a completed story — takes into scope, and a file no
+# reader of the run can see was touched at all.
 #
 # So the coordinator takes a signature of the target tree before each stage
 # that declares a record is invoked, compares it after that stage's turn, and
@@ -12052,12 +12189,19 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     )
     # What the run cost, on the same terms as the attempts above: a fact every
     # escalation has, read off the record rather than off the entry-scoped
-    # allowance, and stated without branching on the escalation's reason.
+    # allowance, and stated without branching on the escalation's reason. The
+    # entry's figure is described as what the ceiling compares and not as
+    # everything the entry spent: an inspection's spend is in the total and
+    # never in that figure, so in an entry where one spent money the two
+    # differ.
     blocks.append(
         f"This run has cost {format_usd(recorded_cost(run_dir))} in all, as "
-        f"cost.json records it; {format_usd(state.entry_cost_usd)} of that is "
-        f"the current entry's spend, which is what a run ceiling is compared "
-        f"against and which resuming returns to zero."
+        f"cost.json records it, inspections included; "
+        f"{format_usd(state.entry_cost_usd)} of that is what the current "
+        f"entry's stage invocations spent, which is the figure a run ceiling "
+        f"is compared against and which resuming returns to zero. What an "
+        f"inspection spent is recorded there too and never counts toward that "
+        f"figure."
     )
     # The rule for every escalation, stated without branching on this one's
     # reason: which stops resume as they stand is decided at the guard's call
@@ -12417,6 +12561,25 @@ def _refuse_bad_effort(workflow: dict, problems: list[str]) -> int:
         problems,
         "Fix the workflow definition's effort declarations before running a "
         "story under it.",
+    )
+
+
+def _refuse_bad_inspection_declaration(workflow: dict,
+                                       problems: list[str]) -> int:
+    """Refuse a workflow whose inspection declaration the run cannot honour.
+
+    Thin, like every other caller of `refuse`, and beside `_refuse_bad_effort`
+    for its reason: the definition is wrong, not the story and not the tree,
+    so the guidance points at the file that has to change and says what a
+    declaration the harness can honour looks like.
+    """
+    return refuse(
+        f"Workflow '{workflow['name']}' declares an inspection the run cannot "
+        f"honour:",
+        problems,
+        f"Declare the inspection once, on the '{VERIFYING_STAGE}' stage, naming "
+        f"its findings artifact under '{INSPECTION_RESULT_KEY}', or declare "
+        f"none so the story is inspected once after it completes.",
     )
 
 
@@ -13601,6 +13764,15 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # git again, as it did before the run held anything.
     remote = git_remote.resolve(target_root, state.branch)
     branch_report = branch_section(remote, state.branch)
+    # Whether a stage of this workflow declares an inspection decides two
+    # things below: what the cost line can say its figure includes, and which
+    # of the two end-of-run steps follows the completion commit. One reading
+    # serves both, so the report cannot describe one path while the run takes
+    # the other. Where a stage declares one, every inspection has spent by the
+    # time this report is written; where none does, the inspection after a
+    # completed story is made below the completion commit, after this report,
+    # so its spend is not in the figure.
+    inspected_before_the_report = bool(inspection_declaration(stages or []))
     # The existing tests this run removed, each with the criterion it meets
     # and why, beside the findings account: present only where the record the
     # run ends with lists a removal, and a sentence where that list cannot be
@@ -13614,10 +13786,23 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
         f"{state.retry_count} retr{'y' if state.retry_count == 1 else 'ies'}.\n\n"
         # From the record rather than the live allowance, which is
         # entry-scoped: what the run cost is the whole run's question.
-        f"## Cost\nThis run cost {format_usd(recorded_cost(run_dir))}, summed "
-        f"from what each stage invocation reported. cost.json records them "
-        f"one by one.\n\n"
-        f"## Evidence\n"
+        f"## Cost\nThis run cost {format_usd(recorded_cost(run_dir))}, "
+        + (
+            "summed from what each stage invocation and each inspection "
+            "reported. cost.json records them one by one; what the "
+            "inspections spent is never counted against the allowance the "
+            "run ceiling is compared against.\n\n"
+            if inspected_before_the_report else
+            "summed from what each stage invocation reported. cost.json "
+            "records them one by one. The inspection of this story's change, "
+            "where one is made, is made after this report, once the "
+            "completion is committed, and appends what it spends to "
+            "cost.json afterwards, so cost.json's total ends higher than "
+            "this figure by that amount; what an inspection spends is never "
+            "counted against the allowance the run ceiling is compared "
+            "against.\n\n"
+        )
+        + f"## Evidence\n"
         f"- {TEST_RESULTS_RECORD}\n"
         f"- verification/iteration-{state.verification_iterations}.json (passed)\n"
         f"- documentation-report.md\n\n"
@@ -13753,7 +13938,7 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # file against the next story what the last one has already answered. A
     # workflow declaring none is unchanged: same position, same scope, same
     # filing, same record.
-    if not inspection_declaration(stages or []):
+    if not inspected_before_the_report:
         story_inspection.inspect_after_story(
             run_dir, target_root, config or {}, harness_root, state.story_id,
             stages or [],
@@ -14599,6 +14784,19 @@ def run_story(
     if bad_effort:
         return _refuse_bad_effort(workflow, bad_effort)
 
+    # And where the definition declares its inspection. A declaration on a
+    # stage other than the one that judges the work, on more than one stage,
+    # or naming no findings artifact is one the run cannot honour — its
+    # findings would be shown to nothing, or the readers that take the first
+    # declaring stage would miss the second, or the inspection before the
+    # stage would have no file to write, which for a non-empty block whose
+    # name is missing or empty also switches both inspections off — so it is
+    # refused here, beside the other declaration checks and above everything
+    # the run would create, a resume included.
+    bad_inspection = inspection_declaration_problems(workflow)
+    if bad_inspection:
+        return _refuse_bad_inspection_declaration(workflow, bad_inspection)
+
     # And the same pre-flight for what the definition says it is for. A
     # definition that cannot say when it applies cannot be chosen between at
     # planning time, and discovering that at the first stage has already spent
@@ -14937,9 +15135,9 @@ def run_story(
 
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "verification").mkdir(exist_ok=True)
-    # Derived rather than spelled here, so this site and the post-story
-    # inspection that appends its detail to the same file cannot disagree about
-    # which file that is.
+    # Derived rather than spelled here, so this site and the inspection that
+    # appends its detail to the same file — whichever of the two this run
+    # makes — cannot disagree about which file that is.
     log_path = harness_config.run_log_path(target_root, config, story_id)
     # Created rather than assumed, for the reason the run directory above is.
     # Until story-117 the run worked in the tree it was invoked from, where the
@@ -15145,11 +15343,16 @@ def run_story(
         # the reset a decision rather than an accident. A run that stopped on a
         # ceiling says outright that resuming funds another allowance, which is
         # the whole of what the developer is authorizing.
+        # The entry's figure is the allowance it used, which is what its
+        # stage invocations spent: an inspection's spend is in the recorded
+        # total and never in the allowance, so the note says which it is.
         spend_note = (
             f"recorded spend so far: {format_usd(recorded_cost(run_dir))} "
-            f"across the run, {format_usd(spent_before_resume)} in the entry "
-            f"just ended; the allowance is back to zero and cost.json "
-            f"continues from where it stood"
+            f"across the run, inspections included; "
+            f"{format_usd(spent_before_resume)} of allowance used by the "
+            f"entry just ended, which is what its stage invocations spent "
+            f"and what the run ceiling compares; the allowance is back to zero "
+            f"and cost.json continues from where it stood"
         )
         if stopped_on_cost:
             spend_note += (
@@ -15661,10 +15864,17 @@ def run_story(
         # deliberate refusal to run at all and must stop the first invocation.
         run_ceiling = workflow.get("max_run_cost_usd")
         if run_ceiling is not None and state.entry_cost_usd >= run_ceiling:
+            # The figure is the allowance the ceiling compares — what this
+            # entry's stage invocations spent — and is said to be that rather
+            # than everything the run spent: an inspection's spend is recorded
+            # in cost.json and never counted here, so in an entry where one
+            # spent money the run's recorded spend is higher.
             reason = (
-                f"this run has spent {format_usd(state.entry_cost_usd)}, at or "
-                f"past the run ceiling of {format_usd(run_ceiling)}, so "
-                f"{name} was not invoked"
+                f"this entry's stage invocations have spent "
+                f"{format_usd(state.entry_cost_usd)} of allowance, at or past "
+                f"the run ceiling of {format_usd(run_ceiling)}, so {name} was "
+                f"not invoked; what an inspection spent is recorded in "
+                f"cost.json and is not counted against the ceiling"
             )
             state.stopped_on_cost = True
             _budget_stopped(run_dir, name, reason)
@@ -15973,8 +16183,8 @@ def run_story(
             # below that read it, because all three decide from what it names:
             # an omitted governed path is precisely how an edit escapes the
             # revert check that exists to decide whether it was forced, and a
-            # path no record names is one the post-story inspection never takes
-            # into scope.
+            # path no record names is one neither of the run's inspections
+            # takes into scope.
             #
             # The coordinator does not amend a record. It reports the omission
             # and re-enters the stage that wrote it, which is the only stage
@@ -16458,7 +16668,7 @@ def run_story(
                         stage=name,
                     )
 
-        if name == "verifier":
+        if name == VERIFYING_STAGE:
             verdict = json.loads((run_dir / "verification-result.json").read_text(encoding="utf-8"))
             state.verification_iterations += 1
             archive = run_dir / "verification" / f"iteration-{state.verification_iterations}.json"

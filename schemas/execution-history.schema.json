@@ -123,8 +123,13 @@
       },
       "mode": {
         "type": "string",
-        "description": "Which inspection this entry records: the narrow one a completed run makes of what its story changed. Absent on every entry that is not an inspection. The broad mode an l5-inspect invocation runs in appears in the cross-run inspection log and never here, because it is not made by a run and has no run history to appear in.",
+        "description": "What the inspection this entry records covered: 'narrow' is an inspection a run makes of what its story changed, which is every inspection that appears here. It is narrow whichever of the run's two inspections made it — the one before the stage that judges each attempt, or the one after a completed story — and which of those it was is `position`, beside it. Absent on every entry that is not an inspection. The broad mode an l5-inspect invocation runs in appears in the cross-run inspection log and never here, because it is not made by a run and has no run history to appear in.",
         "enum": ["broad", "narrow"]
+      },
+      "position": {
+        "type": "string",
+        "description": "Which of the run's inspections wrote this entry. 'pre-stage' is the inspection made before the stage that judges the work, once per attempt, where the workflow declares one — as every shipped workflow does; 'post-story' is the inspection made once after the story completes, where the workflow declares none. Present on every inspection entry a run writes, on every path that inspection takes: made, not made, an unusable file cap, nothing in scope, and could not run. Absent on every entry that is not an inspection — the accounting, the completion filing and the abandonment entries among them. An inspection entry written before this field existed carries none, and from the entry alone cannot be attributed to either inspection.",
+        "enum": ["pre-stage", "post-story"]
       },
       "cost_usd": {
         "type": "number",

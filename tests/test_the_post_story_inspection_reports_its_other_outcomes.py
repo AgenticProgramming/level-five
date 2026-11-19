@@ -993,7 +993,8 @@ def test_a_swallowed_write_problem_is_the_cause_where_no_segment_file_holds_the_
     assert story_inspection._say_inspection(
         run_dir, "an earlier line", findings=0, filed=0, dropped=0,
         scope_files=0, invocations=0, dedupe_ran=False,
-        inspection_made=False) == ""
+        inspection_made=False,
+        position=inspection.POSITION_POST_STORY) == ""
     assert narrow_record_paths(target, config), "no record was written"
 
     landed = story_inspection.commit_record(
@@ -1033,7 +1034,8 @@ def test_a_raise_after_the_projection_leaves_a_record_that_is_committed(
         problem = story_inspection._say_inspection(
             run_dir, "the record line", findings=0, filed=0, dropped=0,
             scope_files=0, invocations=0, dedupe_ran=False,
-            inspection_made=False)
+            inspection_made=False,
+            position=inspection.POSITION_POST_STORY)
 
     assert problem == PIPE_SAID, problem
     assert narrow_record_paths(target, config), "the projection wrote nothing"
@@ -1059,7 +1061,8 @@ def test_say_returns_the_swallowed_exceptions_text_and_nothing_on_success(
     run_dir.mkdir()
     assert story_inspection._say_inspection(
         run_dir, "fine", findings=0, filed=0, dropped=0, scope_files=0,
-        invocations=0, dedupe_ran=False, inspection_made=False) == ""
+        invocations=0, dedupe_ran=False, inspection_made=False,
+        position=inspection.POSITION_POST_STORY) == ""
     assert history_of.is_dir(), "the first append wrote no history"
 
     # The history taken away and a file put where the directory was, so the
@@ -1069,7 +1072,8 @@ def test_say_returns_the_swallowed_exceptions_text_and_nothing_on_success(
                           encoding="utf-8")
     problem = story_inspection._say_inspection(
         run_dir, "not fine", findings=0, filed=0, dropped=0, scope_files=0,
-        invocations=0, dedupe_ran=False, inspection_made=False)
+        invocations=0, dedupe_ran=False, inspection_made=False,
+        position=inspection.POSITION_POST_STORY)
     assert problem, "the guard swallowed nothing"
     assert str(history_of) in problem, problem
     # The line itself reached events.log both times: the failure is the
@@ -1200,7 +1204,8 @@ def test_a_landed_commit_adds_no_note(target, tmp_path, history_of):
     assert story_inspection._say_inspection(
         run_dir, "the record line", findings=0, filed=0, dropped=0,
         scope_files=0, invocations=0, dedupe_ran=False,
-        inspection_made=False) == ""
+        inspection_made=False,
+        position=inspection.POSITION_POST_STORY) == ""
 
     recorded = story_inspection.commit_record(run_dir, target, config,
                                               STORY_ID)
