@@ -1,13 +1,19 @@
-"""Inspecting what a story changed, once that story's run has completed.
+"""Inspecting what a story changed, within the run that changed it.
 
 The Inspector is a capability a developer invokes. This module makes it
-standing: when a run completes, the coordinator inspects what that story
-touched and files briefs for what it finds, so nobody has to remember to ask.
+standing: a run inspects what its story touched, so nobody has to remember to
+ask. A run makes one of two inspections. Where the workflow declares an
+inspection — on the stage that judges the work, as every shipped workflow
+does — it is made before that stage on every attempt, and what it finds about
+the story's own change is handed to that stage. Where the workflow declares
+none, it is made once, after the story completes. Every record either writes
+says which it was, in the `position` field beside `mode`, whose spellings are
+`inspection.POSITION_PRE_STAGE` and `inspection.POSITION_POST_STORY`.
 
 **It adds no judgement.** What a good finding is stays in `prompts/inspector.md`
 and the dedupe, the validation, the identity, the brief cap and the filing stay
 in `orchestration/inspection.py`. What is here is the run integration: which
-files a completed story puts in scope, the file cap that bounds them, the one
+files a story's change puts in scope, the file cap that bounds them, the one
 invocation, the record and the commit that makes the record durable.
 
 **It may never block, delay or refuse a run.** That is the queue sweep's rule,
@@ -30,27 +36,44 @@ this module built rather than to whatever an invocation happened to read.
 
 **It says it has started, and then says what it did in two sizes.** The
 announcement is written before the invocation is made, in the idiom the suite
-reruns use, because the inspection begins after the run has declared itself
-complete and a silence there reads as a hang. What it did is then one line a
-person can take in — the counts, the drop reasons and the dedupe verdict — with
-the paths it did not read appended to the run's own log under the configured
-logs directory and named from the summary. Nothing bounds how many names go
-into that log, because a bound there would be the silent drop the naming exists
+reruns use, because in either position the inspection runs outside every
+stage — before the judging stage's start line, or after the run has declared
+itself complete — and a silence there reads as a hang. What it did is then one
+line a person can take in — the counts, the drop reasons and the dedupe
+verdict — with the paths it did not read appended to the run's own log under
+the configured logs directory, in a block naming which inspection wrote it and,
+before the judging stage, which attempt. The summary names that log only where
+the names were written there; where the write failed it gives the counts and
+says why the names are not recoverable. Nothing bounds how many names go into
+that log, because a bound there would be the silent drop the naming exists
 against; what bounds them is the file cap the summary reports.
 
 **What it cost is recorded twice, and neither recording enforces anything.**
 The figure the invocation reported goes into the cross-run inspection log
-beside the mode, the scope size and the three counts, so one read of one file
-answers what inspection has cost; and it is appended to that run's own
-cost.json beside the stage invocations, because the inspection is part of that
-run's life. It is deliberately never added to `state.entry_cost_usd`, which is
-the live allowance `max_run_cost_usd` is compared against: this spend happens
-after the completion commit, when the run's work is done and committed, and
-charging it there could push a completed run over a cap it had already
-honoured. The figure is carried and never computed — nothing here reads an
-agent log back — and an invocation that reported no cost records that it
-reported none rather than recording a zero that would corrupt an average taken
-over the corpus later.
+beside the mode, the position, the scope size and the three counts, so one
+read of one file answers what inspection has cost; and it is appended to that
+run's own cost.json beside the stage invocations, because the inspection is
+part of that run's life. The inspection before the judging stage spends during
+the run, once per attempt, and once more for the same attempt each time a run
+that paused at, or is resumed at, the stage the inspection precedes is resumed,
+and is recorded against the entry and the attempt it inspected; the inspection
+after a completed story spends after the completion
+commit and is recorded at attempt 0, being an attempt at nothing. Neither is
+ever added to `state.entry_cost_usd`, the live allowance `max_run_cost_usd` is
+compared against, and the reason holds for both: the allowance is what the
+run's stages spend doing the story's work, and an inspection is a review of
+that work which supplies evidence and never decides anything a run routes on,
+so charging it there would let reviewing the work stop the work. What bounds
+the spend the ceiling does not see is the inspection's own: each invocation
+runs under `inspect_max_cost_usd`, an inspection makes one invocation and at
+most one retry, and a run makes one inspection per attempt, plus one more for
+the same attempt each time a run that paused at, or is resumed at, the stage
+the inspection precedes is resumed — so a run's recorded spend can pass the
+run ceiling by more than one stage allowance. The
+figure is carried and never computed — nothing here reads an agent log back —
+and an invocation that reported no cost records that it reported none rather
+than recording a zero that would corrupt an average taken over the corpus
+later.
 
 **The record is committed.** The run directory is gitignored and reaches no
 clone, and the tracked cross-run logs are deliberately summaries, so an
@@ -117,8 +140,11 @@ import harness_config
 import inspection
 import story_brief
 
-#: The maximum number of files one post-story inspection may take into scope
-#: after the expansion below. Its absence disables the whole mechanism.
+#: The maximum number of files one inspection may take into scope after the
+#: expansion below, whichever of the two a run makes — the one before the
+#: judging stage or the one after a completed story. Its absence disables the
+#: whole mechanism, both positions alike. The key keeps the name it was given
+#: when the inspection after a completed story was the only one.
 MAX_FILES_KEY = "inspect_after_story_max_files"
 
 #: The kind the record is appended under, and which mode this producer is.
@@ -145,10 +171,15 @@ ACCOUNTING_EVENT = "inspection-accounted"
 #: say, as above.
 FILED_EVENT = "inspection-filed"
 
-#: What a post-story inspection's cost is recorded as in that run's cost.json.
-#: It is not an attempt at a stage, so it carries no attempt number of its own
-#: and is recorded at attempt 0; the stage name says what the invocation was
-#: rather than naming a stage the workflow declares.
+#: What an inspection's cost is recorded as in that run's cost.json. The stage
+#: name says what the invocation was rather than naming a stage the workflow
+#: declares, and is the same for both inspections. The attempt differs: the
+#: inspection before the judging stage spends during the run and is recorded at
+#: the attempt it inspected, beside the entry index, because a resume restarts
+#: attempts at 1 and the pair is what attributes the entry to that attempt; the
+#: inspection after a completed story is an attempt at nothing and is recorded
+#: at COST_ATTEMPT. Neither is charged to the allowance the run ceiling reads —
+#: see `record_cost` for why, and for what bounds that spend instead.
 COST_STAGE = "inspection"
 COST_ATTEMPT = 0
 
@@ -243,9 +274,11 @@ def max_files(config: dict):
     except (TypeError, ValueError):
         cap = 0
     if cap <= 0:
+        # Worded for whichever inspection reads it: the line it lands on is
+        # headed by that inspection's own label, and the key bounds both.
         return None, (
-            f"{MAX_FILES_KEY}: {declared!r} is not a positive integer, so the "
-            "post-story inspection was not made"
+            f"{MAX_FILES_KEY}: {declared!r} is not a positive integer, so no "
+            "inspection was made"
         )
     return cap, ""
 
@@ -397,7 +430,7 @@ def _under(path: str, prefixes: tuple[str, ...]) -> bool:
 
 def expansion(target_root: Path, config: dict, harness_root: Path,
               changed) -> Expansion:
-    """The files in scope for one post-story inspection.
+    """The files in scope for one inspection, in either of its positions.
 
     The changed paths, plus for each of them the files the target tree holds
     *directly* in its containing directory — one level and not recursively, so
@@ -504,6 +537,7 @@ def _say(run_dir: Path, message: str, *, findings: int | None = None,
          dedupe_ran: bool | None = None,
          inspection_made: bool | None = None,
          kind: str = INSPECTION_EVENT,
+         position: str | None = None,
          routed: int | None = None,
          acted_on: int | None = None,
          duration_seconds: float | None = None) -> str:
@@ -546,6 +580,15 @@ def _say(run_dir: Path, message: str, *, findings: int | None = None,
     at completion under FILED_EVENT, which carries `filed` and `dropped` and
     nothing else.
 
+    `position` is which of the run's two inspections wrote the record, one of
+    `inspection.POSITIONS`, and it is **required** of every record of the
+    inspection's own kind: such a record without one is not written at all,
+    and the reason is returned the way any append that could not be made is,
+    so no inspection record can reach events.log, the run's history or the
+    cross-run log without saying which inspection made it. The other two kinds
+    are not inspections and carry none, and a position handed with one of them
+    is not written either.
+
     Imported inside the body, the idiom the queue module already uses for its
     own coordinator import: the coordinator imports this module, and a
     module-scope import would close the cycle. Guarded for the reason
@@ -553,6 +596,12 @@ def _say(run_dir: Path, message: str, *, findings: int | None = None,
     an inspection that must not stop a run.
     """
     try:
+        if kind == INSPECTION_EVENT and position not in inspection.POSITIONS:
+            raise ValueError(
+                f"an inspection record must say which inspection wrote it, "
+                f"one of {', '.join(inspection.POSITIONS)}; it was handed "
+                f"{position!r}, so it was not written"
+            )
         from story_coordinator import INSPECTION_OPERATION, append_event
 
         # The duration and the operation name travel together, or not at all:
@@ -566,6 +615,7 @@ def _say(run_dir: Path, message: str, *, findings: int | None = None,
             Path(run_dir), message, kind=kind,
             findings=findings, filed=filed, dropped=dropped,
             mode=MODE if kind == INSPECTION_EVENT else None,
+            position=position if kind == INSPECTION_EVENT else None,
             cost_usd=cost_usd, scope_files=scope_files,
             invocations=invocations, dedupe_ran=dedupe_ran,
             inspection_made=inspection_made,
@@ -635,8 +685,31 @@ def _relative(path: Path, target_root: Path) -> str:
         return str(path)
 
 
+@dataclass(frozen=True)
+class DetailWrite:
+    """Whether `write_detail` wrote the names to the run's log, and if not why.
+
+    `written` false with an empty `reason` is a write there was nothing to
+    make — nothing trimmed and nothing left out — which names nothing and so
+    needs no log. `written` false with a reason is a write that was attempted
+    and did not land, and the reason is what the summary says instead of
+    naming a log that does not hold the names.
+    """
+
+    written: bool = False
+    reason: str = ""
+
+
+#: What a caller that says nothing about a write is taken to mean: that the
+#: names went where the summary says. Every caller in this module passes what
+#: `write_detail` actually returned; this is the default for a summary composed
+#: with no write behind it, which names no path anyway.
+DETAIL_WRITTEN = DetailWrite(written=True)
+
+
 def write_detail(target_root: Path, config: dict, story_id: str,
-                 trimmed, excluded) -> None:
+                 trimmed, excluded, *, position: str,
+                 attempt: int | None = None) -> DetailWrite:
     """Append the paths this inspection did not read to the run's own log.
 
     The naming exists so that a trimmed path stays recoverable rather than
@@ -645,29 +718,65 @@ def write_detail(target_root: Path, config: dict, story_id: str,
     where the names live: the summary line says how many and which log holds
     them, and the log holds them in full.
 
+    The block is headed by the inspection that wrote it — `position`, one of
+    `inspection.POSITIONS` — and, for the inspection before the judging stage,
+    by the attempt it inspected, because that inspection runs once per attempt
+    and a retried run's log holds one block per attempt: the heading is what
+    matches a block to the summary line of the same attempt.
+
     Written at the moment each fact is known rather than at the end of the run,
     which is the shape a watcher reads — a log being appended to while work
     happens — in the separator-and-lines form this file already carries from
     the agent stream, with the directory created the way the agent runner's own
     append creates it.
 
-    Guarded whole: a log that cannot be written costs the detail and never the
-    run, which is the rule every other call this module makes is held to.
+    Returns whether the names were written, so the summary can name the log
+    only where they are in it. Guarded whole: a log that cannot be written
+    costs the detail and never the run, which is the rule every other call
+    this module makes is held to, and the reason comes back for the summary
+    to give in place of the log.
     """
     if not trimmed and not excluded:
-        return
+        return DetailWrite()
     try:
         path = detail_log(target_root, config, story_id)
         path.parent.mkdir(parents=True, exist_ok=True)
-        lines = [f"\n===== post-story inspection: {story_id} =====\n"]
+        heading = f"{position} inspection: {story_id}"
+        if attempt is not None:
+            heading += f", attempt {attempt}"
+        lines = [f"\n===== {heading} =====\n"]
         for one in trimmed:
             lines.append(f"trimmed to the file cap: {one}\n")
         for one in excluded:
             lines.append(f"left out of scope: {one}\n")
         with open(path, "a", encoding="utf-8") as log:
             log.write("".join(lines))
-    except Exception:  # noqa: BLE001 - the detail may not become the failure
-        pass
+    except Exception as error:  # noqa: BLE001 - the detail may not become the failure
+        return DetailWrite(
+            reason=str(error) or error.__class__.__name__,
+        )
+    return DETAIL_WRITTEN
+
+
+def _log_clause(trimmed, excluded, log: str, detail: DetailWrite) -> str:
+    """The clause saying how many paths were not read and where they are.
+
+    Composed once, here, and used by both lines that carry it: the summary of
+    an inspection that was made, and the line an inspection writes when
+    nothing the story changed is in an inspected scope. Empty where nothing
+    was trimmed and nothing left out. The log is named only where the write
+    landed; where it did not, the counts stand and the clause says the names
+    could not be written and why, because naming a log that does not hold
+    them would send a reader to look for something that is not there.
+    """
+    if not trimmed and not excluded:
+        return ""
+    counts = (f"trimmed to the file cap: {len(trimmed)}; left out of scope: "
+              f"{len(excluded)}")
+    if detail.written:
+        return f"{counts}; both named in {log}"
+    return (f"{counts}; the names could not be written to the run's log, so "
+            f"they are not recoverable: {detail.reason or 'nothing was written'}")
 
 
 def _note(run_dir: Path, message: str) -> None:
@@ -690,17 +799,37 @@ def _note(run_dir: Path, message: str) -> None:
         pass
 
 
-def record_cost(run_dir: Path, cost: float | None) -> None:
+def record_cost(run_dir: Path, cost: float | None, *, attempt: int) -> None:
     """Append what the inspection cost to that run's cost.json, and only there.
 
     The inspection is part of that run's life, so its spend belongs in the run's
-    own record beside the stage invocations. It is deliberately **not** added to
-    `state.entry_cost_usd`: that is the live allowance the run ceiling is
-    compared against, and this spend happened after the completion commit, when
-    the run's work is done and committed. Charging it there could push a
-    completed run over a cap it had already honoured, for money spent after the
-    thing the cap protects. Recording and enforcing are different jobs, and this
-    is the recording one.
+    own record beside the stage invocations. Where it spends from differs by
+    position. The inspection before the judging stage spends during the run,
+    once per attempt — and once more for the same attempt each time a run
+    that paused at, or is resumed at, the stage the inspection precedes is
+    resumed — and is recorded at the attempt it inspected, which `attempt`
+    names, beside the entry index. The inspection after a completed
+    story spends after the completion commit and is recorded at COST_ATTEMPT,
+    being an attempt at nothing.
+
+    It is deliberately **not** added to `state.entry_cost_usd`, in either
+    position: that is the live allowance the run ceiling is compared against,
+    and the allowance is what the run's stages spend doing the story's work. An
+    inspection is a review of that work. It supplies evidence and never
+    decides anything a run routes on, so charging it to the allowance would let
+    the review stop the work it reviews — before the judging stage, by stopping
+    the next stage at the ceiling, and after a completed story, by pushing a
+    run over a cap it had already honoured. Recording and enforcing are
+    different jobs, and this is the recording one.
+
+    What bounds the spend the ceiling does not see is the inspection's own
+    bound: every invocation runs under `inspect_max_cost_usd`, an inspection
+    makes one invocation and at most one retry, and a run makes one inspection
+    per attempt, plus one more for the same attempt each time a run that
+    paused at, or is resumed at, the stage the inspection precedes is resumed,
+    or one in all after a completed story. So a run's recorded
+    spend can pass `max_run_cost_usd` by those invocations as well as by one
+    stage allowance.
 
     The entry index is the one the run records for the entry now running, read
     off state.json, so the entry a reader sees beside the stage invocations is
@@ -720,7 +849,7 @@ def record_cost(run_dir: Path, cost: float | None) -> None:
             Path(run_dir),
             stage=COST_STAGE,
             entry=state.resume_count if state is not None else 0,
-            attempt=COST_ATTEMPT,
+            attempt=attempt,
             cost=cost,
         )
     except Exception:  # noqa: BLE001 - recording may not become the failure
@@ -1066,7 +1195,8 @@ def _drops_by_reason(dropped) -> dict:
 
 
 def _summary(label: str, report, excluded, trimmed, log: str, *,
-             to_the_story: int = 0, held: int = 0) -> str:
+             to_the_story: int = 0, held: int = 0,
+             detail: DetailWrite = DETAIL_WRITTEN) -> str:
     """One line saying what the inspection did, for the run's own events.log.
 
     Every way a finding was dropped is named with how many went that way, on
@@ -1082,7 +1212,11 @@ def _summary(label: str, report, excluded, trimmed, log: str, *,
     run it named about 130 files — and it is the wrong size for either job,
     while a log being appended to as each fact becomes known is the shape a
     watcher reads. The events log stays what it is: a short account of what the
-    run decided.
+    run decided. `detail` is what `write_detail` returned, and the log is named
+    only where it says the names landed: where the write failed the line keeps
+    the counts and says why the names are not recoverable, through
+    `_log_clause`, the one composition this line and the nothing-in-scope line
+    share.
 
     `to_the_story` is how many findings were about the files the story itself
     changed and so were routed to the stage rather than filed. It is counted as
@@ -1145,11 +1279,9 @@ def _summary(label: str, report, excluded, trimmed, log: str, *,
         line += f"; {reason}: {count}"
     if not report.dedupe_ran:
         line += "; dedupe did not run"
-    if trimmed or excluded:
-        line += (
-            f"; trimmed to the file cap: {len(trimmed)}; left out of scope: "
-            f"{len(excluded)}; both named in {log}"
-        )
+    clause = _log_clause(trimmed, excluded, log, detail)
+    if clause:
+        line += f"; {clause}"
     return line
 
 
@@ -1183,8 +1315,14 @@ class _Preparation:
 
 
 def _prepare(run_dir: Path, target_root: Path, config: dict,
-             harness_root: Path, story_id: str, stages) -> _Preparation:
-    """Resolve the bound, the scope and the cap, or say why there is none."""
+             harness_root: Path, story_id: str, stages, *, position: str,
+             attempt: int | None = None) -> _Preparation:
+    """Resolve the bound, the scope and the cap, or say why there is none.
+
+    `position` and `attempt` head the block the nothing-in-scope path writes
+    to the run's log, so that block names its inspection as the one written
+    before an invocation does.
+    """
     cap, problem = max_files(config)
     if cap is None:
         return _Preparation(problem=problem, off=not problem)
@@ -1198,12 +1336,23 @@ def _prepare(run_dir: Path, target_root: Path, config: dict,
         # The exclusions this path names are written to the log before its
         # record, so no exclusion survives only in a line this path no longer
         # carries. There is nothing trimmed here: the cap was never reached.
-        write_detail(target_root, config, story_id, (), found.excluded)
+        detail = write_detail(target_root, config, story_id, (),
+                              found.excluded, position=position,
+                              attempt=attempt)
+        # How many paths were left out and where they are named, through the
+        # same composition the summary of an inspection that was made uses,
+        # so the log is named here only where the names landed in it too.
+        clause = _log_clause(
+            (), found.excluded,
+            _relative(detail_log(target_root, config, story_id), target_root),
+            detail,
+        )
         return _Preparation(
             excluded=found.excluded,
             found=found,
             problem=("nothing the story changed is in an inspected scope, so "
-                     "no inspection was made"),
+                     "no inspection was made"
+                     + (f"; {clause}" if clause else "")),
         )
 
     bound, bound_problem = inspection.bounds(config)
@@ -1220,8 +1369,10 @@ def _prepare(run_dir: Path, target_root: Path, config: dict,
 
 def _invoke(prepared: _Preparation, run_dir: Path, target_root: Path,
             config: dict, harness_root: Path, story_id: str, framing: str,
-            runner, effort: str | None = None):
-    """Make the one invocation, returning the scope and what it produced.
+            runner, effort: str | None = None, *, position: str,
+            attempt: int | None = None):
+    """Make the one invocation, returning the scope, what it produced, how
+    long it took and whether the names it did not read reached the run's log.
 
     One invocation whatever mix of source and tests files the story changed:
     the change is one subject, and splitting it by which half of the tree a
@@ -1229,7 +1380,8 @@ def _invoke(prepared: _Preparation, run_dir: Path, target_root: Path,
 
     `effort` is how hard that invocation thinks, handed on to `inspect_scope`
     and defaulted so the post-story mode — which has no declaration to read one
-    off — invokes exactly as it did before the key existed.
+    off — invokes exactly as it did before the key existed. `position` and
+    `attempt` head the block written to the run's log.
     """
     scope = inspection.Scope(
         path="",
@@ -1245,8 +1397,9 @@ def _invoke(prepared: _Preparation, run_dir: Path, target_root: Path,
     # The detail goes to the log at the point both facts are known — after the
     # cap is applied and before the invocation — rather than at the end, so an
     # inspection's progress is already in the shape a watcher reads.
-    write_detail(target_root, config, story_id, prepared.trimmed,
-                 prepared.excluded)
+    detail = write_detail(target_root, config, story_id, prepared.trimmed,
+                          prepared.excluded, position=position,
+                          attempt=attempt)
     # The announcement is made here, after the scope is computed and the bound
     # resolved and immediately before the invocation, so the gap between it and
     # the summary is the invocation rather than the whole mechanism.
@@ -1270,13 +1423,14 @@ def _invoke(prepared: _Preparation, run_dir: Path, target_root: Path,
     # Timed around both invocations where two were made: what the duration log
     # records is how long the inspection took, and an inspection that was made
     # twice took that long.
-    return scope, result, round(time.monotonic() - started, 3)
+    return scope, result, round(time.monotonic() - started, 3), detail
 
 
 def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
             label: str, prepared: _Preparation, report, result,
             to_the_story: int, held: int = 0,
-            duration_seconds: float | None = None) -> str:
+            duration_seconds: float | None = None, *, position: str,
+            cost_attempt: int, detail: DetailWrite) -> str:
     """Say what the inspection found, in the run's own record and the log.
 
     Shared by both modes, so the notes a reader relies on — a dedupe that could
@@ -1286,7 +1440,11 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
     completion; the post-story mode holds nothing and passes none.
     `duration_seconds` is how long the invocation took, as `_invoke` measured
     it, carried onto the completion record so the cross-run duration log holds
-    one observation of the inspection per occurrence.
+    one observation of the inspection per occurrence. `position` is which of
+    the run's inspections this is, written on its record; `cost_attempt` is
+    the attempt its cost is recorded against in cost.json; `detail` is what
+    `write_detail` returned, so the summary names the log only where the names
+    are in it.
 
     Returns what its `_say` returned — "" where the record's append returned,
     and the swallowed exception's text where it did not — so a caller that
@@ -1367,8 +1525,9 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
         _summary(
             label, report, prepared.excluded, prepared.trimmed,
             _relative(detail_log(target_root, config, story_id), target_root),
-            to_the_story=to_the_story, held=held,
+            to_the_story=to_the_story, held=held, detail=detail,
         ),
+        position=position,
         findings=findings + to_the_story + held, filed=filed_count,
         dropped=dropped_count,
         # A statement about the filed query alone, whatever the local index
@@ -1390,10 +1549,10 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
         inspection_made=inspection.was_made(report.dropped),
         duration_seconds=duration_seconds,
     )
-    # Beside the stage invocations in that run's own cost.json, and never added
-    # to the allowance the ceiling reads. See `record_cost` for why the two are
-    # different jobs.
-    record_cost(run_dir, result.cost_usd)
+    # Beside the stage invocations in that run's own cost.json, at the attempt
+    # the caller inspected, and never added to the allowance the ceiling
+    # reads. See `record_cost` for why the two are different jobs.
+    record_cost(run_dir, result.cost_usd, attempt=cost_attempt)
     return write_problem
 
 
@@ -1450,6 +1609,7 @@ def inspect_after_story(run_dir: Path, target_root: Path, config: dict,
             write_problem = _say(
                 run_dir,
                 f"{label}: it could not run: {error}",
+                position=inspection.POSITION_POST_STORY,
                 findings=0, filed=0, dropped=0,
                 scope_files=0, invocations=0,
                 # No invocation was made, so no filed query answered for this
@@ -1473,8 +1633,15 @@ def _inspect_after_story(run_dir: Path, target_root: Path, config: dict,
                          *, runner) -> None:
     """The body of the above, so the guard has one thing to guard."""
     label = f"post-story inspection of {story_id}"
+    position = inspection.POSITION_POST_STORY
+    # No attempt: this inspection is made once, after the story completes,
+    # so its block in the run's log names none. Bound as a local rather than
+    # spelled at the call, so both positions reach the scope through one call
+    # shape and only what each binds differs.
+    attempt = None
     prepared = _prepare(
-        run_dir, target_root, config, harness_root, story_id, stages
+        run_dir, target_root, config, harness_root, story_id, stages,
+        position=position, attempt=attempt,
     )
     if prepared.bound is None:
         if prepared.off:
@@ -1485,6 +1652,7 @@ def _inspect_after_story(run_dir: Path, target_root: Path, config: dict,
         # status it would have had with the key unset, which is what a total
         # function's answer to a bad bound has to be.
         write_problem = _say(run_dir, f"{label}: {prepared.problem}",
+                             position=position,
                              findings=0, filed=0, dropped=0,
                              scope_files=0, invocations=0, dedupe_ran=False,
                              inspection_made=False)
@@ -1492,9 +1660,9 @@ def _inspect_after_story(run_dir: Path, target_root: Path, config: dict,
                       write_problem=write_problem)
         return
 
-    scope, result, took = _invoke(
+    scope, result, took, detail = _invoke(
         prepared, run_dir, target_root, config, harness_root, story_id,
-        POST_STORY_FRAMING, runner,
+        POST_STORY_FRAMING, runner, position=position,
     )
 
     # The cap on briefs, the enqueue and the ways a finding can be dropped on
@@ -1538,7 +1706,8 @@ def _inspect_after_story(run_dir: Path, target_root: Path, config: dict,
     )
     write_problem = _report(run_dir, target_root, config, story_id, label,
                             prepared, report, result, 0,
-                            duration_seconds=took)
+                            duration_seconds=took, position=position,
+                            cost_attempt=COST_ATTEMPT, detail=detail)
     commit_record(run_dir, target_root, config, story_id,
                   write_problem=write_problem)
 
@@ -1606,6 +1775,7 @@ def inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
         try:
             _say(
                 run_dir, f"{label}: it could not run: {error}",
+                position=inspection.POSITION_PRE_STAGE,
                 findings=0, filed=0, dropped=0,
                 scope_files=0, invocations=0, dedupe_ran=False,
                 inspection_made=False,
@@ -1633,8 +1803,10 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
                           effort: str | None, runner) -> None:
     """The body of the above, so the guard has one thing to guard."""
     label = f"inspection of the change made by {story_id}"
+    position = inspection.POSITION_PRE_STAGE
     prepared = _prepare(
-        run_dir, target_root, config, harness_root, story_id, stages
+        run_dir, target_root, config, harness_root, story_id, stages,
+        position=position, attempt=attempt,
     )
     if prepared.bound is None:
         reason = prepared.problem or (
@@ -1642,6 +1814,7 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
         )
         if not prepared.off:
             _say(run_dir, f"{label}: {prepared.problem}",
+                 position=position,
                  findings=0, filed=0, dropped=0,
                  scope_files=0, invocations=0, dedupe_ran=False,
                  inspection_made=False)
@@ -1653,9 +1826,10 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
                        reason=reason)
         return
 
-    scope, result, took = _invoke(
+    scope, result, took, detail = _invoke(
         prepared, run_dir, target_root, config, harness_root, story_id,
-        PRE_STAGE_FRAMING, runner, effort=effort,
+        PRE_STAGE_FRAMING, runner, effort=effort, position=position,
+        attempt=attempt,
     )
 
     own, others = about_the_change(result.found, prepared.found.changed)
@@ -1697,7 +1871,11 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
     )
     write_problem = _report(run_dir, target_root, config, story_id, label,
                             prepared, report, result, len(own), len(others),
-                            duration_seconds=took)
+                            duration_seconds=took, position=position,
+                            # This inspection spends during the run, once per
+                            # attempt, so its cost is recorded against the
+                            # attempt it inspected rather than at attempt 0.
+                            cost_attempt=attempt, detail=detail)
     if write_problem and not _segment_holds_record(target_root, config,
                                                    story_id):
         # This inspection commits no record of its own — the completion

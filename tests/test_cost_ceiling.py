@@ -67,8 +67,11 @@ import pytest
 import conftest
 
 import agent_runner
+import harness_config
+import inspection
 import schema_validator
 import story_coordinator
+import story_inspection
 from agent_runner import AgentResult
 
 REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
@@ -268,12 +271,16 @@ def _init(root: Path, message: str) -> None:
     subprocess.run(["git", "commit", "-q", "-m", message], cwd=root, check=True)
 
 
-def build_target(root: Path, workflow_name: str) -> Path:
+def build_target(root: Path, workflow_name: str,
+                 extra_config: str = "") -> Path:
+    """A target running `workflow_name`, with whatever configuration the
+    caller adds beneath the module's own."""
     for sub in (".harness/standards", ".harness/stories", ".harness/runs",
                 ".harness/logs", ".harness/docs"):
         (root / sub).mkdir(parents=True)
     write(root / ".harness" / "config.yaml",
-          CONFIG.format(workflow=workflow_name, tests_dir=TESTS_DIR))
+          CONFIG.format(workflow=workflow_name, tests_dir=TESTS_DIR)
+          + extra_config)
     write(root / ".harness" / "stories" / f"{STORY_ID}.yaml", STORY)
     write(root / ".harness" / "standards" / "coding.md", "# Coding\n- simple\n")
     write(root / ".harness" / "standards" / "testing.md", "# Testing\n- test it\n")
@@ -1341,3 +1348,263 @@ def test_an_escalated_runs_summary_reports_what_it_cost(environment):
     assert story_coordinator.format_usd(total) in summary
     assert story_coordinator.format_usd(
         state_of(target)["entry_cost_usd"]) in summary
+
+
+# --------------------------------------------------------------------------
+# What the messages say when an inspection spent money in the entry
+#
+# story-245. An inspection's spend is recorded in cost.json and never added to
+# the allowance the run ceiling compares, and the inspection made before the
+# stage that judges spends during the run, on every attempt. So in an entry
+# where it spent money, the allowance is not everything the entry spent, and a
+# message presenting it as that is false. With no inspection spend the two
+# figures agree and the old wording was true, so every case below runs under an
+# Inspector that reports a cost and asserts first that the figures differ.
+# Each runs a definition whose judging stage declares an inspection, except the
+# last, which runs one declaring none: there the inspection is made after the
+# completion report is written, and the report's line is held to that.
+# --------------------------------------------------------------------------
+
+
+#: What the inspection's invocation reports spending: a half-dollar multiple,
+#: like every figure this module owns.
+INSPECTION_COST = 1.5
+
+#: The run-directory artifact the inspection declaration names. The module's
+#: own, since the coordinator reads whatever name the declaration carries.
+INSPECTION_FINDINGS = "findings-about-this-change.json"
+
+
+def inspecting(workflow: dict) -> dict:
+    """`workflow` with an inspection declared on its judging stage, as a copy."""
+    built = json.loads(json.dumps(workflow))
+    built["name"] = f"inspecting-{workflow['name']}"
+    judging = next(stage for stage in built["stages"]
+                   if stage["name"] == conftest.VERIFYING_STAGE)
+    judging["inspection"] = {"result": INSPECTION_FINDINGS}
+    return built
+
+
+#: The ceilinged definition, inspected before its judging stage.
+INSPECTED = inspecting(CEILINGED)
+
+#: What the target adds so the change its writing stage makes is inside an
+#: inspected scope and the inspection is switched on, with a cap larger than
+#: anything these runs change.
+INSPECTED_CONFIG = (f"source_dirs:\n  - src/\n"
+                    f"{story_inspection.MAX_FILES_KEY}: 60\n")
+
+
+class CostingInspector:
+    """Stands in for `agent_runner.run_agent` at the inspection's invocation.
+
+    It reaches no model: it writes an empty findings envelope where an
+    invocation writes one, so the inspection is made once, and reports
+    `INSPECTION_COST`.
+    """
+
+    def __init__(self):
+        self.invocations = 0
+
+    def __call__(self, prompt, *, stage, cwd, **keywords):
+        self.invocations += 1
+        tree = Path(cwd)
+        artifact, _log = inspection.findings_paths(
+            tree, harness_config.load_config(tree))
+        write_json(artifact, {"findings": []})
+        return AgentResult(ok=True, result_text="inspected",
+                           cost_usd=INSPECTION_COST)
+
+
+def inspection_switched_on(workflow: dict, tmp_path: Path) -> tuple[Path, Path]:
+    """A (target, harness) pair running `workflow` with the inspection switched
+    on and an Inspector template in the harness — inspected before the judging
+    stage where `workflow` declares an inspection, and after the story
+    completes where it declares none."""
+    harness = conftest.materialize_workflow(
+        workflow, tmp_path / f"harness-{workflow['name']}", rules=RULES)
+    write(harness / "prompts" / inspection.INSPECTOR_PROMPT,
+          "# an Inspector template this module wrote\n\n"
+          "{{framing}}\n\n{{scope_paths}}\n\n{{findings_path}}\n")
+    _init(harness, "harness")
+    target = build_target(tmp_path / f"target-{workflow['name']}",
+                          workflow["name"], extra_config=INSPECTED_CONFIG)
+    return target, harness
+
+
+@pytest.fixture
+def inspected(tmp_path, monkeypatch):
+    """A (target, harness) pair running `INSPECTED`, with the costing
+    Inspector installed for the length of the test."""
+    monkeypatch.setattr(agent_runner, "run_agent", CostingInspector())
+    return inspection_switched_on(INSPECTED, tmp_path)
+
+
+def spent_on_inspections(target: Path, *, entry: int | None = None) -> float:
+    """What the record says inspections spent, in one entry or in all."""
+    return sum(one["cost_usd"] for one in cost_record(target)["invocations"]
+               if one["stage"] == story_inspection.COST_STAGE
+               and (entry is None or one["entry"] == entry))
+
+
+def paragraphs_stating(text: str, figure: str) -> list[str]:
+    """Every paragraph of `text` that states `figure`."""
+    return [one for one in text.split("\n\n") if figure in one]
+
+
+def paragraph_carrying(text: str, figure: str) -> str:
+    """The first paragraph of `text` that states `figure`."""
+    found = paragraphs_stating(text, figure)
+    assert found, (figure, text)
+    return found[0]
+
+
+def test_the_ceiling_stop_says_what_it_compared_when_an_inspection_spent(
+        inspected):
+    """The message that stops a run at its ceiling gives the allowance it
+    compared, and accounts for the inspection spend that allowance leaves out
+    by naming it — in an entry where that spend exists, so the run's recorded
+    spend is more than the figure the message gives."""
+    target, harness = inspected
+    drive_to_the_run_ceiling(target, harness)
+    state = state_of(target)
+    assert spent_on_inspections(target, entry=state["resume_count"]) > 0
+    allowance = state["entry_cost_usd"]
+    assert allowance < cost_record(target)["total_usd"]
+
+    reason = story_coordinator.escalation_reason(run_dir_of(target))
+    assert story_coordinator.format_usd(allowance) in reason
+    assert story_coordinator.format_usd(RUN_CEILING) in reason
+    assert story_inspection.COST_STAGE in reason, reason
+
+
+def test_the_escalation_summary_tells_the_allowance_from_the_runs_spend(
+        inspected):
+    """The summary's statement of what the run cost gives the recorded total
+    and the allowance beside it, and says where the difference went: the
+    paragraph carrying both figures names the inspection spend the allowance
+    never counts."""
+    target, harness = inspected
+    drive_to_the_run_ceiling(target, harness)
+    state = state_of(target)
+    assert spent_on_inspections(target, entry=state["resume_count"]) > 0
+    total = cost_record(target)["total_usd"]
+    allowance = state["entry_cost_usd"]
+    assert allowance < total
+
+    summary = (run_dir_of(target) / "escalation-summary.md").read_text(
+        encoding="utf-8")
+    paragraph = paragraph_carrying(summary, story_coordinator.format_usd(total))
+    assert story_coordinator.format_usd(allowance) in paragraph, paragraph
+    assert story_inspection.COST_STAGE in paragraph, paragraph
+
+
+def test_the_resume_note_tells_the_allowance_used_from_the_runs_spend(
+        inspected):
+    """The note a resume writes gives what the run has recorded and what the
+    entry that ended used of its allowance, and says the inspection spend is in
+    the first and not the second."""
+    target, harness = inspected
+    drive_to_the_run_ceiling(target, harness)
+    state = state_of(target)
+    assert spent_on_inspections(target, entry=state["resume_count"]) > 0
+    total = cost_record(target)["total_usd"]
+    allowance = state["entry_cost_usd"]
+    assert allowance < total
+
+    code, _ = resume_after_the_ceiling(target, harness)
+    assert code == 0
+
+    notes = [line for line in events(target)
+             if story_coordinator.format_usd(total) in line
+             and story_coordinator.format_usd(allowance) in line]
+    assert len(notes) == 1, events(target)
+    assert story_inspection.COST_STAGE in notes[0], notes[0]
+
+
+def test_the_completion_report_counts_the_inspections_in_what_the_run_cost(
+        inspected):
+    """The report's cost line gives the recorded total, which includes what the
+    inspections spent, and says that spend was never counted against the
+    allowance — read across a resume, so both entries' inspections are in the
+    total and the allowance at completion is the resumed entry's alone."""
+    target, harness = inspected
+    drive_to_the_run_ceiling(target, harness)
+    code, _ = resume_after_the_ceiling(target, harness)
+    assert code == 0
+    assert spent_on_inspections(target) > 0
+    total = cost_record(target)["total_usd"]
+    assert state_of(target)["entry_cost_usd"] < total
+
+    report = (run_dir_of(target) / "completion-report.md").read_text(
+        encoding="utf-8")
+    paragraph = paragraph_carrying(report, story_coordinator.format_usd(total))
+    assert story_inspection.COST_STAGE in paragraph, paragraph
+
+
+def complete_in_one_attempt(target: Path, harness: Path) -> int:
+    """Run to completion on the first attempt, each stage reporting what this
+    module's figures say it spends."""
+    runner = Runner(target, verdicts=[PASS])
+    runner.cost_of = lambda ordinal: (
+        WRITER_COST if runner.calls[ordinal] == WRITING else VERIFIER_COST)
+    return run(target, harness, runner)
+
+
+def completion_report(target: Path) -> str:
+    return (run_dir_of(target) / "completion-report.md").read_text(
+        encoding="utf-8")
+
+
+def test_the_completion_report_leaves_out_the_inspection_made_after_it(
+        tmp_path, monkeypatch):
+    """Where no stage declares an inspection, the inspection of the story's
+    change is made after the completion commit, below the report, so what it
+    spends reaches cost.json after the report has stated what the run cost.
+    The report's figure is the recorded total less that inspection's entry,
+    and its line does not say the figure includes the inspection's spend.
+
+    The comparison is a completed run under `INSPECTED`, whose inspection had
+    spent by the time its report was written. Before story-245's repair pass
+    the two cost paragraphs read alike once their figures were taken out,
+    which is the false claim this test exists to catch.
+    """
+    monkeypatch.setattr(agent_runner, "run_agent", CostingInspector())
+    after, after_harness = inspection_switched_on(CEILINGED, tmp_path)
+    before, before_harness = inspection_switched_on(INSPECTED, tmp_path)
+    assert complete_in_one_attempt(after, after_harness) == 0
+    assert complete_in_one_attempt(before, before_harness) == 0
+
+    # The inspection made after the report spent money and is recorded at the
+    # after-completion inspection's attempt, so the report's figure and the
+    # final total really do differ.
+    made_after = [one for one in cost_record(after)["invocations"]
+                  if one["stage"] == story_inspection.COST_STAGE]
+    assert len(made_after) == 1, cost_record(after)
+    assert made_after[0]["attempt"] == story_inspection.COST_ATTEMPT
+    assert made_after[0]["cost_usd"] > 0
+    total = cost_record(after)["total_usd"]
+    figure = total - made_after[0]["cost_usd"]
+
+    report = completion_report(after)
+    paragraph = paragraph_carrying(report, story_coordinator.format_usd(figure))
+    assert story_inspection.COST_STAGE in paragraph, paragraph
+
+    # The final total is stated nowhere in this report. The control is the
+    # same check over the inspected run's report, which does state its own
+    # final total, so the check sees a total wherever a report gives one.
+    assert paragraphs_stating(
+        report, story_coordinator.format_usd(total)) == [], report
+    assert spent_on_inspections(before) > 0
+    inspected_total = cost_record(before)["total_usd"]
+    inspected_report = completion_report(before)
+    assert paragraphs_stating(
+        inspected_report, story_coordinator.format_usd(inspected_total))
+
+    # Figures aside, the two lines say different things: the inspected run's
+    # figure includes what its inspection spent, and this run's does not.
+    inspected_paragraph = paragraph_carrying(
+        inspected_report, story_coordinator.format_usd(inspected_total))
+    assert (paragraph.replace(story_coordinator.format_usd(figure), "")
+            != inspected_paragraph.replace(
+                story_coordinator.format_usd(inspected_total), "")), paragraph

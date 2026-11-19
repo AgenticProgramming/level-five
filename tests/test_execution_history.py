@@ -633,68 +633,54 @@ def test_the_schema_uses_only_the_keywords_the_validator_supports():
     assert schema_validator.validate([], HISTORY_SCHEMA) == []
 
 
-#: Every field an entry may carry and is not required to, held as a declared
-#: set and compared in both directions: a field added to the schema without an
-#: entry here fails, and an entry naming a field the schema no longer declares
-#: fails too. The three counts at the end are an inspection's, present on an
-#: entry that is one and absent from every entry that is not — which is exactly
-#: what "optional" means here. The four beside them are an inspection's too:
-#: which mode it was, what it cost, how large its scope was and how many
-#: invocations that cost covers. `cost_usd` is absent where the invocation
-#: reported no cost rather than written as zero, which is the same reading of
-#: "optional" one step sharper — absent means the harness was told no figure.
-#: `dedupe_ran` is an inspection's too and is a boolean, so it is written on
-#: every inspection entry including one where dedupe did run: absent there would
-#: mean either false or an entry written before the field existed. `routed` and
-#: `acted_on` are the accounting's, written after a verdict on the one entry
-#: that says what became of the findings an inspection routed to the story.
-OPTIONAL_FIELDS = {
-    "stage", "artifacts", "duration_seconds", "verifier_outcome",
-    "retry_decision", "retry_reason", "retry_category", "retry_stage",
-    "findings", "filed", "dropped",
-    "mode", "cost_usd", "scope_files", "invocations", "dedupe_ran",
-    # Whether an invocation of that inspection produced a findings report,
-    # which is what separates one that produced none from one that reported
-    # nothing.
-    "inspection_made",
-    "routed", "acted_on",
-    # How many findings a spent pass allowance abandoned, on the two entries
-    # that record one being spent. It is what carries the abandonment into the
-    # committed history, where the entry's own message does not reach.
-    "abandoned",
-    # Which timed operation an entry completes, beside its duration_seconds;
-    # the key the cross-run duration log records an observation under.
-    "operation",
-    # The suite wait a stage's duration_seconds leaves out, on the entry that
-    # completes the stage where a wait was held; the whole-run total adds it
-    # back to rebuild the stage's span.
-    "suite_wait_seconds",
-    # A decision a repair pass carries, on the entry that records it where
-    # the pass is routed, and the rejection of one on the entry that records
-    # that as a record of its own: the finding it was made for, and the
-    # decision's own words, which the decision log keeps.
-    "finding", "question", "answer", "source", "rationale", "confidence",
-    "blast_radius", "rejection",
-}
-
-
-def test_optional_fields_are_expressed_by_absence_from_required():
+def schema_optional_fields() -> set[str]:
+    """Every field an entry may carry and is not required to, read off the
+    schema: what "optional" means in a schema the validator can honour is
+    absence from `required`."""
     item = HISTORY_SCHEMA["items"]
-    assert set(item["required"]) == {"sequence", "timestamp", "event", "message"}
-    optional = set(item["properties"]) - set(item["required"])
-    assert optional == OPTIONAL_FIELDS
+    return set(item["properties"]) - set(item["required"])
+
+
+def writer_optional_fields() -> set[str]:
+    """Every field append_event may be given and need not be, read off its
+    signature: each defaults to None, and None is what the writer omits from
+    the entry rather than writing as null."""
+    return {name for name, parameter
+            in inspect.signature(story_coordinator.append_event)
+            .parameters.items()
+            if parameter.default is None}
+
+
+def test_optional_fields_are_expressed_by_absence_from_required(tmp_path: Path):
+    """The fields an entry is required to carry are the ones append_event
+    writes on every call, which a call passing nothing optional shows, and
+    every other declared field is outside `required`.
+
+    This held its own typed list of the optional fields, which every field
+    added to the history had to extend. story-245 compares the schema with the
+    writer instead, both read rather than restated, so a field added to one
+    and not the other is the failure and a field added to both is not.
+    """
+    story_coordinator.append_event(tmp_path, "nothing optional")
+    (entry,) = history_of(tmp_path)
+    item = HISTORY_SCHEMA["items"]
+    assert set(entry) == set(item["required"])
+    assert schema_optional_fields() == set(item["properties"]) - set(entry)
+    assert schema_optional_fields(), "the schema declares no optional field"
 
 
 def test_every_optional_field_is_one_append_event_can_be_given():
-    """The other direction, against the writer rather than the schema.
+    """The schema's optional fields and the writer's optional keywords are one
+    set, compared in both directions.
 
     A declared optional field nothing can write would be a shape the history
     promises and no run can produce; a keyword the writer takes and the schema
     does not declare would be a field written into a document that forbids it.
     """
-    keywords = set(inspect.signature(story_coordinator.append_event).parameters)
-    assert OPTIONAL_FIELDS <= keywords
-    assert keywords - OPTIONAL_FIELDS == {"run_dir", "message", "kind"}
+    declared = schema_optional_fields()
+    writable = writer_optional_fields()
+    assert declared, "the schema declares no optional field"
+    assert declared == writable, (declared - writable, writable - declared)
 
 
 def test_no_union_keyword_appears_anywhere_in_the_schema():

@@ -1707,13 +1707,18 @@ def harness_root() -> Path:
 
 
 #: The one stage name the harness itself writes. `story_coordinator` keys its
-#: verdict handling on `name == "verifier"`, so a built workflow whose run must
-#: reach a verdict has to call that stage this. It is a fact about the harness
-#: rather than about what this repository deploys, and it is written *here*,
-#: once, so a module that needs it derives it from the fixture exactly as it
-#: derives every other name -- rather than spelling it at a call site.
-#: `tests/test_shipped_workflow_is_valid.py` holds the coordinator to it.
-VERIFYING_STAGE = "verifier"
+#: verdict handling on the stage of this name, and admits an inspection
+#: declaration on it and on no other, so a built workflow whose run must reach
+#: a verdict has to call that stage this. It is a fact about the harness rather
+#: than about what this repository deploys, so it is read from the one place
+#: orchestration declares it rather than restated: a copy here would be a
+#: second statement of a declared value, free to disagree with the first. A
+#: module that needs it derives it from the fixture exactly as it derives every
+#: other name -- rather than spelling it at a call site.
+#: `tests/test_shipped_workflow_is_valid.py` holds orchestration to declaring it
+#: once, and `tests/test_an_inspection_is_declared_only_on_the_stage_that_judges.py`
+#: shows the verdict handling and the declaration check both reading it.
+VERIFYING_STAGE = story_coordinator.VERIFYING_STAGE
 
 #: The artifact names the *harness* writes down, as distinct from the ones a
 #: workflow declares. `context_assembler.build_context` reads each of these off

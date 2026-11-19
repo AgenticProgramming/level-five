@@ -2051,6 +2051,19 @@ def occupy_the_run_log(tree: Path) -> None:
     path.mkdir()
 
 
+def why_the_log_cannot_be_written(path: Path) -> str:
+    """What the append the inspection makes into `path` raises, asked of the
+    same operation rather than predicted, so a line can be read for the reason
+    it gives — which may carry the file's own path, because that is what the
+    operating system reports a failure against."""
+    try:
+        with open(path, "a", encoding="utf-8"):
+            pass
+    except OSError as error:
+        return str(error) or error.__class__.__name__
+    raise AssertionError(f"{path} could be written, so nothing occupied it")
+
+
 def test_an_inspection_whose_log_cannot_be_written_still_announces_and_reports(
         tmp_path, harness, monkeypatch):
     """A log the inspection cannot write costs the detail and never the run.
@@ -2066,6 +2079,12 @@ def test_an_inspection_whose_log_cannot_be_written_still_announces_and_reports(
     and by a check that had stopped looking, neither of which is the guard
     holding. The counts on the two summary lines are compared for the same
     reason: they say the occupied run still knew what it could not write down.
+
+    Since story-245 the summary names the log only where the names were
+    written there. The occupied run's line used to name it anyway; now it gives
+    the reason the names are not recoverable — the failure the same append
+    raises, asked of the same file — and names the log nowhere outside that
+    reason, while the writable run's line, the control, names it.
     """
     capped = {story_inspection.MAX_FILES_KEY: CAP_THE_RUN_EXCEEDS}
     left_out = (OUT_OF_SCOPE_FILE, MISSING_CHANGE)
@@ -2094,10 +2113,17 @@ def test_an_inspection_whose_log_cannot_be_written_still_announces_and_reports(
     kinds = [kind for kind, _ in kinds_and_messages(target)]
     assert ANNOUNCEMENT in kinds, kinds
 
-    # It still said what it did, still named the log, and still counted what
-    # that log does not hold.
+    # It still said what it did and still counted what the log does not hold,
+    # and it said why the names are not there instead of naming the log as
+    # though they were. The writable run's line names it, which is what makes
+    # its absence from the occupied run's line the write deciding.
     line = inspection_line(target)
-    assert str(detail_log_of(tree).relative_to(tree)) in line, line
+    named_as = str(detail_log_of(tree).relative_to(tree))
+    assert str(detail_log_of(control_tree).relative_to(control_tree)) in \
+        inspection_line(control)
+    reason = why_the_log_cannot_be_written(detail_log_of(tree))
+    assert reason in line, line
+    assert named_as not in line.replace(reason, ""), line
     for label in (TRIMMED_LABEL, LEFT_OUT_LABEL):
         assert (segment(line, label).split(";")[0]
                 == segment(inspection_line(control), label).split(";")[0]), line
