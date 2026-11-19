@@ -1000,10 +1000,81 @@ def run_root_for(root: Path, story_id: str = SAMPLE_STORY_ID) -> Path:
     the worktree is going to be cut — and after it, where `worktrees.find` then
     finds the tree standing on the branch, so a fixture may resolve it once and
     use it on both sides of the run.
+
+    That same-path promise is what licenses holding the answer for the rest of
+    a test, and asking the coordinator costs two to four git commands, so the
+    answer is held — but only once the tree it names exists and stands on the
+    story branch. An answer naming a tree that does not exist yet, before a run
+    cuts it or after a refusal, is never held: those are the calls a test makes
+    to check that nothing was created. A held answer is handed back only while
+    its tree still exists and its HEAD still names the branch, both read from
+    files rather than asked of git; once the test removes or re-cuts the tree,
+    or moves it onto another branch, the next call asks again. Where the tree
+    still stands on the branch the coordinator would answer with that tree
+    whatever else the test changed — `resolve_run_root` asks for an existing
+    worktree before it derives a path — so changing where trees are configured
+    to go does not change the answer either. A move this cannot see is dropped
+    with `drop_held_run_roots` at the move. Nothing held outlives its test: an
+    autouse fixture below empties the holding before and after every test.
     """
     config = harness_config.load_config(root)
     branch = story_coordinator.story_branch(config, story_id)
-    return story_coordinator.resolve_run_root(root, config, branch).path
+    key = (str(root), branch)
+    held = _HELD_RUN_ROOTS.get(key)
+    if held is not None and _stands_on(held, branch):
+        return held
+    _HELD_RUN_ROOTS.pop(key, None)
+    path = story_coordinator.resolve_run_root(root, config, branch).path
+    if _stands_on(path, branch):
+        _HELD_RUN_ROOTS[key] = path
+    return path
+
+
+#: `run_root_for`'s held answers for the test now running, keyed by the
+#: invoked root and the story branch. Emptied around every test by the autouse
+#: fixture below, and by `drop_held_run_roots` at a move a test makes.
+_HELD_RUN_ROOTS: dict[tuple[str, str], Path] = {}
+
+
+def drop_held_run_roots() -> None:
+    """Drop every answer `run_root_for` holds, so its next call asks again.
+
+    For a test that changes where its run lives in a way the held answer's own
+    check cannot see; removing, re-cutting or re-branching the tree is seen.
+    """
+    _HELD_RUN_ROOTS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _run_roots_are_held_for_one_test():
+    """Hold `run_root_for`'s answers for one test and no longer."""
+    _HELD_RUN_ROOTS.clear()
+    yield
+    _HELD_RUN_ROOTS.clear()
+
+
+def _stands_on(tree: Path, branch: str) -> bool:
+    """Whether `tree` exists and its HEAD names `branch`, read from its files.
+
+    A linked worktree's `.git` is a file naming its git directory; a main
+    tree's is the directory itself. Anything that cannot be read answers no,
+    which only ever costs a fresh answer from the coordinator.
+    """
+    marker = Path(tree) / ".git"
+    try:
+        if marker.is_dir():
+            git_dir = marker
+        else:
+            text = marker.read_text(encoding="utf-8").strip()
+            if not text.startswith("gitdir:"):
+                return False
+            git_dir = Path(text[len("gitdir:"):].strip())
+            if not git_dir.is_absolute():
+                git_dir = Path(tree) / git_dir
+        head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return head == f"ref: refs/heads/{branch}"
 
 
 def run_dir_for(root: Path, story_id: str = SAMPLE_STORY_ID) -> Path:

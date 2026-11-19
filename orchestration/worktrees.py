@@ -34,6 +34,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import held_answers
+
 #: The configured key naming where worktrees live. Declared in
 #: schemas/harness-config.schema.json, which is what makes it a key the harness
 #: reads rather than one the pre-flight refuses.
@@ -145,20 +147,57 @@ def interpreter_roots(words: Sequence[str | None]) -> list[str]:
     return roots
 
 
+#: The kinds of answer this module holds within a run; see `held_answers`.
+COMMON_DIR = "common git directory"
+MAIN_TREE = "main working tree"
+
+
+def _common_dir(root: Path) -> tuple[Path | None, list[str]]:
+    """The common git directory of the repository the tree at `root` belongs to.
+
+    `git rev-parse --git-common-dir`, resolved against `root` when git answers
+    with a relative path. It answers the per-worktree `.git` file correctly —
+    the common directory is the main tree's `.git` whichever tree is asked —
+    and answers `.git` for an ordinary clone. This is the one asker of that
+    question here: `primary_root` and `_exclude_file` both read it. Where git
+    gives no answer the path is None and the problems are git's own words.
+
+    Within a run the answer is held from git's first answer until the run
+    ends, keyed by the path asked about, and read on both sides of a pause that
+    waits in place. Nothing in that stretch can change it: the common directory
+    is where the repository's `.git` lives, and a run cuts a linked worktree,
+    commits and pushes but never moves, re-creates or converts a repository; a
+    linked worktree reports its main tree's common directory from the moment it
+    exists, so the worktree a run cuts is answered rightly when it is first
+    asked about; a stage's agent is denied `git worktree` and `mv`; and a
+    repository does not move while a run is paused in it. An answer git did not
+    give is not held, so the next reader asks again.
+    """
+    return held_answers.held(COMMON_DIR, str(root), lambda: _ask_common_dir(root))
+
+
+def _ask_common_dir(root: Path) -> tuple[tuple[Path | None, list[str]], bool]:
+    result = _git(root, "rev-parse", "--git-common-dir")
+    answer = result.stdout.strip() if result.returncode == 0 else ""
+    if not answer:
+        fallback = "git could not name the common git directory"
+        return (None, _problems(result, fallback)), False
+    common = Path(answer)
+    if not common.is_absolute():
+        common = root / common
+    return (common, []), True
+
+
 def _exclude_file(root: Path) -> tuple[Path | None, list[str]]:
     """The repository's common exclude file for the tree at `root`.
 
-    Found with `git rev-parse --git-common-dir` resolved against the root, which
-    answers the per-worktree `.git` file correctly — a worktree's own git
-    directory holds no `info/exclude` git reads — and answers `.git` for an
-    ordinary clone. One derivation therefore serves both callers.
+    Under the common git directory `_common_dir` names, which is right for a
+    linked worktree — its own git directory holds no `info/exclude` git reads —
+    and for an ordinary clone alike, so one derivation serves both callers.
     """
-    result = _git(root, "rev-parse", "--git-common-dir")
-    if result.returncode != 0:
-        return None, _problems(result, "git could not name the common git directory")
-    common = Path(result.stdout.strip())
-    if not common.is_absolute():
-        common = root / common
+    common, problems = _common_dir(root)
+    if common is None:
+        return None, problems
     return common / "info" / "exclude", []
 
 
@@ -310,14 +349,23 @@ def primary_root(root: Path) -> Path:
     and some things belong to the repository rather than to a tree of it —
     where its worktrees are created among them, since a tree cut beside
     whichever tree happened to invoke the harness nests one worktree inside
-    another. This is where "which tree is the repository's own" is answered
-    for that question. The durable filing queue asks the same question and
-    reaches its own answer by its own route; this function is not what it
-    calls, and this module names no queue and reaches none.
+    another, and the durable filing queue and its receipt index among them,
+    which the queue's own module finds through this function. This module
+    names no queue and reaches none: the queue's module asks it the question,
+    not the other way round.
 
-    Git is asked for the common directory, which is the primary tree's `.git`
-    whichever tree the question is asked from; a relative answer is resolved
-    against `root`, and that directory's parent is the primary working tree.
+    The common directory comes from `_common_dir`, which is the primary tree's
+    `.git` whichever tree the question is asked from, and that directory's
+    parent is the primary working tree.
+
+    Within a run the answer is held from git's first answer until the run
+    ends, keyed by the path asked about, for the reasons `_common_dir` gives:
+    a run never moves, re-creates or converts the repository it works in, and
+    a stage's agent may not. Its readers in a run are worktree placement — the
+    suite lock among them — and the filing queue and its receipts, which the
+    run's sweeps and the post-story inspection's filing reach. Only the answer
+    that names the primary tree is held; every way of answering with `root`
+    below is asked again by the next reader.
 
     It answers with `root` unchanged wherever git cannot say: a git that
     failed, a directory that is not a repository, an answer that does not
@@ -333,17 +381,13 @@ def primary_root(root: Path) -> Path:
     itself resolves both sides, which is what every worktree comparison in this
     repository's suite already does.
     """
-    common = _git(root, "rev-parse", "--git-common-dir")
-    if common.returncode != 0:
-        return root
-    answer = common.stdout.strip()
-    if not answer:
-        return root
-    git_dir = Path(answer)
-    if not git_dir.is_absolute():
-        git_dir = root / git_dir
-    if not git_dir.is_dir():
-        return root
+    return held_answers.held(MAIN_TREE, str(root), lambda: _ask_primary_root(root))
+
+
+def _ask_primary_root(root: Path) -> tuple[Path, bool]:
+    git_dir, _ = _common_dir(root)
+    if git_dir is None or not git_dir.is_dir():
+        return root, False
     candidate = git_dir.parent
     # A directory beside a git directory is not thereby a working tree: a bare
     # repository's parent is whatever it happens to sit in. Git is asked which
@@ -351,10 +395,10 @@ def primary_root(root: Path) -> Path:
     # itself for it to be the primary working tree.
     toplevel = _git(candidate, "rev-parse", "--show-toplevel")
     if toplevel.returncode != 0 or not toplevel.stdout.strip():
-        return root
+        return root, False
     if Path(toplevel.stdout.strip()).resolve() != candidate.resolve():
-        return root
-    return candidate
+        return root, False
+    return candidate, True
 
 
 def working_trees(root: Path) -> list[tuple[Path, str]]:
