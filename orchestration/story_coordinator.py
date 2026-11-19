@@ -12251,6 +12251,102 @@ def _decision_text(value) -> str:
     return said or "none recorded"
 
 
+#: The record the stage that writes the validation keeps of what it authored,
+#: read here by the fixed name every reader of it uses, and the optional list
+#: in it naming the existing tests a run removed with the criterion each meets
+#: and why. The three field names are the record's; the criteria themselves
+#: are the target's standards' and are held nowhere here.
+TEST_RESULTS_RECORD = "test-results.json"
+REMOVED_TESTS = "removed_tests"
+REMOVED_TEST = "test"
+REMOVED_CRITERION = "criterion"
+REMOVED_REASON = "reason"
+
+
+def removed_tests_recorded(run_dir: Path) -> tuple[list[dict], str]:
+    """The tests the record this run ends with lists as removed, and why the
+    list could not be read where it could not.
+
+    Answers an empty list and no problem where the record is absent, carries
+    no list or carries an empty one, which is every run whose story removed no
+    test. Answers a problem, and no entries, where the record is there and its
+    list cannot be read: a file that cannot be opened or decoded, a record
+    that is not an object, a list that is not a list, or an entry that is not
+    an object carrying the three texts. It raises on nothing, because it feeds
+    a report and nothing routes on it.
+    """
+    path = run_dir / TEST_RESULTS_RECORD
+    if not path.is_file():
+        return [], ""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return [], f"{TEST_RESULTS_RECORD} could not be read ({error})"
+    if not isinstance(record, dict):
+        return [], f"{TEST_RESULTS_RECORD} is not an object"
+    removed = record.get(REMOVED_TESTS)
+    if removed is None:
+        return [], ""
+    if not isinstance(removed, list):
+        return [], f"{REMOVED_TESTS} in {TEST_RESULTS_RECORD} is not a list"
+    for position, entry in enumerate(removed, start=1):
+        if not isinstance(entry, dict) or not all(
+                isinstance(entry.get(field), str)
+                for field in (REMOVED_TEST, REMOVED_CRITERION, REMOVED_REASON)):
+            return [], (f"entry {position} of {REMOVED_TESTS} in "
+                        f"{TEST_RESULTS_RECORD} does not carry the test, the "
+                        f"criterion and the reason as text")
+    return removed, ""
+
+
+def removed_tests_section(run_dir: Path) -> str:
+    """The completion report's account of the existing tests this run removed,
+    each with the criterion it meets and why, in the record's own words.
+
+    Present only where the record this run ends with lists a removal, so the
+    report of a run that removed no test is byte for byte what it was before
+    this section existed. A list that cannot be read is reported in a sentence
+    in the section's place, and anything else that goes wrong here is reported
+    the same way rather than raised: the completion report is a required
+    artifact of every completed run, and nothing added to it may stop it
+    being written. The criterion is rendered as the record states it and is
+    checked against nothing, because the criteria are the target's standards'
+    to state and are held nowhere in the harness.
+    """
+    try:
+        removed, problem = removed_tests_recorded(run_dir)
+        if problem:
+            return (
+                f"## Removed Tests\nThe list of tests this run removed could "
+                f"not be read: {problem}. Read {TEST_RESULTS_RECORD} in the "
+                f"run directory for what it holds.\n\n"
+            )
+        if not removed:
+            return ""
+        lines = [
+            "The existing tests this run removed because its story called for "
+            "removing them, each with the criterion it meets in the "
+            "repository's testing standards and why, as the record the run "
+            "ended with lists them:"
+        ]
+        for entry in removed:
+            # The record's own words with whitespace collapsed, read the way a
+            # decision's values are, so a newline in a reason cannot split one
+            # removal's item in two.
+            lines.append(
+                f"- {_decision_text(entry.get(REMOVED_TEST))}\n"
+                f"  - Criterion: {_decision_text(entry.get(REMOVED_CRITERION))}\n"
+                f"  - Why: {_decision_text(entry.get(REMOVED_REASON))}"
+            )
+        return "## Removed Tests\n" + "\n".join(lines) + "\n\n"
+    except Exception as error:  # noqa: BLE001 - a report never stops completion
+        return (
+            f"## Removed Tests\nThe list of tests this run removed could not "
+            f"be read: {error}. Read {TEST_RESULTS_RECORD} in the run "
+            f"directory for what it holds.\n\n"
+        )
+
+
 def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
               *, config: dict | None = None,
               harness_root: Path | None = None,
@@ -12291,6 +12387,12 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # rule, so the section cannot name a remote the push does not reach.
     remote = git_remote.resolve(target_root, state.branch)
     branch_report = branch_section(remote, state.branch)
+    # The existing tests this run removed, each with the criterion it meets
+    # and why, beside the findings account: present only where the record the
+    # run ends with lists a removal, and a sentence where that list cannot be
+    # read, so it can neither change the report of a run that removed nothing
+    # nor stop the report being written.
+    removed_report = removed_tests_section(run_dir)
     report = (
         f"# {state.story_id} Completion Report\n\n"
         f"## Story\n{title}\n\n"
@@ -12302,10 +12404,11 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
         f"from what each stage invocation reported. cost.json records them "
         f"one by one.\n\n"
         f"## Evidence\n"
-        f"- test-results.json\n"
+        f"- {TEST_RESULTS_RECORD}\n"
         f"- verification/iteration-{state.verification_iterations}.json (passed)\n"
         f"- documentation-report.md\n\n"
         f"{_findings_account_section(account)}"
+        f"{removed_report}"
         f"{branch_report}"
         f"## Next Step\n{next_step}\n"
     )

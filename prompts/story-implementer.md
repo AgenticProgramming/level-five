@@ -27,6 +27,17 @@ This boundary is enforced: the coordinator reads your changed-files record
 after this stage and escalates the run if its created list names a path you
 were declared unable to create.
 
+What is and is not weakening, and what makes a test not needed, are the
+repository standards' to say, injected below; take them from there rather
+than from anything here, and where those standards say nothing about either,
+this paragraph adds nothing to the list above. An existing test your change
+breaks is adapted to the change rather than weakened. A copy of a declared
+value your change broke, rewritten so that it accepts any value, is not
+weakening, as those standards say; retyped to the new value, it is still a
+copy. Removing a test stays the work of the stage that owns validation, and
+only where the story calls for that removal: a test those standards would say
+is not needed is still not yours to remove.
+
 When you finish, write these files to the run directory at {{run_dir}}.
 Ending your turn is how this stage ends — there is no later invocation to
 write them in, and a stage that ends without them has produced nothing:

@@ -2979,6 +2979,27 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "templates/config.yaml, because 'a target meets this key commented in "
         "beside the two existing bounds' is a claim about the template this "
         "repository ships",
+    "test_which_tests_are_not_needed_is_the_standards_to_say.py":
+        "what it resolves live is what its criteria are about and nothing "
+        "else. It loads each shipped workflow through conftest.shipped_workflow "
+        "because the claim is that the prompt of every stage those workflows "
+        "leave free to change a test, and of the stage judging each run, "
+        "points at the testing standards for what makes a test not needed — "
+        "which stages those are, which owns the tests, which category a "
+        "verifier routes a finding to and which output carries the list of "
+        "removed tests are read off those same shipped definitions, because "
+        "that is exactly what each prompt says about its own workflow. It "
+        "reads each of those definitions' applies_when because the claim is "
+        "that the statement every proposer chooses a workflow by turns away "
+        "or claims work removing tests as that workflow's own verifier does. It "
+        "reads prompts/inspector.md, this repository's testing standard "
+        "through the assembler, the starter standard l5-init installs into a "
+        "target it builds, and every shipped schema and orchestration module, "
+        "because the claims are that those texts state the criteria or carry "
+        "no copy of them. A fixture workflow, prompt, standard or schema would "
+        "only say back what the module had just written into it. Every "
+        "absence it asserts of those texts is controlled against a copy with "
+        "the violation planted and put back through the same reading",
     "test_workflow_proposal.py":
         "the workflows it plans under are built and written into roots it "
         "owns; what it resolves live are the shipped declarations that are its "
