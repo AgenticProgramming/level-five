@@ -5837,7 +5837,13 @@ def inspection_declaration(stages: list[dict]) -> dict:
       files the final attempt's held findings and remainder under the
       artifact this names;
     - the report's account, `story_inspection.account_for_the_report`, which
-      reads the same artifacts to say what became of each finding.
+      reads the same artifacts to say what became of each finding;
+    - the judgement log written at completion, `story_inspection.keep_judgements`,
+      which records what the verifications made of each finding left under
+      the artifact this names;
+    - the check of repairs resting on the story's own code, which reads the
+      artifact this names after a verdict to find the fixes it must check
+      against their checkpoint.
 
     The stage loop reads each stage's own declaration rather than this,
     because which stage is about to be entered is exactly what it is deciding
