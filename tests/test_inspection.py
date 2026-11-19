@@ -2205,13 +2205,16 @@ def script_attributes(source: str, module: str) -> set[str]:
 
 def test_the_script_holds_no_decision_of_its_own(tmp_path):
     """Every judgement about scope, dedupe, bounds, identity and filing is the
-    module's: the script names the refusal and the inspection and nothing else.
+    module's: the script names the refusal, the inspection and the module's
+    reading of whether a floor is no floor — decided from the declared range,
+    so the script holds no literal for it — and nothing else.
 
-    The control is a planted script naming a third entry point, which the same
+    The control is a planted script naming another entry point, which the same
     scan reports.
     """
     source = (SCRIPTS / "l5-inspect").read_text(encoding="utf-8")
-    assert script_attributes(source, "inspection") == {"bounds", "inspect"}
+    assert script_attributes(source, "inspection") == {
+        "bounds", "inspect", "no_floor"}
 
     planted = ("import inspection\n\n\n"
                "def main():\n"

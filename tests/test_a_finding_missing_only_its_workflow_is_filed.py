@@ -62,7 +62,20 @@ Every absence asserted here carries a demonstration that it can fail:
     which writes one, on both narrow surfaces and in the broad report;
   * "a finding naming a workflow nothing defines is still dropped" sits beside
     the finding filed in the same inspection, so a module that had stopped
-    filing anything could not pass.
+    filing anything could not pass;
+  * "the supply appends nothing to the body" sits beside the payload built
+    from that same supplied finding, which carries the sentence;
+  * "the finding routed to the judging stage carries no sentence" sits beside
+    the brief the same run filed from that same finding once the verdict left
+    it, which carries it once.
+
+Since story-242 the sentence is appended where a finding becomes a filed
+brief rather than where its workflow is supplied, so each route that files a
+supplied finding — the broad inspection, the post-story inspection and the
+completion filing, a routed finding the verdict left among them — is held to
+carrying it exactly once, and a finding whose body already carries it, as one
+held in a run directory written before the move does, to carrying it once
+rather than twice.
 
 Nothing here reaches a model. Broad inspections are handed a fake runner
 explicitly; the whole-run cases install one in place of the autouse guard
@@ -74,6 +87,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -83,6 +97,7 @@ import brief_filing
 import conftest
 import harness_config
 import inspection
+import outbox
 import schema_validator
 
 from test_inspection import (
@@ -117,10 +132,12 @@ from test_a_brief_names_its_area import (  # noqa: F401 - the same two narrow
 from test_the_post_story_inspection_reports_its_other_outcomes import (
     PRE_STAGE_WORKFLOW,
     SIBLING_FINDING,
+    filing_driven,
     held_record,
     pre_stage_harness,  # noqa: F401 - a fixture this module's cases request
     pre_stage_run,
 )
+from test_inspection_findings_reach_the_story import OWN_FINDING
 from test_brief_fetch import (
     COMMAND_KEY,
     ONE_KEY,
@@ -276,7 +293,7 @@ def test_the_supplied_brief_says_in_its_body_that_the_workflow_was_supplied(
     entries = queued(found)
     supplied_body = entries[WITHOUT]["payload"]["body"]
     assert supplied_body.startswith(written["body"])
-    assert SENTENCE.format(workflow=CONFIGURED) in supplied_body
+    assert supplied_body.count(SENTENCE.format(workflow=CONFIGURED)) == 1
     assert CONFIGURED in supplied_body
 
     assert entries[WITH]["payload"]["body"] == named["body"]
@@ -460,7 +477,16 @@ def test_a_finding_that_named_its_workflow_comes_back_from_the_supply_untouched(
 
 def test_the_supply_leaves_what_the_invocation_wrote_as_it_wrote_it():
     """A new finding rather than an edit of the one it was handed, so what the
-    invocation wrote stays readable beside what was supplied into it."""
+    invocation wrote stays readable beside what was supplied into it.
+
+    Since story-242 the supply adds the workflow and the mark and nothing
+    else: the body is the Inspector's, exactly, because a finding routed to
+    the stage that judges the story's change reaches it in the Inspector's
+    own words. The sentence saying the workflow was supplied is written for
+    someone planning a brief, and is appended where the finding becomes one.
+    The control for the body's absence of it is that same supplied finding
+    made into a filed brief's payload, which carries it.
+    """
     written = without_workflow()
     supplied = inspection.with_supplied_workflow(written, CONFIGURED)
 
@@ -469,9 +495,73 @@ def test_the_supply_leaves_what_the_invocation_wrote_as_it_wrote_it():
     assert supplied is not written
     assert supplied[WORKFLOW] == CONFIGURED
     assert supplied[SUPPLIED] is True
-    assert supplied["body"].startswith(written["body"])
-    assert SENTENCE.format(workflow=CONFIGURED) in supplied["body"]
+    assert supplied["body"] == written["body"]
+    assert {key: value for key, value in supplied.items()
+            if key not in (WORKFLOW, SUPPLIED)} == written
+    assert SENTENCE.format(workflow=CONFIGURED) not in supplied["body"]
     assert schema_validator.validate(supplied, BRIEF_SCHEMA) == []
+
+    filed = inspection.payload(supplied, A_SCOPE)
+    assert SENTENCE.format(workflow=CONFIGURED) in filed["body"]
+
+
+# ==========================================================================
+# 3a. Where the sentence is appended: where a finding becomes a filed brief
+# ==========================================================================
+
+
+#: The scope a payload is built under in the cases below. Which scope it is
+#: decides nothing about the sentence; one is needed because the payload
+#: carries where the brief came from.
+A_SCOPE = inspection.Scope(path="src/", kind=inspection.SOURCE)
+
+
+def sentence_count(body: str, workflow: str = CONFIGURED) -> int:
+    """How many times a body carries the supplied-workflow sentence."""
+    return body.count(SENTENCE.format(workflow=workflow))
+
+
+def test_a_supplied_findings_payload_carries_the_sentence_once_after_its_body():
+    """Appended, once, after what the Inspector wrote; and the finding the
+    payload was built from is left as it was handed over.
+
+    The control for "a finding that named its own workflow gets no sentence"
+    is the supplied finding beside it, whose payload does carry it.
+    """
+    supplied = inspection.with_supplied_workflow(without_workflow(), CONFIGURED)
+    handed = dict(supplied)
+    named = brief(workflow=NAMED_BY_THE_FINDING)
+
+    body = inspection.payload(supplied, A_SCOPE)["body"]
+    assert body.startswith(supplied["body"])
+    assert sentence_count(body) == 1
+    assert body.rstrip().endswith(SENTENCE.format(workflow=CONFIGURED))
+    assert supplied == handed
+
+    assert inspection.payload(named, A_SCOPE)["body"] == named["body"]
+    assert sentence_count(inspection.payload(named, A_SCOPE)["body"],
+                          NAMED_BY_THE_FINDING) == 0
+
+
+def test_a_finding_whose_body_already_carries_the_sentence_is_filed_with_it_once():
+    """A finding held in a run directory written before story-242 already
+    carries the sentence the supply used to append, and a resumed run's filing
+    reads it: it is filed with the sentence once rather than twice.
+
+    The control is the same finding without the sentence, whose payload gains
+    exactly one — so once is the body already carrying it rather than a
+    payload that never appends.
+    """
+    supplied = inspection.with_supplied_workflow(without_workflow(), CONFIGURED)
+    carrying = {**supplied, "body": supplied["body"] + "\n\n"
+                + SENTENCE.format(workflow=CONFIGURED)}
+
+    assert sentence_count(
+        inspection.payload(carrying, A_SCOPE)["body"]) == 1
+    assert inspection.payload(carrying, A_SCOPE)["body"] == carrying["body"]
+    assert sentence_count(
+        inspection.payload(supplied, A_SCOPE)["body"]) == 1
+    assert sentence_count(supplied["body"]) == 0
 
 
 # ==========================================================================
@@ -664,6 +754,33 @@ def test_the_post_story_report_gives_a_supplied_brief_a_line_before_the_summary(
     assert ordered.index(said[0]) < ordered.index(summary_of(target)), ordered
 
 
+def test_the_post_story_inspection_files_a_supplied_brief_with_the_sentence_once(
+        tmp_path, harness, monkeypatch):
+    """The brief the post-story inspection files carries the sentence once,
+    after the Inspector's own words — appended where it became a brief, which
+    is the one place every route reaches."""
+    target = a_target(tmp_path, "post-story-files-the-sentence-once")
+    written = unnamed_finding(1)
+    code, inspector = narrow_run_with(target, harness, monkeypatch,
+                                      findings=[written])
+
+    assert code == 0
+    assert inspector.invocations, "the inspection was never attempted"
+    entries = [entry for entry in queued_in(target)
+               if entry["payload"]["slug"] == written["slug"]]
+    assert len(entries) == 1, queued_in(target)
+    body = entries[0]["payload"]["body"]
+    workflow = entries[0]["payload"][WORKFLOW]
+    assert body.startswith(written["body"])
+    assert body.count(SENTENCE.format(workflow=workflow)) == 1
+
+
+def queued_in(target: Path) -> list[dict]:
+    """Every entry the target's queue holds, read as the sweep reads them."""
+    return [json.loads(path.read_text(encoding="utf-8"))
+            for path in outbox.entry_files(outbox.queue_dir(target))]
+
+
 def test_a_post_story_inspection_whose_findings_named_their_workflow_says_nothing(
         tmp_path, harness, monkeypatch):
     """The control for the absence above.
@@ -730,12 +847,79 @@ def test_a_finding_held_for_a_runs_completion_is_filed_with_its_workflow_supplie
     assert len(run.queue) == 1, run.queue
     payload = run.queue[0]["payload"]
     assert payload[WORKFLOW] == PRE_STAGE_WORKFLOW["name"]
-    assert SENTENCE.format(workflow=PRE_STAGE_WORKFLOW["name"]) in \
-        payload["body"]
+    assert payload["body"].count(
+        SENTENCE.format(workflow=PRE_STAGE_WORKFLOW["name"])) == 1
 
     lines = supplied_lines(run)
     assert len(lines) == 1, run.messages
     assert BESIDE_THE_CHANGE["slug"] in lines[0], lines[0]
+
+
+#: A finding about the story's own change with its workflow taken off: the
+#: pre-stage inspection routes this one to the stage that judges the change
+#: rather than holding it, and a passing verdict that does not act on it
+#: leaves it to be filed at the run's completion.
+ABOUT_THE_CHANGE = {key: value for key, value in OWN_FINDING.items()
+                    if key != WORKFLOW}
+
+
+def test_a_routed_finding_reaches_the_judging_stage_in_the_inspectors_words(
+        tmp_path, pre_stage_harness):
+    """What the judging stage is given is the finding as the Inspector wrote
+    it, with the supplied workflow and its mark beside it and nothing appended
+    to its body; and the brief the verdict leaves it to become carries the
+    sentence once.
+
+    The two halves are each other's control: the sentence absent from the
+    routed finding is present in the brief filed from that same finding by
+    the same run, so the absence is where it was appended rather than a run
+    that appends nothing.
+    """
+    run = pre_stage_run(tmp_path, pre_stage_harness, "routed-without-a-workflow",
+                        findings=[ABOUT_THE_CHANGE])
+
+    assert run.code == 0
+    assert run.inspector.invocations, "the inspection was never attempted"
+
+    configured = PRE_STAGE_WORKFLOW["name"]
+    routed = run.findings_record(1)["findings"]
+    assert routed == [{**ABOUT_THE_CHANGE, WORKFLOW: configured,
+                       SUPPLIED: True}], routed
+    assert SENTENCE.format(workflow=configured) not in routed[0]["body"]
+
+    assert len(run.queue) == 1, run.queue
+    payload = run.queue[0]["payload"]
+    assert payload["slug"] == ABOUT_THE_CHANGE["slug"]
+    assert payload["body"].startswith(ABOUT_THE_CHANGE["body"])
+    assert payload["body"].count(SENTENCE.format(workflow=configured)) == 1
+
+
+def test_a_held_finding_already_carrying_the_sentence_is_filed_with_it_once(
+        tmp_path, pre_stage_harness):
+    """A run directory written before story-242 holds supplied findings whose
+    bodies already carry the sentence, and a resumed run's completion filing
+    files them: once, not twice.
+
+    The control is the finding held beside it, supplied and marked the same
+    way and carrying no sentence, which the same filing files with one.
+    """
+    configured = PRE_STAGE_WORKFLOW["name"]
+    sentence = SENTENCE.format(workflow=configured)
+    marked = {**BESIDE_THE_CHANGE, WORKFLOW: configured, SUPPLIED: True}
+    already = {**marked, "slug": "zzz-held-before-the-sentence-moved",
+               "body": marked["body"] + "\n\n" + sentence}
+
+    target_root, _run_dir = filing_driven(
+        tmp_path, pre_stage_harness, "held-carrying-the-sentence",
+        findings=(already, marked))
+
+    bodies = {entry["payload"]["slug"]: entry["payload"]["body"]
+              for entry in queued_in(target_root)}
+    assert sorted(bodies) == sorted([already["slug"], marked["slug"]])
+    assert bodies[already["slug"]] == already["body"]
+    assert bodies[already["slug"]].count(sentence) == 1
+    assert bodies[marked["slug"]].startswith(marked["body"])
+    assert bodies[marked["slug"]].count(sentence) == 1
 
 
 def test_a_completion_filing_whose_finding_named_its_workflow_says_nothing(

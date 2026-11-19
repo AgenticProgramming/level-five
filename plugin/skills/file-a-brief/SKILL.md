@@ -176,6 +176,11 @@ from what the system does instead.
    as it is: it names the kind, the items and the file to record it in, and
    nothing was held back on its account.
 
+   If the entry point says, beneath the key, that the brief was filed over a
+   terminal failure, pass that line on as it is: the local queue held that key
+   failed, and filing it again overwrote the failed entry's attempts and last
+   error, which were the only record of why filing it kept failing.
+
 Nothing you file here reaches a tracker by itself, and nothing about a brief
 already filed is changed by filing another. Say that plainly rather than
 implying the work has been picked up.

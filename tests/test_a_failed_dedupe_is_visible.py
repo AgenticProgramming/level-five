@@ -42,7 +42,18 @@ Every absence asserted here carries a demonstration that it can fail:
   * "the declaration accepts the record" sits beside the same record with a
     dedupe_ran that is not a boolean, which the same declaration reports;
   * "the report says dedupe failed outside the per-scope lines" sits beside the
-    same report with the same scope answered, which prints no such block.
+    same report with the same scope answered, which prints no such block;
+  * "a call leaving either boolean out writes no record" sits beside the same
+    writer given both, which writes one carrying both;
+  * "a record of an inspection that made no invocation carries no floor" sits
+    beside the record of one that did, on the same path through the same
+    writer, which carries the floor it resolved.
+
+Since story-242 the record's other boolean, `inspection_made`, is held on the
+same terms as `dedupe_ran`: both are on every record an inspection writes, in
+either mode and on every path that writes one, the run-time writer cannot be
+called without them, and neither answers true for an inspection that asked no
+filed query or made no invocation.
 
 Nothing here reaches a model: the fake runner both modes are driven against is
 `tests/test_an_inspection_records_what_it_cost.py`'s, whose autouse guard fails
@@ -55,14 +66,19 @@ import contextlib
 import io
 from pathlib import Path
 
+import pytest
+
 import conftest
 import filed_query
+import harness_config
 import inspection
 import story_coordinator
 import story_inspection
 
+import test_the_post_story_inspection_reports_its_other_outcomes as reports
 from test_an_inspection_records_what_it_cost import (  # noqa: F401 - shared
     ROOMY_CAP,                                        # idioms and fixtures
+    SEVERITY_ENUM,
     STORY_ID,
     broad_inspection,
     build_target,
@@ -75,6 +91,9 @@ from test_an_inspection_records_what_it_cost import (  # noqa: F401 - shared
     records,
     routed_logs,
     run_dir_of,
+)
+from test_the_post_story_inspection_reports_its_other_outcomes import (  # noqa: F401
+    pre_stage_harness,
 )
 
 #: What the two filed-query commands this module writes say and where they are
@@ -99,12 +118,14 @@ SCOPE_LABEL = story_inspection.ORIGIN.format(story_id=STORY_ID)
 DEDUPE_RAN = "dedupe_ran"
 
 
-def target_asking(tmp_path: Path, name: str, command: str) -> Path:
+def target_asking(tmp_path: Path, name: str, command: str,
+                  **departures) -> Path:
     """A target whose inspections ask `command` what is already filed.
 
     The command is written before the target is built, so it is committed with
     everything else and is there when the run reaches it — the query an
     inspection actually makes rather than one installed underneath a run.
+    `departures` is whatever else the target's configuration departs in.
     """
     root = tmp_path / name
     script = root / QUERY_COMMAND
@@ -112,7 +133,8 @@ def target_asking(tmp_path: Path, name: str, command: str) -> Path:
     script.write_text(command, encoding="utf-8")
     script.chmod(0o755)
     return build_target(root, **{story_inspection.MAX_FILES_KEY: ROOMY_CAP,
-                                 filed_query.COMMAND_KEY: QUERY_COMMAND})
+                                 filed_query.COMMAND_KEY: QUERY_COMMAND,
+                                 **departures})
 
 
 def inspection_lines(target: Path) -> list[str]:
@@ -311,6 +333,243 @@ def test_the_declaration_reports_a_record_whose_field_is_not_a_boolean(
     reported = problems_with({**record, DEDUPE_RAN: "no"})
     assert reported, "the declaration accepts a field of the wrong type"
     assert any(DEDUPE_RAN in problem for problem in reported), reported
+
+
+# ==========================================================================
+# Both booleans on every record an inspection writes, and neither a vacuous
+# true
+#
+# Since story-242 a record cannot be written without `dedupe_ran` and
+# `inspection_made`, on any path that writes one, and neither answers true for
+# an inspection that asked no filed query or made no invocation. The two
+# derivations are asserted on constructed reports, the broad record through
+# `inspection.record` over one, the run-time writer through the call itself,
+# and every path a run-time inspection writes its record on through a run.
+# ==========================================================================
+
+
+#: The other boolean an inspection record carries, and the floor it carries
+#: where one was resolved — named once here for the reason `DEDUPE_RAN` is.
+INSPECTION_MADE = "inspection_made"
+FLOOR = "min_severity"
+
+#: What the preparation this module breaks says, distinctive so the line it
+#: produces is traceable to the break.
+BROKEN = "zzz the preparation this test broke"
+
+
+def test_a_report_holding_no_dedupe_entries_did_not_run_dedupe():
+    """An inspection that asked no filed query did not run dedupe, and the
+    vacuous true an empty list gives would say it had.
+
+    The controls are the same report holding one answered query, which did
+    run, and holding an answered one beside an unanswered one, which did not.
+    """
+    answered = inspection.Dedupe(scope=A_SCOPE, ran=True, known=0)
+    unanswered = inspection.Dedupe(scope=A_SCOPE, ran=False, reason=A_REASON)
+
+    assert inspection.Report().dedupe_ran is False
+    assert inspection.Report(dedupe=(answered,)).dedupe_ran is True
+    assert inspection.Report(dedupe=(answered, unanswered)).dedupe_ran is False
+
+
+def test_a_report_of_an_inspection_that_invoked_nothing_was_not_made():
+    """Nothing was invoked, so nothing produced a report, and the vacuous true
+    "no invocation failed to deliver" gives would say an inspection nobody
+    invoked was made.
+
+    The controls are the same report of one invocation that delivered, which
+    was made, and of one whose invocation produced no findings artifact, which
+    was not.
+    """
+    no_artifact = inspection.Drop(inspection.NO_ARTIFACT, "both invocations")
+
+    assert inspection.Report().inspection_made is False
+    assert inspection.Report(invocations=1).inspection_made is True
+    assert inspection.Report(invocations=2,
+                             dropped=(no_artifact,)).inspection_made is False
+
+
+def test_the_broad_record_of_an_inspection_that_invoked_nothing_says_neither(
+        tmp_path):
+    """The broad record states both on the line it writes, taken from the
+    report: an inspection that invoked nothing and asked nothing records false
+    for each, and no floor, because it resolved none.
+
+    The control is the record of a report that invoked once, asked a query
+    that answered and resolved a floor, written by the same call into a target
+    built the same way, which records true for each and that floor.
+    """
+    nothing = build_target(tmp_path / "broad-invoked-nothing",
+                           **{story_inspection.MAX_FILES_KEY: ROOMY_CAP})
+    inspection.record(nothing, harness_config.load_config(nothing),
+                      inspection.Report())
+    record = one_record(nothing)
+    assert record[DEDUPE_RAN] is False
+    assert record[INSPECTION_MADE] is False
+    assert record["invocations"] == 0
+    assert FLOOR not in record
+    assert problems_with(record) == [], record
+
+    floor = min(SEVERITY_ENUM)
+    once = build_target(tmp_path / "broad-invoked-once",
+                        **{story_inspection.MAX_FILES_KEY: ROOMY_CAP})
+    inspection.record(once, harness_config.load_config(once), inspection.Report(
+        invocations=1, min_severity=floor,
+        dedupe=(inspection.Dedupe(scope=A_SCOPE, ran=True, known=0),)))
+    control = one_record(once)
+    assert control[DEDUPE_RAN] is True
+    assert control[INSPECTION_MADE] is True
+    assert control[FLOOR] == floor
+    assert problems_with(control) == [], control
+
+
+#: What every inspection record also states, so the writer can be called the
+#: way a caller that made no invocation calls it.
+ZERO_COUNTS = {"findings": 0, "filed": 0, "dropped": 0, "scope_files": 0,
+               "invocations": 0}
+
+
+@pytest.mark.parametrize("left_out", (DEDUPE_RAN, INSPECTION_MADE))
+def test_the_inspection_record_writer_cannot_leave_either_boolean_out(
+        tmp_path, left_out):
+    """The writer of a run-time inspection record refuses a call that leaves
+    either boolean out, or states it as anything but a boolean, and the writer
+    of the run-time module's other records refuses to write an inspection
+    record at all — so no call writes one lacking either.
+
+    The absence of any record from those calls has its control in the same
+    test: the same writer, given both, writes a record carrying both.
+    """
+    writer = story_inspection._say_inspection
+    given = {DEDUPE_RAN: False, INSPECTION_MADE: False}
+    del given[left_out]
+
+    with pytest.raises(TypeError):
+        writer(tmp_path, "left out", **ZERO_COUNTS, **given)
+    with pytest.raises(TypeError):
+        writer(tmp_path, "stated as absent", **ZERO_COUNTS, **given,
+               **{left_out: None})
+    with pytest.raises(TypeError):
+        story_inspection._say(tmp_path, "through the other writer",
+                              kind=inspection.INSPECTION_EVENT)
+    assert story_coordinator.load_history(tmp_path) == []
+
+    writer(tmp_path, "both stated", **ZERO_COUNTS,
+           **{DEDUPE_RAN: False, INSPECTION_MADE: False})
+    (entry,) = story_coordinator.load_history(tmp_path)
+    assert entry[DEDUPE_RAN] is False
+    assert entry[INSPECTION_MADE] is False
+
+
+def breaks_the_preparation(monkeypatch) -> None:
+    """The preparation both run-time inspections reach an invocation through
+    made to raise, so the inspection takes the path that records it could not
+    run."""
+    def raises(*_arguments, **_keywords):
+        raise RuntimeError(BROKEN)
+    monkeypatch.setattr(story_inspection, "_prepare", raises)
+
+
+def inspection_entries(run_dir: Path) -> list[dict]:
+    """The run's structured history entries of the inspection's own kind."""
+    return [entry for entry in story_coordinator.load_history(run_dir)
+            if entry["event"] == inspection.INSPECTION_EVENT]
+
+
+def resolved_floor(target: Path) -> int:
+    bound, problem = inspection.bounds(harness_config.load_config(target))
+    assert bound is not None, problem
+    return bound.min_severity
+
+
+def states_both_and_a_floor_only_where_resolved(entries: list[dict],
+                                                made: bool,
+                                                floor: int | None) -> None:
+    """One inspection record, carrying both booleans as booleans; true for an
+    inspection that was made and false for each on every path that made no
+    invocation; and the floor exactly where one was resolved."""
+    assert len(entries) == 1, entries
+    (entry,) = entries
+    for name in (DEDUPE_RAN, INSPECTION_MADE):
+        assert isinstance(entry.get(name), bool), (name, entry)
+    assert entry[INSPECTION_MADE] is made, entry
+    if made:
+        assert entry[FLOOR] == floor, entry
+    else:
+        assert entry[DEDUPE_RAN] is False, entry
+        assert FLOOR not in entry, entry
+
+
+#: Every path a post-story inspection writes its record on, as what the
+#: target's configuration departs in, what is broken before the run, and
+#: whether the inspection was made. The made path is the control for the
+#: others' false booleans and absent floor.
+POST_STORY_PATHS = {
+    "made": ({}, None, True),
+    "an-unusable-file-cap": ({story_inspection.MAX_FILES_KEY: "lots"}, None,
+                             False),
+    "refused-bounds": ({inspection.MIN_SEVERITY_KEY: "zzz-not-a-severity"},
+                       None, False),
+    "could-not-run": ({}, breaks_the_preparation, False),
+}
+
+
+@pytest.mark.parametrize("path", sorted(POST_STORY_PATHS))
+def test_every_post_story_record_states_both_booleans(
+        path, tmp_path, harness, monkeypatch):
+    """On every path, in the run's own history and on the committed record
+    alike."""
+    departures, breaking, made = POST_STORY_PATHS[path]
+    target = target_asking(tmp_path, f"post-story-{path}", ANSWERS,
+                           **departures)
+    if breaking is not None:
+        breaking(monkeypatch)
+
+    code, inspector, _runner = narrow_run(target, harness, monkeypatch,
+                                          findings=[finding()])
+
+    assert code == 0
+    assert bool(inspector.invocations) is made
+    floor = resolved_floor(target) if made else None
+    states_both_and_a_floor_only_where_resolved(
+        inspection_entries(run_dir_of(target)), made, floor)
+    record = one_record(target)
+    states_both_and_a_floor_only_where_resolved([record], made, floor)
+    if made:
+        assert record[DEDUPE_RAN] is True
+    assert problems_with(record) == [], record
+
+
+#: The same, for the inspection made before the judging stage.
+PRE_STAGE_PATHS = {
+    "made": ({}, None, True),
+    "an-unusable-file-cap": ({story_inspection.MAX_FILES_KEY: "lots"}, None,
+                             False),
+    "refused-bounds": ({inspection.MIN_SEVERITY_KEY: "zzz-not-a-severity"},
+                       None, False),
+    "could-not-run": ({}, breaks_the_preparation, False),
+}
+
+
+@pytest.mark.parametrize("path", sorted(PRE_STAGE_PATHS))
+def test_every_pre_stage_record_states_both_booleans(
+        path, tmp_path, pre_stage_harness, monkeypatch):
+    """The other run-time inspection, on every path it writes a record on."""
+    departures, breaking, made = PRE_STAGE_PATHS[path]
+    if breaking is not None:
+        breaking(monkeypatch)
+
+    run = reports.pre_stage_run(tmp_path, pre_stage_harness,
+                                f"pre-stage-{path}",
+                                findings=[reports.SIBLING_FINDING],
+                                **departures)
+
+    assert run.code == 0
+    assert bool(run.inspector.invocations) is made
+    states_both_and_a_floor_only_where_resolved(
+        inspection_entries(run.run_dir), made,
+        resolved_floor(run.target) if made else None)
 
 
 # ==========================================================================

@@ -90,6 +90,7 @@ import workflow_selection
 
 import test_inspection as producer
 import test_no_target_stack_in_harness_source as scan_module
+import test_a_refile_over_a_failure_is_reported as refile
 
 REPO_ROOT = Path(brief_filing.__file__).resolve().parents[1]
 
@@ -369,15 +370,17 @@ def test_the_filing_path_hashes_nothing_and_reaches_the_queue_one_way():
     `entry_path` and `read_entry` leaving this set says. Since story-227 the
     filing also names the state a single-key read answers where the entry
     could not be judged, and the reader that names the shape's file for it,
-    so it refuses rather than filing over an entry it could not judge. The
-    controls are below.
+    so it refuses rather than filing over an entry it could not judge. Since
+    story-242 it also names the failed state, read to say a brief was filed
+    over a terminal failure — evidence that decides nothing. The controls are
+    below.
     """
     filing_source = Path(brief_filing.__file__).read_text(encoding="utf-8")
     identity_source = Path(story_brief.__file__).read_text(encoding="utf-8")
 
     assert producer.outbox_attributes(filing_source) == {
         "identity_key", "enqueue", "queue_dir", "local_state",
-        "LANDED", "PENDING", "UNJUDGED", "entry_shape_problem",
+        "LANDED", "PENDING", "UNJUDGED", "entry_shape_problem", "FAILED",
     }
     assert producer.outbox_attributes(identity_source) == set()
     for source in (filing_source, identity_source):
@@ -618,6 +621,45 @@ def test_a_brief_the_local_queue_holds_failed_is_filed_again(tmp_path, target,
     assert outcome.outcome == FILED
     assert outcome.key == first.key
     assert [entry["state"] for entry in entries(target)] == [PENDING]
+
+
+def test_a_brief_filed_over_a_failed_entry_is_reported_beneath_its_key(
+        tmp_path, harness):
+    """The filing overwrites the failed entry's attempts and its last error —
+    the only record of why filing that identity kept failing — so the report
+    says so, on the line beneath the key it was filed under.
+
+    The failed entry is planted through the queue's own transitions, with the
+    refusing transport the refile module drives every failed entry with,
+    rather than written into the queue by hand. The control is the same brief
+    filed into a target whose queue held nothing for it: filed under the same
+    key, its outcome carries no mark and its report is the refile report
+    without that one line.
+    """
+    answers = producer.answering_query(tmp_path)
+    held_failed = producer.target_repository(tmp_path, name="holds-it-failed")
+    planted = refile.refused_for(held_failed, a_brief())
+    fresh = producer.target_repository(tmp_path, name="holds-nothing")
+
+    refiled = filing(a_brief(), held_failed, harness, command=answers)
+    first_time = filing(a_brief(), fresh, harness, command=answers)
+
+    assert refiled.outcome == first_time.outcome == FILED
+    assert refiled.key == first_time.key == planted == key_of(a_brief())
+    assert refiled.refiled_over_failure is True
+    assert first_time.refiled_over_failure is False
+    assert [entry["state"] for entry in entries(held_failed)] == [PENDING]
+
+    said = report_text(refiled).splitlines()
+    plain = report_text(first_time).splitlines()
+    beneath = [index + 1 for index, line in enumerate(said)
+               if refiled.key in line]
+    assert len(beneath) == 1, said
+    added = [line for line in said if line not in plain]
+    assert added == [said[beneath[0]]], (said, plain)
+    assert added[0].startswith(" "), added
+    assert FAILED in added[0], added
+    assert [line for line in plain if FAILED in line] == [], plain
 
 
 def test_the_three_already_filed_outcomes_are_distinguishable(tmp_path,

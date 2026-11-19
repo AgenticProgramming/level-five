@@ -210,11 +210,11 @@ FILED_COMMIT_SUBJECT = (
 )
 
 #: The drop reasons that name something other than a finding the invocation
-#: produced, so a count of findings does not count them: an invocation that
-#: wrote no artifact at all, and an area suggestion the reader refused — a
-#: suggestion reaches no brief and is not a finding whether or not it was
-#: usable.
-NOT_A_FINDING = (inspection.NO_ARTIFACT, inspection.UNUSABLE_SUGGESTION)
+#: produced. Declared in the inspection module beside the drop vocabulary it
+#: names, and only named here: the count rule is `inspection.counts`, which the
+#: broad record and both run-time records share, so this module holds no
+#: derivation of its own.
+NOT_A_FINDING = inspection.NOT_A_FINDING
 
 
 # --------------------------------------------------------------------------
@@ -494,17 +494,8 @@ def cap_paths(found: Expansion, cap: int):
 # --------------------------------------------------------------------------
 
 
-def _say(run_dir: Path, message: str, *, findings: int | None = None,
-         filed: int | None = None, dropped: int | None = None,
-         cost_usd: float | None = None, scope_files: int | None = None,
-         invocations: int | None = None,
-         dedupe_ran: bool | None = None,
-         inspection_made: bool | None = None,
-         kind: str = INSPECTION_EVENT,
-         routed: int | None = None,
-         acted_on: int | None = None,
-         duration_seconds: float | None = None) -> str:
-    """Append the inspection's record through the coordinator's shared append.
+def _append(run_dir: Path, message: str, *, kind: str, **fields) -> str:
+    """Append one record through the coordinator's shared append.
 
     Returns "" where the append returned, and the exception's text where the
     guard below swallowed one. The append writes events.log and the run's
@@ -516,32 +507,15 @@ def _say(run_dir: Path, message: str, *, findings: int | None = None,
     written and untracked.
 
     Every value goes through that one call, so events.log, the run's structured
-    history and the cross-run log stay one write path and not three. The cost,
-    the scope size and the invocation count are passed beside the three counts
-    and are omitted when absent on exactly the terms those three already are —
-    which is how an invocation that reported no cost records that it reported
-    none rather than recording a zero.
+    history and the cross-run log stay one write path and not three. A field
+    passed as None is omitted on the append's own terms — which is how an
+    invocation that reported no cost records that it reported none rather than
+    recording a zero, and how a record that resolved no floor states none.
 
-    `dedupe_ran` is not on those terms and is passed by every inspection call:
-    it is a boolean, so absence would mean either false or a record written
-    before the field existed, and a record that cannot say which is a record
-    nobody can query for the runs that inspected without dedupe.
-
-    `inspection_made` is on exactly those terms and for exactly that reason,
-    and is likewise passed by every inspection call, including the ones that
-    made no invocation at all and so pass false. What a false records is the
-    case this record could not previously be asked about: an inspection whose
-    invocations produced no findings artifact recorded zero findings, and zero
-    findings is what an inspection that looked and found nothing records.
-    Neither boolean is passed by the accounting or the filing at completion,
-    which are not inspections and ask neither question.
-
-    `kind` defaults to the inspection's own event and is overridden by the two
-    other records this module writes: the accounting after the verdict, which
-    carries `routed` and `acted_on` and no cost, no invocation count and no
-    dedupe verdict — it made no invocation and asked no query — and the filing
-    at completion under FILED_EVENT, which carries `filed` and `dropped` and
-    nothing else.
+    Reached only through the two writers below — `_say_inspection` for an
+    inspection record, `_say` for the accounting and the filing — so what an
+    inspection record must carry is decided where it is written rather than
+    left to whoever calls this.
 
     Imported inside the body, the idiom the queue module already uses for its
     own coordinator import: the coordinator imports this module, and a
@@ -550,28 +524,90 @@ def _say(run_dir: Path, message: str, *, findings: int | None = None,
     an inspection that must not stop a run.
     """
     try:
-        from story_coordinator import INSPECTION_OPERATION, append_event
+        from story_coordinator import append_event
 
-        # The duration and the operation name travel together, or not at all:
-        # an inspection record carrying a duration is the observation the
-        # cross-run duration log records, and one carrying none — a
-        # configuration it could not obey, nothing in scope — is not.
-        timing = ({"duration_seconds": duration_seconds,
-                   "operation": INSPECTION_OPERATION}
-                  if duration_seconds is not None else {})
-        append_event(
-            Path(run_dir), message, kind=kind,
-            findings=findings, filed=filed, dropped=dropped,
-            mode=MODE if kind == INSPECTION_EVENT else None,
-            cost_usd=cost_usd, scope_files=scope_files,
-            invocations=invocations, dedupe_ran=dedupe_ran,
-            inspection_made=inspection_made,
-            routed=routed, acted_on=acted_on,
-            **timing,
-        )
+        append_event(Path(run_dir), message, kind=kind, **fields)
     except Exception as error:  # noqa: BLE001 - reporting may not become the failure
         return str(error) or error.__class__.__name__
     return ""
+
+
+def _say_inspection(run_dir: Path, message: str, *, dedupe_ran: bool,
+                    inspection_made: bool, findings: int, filed: int,
+                    dropped: int, scope_files: int, invocations: int,
+                    cost_usd: float | None = None,
+                    min_severity: int | None = None,
+                    duration_seconds: float | None = None) -> str:
+    """Write one inspection record, which cannot leave either boolean out.
+
+    The one writer of an inspection's own record, on every path that writes
+    one — an inspection that was made, one that could not run, one whose file
+    cap or bounds could not be used, one with nothing in scope. `dedupe_ran`
+    and `inspection_made` have no default and are refused unless each is a
+    boolean, so no call can write a record that leaves either out: each field
+    exists only to say its answer, a boolean has a false to say, and absence
+    would mean either false or a record written before the field existed. A
+    caller holding a report derives both from it — `Report.dedupe_ran` and
+    `Report.inspection_made`, each false for an inspection that asked nothing
+    or invoked nothing — and a caller that made no invocation states false for
+    both.
+
+    The cost, the scope size, the invocation count and the floor are passed
+    beside the three counts. `min_severity` is the floor the inspection ran
+    under, the one value its bounds resolved, and None where it resolved none
+    — so a record of an inspection that never got that far states no floor.
+
+    Returns what `_append` returned, so a caller that goes on to commit the
+    record can hand `commit_record` the cause of a record never written.
+    """
+    for name, value in (("dedupe_ran", dedupe_ran),
+                        ("inspection_made", inspection_made)):
+        if not isinstance(value, bool):
+            raise TypeError(
+                f"an inspection record states {name} as a boolean, and "
+                f"{value!r} is not one"
+            )
+    from story_coordinator import INSPECTION_OPERATION
+
+    # The duration and the operation name travel together, or not at all: an
+    # inspection record carrying a duration is the observation the cross-run
+    # duration log records, and one carrying none — a configuration it could
+    # not obey, nothing in scope — is not.
+    timing = ({"duration_seconds": duration_seconds,
+               "operation": INSPECTION_OPERATION}
+              if duration_seconds is not None else {})
+    return _append(
+        run_dir, message, kind=INSPECTION_EVENT,
+        findings=findings, filed=filed, dropped=dropped, mode=MODE,
+        cost_usd=cost_usd, scope_files=scope_files, invocations=invocations,
+        dedupe_ran=dedupe_ran, inspection_made=inspection_made,
+        min_severity=min_severity, **timing,
+    )
+
+
+def _say(run_dir: Path, message: str, *, kind: str,
+         filed: int | None = None, dropped: int | None = None,
+         routed: int | None = None, acted_on: int | None = None,
+         min_severity: int | None = None) -> str:
+    """Write one of the two records this module writes that are not
+    inspections: the accounting after the verdict, and the filing at
+    completion.
+
+    The accounting carries `routed` and `acted_on` and no cost, no invocation
+    count and no dedupe verdict — it made no invocation and asked no query.
+    The filing at completion, under FILED_EVENT, carries `filed` and `dropped`
+    and the floor it applied where it resolved one. Neither is an inspection,
+    so neither carries `dedupe_ran` or `inspection_made`; an inspection record
+    is `_say_inspection`'s, and this refuses to write one, so the only writer
+    of an inspection record is the one that cannot leave either boolean out.
+    """
+    if kind == INSPECTION_EVENT:
+        raise TypeError(
+            "an inspection record is written by _say_inspection, which states "
+            "dedupe_ran and inspection_made"
+        )
+    return _append(run_dir, message, kind=kind, filed=filed, dropped=dropped,
+                   routed=routed, acted_on=acted_on, min_severity=min_severity)
 
 
 def _announce(run_dir: Path, story_id: str, scope_files: int, *,
@@ -593,7 +629,7 @@ def _announce(run_dir: Path, story_id: str, scope_files: int, *,
     which words it: a second announcer would be a second place to keep the
     wording in step with.
 
-    Imported inside the body and guarded for the reasons `_say` and
+    Imported inside the body and guarded for the reasons `_append` and
     `record_cost` are: the coordinator imports this module, and an announcement
     that cannot be written costs the announcement and never the run. That guard
     is also what makes this safe to hand `inspect_scope` as its announcing
@@ -673,7 +709,7 @@ def _note(run_dir: Path, message: str) -> None:
     it is concerned. What the durable record says about dedupe is the
     `dedupe_ran` field on the one line the inspection writes.
 
-    Guarded and imported inside the body for the reasons `_say` beside it is.
+    Guarded and imported inside the body for the reasons `_append` is.
     """
     try:
         from story_coordinator import append_event
@@ -777,7 +813,7 @@ def commit_record(run_dir: Path, target_root: Path, config: dict,
     for that. Where the declaration routes it somewhere and no segment file
     holds it, the record was not written either: the detail begins "the
     record could not be written" and carries the cause — `write_problem`,
-    which is what `_say` swallowed when the append raised, or a fixed phrase
+    which is what the record's writer swallowed when the append raised, or a fixed phrase
     saying no history segment holds the record where nothing was swallowed.
     The segment files decide and the swallowed text is only the cause they
     are reported with: the append projects the record before it prints, so
@@ -1025,18 +1061,30 @@ def about_the_change(found, changed) -> tuple[list, list]:
 # --------------------------------------------------------------------------
 
 
-def _counts(report) -> tuple[int, int, int]:
-    """What the invocation produced, what was filed, and what was dropped.
+#: What the invocation produced, what was filed, and what was dropped: the one
+#: count rule, `inspection.counts`, under the name this module has always used
+#: for it. Nothing here derives a count of its own, so the run-time summary
+#: line and record count a report exactly as the broad record does.
+_counts = inspection.counts
 
-    A drop that names something other than a finding — an invocation that wrote
-    no artifact at all, or an area suggestion the reader refused — is counted
-    as dropped but not as a finding, because it is not one.
+
+def floor_clause(min_severity) -> str:
+    """The clause stating the floor on a run-time line, or "" where none was
+    resolved.
+
+    Worded once for both lines that state it — the inspection's summary and
+    the completion filing's — and appended wherever a floor was resolved,
+    including where it excluded nothing: a bound silent when it dropped nothing
+    cannot be told from a bound that is not there. Whether a floor is no floor
+    is `inspection.no_floor`, read from the declared severity range, so a floor
+    at the lowest severity the scale defines reads as no floor here as it does
+    on every other surface.
     """
-    dropped = len(report.dropped)
-    findings = len(report.filed) + sum(
-        1 for one in report.dropped if one.reason not in NOT_A_FINDING
-    )
-    return findings, len(report.filed), dropped
+    if min_severity is None:
+        return ""
+    if inspection.no_floor(min_severity):
+        return "; severity floor: none"
+    return f"; severity floor: {min_severity}"
 
 
 def _drops_by_reason(dropped) -> dict:
@@ -1104,6 +1152,12 @@ def _summary(label: str, report, excluded, trimmed, log: str, *,
     module defines and no list here names is counted in the total *and*
     named, where a hand-written list would have counted it and named it
     nowhere. Nothing here names a reason constant.
+
+    The counts are `inspection.counts`, the rule the broad record and the
+    run-time record share. The floor the inspection ran under — the report's,
+    which is the one value its bounds resolved — closes the line wherever one
+    was resolved, worded by `floor_clause`, the wording the completion filing's
+    line uses too.
     """
     findings, filed, dropped = _counts(report)
     findings += to_the_story + held
@@ -1138,7 +1192,7 @@ def _summary(label: str, report, excluded, trimmed, log: str, *,
             f"; trimmed to the file cap: {len(trimmed)}; left out of scope: "
             f"{len(excluded)}; both named in {log}"
         )
-    return line
+    return line + floor_clause(report.min_severity)
 
 
 # --------------------------------------------------------------------------
@@ -1209,11 +1263,19 @@ def _prepare(run_dir: Path, target_root: Path, config: dict,
 def _invoke(prepared: _Preparation, run_dir: Path, target_root: Path,
             config: dict, harness_root: Path, story_id: str, framing: str,
             runner, effort: str | None = None):
-    """Make the one invocation, returning the scope and what it produced.
+    """Make the one invocation, returning the scope, what it produced, how
+    long it took, and the local queue as it was read before invoking.
 
     One invocation whatever mix of source and tests files the story changed:
     the change is one subject, and splitting it by which half of the tree a
     file sits in would ask two agents about one change.
+
+    The local queue is read once, here, before the invocation, for the
+    queue's half of dedupe, and that one read is handed back so the caller
+    that files — the post-story inspection — marks a brief it writes over a
+    terminal failure from it, and so `_report` can say where it could not be
+    read. No second read is made: a key the filing then overwrites is still
+    reported as a refile.
 
     `effort` is how hard that invocation thinks, handed on to `inspect_scope`
     and defaulted so the post-story mode — which has no declaration to read one
@@ -1239,12 +1301,22 @@ def _invoke(prepared: _Preparation, run_dir: Path, target_root: Path,
     # resolved and immediately before the invocation, so the gap between it and
     # the summary is the invocation rather than the whole mechanism.
     _announce(run_dir, story_id, len(prepared.paths))
+    # The one read of the local queue, made before the invocation and before
+    # anything is filed. `local_index` answers rather than raising; this is
+    # guarded beside it anyway, because a queue that cannot be read costs the
+    # queue's tier — and, on the post-story inspection, which files, the
+    # refile report — and nothing else.
+    try:
+        index = inspection.local_index(target_root, harness_root)
+    except Exception as error:  # noqa: BLE001 - a read may not stop the inspection
+        index = inspection.LocalIndex(
+            read=False, reason=str(error) or error.__class__.__name__)
     # Timed around the invocation alone, after the announcement, so the figure
     # the completion record carries is the inspection's own.
     started = time.monotonic()
     result = inspection.inspect_scope(
         scope, target_root, config, harness_root, prepared.bound, (), runner,
-        inspection.local_index(target_root, harness_root),
+        index,
         # The seam the retry announces itself through. Both narrow modes hand
         # one over, so an invocation made again because the first produced no
         # findings artifact is announced in the run's events.log before it is
@@ -1258,28 +1330,111 @@ def _invoke(prepared: _Preparation, run_dir: Path, target_root: Path,
     # Timed around both invocations where two were made: what the duration log
     # records is how long the inspection took, and an inspection that was made
     # twice took that long.
-    return scope, result, round(time.monotonic() - started, 3)
+    return scope, result, round(time.monotonic() - started, 3), index
+
+
+def note_filed_briefs(run_dir: Path, label: str, report) -> None:
+    """Write the run's events.log notes about individual filed briefs.
+
+    The one writer of them, called by both run-time routes that file — the
+    post-story inspection through `_report` and the completion filing — so a
+    note about one filed brief is worded once and written on the same terms
+    wherever the brief was filed. Each is read off the report by one
+    derivation: `unnamed_areas`, `supplied_workflows` and
+    `refiled_over_failures`.
+
+    A filed brief that named no area gets a line of its own, never a clause at
+    the end of a summary: the clause is what a failing dedupe had, and it
+    stayed true for thirty stories without being read as the standing failure
+    it was. Where every filed brief named an area, and on every inspection of a
+    target that declares no vocabulary, nothing is said. A brief whose
+    workflow the harness supplied gets one on the same terms: the Inspector
+    named no workflow, the finding was filled in rather than thrown away, and
+    the pick is the reader's to change. And a brief filed over a terminal
+    failure gets one, because the filing overwrote the failed entry's attempts
+    and last error — the only record of why filing that identity kept
+    failing — and this line is where the run says so.
+    """
+    for brief, suggestion in report.unnamed_areas:
+        line = f"{label}: no area was named for {brief.slug}"
+        if suggestion:
+            line += f"; the Inspector says it concerns: {suggestion}"
+        _note(run_dir, line)
+    for brief in report.supplied_workflows:
+        _note(
+            run_dir,
+            f"{label}: the workflow was supplied for {brief.slug} rather than "
+            f"chosen by the Inspector, and may be changed when it is planned",
+        )
+    for brief in report.refiled_over_failures:
+        _note(
+            run_dir,
+            f"{label}: {brief.slug} was filed over a terminal failure: the "
+            f"local queue held its key {brief.key} failed, and this filing "
+            f"overwrote that entry's attempts and last error",
+        )
+
+
+def note_unreadable_queue(run_dir: Path, label: str, index, *,
+                          refile: bool, dedupe: bool) -> None:
+    """Say in the run's own events.log that the local queue could not be read,
+    with the reason and what the failed read cost the route that wrote it,
+    where it could not.
+
+    Without it, the absence of a refile line or of a queue-based dedupe drop
+    would read as there having been none. What a failed read costs differs by
+    route, so the caller says which costs apply and the note names those alone:
+    `refile` where the route files and so reads the queue for the keys it held
+    failed — the post-story inspection and the completion filing — and
+    `dedupe` where the route checks the queue for what is already queued or
+    landed — the post-story and pre-stage inspections. The pre-stage
+    inspection files nothing, and the completion filing makes no queue-based
+    duplicate check, so neither is told a cost it does not have. Silent where
+    the queue was read.
+    """
+    if index is None or index.read:
+        return
+    costs = []
+    if refile:
+        costs.append("it cannot be said whether a brief was filed over a "
+                     "terminal failure")
+    if dedupe:
+        costs.append("the queue's half of dedupe did not run")
+    line = f"{label}: the local queue could not be read: {index.reason}"
+    if costs:
+        line += "; so " + ", and ".join(costs)
+    _note(run_dir, line)
 
 
 def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
             label: str, prepared: _Preparation, report, result,
             to_the_story: int, held: int = 0,
-            duration_seconds: float | None = None) -> str:
+            duration_seconds: float | None = None, index=None, *,
+            files: bool) -> str:
     """Say what the inspection found, in the run's own record and the log.
 
     Shared by both modes, so the notes a reader relies on — a dedupe that could
-    not answer, a tracker command that moved under the run, a filed brief that
-    named no area — are written on the same terms wherever the inspection ran.
-    `held` is the pre-stage mode's count of what it held for the run's
-    completion; the post-story mode holds nothing and passes none.
-    `duration_seconds` is how long the invocation took, as `_invoke` measured
-    it, carried onto the completion record so the cross-run duration log holds
-    one observation of the inspection per occurrence.
+    not answer, a local queue that could not be read, a tracker command that
+    moved under the run, and the notes about individual filed briefs — are
+    written on the same terms wherever the inspection ran. `held` is the
+    pre-stage mode's count of what it held for the run's completion; the
+    post-story mode holds nothing and passes none. `duration_seconds` is how
+    long the invocation took, as `_invoke` measured it, carried onto the
+    completion record so the cross-run duration log holds one observation of
+    the inspection per occurrence. `index` is the local queue as `_invoke`
+    read it, and is said here where it could not be read. `files` is whether
+    this inspection files what it found — the post-story inspection does, the
+    pre-stage inspection holds everything for the run's completion and does
+    not — so the note about an unreadable queue names the refile report as a
+    cost only where there was a filing for it to describe.
 
-    Returns what its `_say` returned — "" where the record's append returned,
-    and the swallowed exception's text where it did not — so a caller that
-    goes on to commit the record can hand `commit_record` the cause of a
-    record that was never written.
+    The record is written through `_say_inspection`, with its counts from
+    `inspection.counts`, its floor and both booleans derived from the report.
+
+    Returns what `_say_inspection` returned — "" where the record's append
+    returned, and the swallowed exception's text where it did not — so a
+    caller that goes on to commit the record can hand `commit_record` the
+    cause of a record that was never written.
     """
     findings, filed_count, dropped_count = _counts(report)
     # A failed dedupe gets a line of its own, beside the summary rather than
@@ -1297,6 +1452,11 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
                 f"{label}: dedupe did not run for {one.scope}: {one.reason}; "
                 f"what was filed may already be filed",
             )
+    # Beside it, and on the same terms: a local queue that could not be read
+    # leaves the queue's half of dedupe with nothing to read, and, where this
+    # inspection files, the refile report too, so the absence of either is not
+    # read as there being none.
+    note_unreadable_queue(run_dir, label, index, refile=files, dedupe=True)
     # Each kind the tracker reported for an item about the inspected paths
     # that the list of kinds does not account for, with the items filed under
     # it and how to record it. Briefs were asked about under it too, so the
@@ -1324,33 +1484,13 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
             f"tracker the tree no longer points at; what was filed may already "
             f"be filed",
         )
-    # A filed brief that named no area gets a line of its own, before the
-    # summary and never as a clause at the end of it. The clause is what a
-    # failing dedupe had, and it stayed true for thirty stories without being
-    # read as the standing failure it was; an area nobody named is the same
-    # shape of fact — the sorting axis a developer works the board by is
-    # missing for that brief, and the vocabulary may be missing a line. Said
-    # before the summary, because the summary reports what was filed and this
-    # says what one of those filings is missing. Where every filed brief named
-    # an area, and on every inspection of a target that declares no
-    # vocabulary, nothing is said at all.
-    for brief, suggestion in report.unnamed_areas:
-        line = f"{label}: no area was named for {brief.slug}"
-        if suggestion:
-            line += f"; the Inspector says it concerns: {suggestion}"
-        _note(run_dir, line)
-    # A brief whose workflow the harness supplied gets a line of its own, on the
-    # terms the area-less line above is written on: the Inspector named no
-    # workflow, the finding was filled in rather than thrown away, and the pick
-    # is the reader's to change when they plan the brief. Where every filed
-    # brief named its own workflow, nothing is said.
-    for brief in report.supplied_workflows:
-        _note(
-            run_dir,
-            f"{label}: the workflow was supplied for {brief.slug} rather than "
-            f"chosen by the Inspector, and may be changed when it is planned",
-        )
-    write_problem = _say(
+    # The notes about individual filed briefs — no area named, a workflow
+    # supplied, filed over a terminal failure — each on a line of its own and
+    # before the summary, because the summary reports what was filed and these
+    # say what one of those filings is missing or overwrote. Written by the one
+    # function the completion filing calls too.
+    note_filed_briefs(run_dir, label, report)
+    write_problem = _say_inspection(
         run_dir,
         _summary(
             label, report, prepared.excluded, prepared.trimmed,
@@ -1359,9 +1499,13 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
         ),
         findings=findings + to_the_story + held, filed=filed_count,
         dropped=dropped_count,
+        # The floor this inspection ran under, the one value its bounds
+        # resolved and the one its Inspector was told and its filing applied.
+        min_severity=report.min_severity,
         # A statement about the filed query alone, whatever the local index
         # said: that tier holds only what this machine filed, so reading it does
-        # not make dedupe complete.
+        # not make dedupe complete. Derived from the report, so it is false
+        # where no filed query was asked.
         dedupe_ran=report.dedupe_ran,
         # Carried from the invocation's own result through the scope result,
         # never re-derived: nothing here reads an agent log back. None where the
@@ -1373,9 +1517,11 @@ def _report(run_dir: Path, target_root: Path, config: dict, story_id: str,
         # again, and the count beside the summed cost is how a reader of the
         # record afterwards can tell that it was.
         invocations=result.invocations,
-        # Whether an invocation delivered, decided by the one predicate the
-        # summary line above and the findings record are decided by.
-        inspection_made=inspection.was_made(report.dropped),
+        # Whether an invocation was made and delivered, derived from the
+        # report: `was_made`, the predicate the summary line above and the
+        # findings record are decided by, and false where no invocation was
+        # made at all.
+        inspection_made=report.inspection_made,
         duration_seconds=duration_seconds,
     )
     # Beside the stage invocations in that run's own cost.json, and never added
@@ -1435,7 +1581,7 @@ def inspect_after_story(run_dir: Path, target_root: Path, config: dict,
         # and this one is guarded again: reporting a failure may not become a
         # second one.
         try:
-            write_problem = _say(
+            write_problem = _say_inspection(
                 run_dir,
                 f"{label}: it could not run: {error}",
                 findings=0, filed=0, dropped=0,
@@ -1448,6 +1594,7 @@ def inspect_after_story(run_dir: Path, target_root: Path, config: dict,
                 # inspection was not made. Stated by the caller that knows it
                 # made none rather than derived from the drops, which record
                 # only what an invocation that *was* made failed to deliver.
+                # No floor is stated: nothing here says one was resolved.
                 inspection_made=False,
             )
             commit_record(run_dir, target_root, config, story_id,
@@ -1472,15 +1619,18 @@ def _inspect_after_story(run_dir: Path, target_root: Path, config: dict,
         # Named in the record rather than refused. The run completes with the
         # status it would have had with the key unset, which is what a total
         # function's answer to a bad bound has to be.
-        write_problem = _say(run_dir, f"{label}: {prepared.problem}",
-                             findings=0, filed=0, dropped=0,
-                             scope_files=0, invocations=0, dedupe_ran=False,
-                             inspection_made=False)
+        # No floor is stated: a file cap or bounds that could not be used, or
+        # nothing in scope, resolved none.
+        write_problem = _say_inspection(run_dir, f"{label}: {prepared.problem}",
+                                        findings=0, filed=0, dropped=0,
+                                        scope_files=0, invocations=0,
+                                        dedupe_ran=False,
+                                        inspection_made=False)
         commit_record(run_dir, target_root, config, story_id,
                       write_problem=write_problem)
         return
 
-    scope, result, took = _invoke(
+    scope, result, took, index = _invoke(
         prepared, run_dir, target_root, config, harness_root, story_id,
         POST_STORY_FRAMING, runner,
     )
@@ -1493,11 +1643,16 @@ def _inspect_after_story(run_dir: Path, target_root: Path, config: dict,
     filed, over = inspection.file_findings(
         target_root, result.found, prepared.bound.max_findings,
         # The same floor, resolved from the same key by the same `bounds` call
-        # the broad mode makes. Passed rather than defaulted, because
-        # `file_findings` defaults it to no floor so that every construction
-        # that predates it is unchanged — a producer with a resolved bound in
-        # its hand has to hand it over.
+        # the broad mode makes, and the one value the Inspector was told and
+        # the report and the record below state. `file_findings` has no
+        # default for it, so a producer has to hand over the bound it holds.
         min_severity=prepared.bound.min_severity,
+        # The failed keys from the one read of the local queue the inspection
+        # made before invoking, so a brief this filing writes over a terminal
+        # failure is marked, and said beside the others in the run's own
+        # events.log. A queue that could not be read holds no failed keys and
+        # `_report` says it could not be read.
+        failed=index.failed,
         # Each finding carries the answer the inspection already held for its
         # scope, so the other identities its queue entry carries are worked
         # out without asking the tracker again.
@@ -1526,7 +1681,7 @@ def _inspect_after_story(run_dir: Path, target_root: Path, config: dict,
     )
     write_problem = _report(run_dir, target_root, config, story_id, label,
                             prepared, report, result, 0,
-                            duration_seconds=took)
+                            duration_seconds=took, index=index, files=True)
     commit_record(run_dir, target_root, config, story_id,
                   write_problem=write_problem)
 
@@ -1588,7 +1743,7 @@ def inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
             f"the pre-stage inspection could not run: {error}", file=sys.stderr
         )
         try:
-            _say(
+            _say_inspection(
                 run_dir, f"{label}: it could not run: {error}",
                 findings=0, filed=0, dropped=0,
                 scope_files=0, invocations=0, dedupe_ran=False,
@@ -1625,10 +1780,11 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
             f"{MAX_FILES_KEY} is not set, so no inspection was made"
         )
         if not prepared.off:
-            _say(run_dir, f"{label}: {prepared.problem}",
-                 findings=0, filed=0, dropped=0,
-                 scope_files=0, invocations=0, dedupe_ran=False,
-                 inspection_made=False)
+            # No floor is stated: nothing that resolved one was reached.
+            _say_inspection(run_dir, f"{label}: {prepared.problem}",
+                            findings=0, filed=0, dropped=0,
+                            scope_files=0, invocations=0, dedupe_ran=False,
+                            inspection_made=False)
         # Written on this path too, and on the switched-off path as well: the
         # stage reads a statement of why there is nothing rather than an
         # absence it would have to interpret, and the presence of the file is
@@ -1637,7 +1793,7 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
                        reason=reason)
         return
 
-    scope, result, took = _invoke(
+    scope, result, took, index = _invoke(
         prepared, run_dir, target_root, config, harness_root, story_id,
         PRE_STAGE_FRAMING, runner, effort=effort,
     )
@@ -1681,7 +1837,7 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
     )
     write_problem = _report(run_dir, target_root, config, story_id, label,
                             prepared, report, result, len(own), len(others),
-                            duration_seconds=took)
+                            duration_seconds=took, index=index, files=False)
     if write_problem and not _segment_holds_record(target_root, config,
                                                    story_id):
         # This inspection commits no record of its own — the completion
@@ -1699,9 +1855,16 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
         _note(run_dir, f"inspection record of {story_id} NOT written: "
                        f"{write_problem}")
     # Last, so a failure to write the record cannot cost the holding above it.
-    # The findings are written as the Inspector wrote them: nothing here
-    # rewrites, rates or summarises one, because what the stage is being given
-    # is the Inspector's reading rather than the coordinator's.
+    # What the judging stage is given is each finding about the story's own
+    # change exactly as the Inspector wrote it — title, body, severity and
+    # paths unchanged — with one addition where the Inspector named no
+    # workflow: the workflow the inspection supplied and the mark saying it was
+    # supplied. Nothing is appended to the body. The sentence a filed brief
+    # carries about a supplied workflow is written for someone planning the
+    # brief, so it is appended where a finding becomes a filed brief, and a
+    # routed finding the verdict leaves is filed with it then; nothing here
+    # rewrites, rates or summarises a finding, because what the stage is being
+    # given is the Inspector's reading rather than the coordinator's.
     if inspection.was_made(result.dropped):
         write_findings(
             run_dir, artifact, attempt, story_id, ran=True,
@@ -3536,8 +3699,15 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
     remainder its accounting recorded through `inspection.file_findings` with
     the floor and the cap `inspection.bounds` resolves. An event of kind
     `inspection-filed` says how many were filed and dropped, each drop reason
-    named with its count, and the same record reaches the cross-run
-    inspection log.
+    named with its count, and the floor the filing applied; the same record,
+    carrying that floor, reaches the cross-run inspection log.
+
+    The local queue is read immediately before the filing, and its failed
+    keys are handed over, so a brief filed under a key the queue held failed
+    gets a line in events.log naming it as filed over a terminal failure —
+    written by `note_filed_briefs`, the function the post-story inspection's
+    notes are written by too. Where the queue could not be read, events.log
+    says so with the reason.
 
     **It reads the earlier entries of the run as well.** A run that was
     interrupted and resumed moved everything the interrupted entry wrote into
@@ -4125,13 +4295,32 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
             config, target_root, harness_root,
         )
     reported = answer.items if answer is not None and answer.answered else ()
+    # The local queue, read immediately before the filing it describes, so a
+    # brief this filing writes over a terminal failure is marked from what the
+    # queue held before the enqueue overwrote it. Read on every pass,
+    # including a resumed run's, and guarded beside `local_index`'s own
+    # totality: a queue that cannot be read costs the refile report and
+    # nothing else, and the note below says it could not be read.
+    try:
+        index = inspection.local_index(target_root, harness_root)
+    except Exception as error:  # noqa: BLE001 - a read may not stop the filing
+        index = inspection.LocalIndex(
+            read=False, reason=str(error) or error.__class__.__name__)
     filed, dropped = inspection.file_findings(
         target_root, [_Routed(one, scope) for one in assembled],
-        bound.max_findings, min_severity=bound.min_severity,
+        bound.max_findings,
+        # The floor the bounds resolved, the one value this filing applies
+        # and its line and record below state.
+        min_severity=bound.min_severity,
+        failed=index.failed,
         reported=reported, harness_root=harness_root,
         kinds_file=harness_config.brief_categories_file(
             target_root, config, harness_root),
     )
+    # This filing reads the queue only for the keys it held failed, and makes
+    # no queue-based duplicate check of its own, so the read's only cost is
+    # the refile report.
+    note_unreadable_queue(run_dir, label, index, refile=True, dedupe=False)
     if answer is not None and not answer.answered:
         _note(
             run_dir,
@@ -4170,28 +4359,24 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
         min_severity=bound.min_severity,
         area_suggestions=tuple(suggestions),
     )
-    for brief, suggestion in report.unnamed_areas:
-        line = f"{label}: no area was named for {brief.slug}"
-        if suggestion:
-            line += f"; the Inspector says it concerns: {suggestion}"
-        _note(run_dir, line)
-    # And a brief whose workflow the harness supplied, said here where the brief
-    # reached the queue and on the terms `_report` says it. The mark travelled
-    # with the finding through the artifact it was held in, which is why a brief
-    # filed at the run's completion is marked exactly as one filed straight from
-    # an invocation is.
-    for brief in report.supplied_workflows:
-        _note(
-            run_dir,
-            f"{label}: the workflow was supplied for {brief.slug} rather than "
-            f"chosen by the Inspector, and may be changed when it is planned",
-        )
+    # The notes about individual filed briefs, written here where the brief
+    # reached the queue by the one function `_report` calls too, so each is
+    # worded on the same terms whichever route filed it. A supplied workflow's
+    # mark travelled with the finding through the artifact it was held in, and
+    # a brief's refile mark is read off the queue read above, which is why a
+    # brief filed at the run's completion is marked exactly as one filed
+    # straight from an invocation is.
+    note_filed_briefs(run_dir, label, report)
 
     line = f"{head}; {len(filed)} filed as briefs, {len(dropped)} dropped"
     for reason, count in _drops_by_reason(dropped).items():
         line += f"; {reason}: {count}"
+    # The floor this filing applied, stated wherever one was resolved,
+    # including where it excluded nothing, in the wording the inspection's
+    # summary line uses; and carried onto the record beside it.
+    line += floor_clause(bound.min_severity)
     write_problem = _say(run_dir, line, kind=FILED_EVENT, filed=len(filed),
-                         dropped=len(dropped))
+                         dropped=len(dropped), min_severity=bound.min_severity)
     # The record reaches the tracked cross-run log after the completion
     # commit, so it is committed the way the post-story inspection commits
     # its own: by name, and under a subject of its own.

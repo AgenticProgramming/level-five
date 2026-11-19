@@ -39,9 +39,28 @@ Every absence asserted here carries a demonstration that it can fail:
     whose entry is failed instead, where one is;
   * "no inspection here runs without a fake runner" sits beside a planted
     source the same scan reports.
+
+Since story-242 the same is held of the other routes that file. The
+post-story inspection and the filing a run makes at its completion are driven
+through the run and filing drivers their own modules already build, with the
+failed entry planted through the queue's own transitions where each route
+meets the queue; a brief filed by hand is held in
+`tests/test_the_assist_agent_files_a_brief.py`, beside that entry point's
+other outcomes. The absences those cases assert carry their controls too:
+
+  * "a brief whose key was not held failed gets no refile line" sits beside the
+    brief filed by the same route in the same run whose key was, which gets
+    one;
+  * "only the one function writes the per-brief notes" sits beside a planted
+    source where a second function writes one, which the same scan reports;
+  * "the pre-stage inspection's unreadable-queue note names no terminal
+    failure" and "the completion filing's names no dedupe" each sit beside the
+    post-story inspection's note under the same unreadable queue, which the
+    same reading finds naming both.
 """
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 
@@ -49,11 +68,23 @@ import pytest
 
 import inspection
 import outbox
+import story_coordinator
+import story_inspection
 import worktrees
 
 import test_inspection as producer
 import test_outbox as queue_tests
 import test_the_queue_holds_work_and_the_index_holds_receipts as split
+import test_a_completed_story_is_inspected as after_story
+import test_inspection_findings_reach_the_story as prestage
+import test_the_post_story_inspection_reports_its_other_outcomes as reports
+from test_a_completed_story_is_inspected import (  # noqa: F401 - the post-story
+    harness,                                        # run's harness, and the
+    no_model,                                       # guard that keeps every
+)                                                   # run here off a model
+from test_the_post_story_inspection_reports_its_other_outcomes import (  # noqa: F401
+    pre_stage_harness,
+)
 
 #: The three states, read off the queue's own module so no state name is
 #: spelled here beside the definition that decides them.
@@ -547,6 +578,396 @@ def producer_unlistable_queue(tmp_path: Path) -> Path:
     queue.chmod(0o300)
     yield target
     queue.chmod(0o700)
+
+
+# ==========================================================================
+# The run-time routes that file say it too
+#
+# The post-story inspection and the filing a run makes at its completion each
+# file through the same call the broad inspection does, and until story-242
+# neither handed it the keys the local queue held failed, so a brief either of
+# them wrote over a terminal failure erased that failure's only record and the
+# run said nothing. Each is driven here through the driver its own module
+# builds, with the failed entry planted through the queue's own transitions at
+# the moment the route would meet it: for the post-story inspection, as the
+# run's last stage is invoked, which is after every stage and before the
+# inspection reads the queue; for the completion filing, once its held
+# artifact is written and before it files.
+# ==========================================================================
+
+
+def label_of(line: str) -> str:
+    """The label a run-time route opens each of its own lines with.
+
+    Read off the line that route's own record carries rather than spelled
+    here, so the notes below are selected as that route's lines without this
+    module composing a word of them.
+    """
+    return line.split(":", 1)[0]
+
+
+def lines_naming(lines: list[str], label: str, slug: str) -> list[str]:
+    """Every line opened by `label` that names one brief by its slug."""
+    return [line for line in lines
+            if line.startswith(f"{label}:") and slug in line]
+
+
+def post_story_summary(target: Path) -> str:
+    """The post-story inspection's own record, told apart by its kind."""
+    said = [entry["message"]
+            for entry in story_coordinator.load_history(
+                after_story.run_dir_of(target))
+            if entry["event"] == inspection.INSPECTION_EVENT]
+    assert len(said) == 1, after_story.messages(target)
+    return said[0]
+
+
+def planting(finding: dict, planted: dict):
+    """A callable that drives `finding`'s key to failed in the queue of the
+    tree it is handed, recording the key under "key"."""
+    def plant(tree: Path) -> None:
+        planted["key"] = refused_for(tree, finding)
+    return plant
+
+
+def test_the_post_story_inspection_names_a_brief_it_filed_over_a_failure(
+        tmp_path, harness, monkeypatch):
+    """The run's own events.log says it, beside the brief it is about.
+
+    Two findings, one inspection, one run: the one whose key the queue held
+    failed gets a line naming it and its key and saying the state it was in,
+    and the one beside it gets none — so the line is that key's state deciding
+    rather than an inspection that says it of everything or of nothing. Both
+    are filed, because the failed set decides nothing.
+    """
+    refiled = after_story.finding(1)
+    fresh = after_story.finding(2)
+    planted: dict = {}
+    target, _journal, code, inspector, _runner = after_story.completing_run(
+        tmp_path, harness, monkeypatch, name="post-story-refile",
+        findings=[refiled, fresh], at_last_stage=planting(refiled, planted))
+
+    assert code == 0
+    assert inspector.invocations, "the inspection was never attempted"
+    filed = {entry["payload"]["slug"]: entry
+             for entry in after_story.queue_entries(target)}
+    assert sorted(filed) == sorted([refiled["slug"], fresh["slug"]])
+    assert filed[refiled["slug"]]["key"] == planted["key"]
+    assert filed[refiled["slug"]]["state"] == PENDING
+
+    lines = after_story.messages(target)
+    label = label_of(post_story_summary(target))
+    marked = lines_naming(lines, label, refiled["slug"])
+    assert len(marked) == 1, lines
+    assert planted["key"] in marked[0], marked[0]
+    assert FAILED in marked[0], marked[0]
+    assert lines_naming(lines, label, fresh["slug"]) == [], lines
+
+
+#: A second finding the completion filing files beside the shared sibling
+#: finding: beside the change, so it is held for the run's completion, and
+#: under a slug of its own, so its key is a different key.
+ANOTHER_BESIDE = prestage.finding(
+    "zzz-also-beside-the-change", [prestage.SIBLING_FILE],
+    "MARKER-ALSO-BESIDE a second thing beside the change")
+
+
+def test_the_completion_filing_names_a_brief_it_filed_over_a_failure(
+        tmp_path, pre_stage_harness):
+    """The filing a run makes at completion — the route every run whose
+    workflow declares an inspection files through — says it on the same terms.
+
+    The control is the held finding beside it, filed by the same call, whose
+    key the queue did not hold failed and which gets no line.
+    """
+    refiled = reports.SIBLING_FINDING
+    planted: dict = {}
+    target_root, run_dir = reports.filing_driven(
+        tmp_path, pre_stage_harness, "completion-refile",
+        findings=(refiled, ANOTHER_BESIDE),
+        before_filing=planting(refiled, planted))
+
+    entries = [json.loads(path.read_text(encoding="utf-8"))
+               for path in outbox.entry_files(outbox.queue_dir(target_root))]
+    filed = {entry["payload"]["slug"]: entry for entry in entries}
+    assert sorted(filed) == sorted([refiled["slug"], ANOTHER_BESIDE["slug"]])
+    assert filed[refiled["slug"]]["key"] == planted["key"]
+
+    lines = reports.events_log_lines(run_dir)
+    label = label_of(reports.filed_line(run_dir))
+    marked = lines_naming(lines, label, refiled["slug"])
+    assert len(marked) == 1, lines
+    assert planted["key"] in marked[0], marked[0]
+    assert FAILED in marked[0], marked[0]
+    assert lines_naming(lines, label, ANOTHER_BESIDE["slug"]) == [], lines
+
+
+def test_both_routes_word_the_refile_line_alike(tmp_path, harness,
+                                                pre_stage_harness,
+                                                monkeypatch):
+    """One line, written in one place both routes reach: with the label, the
+    slug and the key taken out, what the two routes say is one sentence.
+
+    Asserted on what each route wrote rather than on how either is built, so a
+    second wording grown on one route reddens this whatever it is called.
+    """
+    refiled = after_story.finding(1)
+    after: dict = {}
+    target, *_rest = after_story.completing_run(
+        tmp_path, harness, monkeypatch, name="post-story-wording",
+        findings=[refiled], at_last_stage=planting(refiled, after))
+    at_completion: dict = {}
+    _target_root, run_dir = reports.filing_driven(
+        tmp_path, pre_stage_harness, "completion-wording",
+        before_filing=planting(reports.SIBLING_FINDING, at_completion))
+
+    def wording(line: str, label: str, slug: str, key: str) -> str:
+        return (line.replace(label, "<label>").replace(slug, "<slug>")
+                .replace(key, "<key>"))
+
+    post_label = label_of(post_story_summary(target))
+    (post,) = lines_naming(after_story.messages(target), post_label,
+                           refiled["slug"])
+    filing_label = label_of(reports.filed_line(run_dir))
+    (filing,) = lines_naming(reports.events_log_lines(run_dir), filing_label,
+                             reports.SIBLING_FINDING["slug"])
+
+    assert post_label != filing_label
+    assert wording(post, post_label, refiled["slug"], after["key"]) == \
+        wording(filing, filing_label, reports.SIBLING_FINDING["slug"],
+                at_completion["key"])
+
+
+# ==========================================================================
+# A queue that could not be read is said, so a missing refile line is not
+# read as there having been none
+# ==========================================================================
+
+
+#: The reason the stand-in for an unreadable queue gives, distinctive so a
+#: line carrying it is traceable to this module's stand-in alone.
+UNREADABLE = "zzz the queue this test would not let anyone read"
+
+
+def an_unreadable_queue(monkeypatch) -> None:
+    """Every read of the local queue the run-time routes make answers that it
+    could not be read, with `UNREADABLE` as its reason.
+
+    Replaced on the module both routes read it through, which is the one name
+    each reaches it by; the queue itself is left as it is, so everything else
+    a run does with it is unchanged.
+    """
+    monkeypatch.setattr(inspection, "local_index",
+                        lambda *_arguments, **_keywords: inspection.LocalIndex(
+                            read=False, reason=UNREADABLE))
+
+
+def a_raising_queue_read(monkeypatch) -> None:
+    """The same, as a read that raises rather than answers: what the guard the
+    routes put around the read is for."""
+    def raises(*_arguments, **_keywords):
+        raise RuntimeError(UNREADABLE)
+    monkeypatch.setattr(inspection, "local_index", raises)
+
+
+def carrying_the_reason(lines: list[str]) -> list[str]:
+    return [line for line in lines if UNREADABLE in line]
+
+
+#: The term the note uses for each cost a failed read can have, read as what
+#: the line states rather than as its sentence: a note naming dedupe says the
+#: queue's half of dedupe did not run, and one naming a terminal failure says
+#: it cannot be told whether a brief was filed over one. Which costs a route
+#: has is the route's to decide; these say only how a note is read for them.
+DEDUPE = "dedupe"
+TERMINAL_FAILURE = "terminal failure"
+
+
+def costs_named(line: str) -> set[str]:
+    """Which of the two costs one unreadable-queue note names.
+
+    Read off what follows the route's label, with the stand-in's reason taken
+    out, so neither the label nor the reason can supply a term the note did not
+    state as a cost.
+    """
+    stated = line.split(":", 1)[1].replace(UNREADABLE, "")
+    return {term for term in (DEDUPE, TERMINAL_FAILURE) if term in stated}
+
+
+def the_post_story_note(tmp_path: Path, harness: Path, monkeypatch,
+                        name: str) -> tuple[Path, str]:
+    """The target of one completing post-story run, and the one note its
+    inspection writes under whatever unreadable queue the caller installed.
+
+    That route checks the queue for duplicates and files, so a failed read
+    costs it both, and its note is the control beside every absence of a cost
+    asserted below: the same reading finding both terms there shows the
+    reading sees a cost wherever a note names one.
+    """
+    target, _journal, code, inspector, _runner = after_story.completing_run(
+        tmp_path, harness, monkeypatch, name=name,
+        findings=[after_story.finding(1)])
+    assert code == 0
+    assert inspector.invocations, "the inspection was never attempted"
+    said = carrying_the_reason(after_story.messages(target))
+    assert len(said) == 1, after_story.messages(target)
+    assert label_of(said[0]) == label_of(post_story_summary(target))
+    return target, said[0]
+
+
+def test_the_post_story_inspection_says_its_queue_could_not_be_read(
+        tmp_path, harness, monkeypatch):
+    """One line, from the inspection, with the reason and both of what the
+    failed read cost it — the refile report and the queue's half of dedupe;
+    and the brief it found is still filed, because the read costs those and
+    nothing else."""
+    an_unreadable_queue(monkeypatch)
+    target, said = the_post_story_note(tmp_path, harness, monkeypatch,
+                                       "post-story-unreadable")
+
+    assert costs_named(said) == {DEDUPE, TERMINAL_FAILURE}, said
+    assert [entry["payload"]["slug"]
+            for entry in after_story.queue_entries(target)] == \
+        [after_story.finding(1)["slug"]]
+
+
+def test_the_pre_stage_inspection_and_the_completion_filing_each_say_it(
+        tmp_path, harness, pre_stage_harness, monkeypatch):
+    """A run whose workflow declares an inspection reads the queue twice — the
+    inspection before the judging stage, and the filing at completion
+    immediately before it files — and each says, under its own label, that it
+    could not, naming only what the failed read cost it.
+
+    The pre-stage inspection checks the queue for duplicates and files
+    nothing, so its note names dedupe and no terminal failure; the completion
+    filing reads the queue only for the keys it held failed, so its note names
+    a terminal failure and no dedupe. The control for both absences is the
+    post-story inspection's note under the same unreadable queue, which the
+    same reading finds naming both.
+    """
+    an_unreadable_queue(monkeypatch)
+    run = reports.pre_stage_run(tmp_path, pre_stage_harness,
+                                "pre-stage-unreadable",
+                                findings=[reports.SIBLING_FINDING])
+
+    assert run.code == 0
+    assert run.inspector.invocations, "the inspection was never attempted"
+    said = carrying_the_reason(run.messages)
+    pre_stage_label = label_of(reports.inspection_line(run))
+    filing_label = label_of(reports.filed_line(run.run_dir))
+    assert sorted(label_of(line) for line in said) == sorted([
+        pre_stage_label, filing_label]), run.messages
+    assert [entry["payload"]["slug"] for entry in run.queue] == \
+        [reports.SIBLING_FINDING["slug"]]
+
+    noted = {label_of(line): line for line in said}
+    assert costs_named(noted[pre_stage_label]) == {DEDUPE}, \
+        noted[pre_stage_label]
+    assert costs_named(noted[filing_label]) == {TERMINAL_FAILURE}, \
+        noted[filing_label]
+    _target, control = the_post_story_note(tmp_path, harness, monkeypatch,
+                                           "post-story-unreadable-control")
+    assert costs_named(control) == {DEDUPE, TERMINAL_FAILURE}, control
+
+
+@pytest.mark.parametrize("unreadable", (an_unreadable_queue,
+                                        a_raising_queue_read),
+                         ids=("answers-unread", "raises"))
+def test_the_completion_filing_says_its_queue_could_not_be_read(
+        tmp_path, harness, pre_stage_harness, monkeypatch, unreadable):
+    """Driven directly, under a read that answers it could not read and under
+    one that raises: either way the filing still files and still returns
+    nothing, and its events.log carries one line with the reason, naming a
+    terminal failure and not dedupe, since the filing reads the queue only for
+    the keys it held failed. The control for that absence is the post-story
+    inspection's note under the same read, which the same reading finds naming
+    dedupe."""
+    unreadable(monkeypatch)
+    target_root, run_dir = reports.filing_driven(
+        tmp_path, pre_stage_harness, f"completion-unreadable-{unreadable.__name__}")
+
+    said = carrying_the_reason(reports.events_log_lines(run_dir))
+    assert len(said) == 1, reports.events_log_lines(run_dir)
+    assert label_of(said[0]) == label_of(reports.filed_line(run_dir))
+    assert reports.SIBLING_FINDING["body"] in reports.queued_text(target_root)
+    assert costs_named(said[0]) == {TERMINAL_FAILURE}, said[0]
+    _target, control = the_post_story_note(
+        tmp_path, harness, monkeypatch,
+        f"post-story-unreadable-control-{unreadable.__name__}")
+    assert costs_named(control) == {DEDUPE, TERMINAL_FAILURE}, control
+
+
+# ==========================================================================
+# The per-brief notes are written in one place both routes reach
+# ==========================================================================
+
+
+#: The report's derivations of a filed brief that needs a line of its own: one
+#: that named no area, one whose workflow was supplied, one filed over a
+#: terminal failure. Each is kept only where the report type defines it, so a
+#: derivation renamed there shortens this and fails the count below rather than
+#: leaving a scan looking for a name nothing uses.
+PER_BRIEF_DERIVATIONS = tuple(
+    name for name in ("unnamed_areas", "supplied_workflows",
+                      "refiled_over_failures")
+    if isinstance(getattr(inspection.Report, name, None), property))
+
+
+def functions_reading(source: str, names) -> dict[str, set[str]]:
+    """For each derivation, every function in the source that reads it."""
+    readers: dict[str, set[str]] = {name: set() for name in names}
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for inner in ast.walk(node):
+            if isinstance(inner, ast.Attribute) and inner.attr in readers:
+                readers[inner.attr].add(node.name)
+    return readers
+
+
+def callers_of(source: str, name: str) -> set[str]:
+    """Every function in the source that calls `name`, bare or qualified."""
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for inner in ast.walk(node):
+            if isinstance(inner, ast.Call) and (
+                    getattr(inner.func, "id", None) == name
+                    or getattr(inner.func, "attr", None) == name):
+                found.add(node.name)
+    return found
+
+
+STORY_INSPECTION_SOURCE = Path(story_inspection.__file__).read_text(
+    encoding="utf-8")
+
+
+def test_one_function_writes_the_per_brief_notes_and_both_routes_call_it():
+    """The notes about one filed brief — no area named, a workflow supplied,
+    filed over a terminal failure — are read off the report in exactly one
+    function of the run-time module, and the post-story inspection's report
+    and the completion filing both call it.
+
+    The control is a planted source where a second function reads one of the
+    same derivations, which the same scan reports.
+    """
+    writer = story_inspection.note_filed_briefs.__name__
+    assert len(PER_BRIEF_DERIVATIONS) == 3, PER_BRIEF_DERIVATIONS
+
+    readers = functions_reading(STORY_INSPECTION_SOURCE, PER_BRIEF_DERIVATIONS)
+    for name, functions in readers.items():
+        assert functions == {writer}, (name, functions)
+    assert {story_inspection._report.__name__,
+            story_inspection._file_at_completion.__name__} <= \
+        callers_of(STORY_INSPECTION_SOURCE, writer)
+
+    planted = STORY_INSPECTION_SOURCE + (
+        "\n\ndef a_second_copy(run_dir, label, report):\n"
+        f"    for brief in report.{PER_BRIEF_DERIVATIONS[-1]}:\n"
+        "        _note(run_dir, brief.slug)\n")
+    assert functions_reading(planted, PER_BRIEF_DERIVATIONS)[
+        PER_BRIEF_DERIVATIONS[-1]] == {writer, "a_second_copy"}
 
 
 # ==========================================================================

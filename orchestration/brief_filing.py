@@ -62,6 +62,15 @@ lose the brief permanently with no signal. A query that could not answer costs
 dedupe and costs nothing else — the brief is filed anyway and the developer is
 told dedupe did not run, because losing dedupe is not a reason to lose the
 brief.
+
+**A brief filed over a failed entry is said so.** Filing it writes a whole
+pending entry at the key, which erases the failed entry's attempts and last
+error — the only record of why filing that identity kept failing. So the
+outcome carries whether the brief's own key was held failed before the
+enqueue, by the key-level rule the inspection's mark uses, and the report
+prints beneath the key that the brief was filed over a terminal failure and
+that the failed entry's record was overwritten. It decides nothing: the brief
+is filed either way.
 """
 from __future__ import annotations
 
@@ -127,6 +136,13 @@ class Outcome:
     `dedupe_asked` is whether the question was reached at all, which is what
     keeps a brief refused above it from being reported as one whose dedupe
     failed — a check that never ran did not fail.
+
+    `refiled_over_failure` is whether the local queue held the key this brief
+    is enqueued under — its own identity's key, the one the enqueue writes —
+    in the terminal failed state before the enqueue. The enqueue overwrites
+    that entry whole, so its attempts and its last error do not survive the
+    filing, and this is the only place a developer meets that fact. It decides
+    nothing and is false on every outcome that did not reach the queue.
     """
 
     outcome: str
@@ -140,6 +156,7 @@ class Outcome:
     #: to record it. Empty where none was reported, so a status is then what
     #: it was before.
     unaccounted: tuple[str, ...] = ()
+    refiled_over_failure: bool = False
 
     @property
     def filed(self) -> bool:
@@ -294,7 +311,10 @@ def file_brief(brief: dict, config: dict, target_root: Path,
     # it would lose the brief permanently with no signal. It is replaced at the
     # same key by the pending entry written below, which is the brief getting
     # another chance rather than a duplicate, since the key is derived from the
-    # identity alone.
+    # identity alone. Whether its own key was held failed is read here, before
+    # the enqueue overwrites it: the key the enqueue writes is the brief's own,
+    # so that is the one the mark is about, as the inspection's mark is.
+    refiled = states[0] == outbox.FAILED
 
     written = outbox.enqueue(outbox.queue_dir(target_root),
                              story_brief.payload(brief), identity,
@@ -303,7 +323,8 @@ def file_brief(brief: dict, config: dict, target_root: Path,
         return Outcome(LOST_BY_THE_QUEUE,
                        "the queue dropped the item, so nothing was filed",
                        **asked)
-    return Outcome(FILED, "", key=written, **asked)
+    return Outcome(FILED, "", key=written, refiled_over_failure=refiled,
+                   **asked)
 
 
 # --------------------------------------------------------------------------
@@ -320,6 +341,10 @@ def report(outcome: Outcome) -> int:
     """
     if outcome.filed:
         print(f"filed under key {outcome.key}")
+        if outcome.refiled_over_failure:
+            print("  filed over a terminal failure: the local queue held this "
+                  "key failed, and this filing overwrote that entry's "
+                  "attempts and last error")
     else:
         print(f"nothing was filed: {outcome.outcome}")
         if outcome.detail:
