@@ -235,11 +235,16 @@ def install_runner(target_root: Path, rel: str, *, status: int,
     parameter rather than a constant so "the record carries the suite's own
     exit code" is a fact a test chose, not the zero every command returns when
     nothing went wrong.
+
+    Each invocation appends one line holding its arguments, rather than
+    replacing what an earlier one wrote: since story-235 the clean-clone check
+    asks the runner its version after the suite has run, so a log holding only
+    the last invocation would hold that question rather than the suite's run.
     """
     path = target_root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {argv_log}\nexit {status}\n",
+        f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {argv_log}\nexit {status}\n",
         encoding="utf-8")
     path.chmod(0o755)
     return rel
@@ -693,7 +698,12 @@ def test_the_check_writes_that_record_for_a_configuration_that_names_the_runner(
     assert record["ran"] is True
     assert record["exit_code"] == 3
     assert record["command"] == f"./{RUNNER_PATH} --profile ci tests/"
-    assert argv_log.read_text(encoding="utf-8").split() == FOREIGN_ARGUMENTS
+    # The suite ran under that runner exactly once, with the configured
+    # command's own arguments; the check's question about the runner's version
+    # is a further invocation and is not a second run of the suite.
+    invocations = [line.split() for line in
+                   argv_log.read_text(encoding="utf-8").splitlines()]
+    assert invocations.count(FOREIGN_ARGUMENTS) == 1
     assert schema_validator.validate(record, SCHEMA) == []
 
 
@@ -925,8 +935,10 @@ def test_no_union_keyword_appears_anywhere_in_the_schema():
 def test_optional_fields_are_expressed_by_absence_from_required():
     assert set(SCHEMA["required"]) == {"ran", "command", "runner", "scope"}
     optional = set(SCHEMA["properties"]) - set(SCHEMA["required"])
+    # story-235 added what the check tested — the tree, its fingerprint and
+    # the runner's version — each absent when the suite did not run.
     assert optional == {"clone_path", "exit_code", "output_tail", "output_path",
-                        "reason"}
+                        "reason", "tree", "fingerprint", "runner_version"}
 
 
 def test_the_schema_catches_a_record_missing_a_required_field():

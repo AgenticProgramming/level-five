@@ -82,6 +82,9 @@ from test_a_repair_reaches_outside_the_storys_scope_within_bounds import (  # no
     routed_repair,
 )
 import test_inspection_findings_reach_the_story as inspected
+from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
+    as_far_as,
+)
 from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures used by name
     filings,
     no_model,
@@ -755,10 +758,14 @@ def test_the_amendment_moves_the_slug_with_the_refusal_as_its_reason(accounted):
     # two apart on an entry the amendment wrote. story-221's `refused_files`
     # is empty because this call names the refused slug alone and no file a
     # bound refused of it, and `decision_rejected` is false because no
-    # decision was rejected.
-    assert entry == {"slug": SLUG, "reason_given": True, "reason": refusal,
-                     "dropped": False, "abandoned": False,
-                     "refused_files": [], "decision_rejected": False}
+    # decision was rejected. Compared field by field, every other field held
+    # to saying nothing, so a marker a later story writes on every entry —
+    # story-238's drop as wrong, restatement and what could not be read — is
+    # held to what it says rather than the entry's field list being pinned.
+    expected = {"slug": SLUG, "reason_given": True, "reason": refusal,
+                "dropped": False, "abandoned": False,
+                "refused_files": [], "decision_rejected": False}
+    assert as_far_as(entry, expected) == (expected, {})
     assert recorded["declined_with_reason"] == 1
     assert recorded["declined_without_reason"] == 0
     assert (recorded["filed"], recorded["dropped"]) == (0, 0)
@@ -790,10 +797,13 @@ def test_the_amendment_records_the_slug_declined_without_a_reason_where_none_is_
     # left for the backlog and never dropped, whatever else the verdict said.
     # `abandoned` false for the reason above it: no allowance was spent here.
     # `refused_files` and `decision_rejected` empty and false for the reason
-    # the test above gives.
-    assert entry == {"slug": SLUG, "reason_given": False, "dropped": False,
-                     "abandoned": False, "refused_files": [],
-                     "decision_rejected": False}
+    # the test above gives, and compared field by field for the reason it
+    # gives too. No reason was recorded, so the entry carries no reason field.
+    expected = {"slug": SLUG, "reason_given": False, "dropped": False,
+                "abandoned": False, "refused_files": [],
+                "decision_rejected": False}
+    assert as_far_as(entry, expected) == (expected, {})
+    assert "reason" not in entry
     assert recorded["declined_without_reason"] == 1
     assert "records no reason" in accounting_lines(accounted)[1]
 
@@ -972,10 +982,13 @@ def test_the_amendment_keeps_a_slug_the_first_verdict_left_beside_the_moved_one(
     assert recorded["acted_on_slugs"] == [SLUG]
     assert recorded["remainder_slugs"] == [OTHER_SLUG]
     first_entry = declined_by_slug(recorded)[OTHER_SLUG]
-    assert first_entry == {"slug": OTHER_SLUG, "reason_given": True,
-                           "reason": verifier_reason, "dropped": False,
-                           "abandoned": False, "refused_files": [],
-                           "decision_rejected": False}
+    # Field by field, every other field held to saying nothing, for the
+    # reason the amendment case above gives.
+    first_expected = {"slug": OTHER_SLUG, "reason_given": True,
+                      "reason": verifier_reason, "dropped": False,
+                      "abandoned": False, "refused_files": [],
+                      "decision_rejected": False}
+    assert as_far_as(first_entry, first_expected) == (first_expected, {})
 
     handed, named = refusing(REFUSED_ON_RETURN)
     refusal = handed["declined_findings"][-1]["reason"]
@@ -986,10 +999,11 @@ def test_the_amendment_keeps_a_slug_the_first_verdict_left_beside_the_moved_one(
     assert amended["remainder"] == 2
     declined = declined_by_slug(amended)
     assert declined[OTHER_SLUG] == first_entry
-    assert declined[SLUG] == {"slug": SLUG, "reason_given": True,
-                              "reason": refusal, "dropped": False,
-                              "abandoned": False, "refused_files": [],
-                              "decision_rejected": False}
+    moved_expected = {"slug": SLUG, "reason_given": True,
+                      "reason": refusal, "dropped": False,
+                      "abandoned": False, "refused_files": [],
+                      "decision_rejected": False}
+    assert as_far_as(declined[SLUG], moved_expected) == (moved_expected, {})
     assert amended["declined_with_reason"] == 2
     assert amended["declined_without_reason"] == 0
     assert story_inspection.remainder_findings(

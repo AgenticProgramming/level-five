@@ -1,0 +1,19 @@
+{"story_id": "story-241", "operation": "implementer", "duration_seconds": 786.241, "timestamp": "2026-11-18 07:09:24"}
+{"story_id": "story-241", "operation": "suite-run", "duration_seconds": 1785.998, "timestamp": "2026-11-18 08:23:24"}
+{"story_id": "story-241", "operation": "tester", "duration_seconds": 3314.077, "suite_wait_seconds": 1126.007, "timestamp": "2026-11-18 08:23:24"}
+{"story_id": "story-241", "operation": "documenter", "duration_seconds": 360.798, "timestamp": "2026-11-18 08:29:25"}
+{"story_id": "story-241", "operation": "inspection", "duration_seconds": 482.801, "timestamp": "2026-11-18 08:37:27"}
+{"story_id": "story-241", "operation": "implementer", "duration_seconds": 510.6, "timestamp": "2026-11-18 09:28:46"}
+{"story_id": "story-241", "operation": "suite-run", "duration_seconds": 1329.491, "timestamp": "2026-11-18 10:41:44"}
+{"story_id": "story-241", "operation": "tester", "duration_seconds": 1850.86, "suite_wait_seconds": 100.082, "timestamp": "2026-11-18 10:41:44"}
+{"story_id": "story-241", "operation": "documenter", "duration_seconds": 173.084, "timestamp": "2026-11-18 10:44:37"}
+{"story_id": "story-241", "operation": "inspection", "duration_seconds": 578.862, "timestamp": "2026-11-18 10:54:16"}
+{"story_id": "story-241", "operation": "verifier", "duration_seconds": 1466.988, "timestamp": "2026-11-18 11:39:28"}
+{"story_id": "story-241", "operation": "suite-run", "duration_seconds": 2178.699, "timestamp": "2026-11-18 13:57:51"}
+{"story_id": "story-241", "operation": "tester", "duration_seconds": 2330.365, "suite_wait_seconds": 2486.964, "timestamp": "2026-11-18 13:57:51"}
+{"story_id": "story-241", "operation": "documenter", "duration_seconds": 64.842, "timestamp": "2026-11-18 13:58:56"}
+{"story_id": "story-241", "operation": "inspection", "duration_seconds": 461.26, "timestamp": "2026-11-18 14:06:37"}
+{"story_id": "story-241", "operation": "verifier", "duration_seconds": 963.871, "timestamp": "2026-11-18 14:38:44"}
+{"story_id": "story-241", "operation": "documenter", "duration_seconds": 34.595, "timestamp": "2026-11-18 14:39:19"}
+{"story_id": "story-241", "operation": "verifier", "duration_seconds": 740.933, "timestamp": "2026-11-18 14:51:40"}
+{"story_id": "story-241", "operation": "clean-clone", "duration_seconds": 1119.585, "timestamp": "2026-11-18 15:29:20"}

@@ -31,7 +31,7 @@ git stand-ins are `tests/test_branch_base.py`'s; the moved-command stages are
 helpers are `tests/test_filed_query.py`'s — each reused rather than copied. A
 precondition the machine withheld is reported through `tests/machine_load.py`'s
 `inconclusive`, the one route the suite has for it, either directly or through
-the helper borrowed from `tests/test_filed_query.py` that reaches it.
+the helpers borrowed from `tests/test_filed_query.py` that reach it.
 
 Every absence asserted here is shown able to fail:
 
@@ -95,6 +95,7 @@ import json
 import shlex
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -148,6 +149,7 @@ from test_filed_query import (
     SPAWN_BOUND_SECONDS,
     alive,
     spawned_child_pid,
+    the_kill_landed_before_the_child_could_write,
     wait_until,
     waited_for,
 )
@@ -303,7 +305,8 @@ def an_item_command(tmp_path: Path, name: str) -> ItemCommand:
 def a_target(tmp_path: Path, name: str, *, remote: str = "origin",
              tracks_run_dir: bool = False, inspected: bool = False,
              item: ItemCommand | None = None, held_item: str | None = None,
-             tracks_upstream: bool = True) -> Target:
+             tracks_upstream: bool = True,
+             configured: dict | None = None) -> Target:
     """A target a run can complete in, with a remote holding the plan.
 
     `remote` names the bare remote the branch is pushed to before the run, or
@@ -316,10 +319,12 @@ def a_target(tmp_path: Path, name: str, *, remote: str = "origin",
     for a status at all. `tracks_upstream` False removes the tracking
     configuration the remote's first push wrote, so the remote answers for the
     branch as the repository's only remote rather than as its upstream.
+    `configured` is further configuration the target carries as its own, for a
+    module whose subject is something a completed run does after its push.
     """
     root = tmp_path / name
     root.mkdir(parents=True, exist_ok=True)
-    keys: dict = {}
+    keys: dict = dict(configured or {})
     if inspected:
         keys[story_inspection.MAX_FILES_KEY] = ROOMY_CAP
     if item is not None:
@@ -1615,7 +1620,9 @@ def test_the_kill_reaches_every_process_the_push_started(tmp_path, monkeypatch):
     never being written says it was killed rather than finishing. That the
     hook had started the child before the bound expired is a precondition of
     the question, and a machine that did not let it is reported through the
-    one route the suite has for that.
+    one route the suite has for that. So is a push the machine held past the
+    child's sleep: the marker is read only where the push came back inside
+    that sleep, so the kill provably landed before the child could write.
     """
     root, branch, bare = a_repository_ahead_of_its_remote(tmp_path)
     before = remote_refs(bare)[f"refs/heads/{branch}"]
@@ -1626,12 +1633,15 @@ def test_the_kill_reaches_every_process_the_push_started(tmp_path, monkeypatch):
     monkeypatch.setattr(story_coordinator, "PUSH_TIMEOUT_SECONDS",
                         SPAWN_BOUND_SECONDS)
 
+    started = time.monotonic()
     pushed = story_coordinator.push_story_branch(root, branch)
+    came_back_after = time.monotonic() - started
 
     assert pushed.pushed.timed_out is True
     assert pushed.landed is False
     assert remote_refs(bare)[f"refs/heads/{branch}"] == before
     pid = spawned_child_pid(child_pid)
+    the_kill_landed_before_the_child_could_write(came_back_after)
     assert wait_until(lambda: not alive(pid)), (
         f"the hook's child {pid} was still running once the push had been "
         f"killed")

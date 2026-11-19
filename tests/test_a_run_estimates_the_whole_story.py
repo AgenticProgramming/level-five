@@ -5,8 +5,10 @@ to take. It said nothing about the story as a whole, and adding the step
 figures up gives the wrong answer: they cover one pass through the work, and
 some runs are sent back for another. So a fresh run now says one line at its
 start — how long a straight-through run takes, how long one that is sent back
-takes, how often that happens, and that the figures are working time and
-exclude waiting for a turn at the test machine.
+takes, and how often that happens. Since story-241 it no longer adds that the
+figures exclude waiting for the machine, because no run waits for another's
+suite any longer, and a line that said so would describe a wait that is not
+there.
 
 story-233 corrects what the total counts and which stories it is taken
 over. A step inside a stage — the suite run a stage declares, its revert
@@ -22,16 +24,17 @@ loaded.
 This module holds that behaviour in the halves it actually has:
 
   * the derivation as a pure function over parsed records — one total per
-    story counting each minute once, a stage that waited for its turn at the
-    suite spanning that wait as well as its duration, the stories of the
+    story counting each minute once, a stage record that carries a wait for
+    the suite, as those written while runs took turns at it do, spanning
+    that wait as well as its duration, the stories of the
     loaded workflow alone, the split on the first stage's record count, the
     stories the execution log counts, the window and the ordering by record
     timestamp, and the records that are not observations;
   * the execution log located through its declaration rather than by
     filename, and the stories it records as completed;
-  * the renderer, its four parts, its whole minutes and its rate to the
-    nearest five percent, beside the per-operation clause it must not
-    disturb;
+  * the renderer, its parts, its whole minutes and its rate to the nearest
+    five percent, ending at the share with no clause about waiting after it,
+    beside the per-operation clause it must not disturb;
   * the composition, which says nothing at all where either group is thinner
     than the minimum;
   * runs driven with the fake runner: a fresh run over a seeded history
@@ -43,8 +46,9 @@ This module holds that behaviour in the halves it actually has:
   * the declarations — the kind in the run's own event enum, named by no
     cross-run log, spelled at one site — the constants that are constants
     rather than configuration, the duration log's declaration, which no
-    longer claims a single reader, and the operations the total reads as no
-    stage, held to the operations the system times outside a stage;
+    longer claims a single reader and still declares the wait the records
+    written while runs took turns carry, and the operations the total reads
+    as no stage, held to the operations the system times outside a stage;
   * what may read the figures, which is the one announcement and nothing
     else.
 
@@ -119,10 +123,12 @@ WHOLE_STORY_KIND = "whole-story-estimated"
 #: The line, as the story states it and as a reader meets it. Written here
 #: rather than derived from the renderer, because the claim is that the
 #: renderer produces this form and a pattern read out of it would agree with
-#: itself whatever it rendered.
+#: itself whatever it rendered. It ends at the share: since story-241 nothing
+#: follows it, so a line still saying it excludes waiting for the machine
+#: does not match.
 LINE = re.compile(
     r"^Estimated: (\d+) minutes?, or (\d+) if it is sent back "
-    r"\(about (\d+)% are\)\. Excludes waiting for the machine\.$")
+    r"\(about (\d+)% are\)\.$")
 
 
 @pytest.fixture(autouse=True)
@@ -149,9 +155,10 @@ ON_TOP = story_coordinator.CLEAN_CLONE_OPERATION
 INSIDE = story_coordinator.SUITE_RUN_OPERATION
 INSPECTION = story_coordinator.INSPECTION_OPERATION
 
-#: The field the record of a stage's completion carries the suite wait in —
-#: the seconds its duration leaves out — read from where the coordinator
-#: declares it.
+#: The field a stage record written while runs took turns at the suite, from
+#: story-233's merge until story-241's, carries the wait in — the seconds its
+#: duration leaves out — read from where the coordinator declares it. No run
+#: writes it now; the total still reads it where a record carries it.
 SUITE_WAIT = story_coordinator.SUITE_WAIT_FIELD
 
 #: A stage no workflow these runs load declares, which a story run under
@@ -240,8 +247,7 @@ STRAIGHT_THROUGH = {"story-101": [240.0], "story-102": [540.0],
                     "story-103": [840.0]}
 SENT_BACK = {"story-111": [570.0, 570.0], "story-112": [870.0, 870.0],
              "story-113": [1170.0, 1170.0]}
-SEEDED_LINE = ("Estimated: 10 minutes, or 30 if it is sent back "
-               "(about 50% are). Excludes waiting for the machine.")
+SEEDED_LINE = "Estimated: 10 minutes, or 30 if it is sent back (about 50% are)."
 
 #: A seventh story, sent back, enormous, and never recorded as completed. Its
 #: total would move both the sent-back median and the rate if it were counted,
@@ -337,12 +343,13 @@ def test_a_record_lying_within_a_stage_record_adds_nothing_to_the_total():
         [stages_and_on_top + NESTED_SECONDS]
 
 
-#: A stage that ran a check and then waited for its turn at the suite — the
-#: revert check, then the declared suite run queueing behind another run's.
-#: The stage's duration leaves the wait out and the check ended before the
-#: wait began, so the check lies outside the span the duration alone gives
-#: and inside the one the wait extends. The wait is long beside the duration,
-#: so which of the two spans the total reads shows in the total.
+#: A stage, recorded while runs took turns at the suite, that ran a check and
+#: then waited for its turn — the revert check, then the declared suite run
+#: queued behind another run's. Its record's duration left the wait out and
+#: the check ended before the wait began, so the check lies outside the span
+#: the duration alone gives and inside the one the wait extends. The wait is
+#: long beside the duration, so which of the two spans the total reads shows
+#: in the total.
 WORKED = 1440.0
 WAITED = 1200.0
 CHECKED = 420.0
@@ -353,7 +360,7 @@ CHECK_BEGAN_AFTER = 10.0
 
 def waited(record: dict, seconds) -> dict:
     """`record` as the completion of a stage that waited `seconds` for its
-    turn at the suite leaves it in the duration log."""
+    turn at the suite, written to the duration log while runs took turns."""
     return {**record, SUITE_WAIT: seconds}
 
 
@@ -393,6 +400,30 @@ def test_a_check_that_ran_before_its_stage_waited_for_the_suite_is_counted_once(
     assert totals_of(others + [unreadable, check],
                      {"story-201"}).straight_through == \
         [stages_and_on_top + CHECKED]
+
+
+def test_the_duration_log_still_declares_the_wait_those_records_carry(monkeypatch):
+    """No run writes the field now, but the duration log keeps declaring it,
+    because records already in committed history — the stage records written
+    while runs took turns — carry it, and a record a repository has kept
+    should carry only what the log it sits in names and conform to it. The
+    declaration is not what the total above reads by: the history is parsed
+    line by line as plain JSON and the total reads the field by its name,
+    whatever the declaration says.
+
+    The control is the same predicate over the declaration with the field
+    taken out, which reports the record's wait as a field the log does not
+    name, so the silence above is the declaration and not a predicate that
+    cannot see the field."""
+    stage = waited(of(a_story("story-201", [WORKED], index=0), FIRST_STAGE),
+                   WAITED)
+    assert cross.undeclared_fields(stage, DURATION_LOG) == set()
+    assert schema_validator.validate(stage, cross.DECLARATIONS[DURATION_LOG]) == []
+
+    stripped = json.loads(json.dumps(cross.DECLARATIONS[DURATION_LOG]))
+    del stripped["properties"][SUITE_WAIT]
+    monkeypatch.setitem(cross.DECLARATIONS, DURATION_LOG, stripped)
+    assert cross.undeclared_fields(stage, DURATION_LOG) == {SUITE_WAIT}
 
 
 def test_an_inspection_inside_a_verifier_record_made_before_story_233_adds_nothing():
@@ -724,20 +755,41 @@ def test_a_line_that_is_not_a_record_counts_nothing_and_stops_nothing():
 
 @pytest.mark.parametrize("straight, sent, rate, rendered", [
     (600, 1800, 0.5,
-     "Estimated: 10 minutes, or 30 if it is sent back (about 50% are). "
-     "Excludes waiting for the machine."),
+     "Estimated: 10 minutes, or 30 if it is sent back (about 50% are)."),
     (4500, 12600, 0.4,
-     "Estimated: 75 minutes, or 210 if it is sent back (about 40% are). "
-     "Excludes waiting for the machine."),
+     "Estimated: 75 minutes, or 210 if it is sent back (about 40% are)."),
     (60, 120, 0.0,
-     "Estimated: 1 minute, or 2 if it is sent back (about 0% are). "
-     "Excludes waiting for the machine."),
+     "Estimated: 1 minute, or 2 if it is sent back (about 0% are)."),
 ])
-def test_the_line_carries_its_four_parts_in_the_stated_shape(
+def test_the_line_carries_its_parts_in_the_stated_shape(
         straight, sent, rate, rendered):
     assert story_coordinator.whole_story_run_time(straight, sent, rate) == \
         rendered
     assert LINE.match(rendered)
+
+
+#: The clause story-241 removed from the end of the line, for the reading
+#: below and its control. It said the figures leave out time spent waiting
+#: for a turn at the test machine, and no run waits for one now.
+RETIRED_CLAUSE = "Excludes waiting for the machine."
+
+
+def says_it_excludes_waiting(line: str) -> bool:
+    """Whether a rendered line still claims its figures leave out a wait."""
+    return "waiting for the machine" in line.lower()
+
+
+@pytest.mark.parametrize("straight, sent, rate", [
+    (600, 1800, 0.5), (4500, 12600, 0.4), (60, 120, 0.0)])
+def test_the_line_no_longer_says_it_excludes_waiting_for_the_machine(
+        straight, sent, rate):
+    """Read over the rendered line itself, in any case, so a renderer that
+    put the clause back is reported whether or not the rest of the line
+    still matches. The control is the same rendered line with the retired
+    clause appended, which the same reading reports."""
+    line = story_coordinator.whole_story_run_time(straight, sent, rate)
+    assert not says_it_excludes_waiting(line), line
+    assert says_it_excludes_waiting(f"{line} {RETIRED_CLAUSE}")
 
 
 @pytest.mark.parametrize("seconds, minutes", [
@@ -937,7 +989,7 @@ def lines_of_the_kind(run_dir: Path) -> list[str]:
 
 def test_a_fresh_run_over_enough_history_says_the_line_once_at_its_start(
         target_root, harness_root, no_model):
-    """The standing claim: one line, carrying the four parts, before the run
+    """The standing claim: one line, carrying its parts, before the run
     has entered a stage, in the run's structured history and in the events
     log a person watches."""
     seed(target_root, seeded_durations(), seeded_executions())

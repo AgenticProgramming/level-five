@@ -160,8 +160,25 @@ DROPPED_SLUGS = "dropped_slugs"
 #: declined entry and are not about dropping, so they are excluded by name on
 #: the same terms; the claim they carry is held by
 #: `tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py`.
-FIELDS_ADDED_SINCE = ("abandoned_slugs", "abandoned_by_spent_allowance")
-ENTRY_FIELDS_ADDED_SINCE = ("abandoned", "refused_files", "decision_rejected")
+#:
+#: story-238's are the second drop and what could not be read: on the
+#: artifact, the slugs dropped as wrong on the evidence and the slugs whose
+#: drop was asked for and could not be read, each with its count; on every
+#: declined entry, whether it was dropped as wrong, whether it was restated,
+#: and which of its fields could not be read. They are written whatever the
+#: verdict said — false, empty or zero where it said nothing of them — and this
+#: story's claim is only about the drop *it* added, so they are excluded by name
+#: on the same terms. The artifact's list of restatements that could not be
+#: read is written only where there is one, so a verdict that restated nothing
+#: writes no such field and it is not named here. The claim they carry —
+#: that a verdict carrying none of the new fields is accounted as before — is
+#: held by
+#: `tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py`.
+FIELDS_ADDED_SINCE = ("abandoned_slugs", "abandoned_by_spent_allowance",
+                      "dropped_as_wrong_slugs", "dropped_as_wrong_by_verdict",
+                      "unreadable_drop_slugs", "declined_with_unreadable_drop")
+ENTRY_FIELDS_ADDED_SINCE = ("abandoned", "refused_files", "decision_rejected",
+                            "dropped_as_wrong", "restated", "unreadable")
 
 #: The module whose text this repository's history is asked about, and the
 #: relative path of each prompt, composed from what `verifier_prompts` found
@@ -215,8 +232,14 @@ SMALLER_PHRASE = "smaller"
 #: contradict or bar is a ground of its own, because it wants the plan changed
 #: rather than a decision made. Both are pinned whole, so the narrowing cannot
 #: be lost while the older words survive inside the newer ones.
+#:
+#: story-240 narrowed the first again, to a choice about code that predates the
+#: story: a choice about code the story's own branch added, whose fix stays on
+#: the story's lines, is repaired under a decision resting on that code. The
+#: ground is pinned whole with its narrowing on the same terms.
 GROUNDS = (
-    "a design decision the plan did not make and no existing source settles",
+    "for code that predates the story, a design decision the plan did not make "
+    "and no existing source settles",
     "contradicts or is barred by something the plan does say",
     "do_not_modify entry protects the file",
     "the finding is wrong on the evidence",
@@ -320,8 +343,11 @@ def test_the_triage_paragraph_names_the_field_that_drops_a_finding(
 @pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
 def test_the_inspection_slot_says_a_dropped_finding_is_not_filed(prompt: Path):
     """The paragraph introducing the routed findings used to promise that
-    every finding left is filed at the run's completion. It now names the one
-    that is not."""
+    every finding left is filed at the run's completion. It now names the
+    left findings that are not: one dropped through this story's field, and
+    since story-238 one dropped as wrong on the evidence beside it, which
+    `tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py`
+    holds."""
     slot = slot_paragraph(prompt.read_text(encoding="utf-8"))
     assert NOT_WORTH_FILING in slot, slot
     assert "not filed" in slot, slot

@@ -33,9 +33,9 @@ l5-run, because adding it to pre-flight would, for each of them, start
 refusing committed artifacts that have already run. The sixth is this
 module's own too and is described below, and it is the one class of which
 pre-flight also refuses a half. The eighth is this module's own and runs at
-plan time only for a reason of its own, which its section below gives,
-because no committed artifact carries the field it reads. They are otherwise
-unlike each other, and the difference is worth stating rather than blending.
+plan time only for a reason of its own, which its section below gives. They
+are otherwise unlike each other, and the difference is worth stating rather
+than blending.
 The third scans English prose and carries the hedging that entails. The
 fourth, fifth, seventh, eighth and ninth are structural — a literal in the
 artifact against a literal in the workflow definition, a literal in the
@@ -252,14 +252,13 @@ carries_a_reason: a bare gap and an empty parenthetical are the two things
 refused, and nothing parses, matches or scores what the reason says, which
 is the developer's to give and a reviewer's to weigh.
 
-It is plan-time only, and the seventh class's reason is not its reason: no
-committed artifact carries gaps_left, so there is nothing at pre-flight it
-would start refusing. What makes it a plan-time check is what the reason is
-for. A reason is the developer's to supply, plan time is where the developer
-is present to supply one, and no check, routing or pre-flight decision in a
-run reads the list — every stage is handed it only as part of the story text
-— so a refusal at pre-flight would stop a run, with nobody there to supply
-the reason, over a record no decision of the coordinator's depends on.
+It is plan-time only, and the seventh class's reason is not its reason. What
+makes it a plan-time check is what the reason is for. A reason is the
+developer's to supply, plan time is where the developer is present to supply
+one, and no check, routing or pre-flight decision in a run reads the list —
+every stage is handed it only as part of the story text — so a refusal at
+pre-flight would stop a run, with nobody there to supply the reason, over a
+record no decision of the coordinator's depends on.
 
 What the ninth check is
 -----------------------
@@ -696,8 +695,9 @@ _PASSING_GAP_FORM = (
 
 #: The grounds a gap may be left on, as a reason names them. Size is not one
 #: of them: a gap in the part of the system the story changes is fixed by the
-#: story, because a gap left comes back as a brief and a brief costs far more
-#: than the task and criterion that would have fixed it here.
+#: story, because a gap left becomes a brief of its own, filed during planning,
+#: and a brief costs far more than the task and criterion that would have fixed
+#: it here.
 _GAP_GROUNDS = (
     "it lies in a different part of the system",
     "it cannot be done under the story's workflow",

@@ -451,7 +451,23 @@ CLAUSES = {
     "unclassified": ("Raised by the checking stage itself and left unfixed, "
                      "and not sent to the backlog because nothing can be filed "
                      "for it without a classification: "),
+    # Since story-238 a finding a verdict dropped as wrong on the evidence has
+    # a sentence of its own beside the findings discarded as not worth filing:
+    # the drop is a judgement the developer may overrule, so it is not among
+    # the discarded. The sentence says the drop is appended to the judgement
+    # log as the run completes, because the report is written before it is.
+    "wrong": ("Dropped as wrong on the evidence, with the verification's "
+              "evidence beside each, and appended to the story's judgement "
+              "log as the run completes, so a drop can be overruled by filing "
+              "the finding: "),
 }
+
+#: Where one finding's clause ends and the next begins: at the separator, and
+#: only where it stands outside the parentheses a ground is given in. Since
+#: story-238 a ground can carry the separator itself — a finding filed after a
+#: drop that could not be read says so after its ground — and a reading that
+#: parted there would read the second half as a finding of its own.
+BETWEEN_FINDINGS = re.compile(r"; (?![^()]*\))")
 
 #: The three sentences the account writes instead of naming findings.
 NOTHING_TO_ROUTE = "found nothing to route to the story"
@@ -508,7 +524,8 @@ def named_in(report: str, clause: str) -> dict[str, str]:
     if not paragraph:
         return {}
     named: dict[str, str] = {}
-    for part in paragraph[len(opening):].strip().removesuffix(".").split("; "):
+    for part in BETWEEN_FINDINGS.split(
+            paragraph[len(opening):].strip().removesuffix(".")):
         slug, _, ground = part.partition(" (")
         named[slug] = ground.removesuffix(")")
     return named
@@ -536,6 +553,21 @@ def abandonment_records(run) -> list[dict]:
     by prose — which is how the log's own declaration says they are told
     apart, the event kind not being projected."""
     return [one for one in run.log_records if ABANDONED in one]
+
+
+def test_the_clause_reading_keeps_a_ground_carrying_the_separator_whole():
+    """The reading parts one finding's clause from the next at the separator
+    and steps over it inside a ground's parentheses, so a ground that says,
+    after its reason, that a drop was asked for and could not be read is read
+    as that finding's ground and not as a finding of its own — and the two
+    findings of the same clause are still read as two."""
+    clause = (CLAUSES["backlog"] + "zzz-a (a reason; a drop was asked for and "
+              "could not be read); zzz-b (the verdict recorded no ground).")
+    report = f"{FINDINGS_HEADING}\n{clause}\n\n## Next Step\nmerge it\n"
+    assert named_in(report, "backlog") == {
+        "zzz-a": "a reason; a drop was asked for and could not be read",
+        "zzz-b": "the verdict recorded no ground",
+    }
 
 
 # ==========================================================================

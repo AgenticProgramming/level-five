@@ -6,29 +6,31 @@
 #   github.sh sync    file one outbox entry as a GitHub issue
 #   github.sh query   answer what is already filed, and fetch one brief
 #   github.sh item    publish a planned story onto an item, and move its Status
+#   github.sh pass    record a passing whole-suite run as a commit status
+#   github.sh lookup  answer whether a trusted pass names a given tree
 #
 # This is a template. It ships with the harness, l5-init installs a copy into a
 # target's .harness/scripts/, and the target is expected to edit it — the
 # label, the project board, the repository and the names a board spells its
 # columns with are this file's business rather than the harness's. What is not
-# negotiable are the three contracts below, which the harness relies on and
-# cannot enforce.
+# negotiable are the contracts below, which the harness relies on and cannot
+# enforce.
 #
-# THE THREE JOBS ARE ONE FILE because they share most of what they know: the
-# project and its owner, the Status field's name, the markers written into an
-# item's body, the rule that decides whether a configured field name and a
-# board's field name are the same, and the resolution of a field's id and an
-# option's id from a project's field listing. Each of those is declared once
-# below and used by whichever branches need it, so a fix to one of them is a
-# fix everywhere rather than a fix in one of three copies. What is genuinely
-# per-job — the label and the column a newly filed item lands in, the six
-# classification field names, the moment options, the search limit —
-# stays with its branch.
+# THE JOBS ARE ONE FILE because they share most of what they know: the project
+# and its owner, the Status field's name, the markers written into an item's
+# body, the rule that decides whether a configured field name and a board's
+# field name are the same, the resolution of a field's id and an option's id
+# from a project's field listing, and what a recorded pass looks like. Each of
+# those is declared once below and used by whichever branches need it, so a fix
+# to one of them is a fix everywhere rather than a fix in one copy of several.
+# What is genuinely per-job — the label and the column a newly filed item lands
+# in, the six classification field names, the moment options, the search
+# limit, the accounts a pass is trusted from — stays with its branch.
 #
 # The harness needs nothing new for this: a configured command is split into
-# words before it is run, so it still invokes three commands and still
-# interprets three sets of exit codes. What changed is that the three commands
-# are three arguments to one file.
+# words before it is run, so it still invokes one command per configured key
+# and interprets each one's exit codes on its own terms. What changed is that
+# those commands are arguments to one file.
 #
 # A REFUSED READ IS ASKED AGAIN AND A REFUSED WRITE IS NOT. A dropped
 # connection and a board that is genuinely misconfigured look identical from
@@ -326,6 +328,55 @@
 # one writes over what it finds.
 #
 # ==========================================================================
+# THE PASS CONTRACT — github.sh pass
+# ==========================================================================
+#
+#   stdin    One JSON document: "commit", the commit to record the pass on;
+#            "tree", the tree that pass names; "runner_version", optional, the
+#            line the runner printed when asked its version; and where the pass
+#            goes — "repo", an owner/name, with an optional "host", or
+#            "remote_url", the push URL of the remote the push landed on, which
+#            names them. The harness's question carries that URL beside the
+#            remote's name under "remote", and "tested_tree" and "story_id";
+#            this job needs none of those three.
+#   stdout   Not read.
+#   exit 0   The pass was recorded. Any other exit: it was not, with why on
+#            stderr. NO EXIT CODE IS A RETRY, and this job makes one attempt.
+#
+# It puts a commit status on that commit, in that repository, under the pass
+# context below, in the success state, with a text naming the tree and the
+# runner's version. The harness invokes it once, after a completed run's push
+# has landed, and only where its clean-clone check ran the whole suite on
+# exactly the files the pushed commit holds outside the harness's record
+# directories; a CI workflow invokes it after a first-attempt pass of its own.
+#
+# ==========================================================================
+# THE LOOKUP CONTRACT — github.sh lookup
+# ==========================================================================
+#
+#   stdin    One JSON document: "tree", the tree a pass must name exactly;
+#            "version_prefix", optional, a prefix the pass's runner version
+#            must begin with; "commits", the commits to look on; and the
+#            repository to look in, as "repo" (with an optional "host") or
+#            "remote_url", as above.
+#   stdout   On a trusted pass, one JSON line naming the record trusted.
+#   exit 0   A trusted pass names that tree. Any other exit: none does, or
+#            the statuses could not be read — both are no pass, and a caller
+#            runs the suite.
+#
+# A PASS IS TRUSTED ONLY WHERE ALL OF THESE HOLD: it is a status in the
+# repository this job was asked to look in; its context is the pass context;
+# its state is success; its creator is the repository's owner, GitHub's
+# Actions bot (github-actions[bot]), or an account L5_PASS_TRUSTED_ACCOUNTS
+# names — which is how an organisation-owned repository, whose owner cannot
+# post a status, names who may; its text names exactly the tree asked about;
+# and, where a version prefix is required, its runner version begins with it.
+# Anything else, and any failure to read, is no pass. A contributor's fork
+# cannot post a status in this repository, so it cannot make a pass this job
+# trusts. The context and the text's shape are declared once below and used by
+# both jobs, so the record one writes is the record the other reads.
+#
+# ==========================================================================
 # THE BOARD MECHANICS ARE GENERIC; THE VALUES ARE THE TARGET'S. This file
 # carries how a board is written to and no statement about which board: the
 # project, its owner, the Status field's name, the column a newly filed item
@@ -348,10 +399,10 @@
 set -uo pipefail
 
 # --- what every job shares. Edit these. ----------------------------------
-# The project all three jobs work against, its owner, and the name of the
+# The project the board jobs work against, its owner, and the name of the
 # board's Status field. Declared once here rather than once per job: one
-# deployment has one board, and the three jobs disagreeing about which one it
-# is was how a status move could report a failure while a filing succeeded.
+# deployment has one board, and the jobs disagreeing about which one it is
+# was how a status move could report a failure while a filing succeeded.
 L5_TRACKER_PROJECT="${L5_TRACKER_PROJECT:-1}"   # a project number or URL; empty means no board
 L5_TRACKER_PROJECT_OWNER="${L5_TRACKER_PROJECT_OWNER:-@me}"   # who owns that project
 L5_TRACKER_STATUS_FIELD="${L5_TRACKER_STATUS_FIELD:-Status}"
@@ -459,6 +510,26 @@ PLANNED_OPTION="${L5_ITEM_PLANNED_OPTION:-Planned}"
 IN_PROGRESS_OPTION="${L5_ITEM_IN_PROGRESS_OPTION:-In Progress}"
 READY_TO_MERGE_OPTION="${L5_ITEM_READY_TO_MERGE_OPTION:-Implementation Complete}"
 
+# --- what only the pass and lookup jobs use. -----------------------------
+# The commit-status context a passing suite run is recorded under, and the
+# shape of the text it carries, declared once and used by both jobs: the pass
+# job composes the text with pass_text and the lookup job reads it back with
+# pass_parts, so a record one writes is a record the other reads. The text
+# names the tree first and the runner's version after it, and is cut to the
+# 140 characters a commit status's text may hold — the tree always fits.
+PASS_CONTEXT="l5/suite-pass"
+PASS_RECORD_JQ='def pass_text:
+    (if (.runner // "") == "" then "tree \(.tree)"
+     else "tree \(.tree); runner \(.runner)" end) | .[0:140];
+  def pass_parts:
+    capture("^tree (?<tree>[0-9a-f]+)(; runner (?<runner>.*))?$");'
+
+# Accounts whose pass is trusted beside the repository's owner and GitHub's
+# Actions bot, as space-separated logins. Edit this. Empty trusts no other
+# account; an organisation-owned repository names here the accounts that post
+# its passes, because an organisation cannot post a status itself.
+L5_PASS_TRUSTED_ACCOUNTS="${L5_PASS_TRUSTED_ACCOUNTS:-}"
+
 # --- what only the query job uses. Edit these. ---------------------------
 # How many items one search may return. It is not merely a bound on what the
 # tracker is asked for: it is what decides whether a batch reaches the fallback
@@ -525,13 +596,14 @@ BOARD_FAIL=fail
 # A READ IS REPEATED BECAUSE REPEATING IT CHANGES NOTHING. Every call below
 # that only asks the tracker something goes through the helper here, which
 # asks again when the call exits non-zero: the two project reads, one item's
-# own field values, every search, and the reads of an issue's body and its
-# URL. Nothing on the tracker can be done twice by any of them, so a second
-# attempt either answers or confirms that the first failure was real.
+# own field values, every search, the reads of an issue's body and its URL,
+# and the read of a commit's statuses. Nothing on the tracker can be done twice
+# by any of them, so a second attempt either answers or confirms that the first
+# failure was real.
 #
 # A WRITE IS NOT REPEATED. Creating an issue, creating a label, adding one to
-# an issue, adding an item to a board and editing a board's field each make
-# exactly one attempt, whatever they exit. Whether a failed write should be
+# an issue, adding an item to a board, editing a board's field and posting a
+# commit status each make exactly one attempt, whatever they exit. Whether a failed write should be
 # tried again is a different question carrying a different risk, and this file
 # does not ask it — including for the board add, which reports an item already
 # there rather than adding a second one and would therefore be defensible, so
@@ -1355,9 +1427,149 @@ do_item() {
 }
 
 # ==========================================================================
+# The pass and lookup branches
+# ==========================================================================
+
+# Where a pass goes or is looked for, as a host and an owner/name, set by
+# resolve_repository from the question: "repo" (with an optional "host") where
+# the question names one, and otherwise the push URL the question carries as
+# "remote_url". A URL naming no host — a path on this machine — names no
+# repository a status could go in, and is refused before anything reaches a
+# tracker. Nothing here invokes git: the URL arrives in the question.
+pass_repo=""
+pass_host=""
+
+repository_of_url() {
+  printf '%s\n' "$1" | sed -nE \
+    -e 's#^[A-Za-z][A-Za-z0-9+.-]*://([^@/]+@)?([^/:]+)(:[0-9]+)?/(.+)$#\2 \4#p' \
+    -e 's#^([^@/:]+@)?([^/:]+):([^/].*)$#\2 \3#p' \
+    | head -n 1 | sed -E 's#\.git$##; s#/$##'
+}
+
+resolve_repository() {
+  local question="$1" url parsed
+  pass_repo="$(printf '%s' "$question" | jq -r '.repo // ""')" || return 1
+  pass_host="$(printf '%s' "$question" | jq -r '.host // ""')" || return 1
+  if [ -z "$pass_repo" ]; then
+    url="$(printf '%s' "$question" | jq -r '.remote_url // ""')" || return 1
+    [ -n "$url" ] || return 1
+    parsed="$(repository_of_url "$url")"
+    [ -n "$parsed" ] || return 1
+    pass_host="${parsed%% *}"
+    pass_repo="${parsed#* }"
+  fi
+  case "$pass_repo" in
+    */*/*|/*|*/|"") return 1 ;;
+    */*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# gh against the resolved host; github.com needs no --hostname.
+pass_api() {
+  if [ -n "$pass_host" ] && [ "$pass_host" != "github.com" ]; then
+    gh api --hostname "$pass_host" "$@"
+  else
+    gh api "$@"
+  fi
+}
+
+do_pass() {
+  require_tools fail
+
+  local question commit tree runner text errors
+
+  question="$(cat)" || fail "the question could not be read from stdin"
+  commit="$(printf '%s' "$question" | jq -r '.commit // ""')" \
+    || fail "the question carries no commit this command can use"
+  tree="$(printf '%s' "$question" | jq -r '.tree // ""')" \
+    || fail "the question carries no tree this command can use"
+  runner="$(printf '%s' "$question" | jq -r '.runner_version // ""')" \
+    || fail "the question carries no runner version this command can use"
+  [ -n "$commit" ] || fail "the question named no commit, so no pass was recorded"
+  [ -n "$tree" ] || fail "the question named no tree, so no pass was recorded"
+  resolve_repository "$question" \
+    || fail "the question names no repository a status could be posted in, so no pass was recorded on ${commit}"
+
+  text="$(jq -rn --arg tree "$tree" --arg runner "$runner" \
+    "${PASS_RECORD_JQ} {tree: \$tree, runner: \$runner} | pass_text")" \
+    || fail "the text of the pass could not be composed, so no pass was recorded on ${commit}"
+
+  # One attempt: a write is not repeated.
+  errors="$(pass_api --method POST "repos/${pass_repo}/statuses/${commit}" \
+      -f state=success -f "context=${PASS_CONTEXT}" -f "description=${text}" \
+      2>&1 >/dev/null)" \
+    || fail "the pass could not be posted on ${commit} in ${pass_repo}: ${errors}"
+  exit 0
+}
+
+read_commit_statuses() {
+  pass_api --paginate "repos/${pass_repo}/commits/$1/statuses?per_page=100" \
+    2>/dev/null | jq -s 'add // []'
+}
+
+do_lookup() {
+  require_tools fail
+
+  local question tree prefix commits commit statuses found unread
+
+  question="$(cat)" || fail "the question could not be read from stdin"
+  tree="$(printf '%s' "$question" | jq -r '.tree // ""')" \
+    || fail "the question carries no tree this command can use"
+  prefix="$(printf '%s' "$question" | jq -r '.version_prefix // ""')" \
+    || fail "the question carries no version prefix this command can use"
+  commits="$(printf '%s' "$question" | jq -r '(.commits // [])[] | select(type == "string" and . != "")')" \
+    || fail "the question carries no commits this command can use"
+  [ -n "$tree" ] || fail "the question named no tree, so no pass can name it"
+  resolve_repository "$question" \
+    || fail "the question names no repository to look for a pass in"
+
+  unread=""
+  while IFS= read -r commit; do
+    [ -n "$commit" ] || continue
+    if ! statuses="$(retry_read read_commit_statuses "$commit")"; then
+      unread="${unread} ${commit}"
+      continue
+    fi
+    found="$(printf '%s' "$statuses" | jq -c \
+      --arg repo "$pass_repo" --arg owner "${pass_repo%%/*}" --arg tree "$tree" \
+      --arg prefix "$prefix" --arg context "$PASS_CONTEXT" \
+      --arg trusted "$L5_PASS_TRUSTED_ACCOUNTS" --arg commit "$commit" \
+      "${PASS_RECORD_JQ}"'
+      ($trusted | split(" ") | map(select(. != ""))) as $extra
+      | [ .[]?
+          | select(type == "object")
+          | select((.url // "") | contains("/repos/" + $repo + "/statuses/"))
+          | select(.context == $context)
+          | select(.state == "success")
+          | select((.creator.login // "") as $who
+              | $who == $owner
+                or $who == "github-actions[bot]"
+                or any($extra[]; . == $who))
+          | select((.description // "") | pass_parts as $p
+              | $p.tree == $tree
+                and ($prefix == "" or (($p.runner // "") | startswith($prefix))))
+          | {commit: $commit, creator: .creator.login, description,
+             created_at, url}
+        ] | first // empty' 2>/dev/null)" || found=""
+    if [ -n "$found" ]; then
+      printf '%s\n' "$found"
+      exit 0
+    fi
+  done <<EOF
+$commits
+EOF
+
+  if [ -n "$unread" ]; then
+    fail "no trusted pass names tree ${tree} in ${pass_repo}; the statuses of${unread} could not be read, which is no pass either"
+  fi
+  fail "no trusted pass names tree ${tree} on the commits asked about in ${pass_repo}"
+}
+
+# ==========================================================================
 # The dispatcher
 #
-# It refuses rather than guesses. A first argument that is not one of the three
+# It refuses rather than guesses. A first argument that is not one of the
 # jobs, and no first argument at all, each exit non-zero saying what they were
 # given and what the jobs are, so a mistyped configuration is reported rather
 # than silently answered as some other job. Neither case reads stdin, reaches a
@@ -1366,9 +1578,11 @@ do_item() {
 
 job="${1:-}"
 case "$job" in
-  sync)  shift; do_sync ;;
-  query) shift; do_query ;;
-  item)  shift; do_item ;;
-  "")    fail "no job was named; this command answers to one of: sync, query, item" ;;
-  *)     fail "the job ${job} is not one this command answers to; it answers to one of: sync, query, item" ;;
+  sync)   shift; do_sync ;;
+  query)  shift; do_query ;;
+  item)   shift; do_item ;;
+  pass)   shift; do_pass ;;
+  lookup) shift; do_lookup ;;
+  "")     fail "no job was named; this command answers to one of: sync, query, item, pass, lookup" ;;
+  *)      fail "the job ${job} is not one this command answers to; it answers to one of: sync, query, item, pass, lookup" ;;
 esac

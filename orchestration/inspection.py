@@ -301,10 +301,20 @@ BENEATH_THE_FLOOR = "beneath the severity floor"
 #: floor reads the severity the Inspector rated, the cap excluded what was
 #: crowded out by findings that mattered more, and this is a judgement a
 #: verifier made about one finding after reading the change it is about. The
-#: drop is never inferred from the prose of a decline: only the verdict's
-#: explicit not_worth_filing drops a finding, so the coordinator stays
-#: deterministic.
+#: drop is never inferred from the prose of a decline: only an explicit drop
+#: field carrying words drops a finding — this one's not_worth_filing, or the
+#: drop as wrong below — so the coordinator stays deterministic, and a drop
+#: field present without words drops nothing.
 NOT_WORTH_FILING = "the verdict judged it not worth filing"
+
+#: The finding is wrong, and the verdict that read it established so on the
+#: evidence, which its explicit wrong_on_the_evidence carries. Distinct from the
+#: drop above because the two are different judgements a reader is owed apart:
+#: that one says a correct finding is too small to file, this one says the
+#: finding does not hold. Nothing is filed for it; the finding and the evidence
+#: are written to the story's committed judgement log, so a developer can
+#: overrule the drop by filing the finding.
+WRONG_ON_THE_EVIDENCE = "the verdict found it wrong on the evidence"
 
 PAST_THE_CAP = "past the cap"
 #: The sibling of `findings` an envelope may carry: what the Inspector could

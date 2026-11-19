@@ -128,6 +128,20 @@ DURATION_LOG = next(name for name, shape in DECLARATIONS.items()
 DECISION_LOG = next(name for name, shape in DECLARATIONS.items()
                     if "rejection" in shape["properties"])
 
+#: The seventh, since story-238: told apart by the words only a judgement
+#: record carries. A run reaches it only where a stage of its workflow
+#: declares an inspection and the run's verifications leave a finding that
+#: inspection routed to them. This module's workflow declares none — its
+#: inspection is the post-story one, whose findings no verification is given —
+#: so the runs below reach every run-produced log but this one, and it is
+#: asked to be absent rather than skipped. Its own subject is
+#: `tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py`,
+#: which drives a run that reaches it and holds that the completion commit
+#: carries its records, that each carries only what its declaration names, and
+#: that they outlive the run directory.
+JUDGEMENT_LOG = next(name for name, shape in DECLARATIONS.items()
+                     if "judgement_words" in shape["properties"])
+
 #: The record fields the projection derives — from the run directory's name,
 #: the event kind and the run's own history — rather than reads off the entry.
 #: Named so a reader asking whether an entry carries what a log requires asks
@@ -174,6 +188,10 @@ RUN_PRODUCED_LOGS = {
     log for log in DECLARATIONS if set(kinds_routed_to(log)) & RUN_KINDS
 }
 RUNLESS_LOGS = set(DECLARATIONS) - RUN_PRODUCED_LOGS
+
+#: The run-produced logs a run of this module's workflow can reach: all of
+#: them but the judgement log, for the reason its declaration above gives.
+REACHED_LOGS = RUN_PRODUCED_LOGS - {JUDGEMENT_LOG}
 
 
 # --------------------------------------------------------------------------
@@ -571,7 +589,7 @@ def test_the_schema_is_shipped_valid_and_named_in_the_manifest():
 
 def test_each_declared_log_names_the_kinds_it_records_and_the_fields_it_carries():
     derived = {OUTCOME_LOG, ROUTING_LOG, CONFERRAL_LOG, INSPECTION_LOG,
-               DURATION_LOG, DECISION_LOG}
+               DURATION_LOG, DECISION_LOG, JUDGEMENT_LOG}
     assert set(DECLARATIONS) == derived
     # Each was told apart by a field of its own, so derivations that collapsed
     # onto one log would be reported here rather than silently asserting the
@@ -654,11 +672,18 @@ def test_the_harness_creates_no_log_the_declaration_does_not_name(
     log but the inspection's, and requiring it to hold one would require a run
     to write what a stopped run must not — and since story-219 a run that
     decides nothing reaches every log but the decision log.
+
+    Since story-238 one run-produced log is reached only by a run whose
+    workflow declares an inspection on a stage, which this module's does not,
+    so the listing is required to equal the logs this module's runs can reach
+    and the judgement log is asked to be absent from it.
     """
     target_root, _ = retried_decided_then_completed
     present = {path.name for path in segment_of(target_root).iterdir()}
     assert RUN_PRODUCED_LOGS and RUNLESS_LOGS
-    assert present == RUN_PRODUCED_LOGS
+    assert JUDGEMENT_LOG in RUN_PRODUCED_LOGS
+    assert present == REACHED_LOGS
+    assert JUDGEMENT_LOG not in present
     # And the run wrote nothing at the root of the history directory: the
     # only thing there is the story's own segment.
     assert [path.name for path in history_dir_of(target_root).iterdir()] == \
@@ -953,15 +978,19 @@ def test_the_records_survive_deletion_of_the_run_directory(
     # log with no producer inside a run holds nothing after one, so requiring
     # every declared log to be non-empty here would be requiring a run to write
     # what no run writes. The set is derived, and asserted non-empty, so this
-    # is still every log a run touches.
-    assert RUN_PRODUCED_LOGS
-    before = {log: records(target_root, log) for log in RUN_PRODUCED_LOGS}
+    # is still every log a run of this workflow touches — every run-produced
+    # log but the judgement log, which this module's declaration of it says
+    # why no run here reaches, and which is asked to hold nothing rather than
+    # left out.
+    assert REACHED_LOGS
+    assert records(target_root, JUDGEMENT_LOG) == []
+    before = {log: records(target_root, log) for log in REACHED_LOGS}
     assert all(before.values()), before
 
     shutil.rmtree(run_dir)
     assert not run_dir.exists()
 
-    after = {log: records(target_root, log) for log in RUN_PRODUCED_LOGS}
+    after = {log: records(target_root, log) for log in REACHED_LOGS}
     assert after == before
     assert all(record["story_id"] == run_dir.name
                for written in after.values() for record in written)
@@ -1068,19 +1097,22 @@ def test_a_later_run_appends_to_the_logs_rather_than_rewriting_them(
     first = Runner(target_root, [failing_verdict(1), DECIDED_REPAIR, PASS])
     assert story_coordinator.run_story(
         "story-001", harness_root, target_root, first) == 0
-    # The logs a run can reach, for the reason the listing assertion above
-    # gives: a log with no producer inside a run is empty after one, and
-    # requiring it to hold bytes would require a run to write what no run
-    # writes. The set is derived and asserted non-empty.
-    assert RUN_PRODUCED_LOGS
-    after_first = {log: log_text(target_root, log) for log in RUN_PRODUCED_LOGS}
+    # The logs a run of this workflow can reach, for the reason the listing
+    # assertion above gives: a log with no producer inside a run is empty after
+    # one, and requiring it to hold bytes would require a run to write what no
+    # run writes — and the judgement log, which only a workflow declaring an
+    # inspection on a stage reaches, is asked to hold nothing. The set is
+    # derived and asserted non-empty.
+    assert REACHED_LOGS
+    after_first = {log: log_text(target_root, log) for log in REACHED_LOGS}
     assert all(after_first.values()), after_first
+    assert log_text(target_root, JUDGEMENT_LOG) == ""
 
     land(target_root, "story-001", base)
     # The landing carried the first run's records onto the base, so what the
     # second run appends to is the file the first run left.
     assert {log: log_text(target_root, log)
-            for log in RUN_PRODUCED_LOGS} == after_first
+            for log in REACHED_LOGS} == after_first
 
     story = (target_root / ".harness" / "stories" / "story-001.yaml").read_text(
         encoding="utf-8")
@@ -1096,7 +1128,8 @@ def test_a_later_run_appends_to_the_logs_rather_than_rewriting_them(
     # Read in the second run's own worktree, which was cut from the base the
     # first run's records were landed on — so the file it appended to is the
     # file the first run left, and the prefix comparison is what it always was.
-    for log in RUN_PRODUCED_LOGS:
+    assert log_text(target_root, JUDGEMENT_LOG, SECOND_STORY_ID) == ""
+    for log in REACHED_LOGS:
         after_second = log_text(target_root, log, SECOND_STORY_ID)
         assert after_second.startswith(after_first[log]), log
         assert len(after_second) > len(after_first[log]), log

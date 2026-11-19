@@ -228,6 +228,27 @@ def a_story_branch(root: Path, story_id: str, *, finished: bool,
     return branch
 
 
+def an_approved_branch(root: Path, story_id: str, *, when: float | None = None) -> str:
+    """The story's branch, one commit ahead of the base carrying the story's
+    plan committed and nothing else, with no tree on it — what an approved
+    plan leaves before its story is run.
+
+    The plan sits in the configured stories directory, where
+    `story_coordinator.story_on_branch` reads it. The primary checkout is left
+    standing on the base.
+    """
+    branch = branch_of(root, story_id)
+    base = base_of(root)
+    git(root, "checkout", "-q", "-b", branch, base)
+    plan = plan_of(root, story_id)
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text(f"story:\n  id: {story_id}\n", encoding="utf-8")
+    git(root, "add", "--", str(plan.relative_to(root)))
+    git(root, "commit", "-q", "-m", f"Plan {story_id}", env=dated(when))
+    git(root, "checkout", "-q", base)
+    return branch
+
+
 def the_base_moves_on(root: Path, story_id: str) -> None:
     moved = root / f"{story_id}-base-moved.txt"
     moved.write_text("the base took a commit meanwhile\n", encoding="utf-8")
@@ -547,6 +568,10 @@ LEVEL = "story-008"
 
 def test_a_tree_on_a_story_branch_with_no_run_folder_anywhere_is_approved_not_yet_run(
         repository):
+    """story-236: approved is read off the branch, so the branch the tree
+    stands on carries the story's plan committed, as an approved plan's branch
+    does."""
+    an_approved_branch(repository, APPROVED)
     tree = conftest.worktree_a_run_left(repository, APPROVED)
 
     cells = row(listing_from(repository), APPROVED)
@@ -563,8 +588,10 @@ def test_a_tree_on_its_story_s_branch_holding_that_story_s_plan_uncommitted_is_w
     """story-231: what a run-time approval that failed after placing the plan
     leaves — the tree on the story's branch, no run folder, and the story's
     plan uncommitted in it — is waiting for approval, because the next run
-    offers it again. The control is the same tree with the plan gone, which the
-    same reading lists as approved and not yet run."""
+    offers it again. The controls are the same tree with the plan gone, which
+    the same reading lists as carrying no plan on its branch, and with the plan
+    committed on the branch, which it lists as approved and not yet run
+    (story-236: both read off what the branch carries)."""
     tree = conftest.worktree_a_run_left(repository, PLACED)
     plan = plan_of(tree, PLACED)
     plan.parent.mkdir(parents=True, exist_ok=True)
@@ -577,6 +604,11 @@ def test_a_tree_on_its_story_s_branch_holding_that_story_s_plan_uncommitted_is_w
     assert names(cells, tree)
 
     plan.unlink()
+    assert run_status.NO_PLAN_ON_BRANCH in row(listing_from(repository), PLACED)
+
+    plan.write_text(f"story:\n  id: {PLACED}\n", encoding="utf-8")
+    git(tree, "add", "--", str(plan.relative_to(tree)))
+    git(tree, "commit", "-q", "-m", f"Plan {PLACED}")
     assert run_status.APPROVED_NOT_RUN in row(listing_from(repository), PLACED)
 
 
@@ -608,15 +640,16 @@ def test_a_story_branch_no_tree_stands_on_is_finished_or_approved_by_its_commits
     """A story branch ahead of the base with no tree on it is a story's work.
 
     Where it carries the story's completion commit the story is finished and
-    waiting to be merged; otherwise it is approved and not yet run. Asked of a
-    local branch, and of a branch that exists only as a remote-tracking ref,
-    which is where an approved plan whose run offer was declined lives. A
-    branch level with the base is no story's work in flight, and is left out
-    beside the two that are ahead of it.
+    waiting to be merged; where it carries the story's plan committed it is
+    approved and not yet run. Asked of a local branch, and of a branch that
+    exists only as a remote-tracking ref, which is where an approved plan
+    whose run offer was declined lives. A branch level with the base is no
+    story's work in flight, and is left out beside the two that are ahead of
+    it.
     """
     with_prefix(repository, prefix)
     finished = a_story_branch(repository, FINISHED, finished=True)
-    approved = a_story_branch(repository, APPROVED, finished=False)
+    approved = an_approved_branch(repository, APPROVED)
     git(repository, "branch", branch_of(repository, LEVEL), base_of(repository))
     if remote:
         finished = only_on_the_remote(repository, tmp_path, finished)
@@ -1009,7 +1042,7 @@ def test_every_value_the_listing_reads_comes_from_the_targets_configuration(
     a_run(root, STORY)
     a_planning_tree(root, PLANNING)
     a_planning_tree(root, WAITING, plan=True)
-    approved = a_story_branch(root, APPROVED, finished=False)
+    approved = an_approved_branch(root, APPROVED)
     finished_and_landed(root, MERGED, conftest.squash_merge)
     a_run(root, MERGED)
 

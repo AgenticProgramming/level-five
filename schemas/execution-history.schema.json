@@ -31,7 +31,6 @@
           "suite-rerun-started",
           "suite-run-completed",
           "suite-census-completed",
-          "suite-turn-waited",
           "inspection-started",
           "outbox-sweep-started",
           "clean-clone-passed",
@@ -51,6 +50,10 @@
           "decision-refused",
           "decision-recorded",
           "decision-rejected",
+          "story-code-checkpointed",
+          "story-code-repair-committed",
+          "story-code-rolled-back",
+          "finding-judged",
           "self-routed",
           "budget-stopped",
           "capacity-paused",
@@ -78,15 +81,11 @@
       },
       "duration_seconds": {
         "type": "number",
-        "description": "Elapsed seconds of the operation the entry completes: since the stage's start line, on the event that ends a stage — a line written after the stage's pre-stage inspection, so the inspection's time is not in it — less any time the stage spent waiting for its turn at the suite, which is counted in no estimate and which the entry completing the stage carries beside it in suite_wait_seconds; and since the check or the inspection began its work, on the entry that completes a timed check or the inspection, in whichever position the loaded workflow runs it. On a stage-completed entry it is the stage's own elapsed time measured that way and is what the stage's estimate is later read from; on a check's completion entry it is the check's, measured around the work its announcement precedes and not including any wait for the suite's turn. The escalated entry carries the stage's elapsed time, measured the same way, and no operation, because it completes no timed operation and is an observation of nothing; the self-routed, budget-stopped, capacity-paused and login-paused entries carry neither field; only an entry completing a timed operation carries both."
+        "description": "Elapsed seconds of the operation the entry completes: since the stage's start line, on the event that ends a stage — a line written after the stage's pre-stage inspection, so the inspection's time is not in it, and nothing is subtracted from it, since no run waits for another run's suite; and since the check or the inspection began its work, on the entry that completes a timed check or the inspection, in whichever position the loaded workflow runs it. On a stage-completed entry it is the stage's own elapsed time measured that way and is what the stage's estimate is later read from; on a check's completion entry it is the check's, measured around the work its announcement precedes. The escalated entry carries the stage's elapsed time, measured the same way, and no operation, because it completes no timed operation and is an observation of nothing; the self-routed, budget-stopped, capacity-paused and login-paused entries carry neither field; only an entry completing a timed operation carries both."
       },
       "operation": {
         "type": "string",
         "description": "The name of the timed operation the entry completes, beside its duration_seconds: a stage's own name for a stage (implementer, tester, documenter, verifier) and a fixed name for each check and the inspection (clean-clone, suite-run, revert-check, suite-census, inspection). It is what the cross-run duration log keys an estimate by, so the name an announcement reads an estimate under and the name a completion is recorded under are one string; it is also how a run tells, from its own history, whether a stage's next entry would be that stage's first completion in the story, which decides the kind of estimate its start line shows. Present only on an entry that completes a timed operation. The escalated entry alone carries the stage's elapsed time in duration_seconds without an operation, since it completes nothing an estimate is keyed by; the self-routed, budget-stopped, capacity-paused and login-paused entries carry neither field; and a revert check decided by its nomination selector alone, which runs no suite, completes with neither field."
-      },
-      "suite_wait_seconds": {
-        "type": "number",
-        "description": "The seconds the stage spent waiting for its turn at the suite, which its duration_seconds leaves out. Carried on stage-completed, verification-passed and verification-failed where a wait was held, and absent otherwise, so an uncontended run's entries are what they were. Nothing that routes reads it; only the whole-run total does, adding it back to the stage's duration to rebuild the stage's span from its start line, so a check that ran in the stage before the wait still lies within it."
       },
       "verifier_outcome": {
         "type": "string",
@@ -166,7 +165,7 @@
       },
       "finding": {
         "type": "string",
-        "description": "The location of the repairable finding a decision was made for, as the verdict recorded it. Present on the decision-recorded entry, written once for each finding carrying a decision when the repair pass carrying it is routed, and on the decision-rejected entry, written once for each decided finding a rejection named on the verification that pass returned to. Absent on every other entry, including the decision-refused entry, whose decision is never recorded."
+        "description": "The location of the repairable finding a decision was made for, as the verdict recorded it. Present on the decision-recorded entry — written once for each finding carrying a decision citing an existing source when the repair pass carrying it is routed, and once for a decision resting on the story's own code when its repair has been compared against the checkpoint and stood — and on the decision-rejected entry, written once for each decided finding a rejection named on the verification that pass returned to. Present too on the story-code-checkpointed, story-code-repair-committed and story-code-rolled-back entries, naming the decided finding the checkpoint was taken for, the repair committed or the roll-back made. Absent on every other entry, including the decision-refused entry, whose decision is never recorded."
       },
       "question": {
         "type": "string",
@@ -178,7 +177,7 @@
       },
       "source": {
         "type": "string",
-        "description": "The existing source the decision names as settling its question, as the verdict recorded it. Present on the decision-recorded entry alone: a decision naming no source is refused before any pass is routed and is recorded by nothing."
+        "description": "The existing source the decision names as settling its question, as the verdict recorded it — for a decision resting on the story's own code, the words naming the new code the choice builds on. Present on the decision-recorded entry alone: a decision naming no source is refused before any pass is routed and is recorded by nothing."
       },
       "rationale": {
         "type": "string",
@@ -197,6 +196,38 @@
       "rejection": {
         "type": "string",
         "description": "Why the verification a decided repair returned to rejected the decision, in that verification's own words. Present on the decision-rejected entry alone, which is a record of its own: the decision's entry is never rewritten."
+      },
+      "rests_on_story_code": {
+        "type": "string",
+        "description": "The mark a decision carries that it rests on code this story's own branch added rather than on an existing source, in the verdict's own words. Present on the decision-recorded entry of such a decision alone — written once its repair has been compared against the checkpoint and stood — and absent on the record of a decision citing an existing source. Routed on by nothing."
+      },
+      "checkpoint": {
+        "type": "string",
+        "description": "The commit the coordinator made of the working tree, on the story branch, before the repair pass carrying a decision resting on the story's own code was entered — or the branch tip where nothing was uncommitted. Present on the story-code-checkpointed, story-code-repair-committed and story-code-rolled-back entries and on the decision-recorded entry of such a decision; absent everywhere else."
+      },
+      "repair_commit": {
+        "type": "string",
+        "description": "The commit holding exactly the files of a repair resting on the story's own code that stood against its checkpoint. Present on the story-code-repair-committed entry where the commit was made, on the decision-recorded entry of such a decision, and on the story-code-rolled-back entry naming the repair it undid; absent where git could not make the commit, in which case the repair lands in the next commit, absent where nothing in the fix's files differed from what was already committed, so no commit was needed, and absent on every other entry."
+      },
+      "slug": {
+        "type": "string",
+        "description": "The slug of a finding the run's verifications left, on the finding-judged entry appended for it at completion, as the inspection or the checking stage wrote it. Present on that entry alone."
+      },
+      "judgement": {
+        "type": "string",
+        "description": "Which way the verification decided that left finding — left to be filed, abandoned and left to be filed, dropped as not worth filing, dropped as wrong on the evidence, or left unclassified, the last being one of the checking stage's own findings left without a classification a brief can be filed from. It is the verification's decision and not the filing's outcome: the entry is appended before the completion commit and the filing runs after it, and whether a left finding's brief reached the queue is recorded by the completion filing's own inspection-filed entry. Present on the finding-judged entry alone, and routed on by nothing."
+      },
+      "judgement_words": {
+        "type": "string",
+        "description": "What the verification said of that finding, in its own words — the latest declining verdict's reason or drop, or the coordinator's ground for an abandonment, a refusal, a rejected decision or a fix never started — or that it recorded none. Present on the finding-judged entry alone; kept because once the run directory is gone nothing else holds these words."
+      },
+      "restatement": {
+        "type": "object",
+        "description": "The finding restated in the verification's own words — a body, and a title where one was given — which the brief filed for it carries in place of the inspection's. Present on a finding-judged entry only where the latest declining verdict restated the finding."
+      },
+      "finding_as_written": {
+        "type": "object",
+        "description": "The finding as the inspection or the checking stage wrote it, on a finding-judged entry wherever nothing else will hold it: a finding dropped either way, one of the checking stage's own left without a usable classification, and one whose words a restatement replaced. Absent where the filed brief carries the finding's own words."
       }
     }
   }

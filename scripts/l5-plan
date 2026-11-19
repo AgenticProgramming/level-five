@@ -17,6 +17,15 @@ value written as a list is refused beside the check of the list of brief kinds,
 before anything is fetched, claimed, created or invoked. The short classifying
 turn does not read the key; it keeps a mode of its own, declared below.
 
+The interview carries the skills the harness ships, exactly as l5-assist's
+session does: it is started with the harness's plugin directory and with this
+harness's root in the variable those skills read, both taken from the one
+definition in harness_config that l5-assist reads too. That is what lets the
+planner file each gap the plan leaves as a brief of its own, through the same
+brief-filing skill and entry point an assist session uses, in whatever target
+it is planning for. The short classifying turn is started with neither, as it
+always was: it files nothing.
+
 The commit lands on whatever branch is checked out, so the same base check
 l5-run runs at pre-flight runs here before the commit: an unstated base is
 the repository's own default branch, and --base states another deliberately.
@@ -447,12 +456,21 @@ def main() -> None:
     # The session runs as a child rather than through os.execvp, so this
     # script outlives it and can commit what it wrote. Its argument list
     # carries the permission mode read above -- the one the target's
-    # configuration names, or the default where it names none -- the effort
-    # declared above, the rendered planner prompt and the request; stdin,
-    # stdout and stderr are inherited, so the developer's terminal is the
-    # session's terminal. Its working directory is the worktree, which is what
-    # makes the session write its artifact there rather than into the
-    # developer's own checkout.
+    # configuration names, or the default where it names none -- the
+    # harness's plugin directory, the effort declared above, the rendered
+    # planner prompt and the request; stdin, stdout and stderr are inherited,
+    # so the developer's terminal is the session's terminal. Its working
+    # directory is the worktree, which is what makes the session write its
+    # artifact there rather than into the developer's own checkout.
+    #
+    # The plugin directory and this harness's root, in the variable the
+    # shipped skills read, are what carry the brief-filing skill into the
+    # session, so the planner can file each gap the plan leaves through the
+    # skill and entry point an assist session uses, whatever target it is
+    # planning for. Both come from the one definition l5-assist reads, and the
+    # variable is put into this session's environment alone: this script gives
+    # the classifying turn above neither, and nothing it starts after this
+    # session inherits the variable from it.
     #
     # Where the target named the mode, the developer is told which mode was
     # asked for and which setting asked, just before the session takes the
@@ -479,6 +497,8 @@ def main() -> None:
                 "claude",
                 "--permission-mode",
                 permission.mode,
+                "--plugin-dir",
+                str(harness_config.plugin_dir(HARNESS_ROOT)),
                 "--effort",
                 PLANNING_INTERVIEW_EFFORT,
                 "--append-system-prompt",
@@ -486,6 +506,10 @@ def main() -> None:
                 f"Story request: {request}",
             ],
             cwd=worktree,
+            env={
+                **os.environ,
+                harness_config.HARNESS_ROOT_VARIABLE: str(HARNESS_ROOT),
+            },
         ).returncode
     except KeyboardInterrupt:
         # An interrupted session ends like any other end: whatever it already

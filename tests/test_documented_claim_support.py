@@ -41,6 +41,13 @@ beside the assertion it protects:
     reported;
   * "text already at the base is not reported" sits beside the same sentence
     added by the run, which is;
+  * "a paragraph the base changed after the story branch was cut is not
+    reported" sits beside the same history with the story changing that
+    paragraph itself, which is reported — and beside the reading against the
+    base's tip, which shows the paragraph as added;
+  * "a cut point that cannot be established reports nothing" is a missing
+    `reports` key asserted beside the same document on a branch cut from the
+    base, where the key is present;
   * "no retry is consumed and nothing is routed" sits beside a run of the same
     fixture that does consume one, so the counters are shown to be able to
     move;
@@ -746,6 +753,80 @@ def test_only_the_added_text_of_a_document_that_already_makes_one_is_reported(
     assert "story-040" not in reports[0]["text"]
 
 
+# --------------------------------------------------------------------------
+# What a run added is read from where its branch was cut, not from the base's tip
+#
+# story-240 moved the check onto the commit the story branch was cut from —
+# the merge base of the run's base and the branch — which is where every
+# reading of what a story added is now taken. Against the base's current tip,
+# a paragraph the base amended after the cut reads as text the run added,
+# because the branch still holds its older words.
+# --------------------------------------------------------------------------
+
+
+#: An unsupportable claim the base already makes when the story branch is cut,
+#: the words the base amends it to afterwards, and the words a story that
+#: changes it itself writes. Each names the same unmerged story, so the
+#: difference between the cases below is only who changed the paragraph.
+AT_THE_CUT = "story-048 converted 5 of 22 modules."
+AMENDED_ON_THE_BASE = "story-048 converted 6 of 22 modules."
+CHANGED_BY_THE_STORY = "story-048 converted 7 of 22 modules."
+
+
+def story_branch_of(root: Path) -> str:
+    """The branch a run of this module's story works on, through the
+    coordinator's own derivation from the target's configuration."""
+    return story_coordinator.story_branch(harness_config.load_config(root),
+                                          STORY_ID)
+
+
+def cut_and_amend_the_base(root: Path) -> None:
+    """Cut the story branch from the base, then amend the base's paragraph on
+    the base alone and stand on the story branch again — the history in which
+    the base moved on after the cut."""
+    git(root, "checkout", "-q", "-b", story_branch_of(root))
+    git(root, "checkout", "-q", DEFAULT_BRANCH)
+    path = root / PRIMARY_DOC
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        AT_THE_CUT, AMENDED_ON_THE_BASE), encoding="utf-8")
+    git(root, "commit", "-q", "-am", "the base amends a paragraph after the cut")
+    git(root, "checkout", "-q", story_branch_of(root))
+
+
+def test_a_paragraph_the_base_changed_after_the_cut_is_not_text_the_run_added(
+        tmp_path):
+    """The base amends its own claim after the story branch is cut, and the
+    story never touches it. Read against the base's tip, the paragraph the
+    branch still holds shows as added — the premise, asserted on the same
+    repository — and the check, reading from the cut, reports nothing.
+
+    The quiet run adds a line of its own elsewhere in the document, so the
+    document has a diff and the absence is about which text the run added.
+    Its control is the same history with the story rewriting that paragraph
+    itself, which the same call reports."""
+    at_base = {PRIMARY_DOC: f"# A document\n\n{AT_THE_CUT}\n"}
+    untouched = build_target(tmp_path / "base-amended", at_base=at_base)
+    cut_and_amend_the_base(untouched)
+    add_to_document(untouched, "This run says nothing about another story.")
+
+    against_the_tip = git(untouched, "diff", DEFAULT_BRANCH, "--",
+                          PRIMARY_DOC).stdout
+    assert f"+{AT_THE_CUT}" in against_the_tip, against_the_tip
+    _, record = check(untouched)
+    assert record["ran"] is True
+    assert record["base"] == DEFAULT_BRANCH
+    assert record["reports"] == []
+
+    changed = build_target(tmp_path / "story-amended", at_base=at_base)
+    cut_and_amend_the_base(changed)
+    path = changed / PRIMARY_DOC
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        AT_THE_CUT, CHANGED_BY_THE_STORY), encoding="utf-8")
+    reports = reports_of(changed)
+    assert [report["stories"] for report in reports] == [["story-048"]]
+    assert CHANGED_BY_THE_STORY in reports[0]["text"]
+
+
 def test_a_reference_with_no_quantity_beside_it_is_not_reported(tmp_path):
     """A quantity is half the shape. The control is the same sentence with a
     figure in it."""
@@ -1173,6 +1254,37 @@ def test_a_git_diff_that_fails_is_a_check_that_could_not_run(tmp_path, monkeypat
     assert unpatched["ran"] is True and unpatched["reports"] != []
 
 
+def test_a_cut_point_that_cannot_be_established_is_a_check_that_could_not_run(
+        tmp_path):
+    """The base resolves, but the branch the run stands on shares no history
+    with it, so there is no commit the branch was cut from and nothing to say
+    what the run added. The record says that, in the words the coordinator's
+    one reading of the cut point gives, rather than reporting nothing.
+
+    The control is the same document on a branch cut from the base, where the
+    key is present and the claim is reported."""
+    unrelated = build_target(tmp_path / "no-cut")
+    git(unrelated, "checkout", "-q", "--orphan", story_branch_of(unrelated))
+    git(unrelated, "commit", "-q", "-m", "a history of its own")
+    add_to_document(unrelated, "story-048 converted 5 of 22 modules.")
+    cut = story_coordinator.story_cut_point(unrelated, DEFAULT_BRANCH)
+    assert cut.commit == "" and cut.reason.strip()
+
+    _, record = check(unrelated)
+
+    assert record["ran"] is False
+    assert "reports" not in record
+    assert record["reason"] == cut.reason
+    assert schema_validator.validate(record, SCHEMA) == []
+
+    branched = build_target(tmp_path / "cut-from-the-base")
+    git(branched, "checkout", "-q", "-b", story_branch_of(branched))
+    add_to_document(branched, "story-048 converted 5 of 22 modules.")
+    assert story_coordinator.story_cut_point(branched, DEFAULT_BRANCH).commit
+    _, present = check(branched)
+    assert present["ran"] is True and present["reports"] != []
+
+
 # --------------------------------------------------------------------------
 # The declaration is what drives the check
 # --------------------------------------------------------------------------
@@ -1454,7 +1566,12 @@ VERIFIER_CRITERIA = (
     "no support that travels",
     "attribution",
     "quotation",
-    "restatement",
+    # Spelled as the passage spells it (the rendering is read lowercased),
+    # because the verdict schema both renders inject names a decline's
+    # restatement field too: the bare word would be found in the baseline
+    # render, and the control could no longer tell this passage from the
+    # schema.
+    "or restatement:",
     "defect in the documentation",
 )
 #: What the documenter's prompt must say about the untracked directories.

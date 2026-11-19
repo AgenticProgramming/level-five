@@ -41,19 +41,6 @@ permission_mode: acceptEdits
 # signal naming no reset time exits without sleeping whatever this says. Delete
 # the key and the bound is zero, which never waits.
 max_pause_wait_seconds: 18000
-# How many suite runs' worth of time a run waits for this repository's turn
-# at the whole suite when another run of it holds the turn. The coordinator
-# takes an exclusive lock around each whole-suite run so two runs queue for
-# the suite instead of sharing every core; the test command below is not
-# touched. The value counts suite runs as measured on this machine: the bound
-# is the count times what a suite run has taken here, and sixty minutes where
-# too few suite runs have been measured yet to know. It is a count of suite
-# runs and not a duration or a core count because what it governs is waiting
-# for another suite to end, and how long one takes is measured, not
-# configured: each suite still uses every core, and this only bounds how long
-# a suite hung in another run can delay this one before this run takes the
-# turn from it. Zero takes the turn only when it is free; unset is 5.
-suite_turn_wait_suite_runs: 5
 stories_dir: .harness/stories
 runs_dir: .harness/runs
 logs_dir: .harness/logs
@@ -112,7 +99,7 @@ test_command: {test_command}
 # harness. A command that searches them where its own key finds nothing lands a
 # renamed kind's brief on the item it already has rather than filing it again;
 # one that ignores them works exactly as before. l5-init installs a reference
-# implementation at .harness/scripts/github.sh — one file answering all three
+# implementation at .harness/scripts/github.sh — one file answering every one
 # of this target's tracker commands, dispatching on its first argument; read
 # its header for the whole contract before writing your own. Both keys are
 # commented out so a freshly initialized repository opts in to filing rather
@@ -165,7 +152,7 @@ test_command: {test_command}
 # keeping the command's own order, and what was dropped is named in the answer
 # rather than truncated silently. Delete the key and the bound is 50.
 # filed_query_max_items: 50
-# The third member of that family: how a planned story is published onto the
+# Another member of that family: how a planned story is published onto the
 # tracker item it was planned from, and how that item is moved as the story is
 # being planned, planned, run and finished. WHAT GOES ONTO THE ITEM IS A PROJECTION AND NOT A
 # MOVE — the artifact in the stories directory stays what a run reads, because
@@ -188,6 +175,31 @@ test_command: {test_command}
 # publish did not happen, and refuses nothing. Delete the key and the bound is
 # 60 seconds — a real one, because a timeout of zero would be no timeout at all.
 # item_update_timeout_seconds: 60
+# How a completed run publishes the passing whole-suite run it already made, so
+# the target's CI can trust that pass instead of running the suite again on the
+# same files. It is invoked once, after the run's push of its story branch, and
+# only where the push landed and the clean-clone check ran the configured
+# test_command unnarrowed, exited zero, and tested exactly the files the pushed
+# commit holds outside the harness's record directories (the history, run and
+# log directories, which the harness writes after its suite has run). The
+# question on stdin carries the pushed commit, its tree, the tested tree, the
+# runner's version where one was recorded, the story id and the remote the push
+# landed on. Its stdout is not read; exit 0 means published and any other code
+# means not. Nothing retries it, it refuses nothing and it changes no exit
+# status — what became of it is one line on stderr. A pass vouches only for the
+# files outside those record directories, so this repository's suite must not
+# read them. l5-init installs a reference implementation at
+# .harness/scripts/github.sh, reached by its own argument: its pass job records
+# a commit status in the repository the push landed on, and its lookup job is
+# what a CI workflow asks before it runs the suite. Commented out, so nothing
+# is published until you opt in.
+# suite_pass_command: .harness/scripts/github.sh pass
+# How long that command may run before it is killed, in seconds. The kill
+# reaches its process group. A value that is not a positive number is named as
+# the reason nothing was published, and refuses nothing. Delete the key and the
+# bound is 60 seconds — a real one, because a timeout of zero would be no
+# timeout at all.
+# suite_pass_timeout_seconds: 60
 # The parts of this repository's own source l5-inspect covers when you name no
 # scope on the command line. One agent invocation is made per entry, so
 # declaring them is what turns an inspection into several coherent invocations

@@ -1100,7 +1100,13 @@ def wait_for_the_planning_session_to_write(
 
 def wait_for_the_pty_to_say(master: int, said: str,
                             deadline: float = SESSION_WRITE_DEADLINE) -> str:
-    """Read the pty until the child has printed `said`, and return all of it.
+    """Read the child's output until it has printed `said`, and return all of
+    it.
+
+    `master` is the descriptor the child's output arrives on: the master side
+    of the pty the child was given, or the read end of a pipe its output was
+    sent to. Either is read the same way, and the end of a pipe reads as the
+    end of a pty does.
 
     Waiting on what the script printed is how a caller reaches a point inside
     the script's own post-session work without timing its way there: a line
@@ -1122,9 +1128,9 @@ def wait_for_the_pty_to_say(master: int, said: str,
             remaining = expires - time.monotonic()
             if remaining <= 0:
                 machine_load.inconclusive(
-                    f"the child under the pty never printed {said!r} within "
-                    f"{deadline:g}s, so it never reached the point this test "
-                    f"interrupts it at; it had said: {heard!r}")
+                    f"the child never printed {said!r} within {deadline:g}s, "
+                    f"so it never reached the point this test acts at; it had "
+                    f"said: {heard!r}")
             if not selector.select(timeout=remaining):
                 continue
             try:
@@ -1133,8 +1139,8 @@ def wait_for_the_pty_to_say(master: int, said: str,
                 chunk = b""
             if not chunk:
                 raise AssertionError(
-                    f"the child under the pty ended without printing {said!r}; "
-                    f"it said: {heard!r}")
+                    f"the child ended without printing {said!r}; it said: "
+                    f"{heard!r}")
             heard += chunk.decode(errors="replace")
     finally:
         selector.close()
@@ -1402,6 +1408,16 @@ def test_the_argument_list_handed_to_claude_is_what_the_exec_passed(
         "l5-plan", name="l5_plan_for_the_effort_argument"
     ).PLANNING_INTERVIEW_EFFORT
     del without_prose[effort_at:effort_at + 2]
+    # story-239 starts the interview with the harness's plugin directory, which
+    # the old script did not pass either, so the session could not reach the
+    # brief-filing skill. Removed from the copy of the list in the shape the
+    # effort argument is, with the directory read off its one definition
+    # rather than written down, so what is removed is the directory the
+    # harness declares and not whatever happens to follow the flag.
+    plugin_at = without_prose.index("--plugin-dir")
+    assert without_prose[plugin_at + 1] == str(
+        harness_config.plugin_dir(HARNESS_ROOT))
+    del without_prose[plugin_at:plugin_at + 2]
     assert without_prose == before["argv"]
     assert after["argv"] != before["argv"]  # the partial really did reach it
     # The working directory is the planning worktree since story-117, which is

@@ -42,8 +42,13 @@ the tests half, the defects that matter are defects in the validation
 itself: an assertion that cannot fail, one that asserts something other
 than what its name claims, coverage that is asserted rather than
 exercised, a control that has gone vacuous because the thing it was
-controlling for was removed. If you are reading the source half, judge the
-source and leave the validation to the invocation that has it.
+controlling for was removed, and a test the repository standards below say is
+not needed. What makes a test not needed is those standards' to say, so take
+it from them; where they say nothing about it, there is no such finding to
+report. Removing such a test belongs to a story planned for it, so the brief
+asks for that story rather than for the test to be removed in passing. If you
+are reading the source half, judge the source and leave the validation to the
+invocation that has it.
 
 [What to look for]
 Every finding carries one of these categories, spelled exactly as it is

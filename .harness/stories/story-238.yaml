@@ -1,0 +1,348 @@
+story:
+  id: story-238
+  title: A reviewer's judgement on a finding it leaves reaches the filed brief and outlives the run
+  description: |
+    When the stage that reviews a run's work decides not to fix a problem the
+    run found in its own change, it writes down why: the fix would contradict
+    something the developer approved, a part of the plan protects the file, or
+    the report is simply mistaken. That reasoning is kept only in the run's
+    working folder, which is deleted when the story is cleaned up. The problem
+    goes to the backlog in the words of the agent that first reported it, so a
+    developer triaging the backlog cannot tell a report nobody examined from
+    one a reviewer confirmed, corrected or disagreed with. And a reviewer that
+    thinks a report is wrong has no honest way to say so: the only way it can
+    keep a report out of the backlog is to call it correct but too small to
+    bother with.
+
+    This story keeps the reviewer's judgement somewhere permanent and uses it
+    twice. Every problem the run sends to the backlog after the reviewer
+    looked at it carries what the reviewer said about it, and where the
+    reviewer accepts the substance but not the framing it can restate the
+    problem, so the backlog item reaches the developer in the reviewer's
+    words. And the reviewer can drop a report it has found to be wrong on the
+    evidence: nothing goes to the backlog, but the report and the reviewer's
+    disagreement are written to a log committed with the story and named in
+    the run's completion report, so the developer can overrule a wrong drop by
+    filing it. A drop the reviewer asks for in empty words, which today
+    silently files the report as if no drop had been asked, is now reported in
+    those same places.
+
+    It leaves alone which problems get fixed and which get filed, the existing
+    drop for a report that is correct but too small to matter, and the key a
+    backlog item is filed under, so a restated problem is still recognised as
+    the same problem and is never filed twice. Problems the run found in files
+    the story did not change, which no reviewer examines, are filed exactly as
+    they are now. This story was planned from the brief filed under 409, which
+    folds in #347, #351 and a separately filed brief about a blank
+    not_worth_filing. It also takes in #331: today three places each work out
+    for themselves which findings the reviewer dropped, and nothing makes them
+    agree, so this story has all three read one answer.
+
+    What a verdict may now say. A declined_findings entry in
+    schemas/verification-result.schema.json gains two optional fields beside
+    reason and not_worth_filing, each presence-as-signal on the terms its
+    siblings record: a judgement that the finding is wrong on the evidence,
+    carrying that evidence, which drops the finding; and a restatement - a
+    body, and a title where the framing is in the title too - which the brief
+    filed for the finding carries in place of the Inspector's. A restatement
+    changes no slug, category or path, so the identity story_brief.identity
+    derives, and the key outbox.identity_key makes of it, are what they would
+    have been without it. Both verifier prompts say that a decline's reason
+    now reaches the brief the developer triages, so it says what the
+    verification confirmed, what it corrected and what the fix would collide
+    with.
+
+    A drop field present without words drops nothing. The brief left that
+    reading to the planner, and the developer approved it: the words are a
+    drop's whole justification, and filing is the reading that loses nothing,
+    a needless brief costing one click to close where a wrong drop leaves
+    nothing to find. Such a finding is filed as a declined finding, and the
+    accounting artifact, the inspection-accounted line, the completion report
+    and the filed brief each say a drop was asked for and could not be read -
+    the accounting saying it beside where it already says a decline carried no
+    reason. A restatement present but unusable is treated the same way: the
+    Inspector's words are filed and the same places say so. A finding the
+    verification has established as wrong on the evidence is dropped through
+    the new field rather than declined and filed; a decline on any other
+    ground still files.
+
+    Where the judgement goes. At completion, _complete asks a total function
+    in orchestration/story_inspection.py, reading through _assemble, to
+    append one record per finding the run's verifications left - its slug,
+    which way it went, the verification's words or that none were given, any
+    restatement, and, wherever nothing else will hold it, the finding as
+    written: a finding dropped either way, one of the checking stage's own
+    left without a classification a brief can be filed from, and one whose
+    words a restatement replaced. The records go through append_event to a new
+    log declared in schemas/cross-run-history.schema.json, under an event kind
+    and fields declared in schemas/execution-history.schema.json, appended
+    after _complete answers its staging question and before the
+    story-completed entry, so the completion commit carries them. The
+    cross-run history declaration names this log as the second log that keeps
+    words, beside the decision log, for the decision log's reason: once the
+    run directory is gone nothing else holds them. Every brief the completion
+    filing sends on for a routed finding a verification was given closes with
+    a passage saying what that verification made of it - its reason, that it
+    recorded none, or the coordinator's ground for an abandonment, a refusal,
+    a rejected decision or a fix never started - worded by one function that
+    own_brief shares. A finding about a file beside the change gets no
+    passage, so a brief with no passage is one no reviewer examined, whoever
+    filed it. The completion report names the findings dropped as wrong in a
+    sentence of their own, and prompts/assist.md has the assist agent report a
+    run's drops from the log when the developer reviews that run, as it
+    already reports the run's decisions, so overruling a drop is asking it to
+    file the brief. The words of the too-small drops reach the same log, since
+    they too leave nothing in the backlog.
+
+    One derivation of what was dropped. #331 found which left findings a
+    verdict dropped worked out three times by rules that are not the same
+    rule: write_accounting builds dropped_slugs from entries carrying both a
+    drop and a slug, _say_split counts every entry carrying a drop with no
+    slug guard, and _gather_drops takes the slugs from dropped_slugs and the
+    words from the declined entries beside them. Nothing compares the three,
+    so an entry recording a drop with no usable slug would be counted on the
+    inspection-accounted line and absent from the list the filing reads. This
+    story adds a second drop to all three places, so it derives the dropped
+    set once - each finding with its drop's kind and words - and the
+    accounting artifact's lists, the line's counts and the completion filing's
+    report of the drops all read that derivation. #331's other half, one
+    construction of a left entry, was done by story-221's _left_entry, which
+    every writer of the accounting already calls.
+
+    Left as they are, because each stays correct: the drop for a correct
+    finding too small to be worth either cheap route, whose meaning is kept;
+    which findings are repaired and which filed; the rule that only an
+    explicit field drops a finding, and the defensive reading of an entry's
+    slug beside it; the identity a brief is filed under; an item already on
+    the tracker under a restated finding's key, which the sync command's
+    idempotence leaves as it is, so restating never files twice; whether a
+    later inspection re-finds a dropped finding; and the refusal entries the
+    coordinator appends to declined_findings, which carry no drop and go on
+    being filed.
+
+    The sweep. The rule this story changes is that a verdict's judgement of a
+    finding it leaves lives only in the run directory, that not_worth_filing
+    is the only drop and its presence alone drops, and that a filed routed
+    finding is the Inspector's words. It is stated or consumed in
+    orchestration/story_inspection.py (the module docstring, the comment
+    opening the accounting section, not_worth_filing_texts,
+    declined_accounting, _left_entry, write_accounting, _say_split, _Facts,
+    _decide, _Move and _move_clauses, _declined_words, _gather_drops,
+    remainder_findings, file_at_completion, _Assembly, own_brief,
+    _file_at_completion, FindingsAccount and account_for_the_report);
+    orchestration/inspection.py (the NOT_WORTH_FILING comment);
+    orchestration/story_coordinator.py (append_event, _complete,
+    _findings_account_section and _named_findings, while
+    verdict_after_refusals and postponed_repairs stay correct, a drop being
+    one of the declines that answers a postponed repair); the three schemas
+    named above; both verifier prompts; prompts/assist.md;
+    .harness/docs/ARCHITECTURE.md; and the tests the plan names. The consumers
+    that stay correct are landed in do_not_modify with their reasons.
+
+    What the change could break, question by question.
+
+    Second implementation: one exists already and four risks were found, all
+    written into the plan. The dropped set is worked out three times today,
+    which #331 reported and the plan replaces with one derivation. A reader of
+    the new field could copy not_worth_filing_texts, so that reader is made
+    general for a named field instead; a left finding's ground could get a
+    second wording, so one function serves routed briefs and own_brief; the
+    durable record could walk the run's entries a second time, so it reads
+    through _assemble; and the new log could be found by filename, so it is
+    located through the declaration, as decision_log_name locates the decision
+    log. In the machinery that validates the system, the fake-runner run
+    drivers and verdict builders the finding tests already share are reused
+    rather than rebuilt. Searched: orchestration/ (story_inspection,
+    inspection, story_coordinator, story_brief, outbox) and tests/ (conftest.py
+    and the sibling modules the finding tests import from).
+
+    Another path doing the same job: prompts/refactor-verifier.md moves with
+    prompts/story-verifier.md; the checking stage's own findings - own_left,
+    own_brief, and the own branches of the filing and the account - take the
+    new drop, the unreadable report and the shared wording as routed findings
+    do; the amendment event says what the first verdict's line says; and the
+    assist session's review of a run's decisions is the other place a
+    developer is shown what a run decided on their behalf. Looked in the
+    sweep's places, and beyond them in .harness/scripts/github.sh (the
+    installed copy of the tracker script), plugin/skills/file-a-brief/SKILL.md,
+    README.md and prompts/inspector.md, none of which needs a change.
+
+    Second time through: the latest-verdict rule in _decide carries the new
+    drop and the restatement on every verdict; _Move.drop_changed compares only
+    whether a finding is dropped, so a later verdict moving one between the
+    two drops would go unreported, and it is made to notice the kind; drops
+    are gathered over every entry of a resumed run, so the kind travels with
+    them; an accounting written before this story reads as carrying none of
+    the new fields; and the durable records are appended inside the
+    completion beside its own record, so they are written exactly as often as
+    that record is.
+
+    Validation that can fail: each test runs beside a control differing in one
+    thing - field present or absent, blank or worded, restated or not, record
+    written or not, routed or beside the change - key equality is compared on
+    keys derived from both payloads rather than asserted by construction,
+    prompt checks hold what an instruction says rather than whole sentences,
+    and no test pins a drop-reason string, a disposition vocabulary or a field
+    list.
+
+    Absent, unwritable or unreadable values: a blank or non-text drop field
+    and an unusable restatement leave the Inspector's words filed and are
+    reported; a history log that cannot be written still leaves the line in
+    events.log, which append_event writes first, and a note and stderr say the
+    record was not kept while the run completes.
+
+    Written statements made untrue: the ones the sweep found, plus own_brief's
+    docstring, the count of dispositions in FindingsAccount's docstring, and
+    the whole-entry comparisons of left entries in two test modules, which
+    encode a field list.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) In schemas/verification-result.schema.json give a declined_findings entry two more optional fields, each presence-as-signal on the terms its siblings record - one carrying the judgement that the finding is wrong on the evidence, with that evidence, which drops the finding, and one carrying the finding restated in the verification's own words, a body and optionally a title - and rewrite the declined_findings, reason and not_worth_filing descriptions to say what is now true: the reason reaches the filed brief and is written for the developer who triages it, there are two drops, and a drop field present without words drops nothing, the finding being filed and the accounting saying a drop was asked for and could not be read.
+  - (implementer) In orchestration/story_inspection.py read the new drop and the restatement through one defensive reader shared with not_worth_filing_texts rather than a copy of it, recording per verdict entry a drop field or restatement that was present but could not be read, and carry all of it through the one rule - _Facts, _decide, _left_entry, declined_accounting, write_accounting - for routed findings and the checking stage's own alike, every left entry recording explicitly whether it was dropped as wrong, those words, its restatement and what could not be read, and an accounting written before these fields existed reading as carrying none of them.
+  - (implementer) Derive which left findings a verdict dropped, each with its drop's kind and words, once - in one function over the declined entries - and have write_accounting's dropped lists and counts, the counts on the inspection-accounted line in _say_split and the drops _gather_drops reports all read it, so the artifact the filing reads and the line the run writes cannot disagree about which findings were dropped, an entry recording a drop with no usable slug included.
+  - (implementer) Say the new facts where the accounting already speaks: the first verdict's inspection-accounted line names the findings dropped as wrong and the drops asked for that could not be read, each only where there is one, and the amendment event names a finding a later verdict moves into, out of or between the two drops, which _Move.drop_changed does not notice today.
+  - (implementer) Carry the second drop through the filing at completion as a named drop reason of its own - a constant beside NOT_WORTH_FILING in orchestration/inspection.py, so the completion line counts and names it through the existing reason walk - over every entry of a resumed run exactly as the too-small drop is carried today, for routed findings and the checking stage's own.
+  - (implementer) In the filing at completion give every brief filed for a routed finding a verification of the run was given a closing passage saying what that verification made of it - the latest declining verdict's reason, that it recorded none, or the coordinator's ground for an abandonment, a refusal, a rejected decision or a fix never started - including that a drop was asked for and could not be read where one was; file a restated finding's title and body in place of the Inspector's, leaving its slug, category and paths as written; word the passage through one function own_brief uses in place of its own sentence; and file a finding about a file beside the change exactly as before.
+  - (implementer) Keep the judgement durably - a total function in orchestration/story_inspection.py, reading through _assemble, appends at completion one record per finding the run's verifications left, carrying its slug, which way it went, the verification's words or that none were given, any restatement, and the finding as written wherever nothing else will hold it, which is a finding dropped either way, one of the checking stage's own left without a usable classification, and one a restatement replaced; it writes through append_event, with the new event kind and fields declared in schemas/execution-history.schema.json and in append_event, to a new log declared in schemas/cross-run-history.schema.json whose description says it copies words and why; the top-level description stops saying the decision log is the one exception; _complete calls the function after answering its staging question and before the story-completed entry; and a record that cannot be written is said in events.log and on stderr without stopping the completion.
+  - (implementer) Name the new drop in the completion report - FindingsAccount gains a disposition for findings dropped as wrong on the evidence, filled by account_for_the_report for routed and own findings and rendered by _findings_account_section in a sentence of its own beside the too-small drops; a finding filed after an unreadable drop says so in its clause; the section says where the judgements are kept; and FindingsAccount's docstring is reworded so it states no count of its dispositions.
+  - (implementer) In prompts/story-verifier.md and prompts/refactor-verifier.md, in identical sentences, say that a decline's reason reaches the brief the developer triages and so says what was confirmed, what was corrected and what the fix collides with; that a finding whose substance holds and whose framing does not may be restated, held to the brief body's contract, without changing which finding it is or where it is filed; that a finding established as wrong on the evidence is dropped through the new field with that evidence and recorded for the developer to overrule rather than filed; and that a drop field without words drops nothing - correcting the sentences that say not_worth_filing is the one drop or that its presence alone drops.
+  - (implementer) In prompts/assist.md, beside the paragraph on a run's decisions, tell the assist agent that when it reviews a story's run it reports the findings that run's verification dropped, read from the new log in the story's history directory, on the story's branch until it merges, with the verification's words and the finding as written; that a drop the developer overrules is filed as a brief from those words; and that where the log holds none it says so.
+  - (implementer) Correct the statements this change makes untrue in the files it changes - story_inspection.py's module docstring and the comment opening its accounting section, the docstrings of not_worth_filing_texts, remainder_findings, file_at_completion and own_brief, inspection.py's NOT_WORTH_FILING comment, and the inspection-log description in schemas/cross-run-history.schema.json where it says which finding went which way is in events.log and the outbox entries.
+  - (tester) Write the validation for each acceptance criterion as runs through the existing fake-runner drivers and verdict builders the finding tests share, each beside a control differing in one thing, in a module named for the behaviour; declare any module that reads shipped prompts or schemas live in DECLARED_LIVE_ARTIFACT_READERS, and any that reads repository history in DECLARED_HISTORY_READERS, in tests/test_baseline_honesty.py.
+  - (tester) Rewrite the existing tests the change breaks because they pin a value rather than a behaviour - the whole-entry comparisons of left entries in tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py and tests/test_the_extension_bounds_account_and_walk_agree_with_the_coordinator.py assert the fields they are about rather than the entry's field list - and adapt the prompt-sentence checks in tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py, the history-declaration check in tests/test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py and the completion report's disposition reader in tests/test_a_completed_run_says_what_became_of_its_findings.py to the texts as they now read, without weakening what any of them asserts.
+  - (documenter) In .harness/docs/ARCHITECTURE.md add a section for this story and amend the earlier sections' statements it makes untrue - that not_worth_filing is the only drop, that a filed routed finding is always the Inspector's words, that the verdict's judgement lives only in the run directory, and that the decision log is the only log keeping words.
+
+acceptance_criteria:
+  - A routed finding a verification of the run left, and the run sends to the backlog, reaches the queue with a brief whose body states what that verification made of it - the latest declining verdict's reason, or that it was given the finding and recorded none, or the coordinator's ground where the run left it for an abandonment, a refusal, a rejected decision or a fix never started - and the same run carrying a different reason files that reason instead.
+  - A finding about a file beside the change, which no verification examined, is filed with the body the Inspector wrote, unchanged.
+  - Where the latest verdict to decline a routed finding restated it, the brief filed for it carries the restated body, and the restated title where one was given, in place of the Inspector's, and it is filed under the same key as the same finding filed without the restatement.
+  - A verdict can drop a routed finding, or one of the checking stage's own, by naming it in a declined entry carrying the judgement that it is wrong on the evidence - no brief is filed for it, and the accounting artifact, the inspection-accounted line, the inspection-filed line and the completion report each name it as dropped on that ground with the verification's words, apart from the findings dropped as not worth filing.
+  - A declined entry whose drop field, either one, is present but empty, whitespace or not text drops nothing - the finding is filed as a declined finding, the accounting artifact records and counts that a drop was asked for and could not be read, the inspection-accounted line says so, and the completion report and the filed brief name it - and a restatement present but unusable leaves the Inspector's words filed and is recorded as unreadable in the accounting and in the brief.
+  - At completion, before the completion commit, the run appends one record per finding its verifications left, whatever became of it, to a log the cross-run history declaration declares, each record carrying the finding's slug, which way it went, the verification's words or that none were given, and any restatement, and - for a finding dropped either way, left without a usable classification, or restated - the finding as written; the completion commit contains those records; a finding about a file beside the change has no record; and a run whose verifications left no finding writes none and leaves events.log as it was.
+  - A judgement record that cannot be written does not stop, delay or change the completion - the run completes, and events.log and stderr say the records were not kept.
+  - The latest verdict decides on every verdict of an attempt - a later decline replaces earlier words, drop and restatement; a later verdict naming the finding in an accepted entry acts on it whatever an earlier verdict dropped or restated; and the amendment event names a finding a later verdict moves into, out of or between the two drops.
+  - Which left findings a verdict dropped, and on which ground, is derived once, and the accounting artifact's lists of dropped findings, the inspection-accounted line's counts of them and the completion filing's report of them agree for every set of declined entries, an entry recording a drop with no usable slug included.
+  - Across the entries of a resumed run a finding dropped as wrong by any entry's verdict reaches no queue, as a finding dropped as not worth filing does today, and an accounting written without the new fields is read as carrying no drop as wrong, no restatement and nothing unreadable.
+  - A verdict carrying none of the new fields is accounted, filed and reported exactly as before apart from the closing passage the first criterion adds to routed briefs, and no stage, retry, run status or exit code depends on the new fields.
+  - Both verifier prompts say, in the same words, that a decline's reason reaches the brief the developer triages, that a finding may be restated without changing which finding it is or where it is filed, that a finding established as wrong on the evidence is dropped through the new field and recorded for the developer to overrule, and that a drop field without words drops nothing; and neither prompt nor schemas/verification-result.schema.json says not_worth_filing is the only drop or that its presence alone drops a finding.
+  - prompts/assist.md tells the assist agent, when it reviews how a story's run went, to report the findings that run's verification dropped, from the story's committed history, with the verification's words and the finding as written, and to say so where there are none.
+  - schemas/cross-run-history.schema.json names the new log as one that keeps words, beside the decision log and with the reason, and no longer says the decision log is the only one.
+
+technical_plan:
+  implementation_steps:
+    - Add one function deriving the dropped set from a list of declined entries, each finding with its drop's kind and words, and read it from write_accounting, _say_split and _gather_drops in place of their own derivations.
+    - Generalise not_worth_filing_texts into a defensive reader of a named field of a declined entry that also reports a value present but unreadable, and build the drop-as-wrong mapping, the restatement mapping and the unreadable record from it in _Facts.of.
+    - Extend _left_entry with explicit fields for the drop as wrong, its words, the restatement and what could not be read; keep dropped true for either drop, so dropped_slugs and the filing's exclusion read as they do; make _Move notice a change of drop kind, and word it in _move_clauses and _declined_words.
+    - Make _gather_drops and _Assembly carry each drop's kind and the finding as written, from the attempt's findings record or the own_left entry, and add the new drop reason beside NOT_WORTH_FILING in orchestration/inspection.py.
+    - Add the closing-passage function, use it from own_brief and from _file_at_completion for routed findings that are not beside the change, applying a restatement to a copy of the finding there before inspection.file_findings is called.
+    - Add the record writer beside account_for_the_report, declare its event kind and fields in schemas/execution-history.schema.json and append_event, declare its log in schemas/cross-run-history.schema.json, and call it from _complete beside the other end-of-run appends, before the story-completed entry.
+    - Add the disposition to FindingsAccount and its sentence to _findings_account_section, reusing _named_findings.
+    - Edit both verifier prompts identically and prompts/assist.md, then the docstrings, comments and descriptions the description names as made untrue.
+  likely_file_changes:
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: One derivation of the dropped set read by the accounting, the line and the filing, the shared defensive reader, the new left-entry fields through the one rule, the accounting line and amendment event, the second drop through the filing and the account, the closing passage and restatement, the durable record writer, and the docstrings made untrue.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: The named drop reason for a finding dropped as wrong on the evidence, and the NOT_WORTH_FILING comment made untrue.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The new append_event fields, the call from _complete before the story-completed entry, and the completion report's sentence for the new disposition.
+    - file: schemas/verification-result.schema.json
+      stage: implementer
+      reason: The drop-as-wrong and restatement fields, and the declined_findings, reason and not_worth_filing descriptions rewritten.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The new event kind in the closed enum and the fields its records carry.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The new log's declaration, the top-level statement of which logs keep words, and the inspection-log description.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: The triage and inspection-slot paragraphs on the reason reaching the brief, restatement, the drop as wrong and a drop without words.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same sentences as prompts/story-verifier.md, identically.
+    - file: prompts/assist.md
+      stage: implementer
+      reason: Reporting a run's drops from the new log on a run review, beside the decisions.
+    - file: tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py
+      stage: tester
+      reason: The validation for each acceptance criterion, as fake-runner runs beside controls differing in one thing.
+    - file: tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py
+      stage: tester
+      reason: Whole-entry comparisons of left entries rewritten to assert the fields they are about rather than the entry's field list.
+    - file: tests/test_the_extension_bounds_account_and_walk_agree_with_the_coordinator.py
+      stage: tester
+      reason: Whole-entry comparisons of left entries rewritten to assert the fields they are about rather than the entry's field list.
+    - file: tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py
+      stage: tester
+      reason: Prompt-sentence checks adapted to the triage and slot paragraphs as they now read, without weakening them.
+    - file: tests/test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py
+      stage: tester
+      reason: The history-declaration check adapted to a declaration naming two logs that keep words, without weakening it.
+    - file: tests/test_a_completed_run_says_what_became_of_its_findings.py
+      stage: tester
+      reason: The completion report's disposition reader taught the new sentence, so runs carrying the new drop can be read.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The declaration of any new module that reads shipped prompts, schemas or repository history.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: A section for this story, and the earlier sections' statements it makes untrue amended.
+
+scope:
+  modify:
+    - orchestration/story_inspection.py
+    - orchestration/inspection.py
+    - orchestration/story_coordinator.py
+    - schemas/verification-result.schema.json
+    - schemas/execution-history.schema.json
+    - schemas/cross-run-history.schema.json
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - prompts/assist.md
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/story_brief.py (the identity it derives, which is kind, category, sorted bare paths and slug and never title or body, is what lets a restated brief land on the key the Inspector's words would have, so it must not move)
+    - orchestration/outbox.py (it is the only derivation of a key and the only way a brief reaches the queue, and a restated brief is enqueued under the key it always had)
+    - templates/scripts/github.sh (the tracker command renders a payload's title and body, which is where the judgement and a restatement travel, and the markers it writes are what dedupe reads)
+    - .harness/scripts/github.sh (the installed copy of the tracker command renders title and body as given and writes the markers dedupe reads, which this story relies on as they are)
+    - schemas/story-brief.schema.json (it is the contract every filed brief is held to, a restated one included, and its statement that title and body sit outside the identity is what makes restating safe)
+    - schemas/correction-pass.schema.json (its statement that declining a postponed repair by name leaves it on the terms any decline takes stays true of the new drop, which is one of those terms)
+    - prompts/inspector.md (it governs how a finding and its slug are made, which every brief's identity depends on, and a judgement made after the finding changes neither)
+    - workflows/story-workflow.json (its budgets and stage rules stay as they are, because nothing routes on the new fields)
+    - workflows/refactor-workflow.json (its budgets and stage rules stay as they are, because nothing routes on the new fields)
+
+verification_requirements:
+  - Confirm the suite passes in the tree the tester left and in the clean clone.
+  - Confirm from each new test's control that the test fails with the behaviour it holds taken away.
+  - Confirm the key a restated brief is filed under equals the key of the same finding unrestated, compared as keys derived from both payloads rather than asserted by construction.
+  - Confirm a test run's completion commit contains the judgement records rather than leaving them in the working tree.
+  - Confirm no test the story added or rewrote pins a drop-reason string, a disposition vocabulary, a field list or a configured value.
+  - Confirm every module the story added that reads shipped prompts or schemas live is declared in tests/test_baseline_honesty.py.
+  - Confirm the new sentences are identical between the two verifier prompts and the parity walk passes without a new permitted divergence.
+  - Confirm tests/test_a_finding_missing_only_its_workflow_is_filed.py passes unmodified, holding a beside-the-change brief's body unchanged.
+  - Confirm by reading that each statement the description names as made untrue was corrected.
+
+constraints:
+  - Only an explicit field drops or restates a finding - nothing is read out of a reason's prose, so the coordinator stays deterministic, and the defensive reading of an entry's slug is unchanged.
+  - The key a brief is filed under - kind, category, sorted bare paths and slug - is unchanged by anything here, and a restatement changes no slug, category or path.
+  - Which findings are repaired and which are filed is unchanged, and the drop for a correct finding too small to be worth either route keeps its meaning.
+  - One derivation - the brief's closing passage, the completion report's account and the durable records read the same _assemble reading, the dropped set is derived once for the accounting, its line and the filing, and the new log is located through the declaration and never by its filename.
+  - The durable records go through append_event and the cross-run history declaration, appended after _complete answers its staging question and before the story-completed entry, so a clean tree standing on an escalation commit is still amended rather than committed over.
+  - Nothing added may block, delay or refuse a run - every new writer is total, as the inspection's writers are.
+  - The new sentences are identical in both verifier prompts.
+  - Whether a later inspection re-finds a dropped finding is unchanged.
+  - No prose states a count of a list it sits beside.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 20:28:43
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 409
