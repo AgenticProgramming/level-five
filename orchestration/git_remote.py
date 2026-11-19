@@ -18,6 +18,17 @@ plan-time function rather than keeping it as a second name for the same idea is
 what makes that a property of the code rather than of today's agreement between
 two copies.
 
+Where a push to a remote lands is the other question of this kind, and it has
+one asker here too, `push_address`, read by the run's read-back of its push and
+by the published pass. Both were asked inline in two places before story-246.
+
+Within a run both answers are held from git's first answer (see
+`held_answers`), so a run asks git each once for each branch or remote it is
+asked about, except that which remote answers for a branch is forgotten at the
+acts of a run that can change it and asked again after them; outside a run
+they are asked afresh every time. Why nothing can change each answer while it
+is held, and where the run forgets one, is written beside each.
+
 Every function returns what happened rather than printing it, the shape
 `plan_commit`, `story_ids` and `worktrees` already have. Nothing here raises and
 nothing here prints: a git that failed, a path that is not a repository and a
@@ -29,6 +40,12 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+
+import held_answers
+
+#: The kinds of answer this module holds within a run; see `held_answers`.
+REMOTE_FOR_A_BRANCH = "remote for a branch"
+PUSH_ADDRESS = "push address"
 
 
 def _git(target_root: Path, *args: str) -> subprocess.CompletedProcess:
@@ -67,16 +84,88 @@ def resolve(target_root: Path, branch: str | None = None) -> str:
 
     Empty means there is no remote to reach, which a caller reports rather than
     attempts.
+
+    Within a run the answer is held from git's first answer until the run
+    ends, keyed by the tree and the branch asked about — never by "the branch
+    checked out", which is asked afresh every time, because a run creates and
+    checks out branches — except that it is never held across an act that can
+    write a branch's tracking setting. The harness's own code writes no remote
+    setting: its push never sets an upstream and nothing adds or removes a
+    remote. An agent is denied `git config` and `git remote`, but it may run
+    `git branch` — the Bash guard denies no form of it and both shipped
+    configurations grant it — and `git branch --set-upstream-to`, `--track`
+    and `--unset-upstream` write `branch.<name>.remote`, the setting read here
+    first. The run's cut of its worktree can write it too, because git may
+    record a tracking setting for the new branch depending on the developer's
+    `branch.autoSetupMerge`. So the run forgets this kind of answer at two
+    points: at the cut, which comes after every pre-flight reader and before
+    any agent's turn, so a lookup asked before it is asked again after it; and
+    in `_complete` after the post-story inspection, the one agent turn that can
+    come between the completion report's branch section and the push, so the
+    push then asks git again. An answer git did not give is not held.
     """
     if branch is None:
         branch = current_branch(target_root)
+    return held_answers.held(
+        REMOTE_FOR_A_BRANCH,
+        (str(target_root), branch),
+        lambda: _ask_remote(target_root, branch),
+    )
+
+
+def answered(target_root: Path, branch: str) -> bool:
+    """Whether the open run holds git's answer to which remote answers for `branch`.
+
+    True only inside a run, and only where git gave the answer `resolve`
+    returned — so a caller can tell "this repository has no remote" from "git
+    could not say" without asking git again.
+    """
+    return held_answers.holds(REMOTE_FOR_A_BRANCH, (str(target_root), branch))
+
+
+def _ask_remote(target_root: Path, branch: str) -> tuple[str, bool]:
     if branch and branch != "HEAD":
         configured = _git(target_root, "config", f"branch.{branch}.remote")
+        # `git config` exits 1 for a key that is not set, which is an answer;
+        # anything else it exits with is git failing to give one.
+        if configured.returncode not in (0, 1):
+            return "", False
         remote = configured.stdout.strip() if configured.returncode == 0 else ""
         if remote:
-            return remote
+            return remote, True
     remotes = _git(target_root, "remote")
-    names = remotes.stdout.split() if remotes.returncode == 0 else []
+    if remotes.returncode != 0:
+        return "", False
+    names = remotes.stdout.split()
     if not names:
-        return ""
-    return "origin" if "origin" in names else names[0]
+        return "", True
+    return ("origin" if "origin" in names else names[0]), True
+
+
+def push_address(target_root: Path, remote: str) -> str:
+    """Where a push to `remote` lands, as git names it, or "" where it cannot say.
+
+    `git remote get-url --push`, which git answers with the plain URL where no
+    separate push URL is set. This is the one asker of the question: the run's
+    read-back of its push asks the remote at this address, because the question
+    there is where a push of the branch lands, and the published pass hands it
+    to the publishing command beside the remote's name. Opaque here — nothing
+    parses or interprets it.
+
+    Within a run the answer is held from the first time it is asked — the
+    push's read-back — until the run ends, keyed by the tree and the remote,
+    and read again by the published pass. It is remote configuration, which
+    nothing in a run writes and a stage's agent is denied writing. An answer git
+    did not give is not held.
+    """
+    return held_answers.held(
+        PUSH_ADDRESS, (str(target_root), remote),
+        lambda: _ask_push_address(target_root, remote),
+    )
+
+
+def _ask_push_address(target_root: Path, remote: str) -> tuple[str, bool]:
+    result = _git(target_root, "remote", "get-url", "--push", remote)
+    if result.returncode != 0:
+        return "", False
+    return result.stdout.strip(), True

@@ -15,7 +15,9 @@ no test reads them, so a tree differing from the tested one only inside them is
 the tested files. A directory configured at the root or outside it leaves
 nothing out, because leaving the root out would leave everything out. It is one
 function, called in the clone at check time and on the pushed tip at publish
-time, so the two fingerprints cannot be computed two ways. It rewrites trees
+time, so the two fingerprints cannot be computed two ways. It leaves every
+record directory out in one walk of the tree, so a tree two of them share is
+listed and rebuilt once, and it rewrites trees
 with `git ls-tree` and `git mktree` and nothing else: no index is read or
 written and no working tree is touched, so a caller's tree and index are left
 exactly as they were.
@@ -49,6 +51,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import git_remote
 import harness_config
 
 #: The command a passing suite run is published by running.
@@ -121,11 +124,38 @@ def _rebuilt(repo: Path, entries: list[bytes]) -> str:
     return made.decode("ascii").strip()
 
 
-def _without(repo: Path, tree: str, parts: tuple[bytes, ...]) -> tuple[str, bool]:
-    """`tree` with the path `parts` names removed, and whether it is now empty.
+#: A path to remove whole, in the trie `_removals` builds.
+_REMOVED = True
 
-    An entry emptied by the removal is dropped too, which is what git's own
-    index would write for a directory with nothing left in it.
+
+def _removals(directories: tuple[str, ...]) -> dict:
+    """Every record directory's path as one trie of name components.
+
+    A name mapped to `_REMOVED` is left out whole; a name mapped to a dict is a
+    tree the walk descends into. A directory nested inside another being left
+    out is already left out with it, so it adds nothing.
+    """
+    trie: dict = {}
+    for directory in directories:
+        parts = tuple(os.fsencode(part) for part in Path(directory).parts)
+        node = trie
+        for part in parts[:-1]:
+            below = node.get(part)
+            if below is _REMOVED:
+                break
+            node = node.setdefault(part, {})
+        else:
+            node[parts[-1]] = _REMOVED
+    return trie
+
+
+def _without(repo: Path, tree: str, removals: dict) -> tuple[str, bool]:
+    """`tree` with every path `removals` names left out, and whether it is now empty.
+
+    One walk: each tree on the way to a record directory is listed once and,
+    where anything beneath it was left out, rebuilt once, whichever record
+    directories share it. An entry emptied by the removal is dropped too, which
+    is what git's own index would write for a directory with nothing left in it.
     """
     listing = [entry for entry in _git(repo, "ls-tree", "-z", tree).split(b"\0")
                if entry]
@@ -133,17 +163,18 @@ def _without(repo: Path, tree: str, parts: tuple[bytes, ...]) -> tuple[str, bool
     changed = False
     for entry in listing:
         meta, _, name = entry.partition(b"\t")
-        if name != parts[0]:
+        removal = removals.get(name)
+        if removal is None:
             kept.append(entry)
             continue
-        if len(parts) == 1:
+        if removal is _REMOVED:
             changed = True
             continue
         mode, kind, obj = meta.split(b" ")
         if kind != b"tree":
             kept.append(entry)
             continue
-        inner, emptied = _without(repo, obj.decode("ascii"), parts[1:])
+        inner, emptied = _without(repo, obj.decode("ascii"), removal)
         if inner == obj.decode("ascii"):
             kept.append(entry)
             continue
@@ -161,15 +192,19 @@ def fingerprint(repo: Path, tree: str, *, target_root: Path,
 
     `repo` is the repository the tree is read from — the clone at check time,
     the target at publish time — and `target_root` is the root the configured
-    directories are resolved against. None where git could not answer, which
+    directories are resolved against. Every record directory is left out in
+    one walk of the tree, so a tree two of them share — the harness's own
+    directory holding the history, run and log directories — is listed and
+    rebuilt once rather than once per directory; the hash is the one leaving
+    them out one at a time would give. None where git could not answer, which
     a caller records as no fingerprint rather than as a fingerprint of
     something else.
     """
     try:
-        current = tree
-        for directory in record_directories(target_root, config):
-            parts = tuple(os.fsencode(part) for part in Path(directory).parts)
-            current, _ = _without(repo, current, parts)
+        removals = _removals(record_directories(target_root, config))
+        if not removals:
+            return tree
+        current, _ = _without(repo, tree, removals)
         return current
     except (_Unanswered, OSError, ValueError):
         return None
@@ -182,20 +217,6 @@ def tree_of(repo: Path, revision: str) -> str | None:
                     f"{revision}^{{tree}}").decode("ascii").strip() or None
     except (_Unanswered, OSError, ValueError):
         return None
-
-
-def push_url(repo: Path, remote: str) -> str:
-    """Where a push to `remote` lands, as git names it, or empty where it cannot say.
-
-    Handed to the command beside the remote's name, so a command can name the
-    repository the push landed on without asking git itself. Opaque here: the
-    harness neither parses nor interprets it.
-    """
-    try:
-        return _git(repo, "remote", "get-url", "--push", remote).decode(
-            "utf-8", "replace").strip()
-    except (_Unanswered, OSError, ValueError):
-        return ""
 
 
 def runner_version(directory: Path, runner: str,
@@ -369,7 +390,10 @@ def decide(record_path: Path | None, target_root: Path, config: dict, *,
         "story_id": story_id,
         "remote": remote,
     }
-    url = push_url(target_root, remote)
+    # Where the push landed, so a command can name the repository it landed
+    # on without asking git itself: the one asker of that question, which the
+    # push's read-back already asked in this run.
+    url = git_remote.push_address(target_root, remote)
     if url:
         question["remote_url"] = url
     version = record.get("runner_version")

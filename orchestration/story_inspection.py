@@ -3220,6 +3220,107 @@ def _record_started_fixes(run_dir: Path, *, artifact: str, attempt: int,
         raise OSError(f"{path.name} could not be written")
 
 
+def record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
+                          undone, findings=()) -> None:
+    """Amend the accounting for an attempt with repairs the coordinator undid.
+
+    A repair resting on the story's own code that touched older code is put
+    back to the checkpoint made before it, and the decision it rested on is
+    refused. The verdict that routed it named the finding for a fix, so the
+    accounting recorded it as acted on; this moves it to the left findings
+    with the refusal as its ground, as a spent allowance amends the same
+    record — so it is filed at completion unless a later verification of the
+    attempt names it in an entry the coordinator accepts, and is never
+    reported as repaired. `undone` maps each key — a routed slug, or a key of
+    the checking stage's own — to its ground; `findings` are the verdict
+    entries the undone repair carried, so a finding of the checking stage's
+    own is left in the words that described it.
+
+    Total, on the terms `record_started_fixes` is: a failure is printed and
+    noted, and the run goes on.
+    """
+    try:
+        _record_undone_repairs(run_dir, artifact=artifact, attempt=attempt,
+                               undone=undone, findings=findings)
+    except Exception as error:  # noqa: BLE001 - the totality is the guarantee
+        print(f"the accounting of an undone repair could not be amended: "
+              f"{error}", file=sys.stderr)
+        try:
+            _note(run_dir,
+                  f"the accounting for attempt {attempt} could not be amended "
+                  f"with the repairs the coordinator undid: {error}")
+        except Exception:  # noqa: BLE001 - reporting may not become the failure
+            pass
+
+
+def _record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
+                           undone, findings=()) -> None:
+    """The body of the above, so the guard has one thing to guard."""
+    grounds = {key: ground for key, ground in dict(undone or {}).items()
+               if isinstance(key, str) and key}
+    if not grounds:
+        return
+    path = Path(run_dir) / accounting_artifact_file(artifact, attempt)
+    if not path.is_file():
+        return
+    record = _read_record(path)
+    if record is None:
+        raise ValueError(f"{path.name} cannot be read")
+    acted = [one for one in record.get("acted_on_slugs") or ()
+             if isinstance(one, str)]
+    remainder = [one for one in record.get("remainder_slugs") or ()
+                 if isinstance(one, str)]
+    declined = [one for one in record.get("declined") or ()
+                if isinstance(one, dict)]
+    own_acted = [one for one in record.get(OWN_ACTED_ON) or ()
+                 if isinstance(one, dict)]
+    own_left = [one for one in record.get("own_left") or ()
+                if isinstance(one, dict)]
+    not_started = [one for one in record.get(NOT_STARTED) or ()
+                   if isinstance(one, dict)]
+    carried = [one for one in findings or () if isinstance(one, dict)]
+    changed = False
+    for key, ground in grounds.items():
+        entry = _left_entry(key, reason=str(ground or ""))
+        if key in acted:
+            acted.remove(key)
+            if key not in remainder:
+                remainder.append(key)
+            declined = [one for one in declined if one.get("slug") != key]
+            declined.append(entry)
+            changed = True
+            continue
+        own = next((one for one in own_acted if one.get("slug") == key), None)
+        if own is None:
+            continue
+        own_acted.remove(own)
+        words = own.get("finding")
+        if not isinstance(words, dict):
+            words = next((one for one in carried
+                          if entry_names_key(one, key)), None)
+        if isinstance(words, dict):
+            own_left = [one for one in own_left if one.get("slug") != key]
+            own_left.append({**entry, "finding": words})
+        changed = True
+    if not changed:
+        return
+    not_started = [one for one in not_started
+                   if one.get("slug") not in grounds]
+    if not write_accounting(
+        run_dir, artifact, attempt, str(record.get("story_id") or ""),
+        routed=[{"slug": one} for one in record.get("routed_slugs") or ()
+                if isinstance(one, str)],
+        acted_on=[{"slug": one} for one in acted],
+        remainder=[{"slug": one} for one in remainder],
+        declined=declined,
+        filed=int(record.get("filed") or 0),
+        dropped=int(record.get("dropped") or 0),
+        reason=str(record.get("reason") or ""),
+        own_left=own_left, not_started=not_started, own_acted_on=own_acted,
+    ):
+        raise OSError(f"{path.name} could not be written")
+
+
 def _entries_by_slug(entries) -> dict:
     """An accounting's left entries keyed by the slug they record, first
     winning, read defensively as every reader of a record here is.
@@ -4799,6 +4900,13 @@ class AccountedDecision:
     rejected is read off the tuple rather than off any one reason. A decision
     a verification rejected stays in the account in its place, because its
     change can still be on the branch and a reviewer needs to see it.
+
+    `rests_on_story_code` is the decision's mark where it rests on code the
+    story's own branch added rather than on an existing source — the mark's
+    own words, empty for a decision citing a source — and `checkpoint` and
+    `repair_commit` are the commit the coordinator made of the tree before the
+    repair pass was entered and the commit holding the repair. All three are
+    empty for a decision citing a source, whose record carries none of them.
     """
 
     finding: str = ""
@@ -4809,6 +4917,9 @@ class AccountedDecision:
     blast_radius: str = ""
     confidence: str = ""
     rejections: tuple = ()
+    rests_on_story_code: str = ""
+    checkpoint: str = ""
+    repair_commit: str = ""
 
 
 @dataclass(frozen=True)
@@ -4894,6 +5005,11 @@ def _recorded_ground(entry) -> str:
 #: is.
 REJECTION_FIELD = "rejection"
 
+#: The field a decision resting on the story's own code carries on its record,
+#: and a decision citing an existing source does not. Spelled as the verdict
+#: spells the mark, so the record and the verdict name it alike.
+STORY_CODE_FIELD = "rests_on_story_code"
+
 #: The two fields the order is decided by, read off the decision log's
 #: declaration for the vocabulary each is declared in.
 BLAST_RADIUS_FIELD = "blast_radius"
@@ -4960,7 +5076,10 @@ def decisions_recorded(run_dir: Path) -> tuple:
     `history_record` against it with the run directory's name as the story id
     — so what comes back is exactly a line the decision log holds for this
     run, selected by the rule that log was written by. A record carrying a
-    rejection is a rejection; every other record is a decision.
+    rejection is a rejection; every other record is a decision, and a decision
+    whose record carries the mark that it rests on the story's own code is
+    read with that mark and its checkpoint and repair commits, so the report
+    can tell it apart from a decision citing a source.
 
     A rejection is paired with the latest decision recorded before it whose
     finding and question it carries, so a finding decided twice — its first
@@ -5022,6 +5141,10 @@ def decisions_recorded(run_dir: Path) -> tuple:
             blast_radius=_recorded_text(one["record"].get(BLAST_RADIUS_FIELD)),
             confidence=_recorded_text(one["record"].get(CONFIDENCE_FIELD)),
             rejections=tuple(one["rejections"]),
+            rests_on_story_code=_recorded_text(
+                one["record"].get(STORY_CODE_FIELD)),
+            checkpoint=_recorded_text(one["record"].get("checkpoint")),
+            repair_commit=_recorded_text(one["record"].get("repair_commit")),
         )
         for one in made
     ]

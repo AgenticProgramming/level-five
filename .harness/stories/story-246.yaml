@@ -1,0 +1,345 @@
+story:
+  id: story-246
+  title: A run asks git once for each fact that cannot change while it runs, and a test asks once where its run lives
+  description: |
+    Most of this repository's test time goes to waiting for short git
+    commands to finish. Tests that drive a whole simulated run start dozens
+    of them, and many ask a question whose answer cannot change while the
+    run is going: where the repository's main checkout is, which remote the
+    main branch belongs to, where a push to that remote lands. A run asks
+    several of these more than once, and a helper the tests share asks the
+    coordinator "where does this run live?" several times per test, at two
+    to four git commands a time.
+
+    This story makes a run ask each of those questions once and keep the
+    answer until the run ends. It folds a tree walk the run repeats for each
+    of the harness's record directories into one walk, merges the two places
+    that each ask where a push lands, and makes the shared test helper keep
+    its answer for the rest of a test, asking again only once the run's tree
+    has gone or the test has moved it. Nothing a run decides, writes or
+    reports changes: the existing tests are the check that it does not, and
+    the run reports a before-and-after profile of the tests that drive whole
+    runs.
+
+    Everything whose answer can change while a run is going is still asked
+    at each place that needs it: which branch is checked out, what is
+    uncommitted, whether a branch or working tree exists yet, and what the
+    tree holds before and after each stage. Planning, the status command and
+    the command that files queued briefs keep asking afresh, because each
+    asks once and runs outside any run. How tests build their throwaway
+    repositories is not touched: that git is real work. This story was
+    planned from the brief filed under 464.
+
+    What was measured. The planning profile was taken at ffec1f4 by
+    wrapping the start of every process a test begins, recording the code
+    that began it and how long it took to exit. tests/test_self_routing_retry.py,
+    run one test at a time, took 108 s for 93 tests and started 6,166
+    processes, 98.6 s of that time being spent waiting on them; the brief
+    measured 105 s for the same module. Across tests/test_branch_base.py,
+    tests/test_self_routing_retry.py and tests/test_escalation_resume.py
+    together, 15,349 processes were started, the brief's figure: 9,701 by
+    the run itself, 2,805 by tests calling coordinator functions directly,
+    and 2,843 by fixtures building repositories. The questions a run can
+    hold or fold account for 1,128 main-tree lookups, 1,370 remote lookups
+    for the base and the story branch, 518 base tracking-branch lookups and
+    732 fingerprint tree listings and rebuilds; holding and folding them is
+    expected to remove about 1,350 processes, about 830 of them in the
+    self-routing module, 285 in the branch-base module and 240 in the
+    escalation-resume module. The shared helper's run-root lookups account
+    for 2,190 more - 1,082, 176 and 932 in the same modules - the largest
+    single repeat in them. On the self-routing module that is about 12% of
+    its time from the run's held answers and about as much again from the
+    helper. The other two modules were profiled side by side, so only their
+    process counts are reliable.
+
+    What a run holds, and why each answer cannot change while it is held.
+    The repository's common git directory and main working tree, for each
+    location asked about, are held from git's first answer until the run
+    ends. They are where the repository's .git lives: a run cuts a linked
+    worktree, commits and pushes, but never moves, re-creates or converts a
+    repository; a linked worktree reports its main tree's common directory
+    from the moment it exists; and a stage's agent is denied git worktree
+    and mv by hooks/bash_guard.py. This is the one held answer read on both
+    sides of a pause that waits in place, and a repository does not move
+    while a run is paused in it. Its readers in a run are worktree
+    placement, the suite lock, and the outbox's queue and receipts, which
+    the run's sweeps and the post-story inspection's filing reach.
+
+    Which remote answers for a branch is held from git's first answer until
+    the run ends, except that no answer is held across the run's cut of its
+    worktree. A run never writes remote settings: its push never sets an
+    upstream, nothing adds or removes a remote, and a stage's agent is
+    denied git config and git remote. Cutting the worktree is the one act of
+    a run that can write a branch's tracking setting, because git may record
+    one for the new branch depending on the developer's
+    branch.autoSetupMerge, so an answer about a branch's tracking setting
+    asked before the cut is asked again after it. Its readers are the base
+    check's refresh and tracking-branch lookup in the pre-flight, the
+    story-branch fetch, and the completion report's branch section and the
+    push at completion.
+
+    The base branch's remote-tracking counterpart is held through the
+    pre-flight base checks, which are its only readers in a run: the
+    refresh, the check that the base agrees with its remote, and the check
+    that the base has not already finished the story. The refresh fetches
+    only into a tracking branch that already exists, which moves where it
+    points and never its name or whether it exists; and a tracking branch
+    that vanished anyway would be read by each of those readers as absent,
+    the same answer as having none.
+
+    Where a push to a remote lands, its push address, is held from the
+    push's read-back until the run ends, and is read again by the published
+    pass. It is remote configuration, which nothing in a run writes.
+
+    What a run still asks afresh, and why. The checked-out branch,
+    uncommitted changes, and whether a branch or worktree exists, because a
+    run creates branches and worktrees and commits in its own tree. The
+    tree listings taken before and after each stage, because each is of a
+    different state, and between stages the coordinator itself writes into
+    the tree - run records, what a suite leaves behind, the revert check's
+    undo - so one listing cannot stand for another; the one pair taken of a
+    single state, a stage's tree signature and its baseline capture, could
+    be shared only by matching paths against git's pathspecs in Python, a
+    second implementation of git's own matching, for about 2% of the time.
+    The logs and refs the finished-story checks read, because a fetch moves
+    them. The harness's and the target's top levels are asked once per
+    resumed run, by the resume guard, so there is nothing to hold there.
+
+    The folds. The fingerprint - git's tree hash of a tree with the
+    history, run and log directories left out - is computed today by
+    walking the tree once per record directory, listing and rebuilding the
+    same tree objects each time. It becomes one walk that leaves every
+    record directory out together and gives the same hash, which
+    tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py
+    already compares against git's own index route. Where a push to a
+    remote lands is asked in two places, inline in read_remote_standing's
+    read-back and in suite_pass.push_url for the published pass; it becomes
+    one function in orchestration/git_remote.py, the module that answers
+    which remote a repository uses, read by both. The common git directory
+    is asked in two places in orchestration/worktrees.py, primary_root and
+    _exclude_file; it becomes one asker read by both.
+
+    The test helper. run_root_for in tests/conftest.py, and the helpers
+    built on it - run_dir_for, log_path_for, worktree_a_run_left and
+    run_directory_a_run_left - ask the coordinator where a run of a story
+    lives. Its docstring promises the same path before a run and after it,
+    which is what licenses holding the answer for the rest of a test. The
+    answer is held once the tree it names exists, and asked again after
+    that tree has gone or after the test changes where its run lives -
+    removing or re-cutting the tree, changing which branch a tree stands on,
+    or changing where trees are configured to go - which a test making such
+    a move does by dropping the held answer at the move. An answer naming a
+    tree that does not exist yet, before a run cuts it or after a refusal,
+    is never held, since those are the calls a test makes to check that
+    nothing was created, and no held answer outlives its test. The risk to
+    review is a check that nothing is somewhere, made after a test moved its
+    run, reading a held old location rather than the new one.
+
+    How the holding is built. The run's holding is written once -
+    recommended as a module of its own, orchestration/held_answers.py - and
+    the modules that hold an answer use it. run_story opens it when a run
+    starts and drops it on every way out: completion, refusal, escalation,
+    an exception, and a pause that ends the process; nothing outside a run
+    reads it. It follows the shape of the coordinator's module state set
+    once per run (set_history_dir, set_duration_estimates) but ends with the
+    run, because its answers are keyed by paths that code outside a run also
+    asks about. Answers are held inside the existing lookups rather than
+    passed around them, because standing tests hold that each lookup has one
+    home: tests/test_the_outbox_belongs_to_the_repository.py holds that the
+    main-tree lookup is named only by the modules it lists, so the
+    coordinator may not name it even in a comment, and
+    tests/test_one_rule_resolves_the_remote.py holds that the remote has one
+    rule and that _base_remote keeps exactly its two readers,
+    _base_tracking_ref and refresh_base. Holding inside the lookups lets
+    those pass unedited, and leaves the suite lock's own code untouched,
+    which matters because story-241's plan deletes that code. The base's
+    tracking counterpart may be held or passed within the pre-flight, but
+    not both.
+
+    The profile. Before changing anything, the implementer profiles
+    tests/test_branch_base.py, tests/test_self_routing_retry.py and
+    tests/test_escalation_resume.py on its starting tree by the brief's
+    method - one test at a time with no -n, recording every process each
+    test starts and how long it takes to exit - and profiles them again at
+    the end. The implementation summary reports, per module, the wall time,
+    the processes started, the time spent waiting on them and how often
+    each question this story targets was asked before and after, and
+    carries the measuring script so the measurement can be repeated. The
+    script is not committed and leaves nothing in the tree, and no test
+    asserts a count.
+
+    What the change could break, asked before the tasks were written.
+
+    A second implementation. The system (orchestration/, scripts/, hooks/)
+    and the machinery that validates it (tests/conftest.py's helpers and
+    copy fixtures, and the test modules' own helpers) were searched for an
+    existing hold of git answers, and there is none; the coordinator's
+    module state set once per run is the shape the new holding follows. Two
+    duplicate askers inside this mechanism were found and are folded: where
+    a push lands, and the common git directory. The test helper's held
+    answer is not a second copy of the run's holding: it holds what the run
+    deliberately asks afresh, whether a worktree exists, on the strength of
+    the helper's own contract, and the run's holding is never opened in a
+    test. The small _git wrapper each module keeps stays as it is: the
+    wrappers differ in what they return, and which wrapper starts git is not
+    what this story changes.
+
+    Another path doing the same job. Planning (scripts/l5-plan,
+    orchestration/plan_approval.py), the status listing
+    (orchestration/run_status.py) and the drain (scripts/l5-sync) make the
+    same lookups outside any run; they keep asking afresh and need not move
+    in step, because outside a run every lookup behaves as it does today.
+    Inside a run every reader reaches each fact through its one lookup,
+    which the standing tests above hold. The places looked were the
+    declared source directories, .harness/docs/ARCHITECTURE.md, README.md
+    and tests/, and beyond them the installed tracker script
+    .harness/scripts/github.sh and the shipped skill under plugin/, neither
+    of which asks git any of these.
+
+    The second time through. Held answers last one run, so a resume, being
+    a new run, asks again, including in a test that runs twice in one
+    process. A retry or a self-route within a run reuses them, because no
+    stage can move the repository or change remote settings. Across a pause
+    that waits in place the main tree is the only held answer read on both
+    sides; the base's facts are read only in the pre-flight, and the story
+    branch's remote and push address are first read at completion. The
+    helper's held answers last one test, and a move drops them.
+
+    Whether the validation can fail. A wrong fingerprint fold fails the
+    existing comparison against git's own index route. A wrong held answer
+    would change a decision the suite drives: the suite lock's scope across
+    worktrees, the queue's location from a linked worktree, each leg of the
+    base check, the push's remote and the completion report's branch
+    section. What the suite cannot see is a hold that outlives its run but
+    happens to give the same answer; the statement beside each held answer
+    is the evidence for that, as the brief chose, judged by reading. A
+    check that nothing is somewhere, reading a stale helper answer, is
+    reviewed by hand, and the census refuses any fall in assertion counts.
+
+    A value absent or unreadable. An answer git could not give is not held,
+    so the next reader asks again and decides exactly as it does today;
+    nothing new is reported, because every reader already says what it
+    could not establish.
+
+    Written statements made untrue. In the code: the docstrings of
+    primary_root and _exclude_file, git_remote's module and resolve
+    docstrings, read_remote_standing's and push_story_branch's account of
+    where the remote and the push address come from, suite_pass.push_url,
+    which moves, and the fingerprint walk's docstrings, _complete's comment
+    on the remote its report names, and run_root_for's docstring. In
+    .harness/docs/ARCHITECTURE.md: the git_remote component entry, the
+    worktrees component entry and the _exclude_file paragraph, the
+    paragraphs on how the main tree is derived and where worktrees are
+    placed, the push read-back sentence, and the fingerprint paragraph.
+    README.md, templates/config.yaml and the fingerprint and
+    worktree-placement descriptions in schemas/clean-clone-result.schema.json
+    and schemas/harness-config.schema.json stay true, since neither the
+    fingerprint's value nor where worktrees go changes. The places looked
+    are the ones named under another path above.
+  workflow: refactor-workflow
+
+tasks:
+  - (implementer) Before changing anything, profile tests/test_branch_base.py, tests/test_self_routing_retry.py and tests/test_escalation_resume.py on the starting tree by the brief's method - one test at a time with no -n, recording every process each test starts and how long it takes to exit - keeping the measuring script out of the tree.
+  - (implementer) Write the one run-scoped holding the description describes: run_story opens it when a run starts and drops it on every way out, it holds only answers git gave, and nothing outside a run reads it.
+  - (implementer) Hold the common git directory and the main working tree inside orchestration/worktrees.py's lookups, with primary_root and _exclude_file reading one common-directory asker.
+  - (implementer) Hold which remote answers for a branch inside orchestration/git_remote.py, never across the run's cut of its worktree, and add there the one asker of where a push to a remote lands, read by read_remote_standing's read-back and by suite_pass.decide in place of suite_pass.push_url.
+  - (implementer) Hold or pass the base's remote-tracking counterpart through the pre-flight base checks.
+  - (implementer) Compute suite_pass.fingerprint in one walk that leaves every record directory out together.
+  - (implementer) Make run_root_for in tests/conftest.py hold its answer within a test as the description describes, and make each test that changes where its run lives between two lookups drop the held answer at the move.
+  - (implementer) Write beside each held answer why nothing in the stretch it is held for can change it, and correct the code statements the description names as made untrue.
+  - (implementer) Profile the same modules again by the same method, and write the implementation summary with the figures before and after, the statements of why each held answer cannot change, and the measuring script.
+  - (documenter) Record in .harness/docs/ARCHITECTURE.md which answers a run holds, for how long and why, the folded fingerprint walk and askers, and the test helper's held answer, and correct its statements the description names as made untrue.
+
+acceptance_criteria:
+  - Within one run, each of these is asked of git once for each location, branch or remote it is asked about, unless git could not answer - a tree's common git directory and main working tree, which remote answers for a branch, the base's remote-tracking counterpart, and where a push to a remote lands.
+  - Beside the code holding each of those answers is a statement of why nothing during the stretch it is held for can change it, and the implementation summary gathers the statements.
+  - A held answer ends with the run that asked it, however the run ends - completing, refused, escalated, paused or raising - so a second run in the same process asks git again, and nothing outside a run reads a held answer.
+  - An answer git did not give, from a failure or a location that is not a repository, is not held, and the next reader decides exactly as it does today.
+  - No answer is held across an act of the run that could change it - a branch's tracking setting asked before the run cuts its worktree is asked again after the cut.
+  - Every answer that can change during a run is still asked where its reader needs it - the checked-out branch, uncommitted changes, whether a branch or worktree exists, the tree listings before and after each stage, and the logs and refs the finished-story checks read.
+  - The fingerprint is computed in one walk that leaves out every record directory together, and equals the tree hash the current computation gives in every arrangement the existing tests drive.
+  - One function answers where a push to a remote lands, for both the push's read-back and the published pass, and one answers where a tree's common git directory is, for both the main-tree lookup and the exclude file.
+  - Within one test, the shared helper that says where a run lives answers from its held answer once the tree it names exists, asks again after that tree has gone or after the test changes where its run lives, never holds an answer naming a tree that does not exist yet, and holds nothing past the end of the test.
+  - The whole suite passes, no assertion is removed, loosened or skipped, and no check that something is absent reads a location the helper held from before its test moved the run.
+  - The standing tests that the main-tree lookup has one home, that the remote has one rule, and that the base's remote keeps its two readers pass without being edited.
+  - The implementation summary reports the profile of the modules the brief names, before the change and after it, by the brief's method, with per-module figures and the measuring script, and no test asserts a count of git commands or processes.
+  - The architecture document describes which answers a run holds, for how long and why, the folded walk and askers, and the helper's held answer, and none of its statements the description names still describes these lookups as asked anew by each reader.
+
+technical_plan:
+  implementation_steps:
+    - Profile the named modules on the starting tree before any edit, by the brief's method, with the measuring script kept outside the tree.
+    - Add the holding, in orchestration/held_answers.py as recommended - an open and a drop that run_story calls on entry and on every way out, and a lookup that holds only an answer git gave and is unreachable outside an open run.
+    - In orchestration/worktrees.py, route primary_root and _exclude_file through one common-directory asker, holding its answer and primary_root's established answer.
+    - In orchestration/git_remote.py, hold resolve's answers without holding a branch's tracking setting across the run's cut of its worktree, add the push-address asker, point read_remote_standing and suite_pass.decide at it, and remove suite_pass.push_url.
+    - In orchestration/story_coordinator.py, open and drop the holding in run_story, keep a branch's tracking setting from being held across the worktree cut, and hold or pass the base's tracking counterpart through the pre-flight.
+    - In orchestration/suite_pass.py, replace the per-directory removal with one walk that removes every record directory's path from each tree it visits, rebuilding each changed tree once and dropping a tree the removal empties, nested record directories included.
+    - In tests/conftest.py, hold run_root_for's answer per test as described, with a way for a test that moves its run to drop it, and use that in each test that does.
+    - Write the per-fact statements, correct the code statements made untrue, profile again, and write the summary.
+  likely_file_changes:
+    - file: orchestration/held_answers.py
+      stage: implementer
+      reason: The one run-scoped holding, if it gets a module of its own as recommended - opened and dropped by run_story, holding only answers git gave.
+    - file: orchestration/worktrees.py
+      stage: implementer
+      reason: One common-directory asker read by primary_root and _exclude_file, the held answers for both, and their docstrings.
+    - file: orchestration/git_remote.py
+      stage: implementer
+      reason: resolve's held answer, never held across the worktree cut for a branch's tracking setting, the one push-address asker, and the module and resolve docstrings.
+    - file: orchestration/suite_pass.py
+      stage: implementer
+      reason: The fingerprint's one walk, decide reading git_remote's push-address asker in place of push_url, and the docstrings.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: run_story opening and dropping the holding, the worktree cut keeping a branch's tracking setting from being held across it, the base's tracking counterpart held or passed through the pre-flight, read_remote_standing reading the one push-address asker, and the docstrings and comment made untrue.
+    - file: tests/conftest.py
+      stage: implementer
+      reason: run_root_for holding its answer per test, the way a test that moves its run drops it, and its docstring.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: Which answers a run holds, for how long and why, the folds, the helper's held answer, and the statements the description names as made untrue.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/worktrees.py
+    - orchestration/git_remote.py
+    - orchestration/suite_pass.py
+    - orchestration/held_answers.py
+    - tests/conftest.py
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/outbox.py (what this protects is the queue's one way of finding the repository's main tree, which goes through orchestration/worktrees.py, so the held answer reaches it there and the queue's own derivation stays as it is)
+    - orchestration/run_status.py, orchestration/plan_approval.py, orchestration/story_ids.py, orchestration/plan_commit.py, orchestration/plan_mandate.py, scripts/l5-plan and scripts/l5-sync (what this protects is that the status listing, planning and the command that files queued briefs keep asking git afresh, since each asks once and outside any run)
+    - hooks/bash_guard.py (what this protects is the denial of git config, git remote, git worktree and mv to a stage's agent, which the reasons for holding the main-tree and remote answers across a stage rely on)
+    - tests/test_the_outbox_belongs_to_the_repository.py and tests/test_one_rule_resolves_the_remote.py (what this protects is one home for the main-tree lookup, one rule for the remote and the base remote's two readers, which the holding must live inside rather than beside)
+    - tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py (what this protects is the fingerprint held against git's own index route, which is what tells the one-walk fingerprint from a wrong one)
+    - README.md, templates/config.yaml, schemas/clean-clone-result.schema.json and schemas/harness-config.schema.json (what this protects is what they tell a target about the fingerprint and about where worktrees go, neither of which this story changes)
+    - the fixtures in tests/ that build throwaway repositories (what this protects is how tests build their repositories, which the brief leaves alone because that git is real work)
+
+verification_requirements:
+  - Read each held answer's statement against the code - the stretch it is held for, every act of the run inside that stretch, and the reason none of them can change it - and treat a statement that misses an act inside its stretch as a defect in the change.
+  - Confirm by reading run_story that the holding is dropped on each of its ways out - every return, a raised exception, and a pause that ends the process - and that no reader outside a run can reach a held answer.
+  - Confirm the fingerprint comparison against git's own index route in tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py passes unedited.
+  - Confirm tests/test_the_outbox_belongs_to_the_repository.py and tests/test_one_rule_resolves_the_remote.py pass unedited.
+  - For the test helper, read each test that changes where its run lives between two lookups and confirm it takes a fresh answer after the change, and read each absence check made through the helper after such a change and confirm it reads the new location.
+  - Confirm that edits under tests/ outside tests/conftest.py are only tests that move their run's tree, made to take a fresh answer, and adaptations the change forced, and that the census shows no fall.
+  - Confirm the implementation summary reports the profile before and after with per-module figures and the measuring script, and that the targeted questions are asked fewer times after the change than before.
+  - Confirm by reading that each statement the description names as made untrue was corrected, in the code and in the architecture document.
+
+constraints:
+  - Nothing a run decides, writes, records or reports changes - the correctness claim is that behaviour is unchanged.
+  - The holding is written once and every module that holds an answer uses it, and each held fact keeps one function that asks git for it.
+  - The suite lock's own code is not changed - it reaches the main tree through worktree placement, where the held answer reaches it.
+  - No test is written for the holding or for the helper's held answer, and no assertion holds a count of git commands or processes.
+  - Edits under tests/ outside tests/conftest.py are limited to a test that changes where its run lives between two lookups, made to take a fresh answer after the change, and an adaptation the change forces; no assertion is removed, loosened or skipped.
+  - The script that measures the profile is not committed and leaves nothing in the tree.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-17 11:14:33
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 464

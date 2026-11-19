@@ -633,61 +633,43 @@ def test_the_schema_uses_only_the_keywords_the_validator_supports():
     assert schema_validator.validate([], HISTORY_SCHEMA) == []
 
 
-#: Every field an entry may carry and is not required to, held as a declared
-#: set and compared in both directions: a field added to the schema without an
-#: entry here fails, and an entry naming a field the schema no longer declares
-#: fails too. The three counts at the end are an inspection's, present on an
-#: entry that is one and absent from every entry that is not — which is exactly
-#: what "optional" means here. The four beside them are an inspection's too:
-#: which mode it was, what it cost, how large its scope was and how many
-#: invocations that cost covers. `cost_usd` is absent where the invocation
-#: reported no cost rather than written as zero, which is the same reading of
-#: "optional" one step sharper — absent means the harness was told no figure.
-#: `dedupe_ran` is an inspection's too and is a boolean, so it is written on
-#: every inspection entry including one where dedupe did run: absent there would
-#: mean either false or an entry written before the field existed. `routed` and
-#: `acted_on` are the accounting's, written after a verdict on the one entry
-#: that says what became of the findings an inspection routed to the story.
-OPTIONAL_FIELDS = {
-    "stage", "artifacts", "duration_seconds", "verifier_outcome",
-    "retry_decision", "retry_reason", "retry_category", "retry_stage",
-    "findings", "filed", "dropped",
-    "mode", "cost_usd", "scope_files", "invocations", "dedupe_ran",
-    # Whether an invocation of that inspection produced a findings report,
-    # which is what separates one that produced none from one that reported
-    # nothing.
-    "inspection_made",
-    "routed", "acted_on",
-    # How many findings a spent pass allowance abandoned, on the two entries
-    # that record one being spent. It is what carries the abandonment into the
-    # committed history, where the entry's own message does not reach.
-    "abandoned",
-    # Which timed operation an entry completes, beside its duration_seconds;
-    # the key the cross-run duration log records an observation under.
-    "operation",
-    # The suite wait a stage's duration_seconds leaves out, on the entry that
-    # completes the stage where a wait was held; the whole-run total adds it
-    # back to rebuild the stage's span.
-    "suite_wait_seconds",
-    # A decision a repair pass carries, on the entry that records it where
-    # the pass is routed, and the rejection of one on the entry that records
-    # that as a record of its own: the finding it was made for, and the
-    # decision's own words, which the decision log keeps.
-    "finding", "question", "answer", "source", "rationale", "confidence",
-    "blast_radius", "rejection",
-    # What a verification made of one finding the run left, on the entry
-    # appended for it at completion, which the judgement log keeps: the
-    # finding's slug, which way it went, the verification's words, any
-    # restatement and the finding as written.
-    "slug", "judgement", "judgement_words", "restatement", "finding_as_written",
-}
+#: The writer's parameters that are not an entry's optional fields: the run
+#: directory it writes into, and the two values every entry carries — its
+#: message, and its kind, which the entry carries as `event`. Every other
+#: keyword `append_event` takes is an optional field, and the schema and the
+#: writer are compared with each other rather than with a list typed here, so
+#: a field added to both together leaves them agreeing whatever it is called.
+NOT_AN_OPTIONAL_FIELD = {"run_dir", "message", "kind"}
+
+
+def append_event_parameters() -> set[str]:
+    return set(inspect.signature(story_coordinator.append_event).parameters)
+
+
+def optional_properties(schema: dict) -> set[str]:
+    """Every field an entry may carry and is not required to: a property the
+    schema declares and leaves out of `required`."""
+    item = schema["items"]
+    return set(item["properties"]) - set(item["required"])
+
+
+def optional_fields_disagreeing(schema: dict, parameters: set[str]
+                                ) -> tuple[set[str], set[str]]:
+    """Where the schema and the writer disagree, in each direction: the
+    optional properties the schema declares that the writer takes no keyword
+    for, and the keywords the writer takes, beyond `NOT_AN_OPTIONAL_FIELD`,
+    that the schema does not declare as an optional property."""
+    optional = optional_properties(schema)
+    keywords = parameters - NOT_AN_OPTIONAL_FIELD
+    return optional - keywords, keywords - optional
 
 
 def test_optional_fields_are_expressed_by_absence_from_required():
     item = HISTORY_SCHEMA["items"]
     assert set(item["required"]) == {"sequence", "timestamp", "event", "message"}
-    optional = set(item["properties"]) - set(item["required"])
-    assert optional == OPTIONAL_FIELDS
+    optional = optional_properties(HISTORY_SCHEMA)
+    assert optional
+    assert optional == append_event_parameters() - NOT_AN_OPTIONAL_FIELD
 
 
 def test_every_optional_field_is_one_append_event_can_be_given():
@@ -697,9 +679,32 @@ def test_every_optional_field_is_one_append_event_can_be_given():
     promises and no run can produce; a keyword the writer takes and the schema
     does not declare would be a field written into a document that forbids it.
     """
-    keywords = set(inspect.signature(story_coordinator.append_event).parameters)
-    assert OPTIONAL_FIELDS <= keywords
-    assert keywords - OPTIONAL_FIELDS == {"run_dir", "message", "kind"}
+    parameters = append_event_parameters()
+    assert NOT_AN_OPTIONAL_FIELD <= parameters
+    assert optional_fields_disagreeing(HISTORY_SCHEMA, parameters) == (set(), set())
+
+
+#: A field neither the shipped schema nor the writer declares, planted into a
+#: copy of one side or both by the control below.
+PLANTED_FIELD = "a_field_nothing_declares"
+
+
+def test_a_field_only_one_side_declares_is_reported_and_one_both_declare_is_not():
+    """The control for the agreement the two tests above assert: a property
+    planted into a copy of the schema alone is reported as one the writer
+    cannot give, a keyword planted beside the writer's alone is reported as
+    one the schema does not declare, and the same field planted into both is
+    not reported at all."""
+    parameters = append_event_parameters()
+    assert PLANTED_FIELD not in optional_properties(HISTORY_SCHEMA) | parameters
+    planted = json.loads(json.dumps(HISTORY_SCHEMA))
+    planted["items"]["properties"][PLANTED_FIELD] = {"type": "string"}
+
+    assert optional_fields_disagreeing(planted, parameters) == ({PLANTED_FIELD}, set())
+    assert optional_fields_disagreeing(
+        HISTORY_SCHEMA, parameters | {PLANTED_FIELD}) == (set(), {PLANTED_FIELD})
+    assert optional_fields_disagreeing(
+        planted, parameters | {PLANTED_FIELD}) == (set(), set())
 
 
 def test_no_union_keyword_appears_anywhere_in_the_schema():

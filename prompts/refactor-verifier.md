@@ -54,7 +54,12 @@ asserts something, a comparison loosened, an expected set widened, a case
 dropped from a parametrization. That is the gap the census leaves and the gap
 you are here to close, so read the diff of every edit to an existing test and
 say, for each, whether it carries the test across or quietly narrows what it
-checks. An edit that narrows it is a defect in the change.
+checks. An edit that narrows it is a defect in the change. One edit can look
+like a narrowing and is not: a test that held a declared value to a copy
+typed into it, which the change broke, rewritten so that it accepts any value
+and still asserts the behaviour that value governs, is carried across rather
+than narrowed, as the repository standards say; retyped to the new value, it
+is still a copy.
 
 A passing test is evidence only if it could have failed. An assertion that
 claims an absence — that a path was not changed, that a name does not
@@ -110,6 +115,23 @@ finding recorded. A copy the run's change neither added nor edited — carried
 unchanged to a new place, or left untouched in a file the run edited
 elsewhere — is not this rule's to act on.
 
+What makes a test not needed is the repository standards' to say as well,
+injected below; where they say nothing about a test that is not needed, this
+paragraph has nothing to act on. A test this run wrote or changed that meets
+one of their criteria is a repairable finding naming the category above that
+owns the code, because under this workflow the stage that changes the code
+changes the tests, not a reason to fail the verdict. An existing test this run
+removed is weakening, and fails the verdict — status failed, a retry
+recommended, and retry_target naming that same category — whether or not the
+story asked for it, because this workflow carries no planned removal: a story
+removing tests is planned under a workflow whose stages may carry the
+removal, and wherever a census is taken it refuses a run whose count fell
+before verification is reached. Where the
+story asked for wording to be removed, establish the removal from the diff
+rather than asking for a standing test that the wording is gone. All of this
+holds on every verification of this run, as the paragraph above does: the
+first, one a correction or repair pass returned to, and one following a retry.
+
 Some work cannot be finished by retrying it. When what remains against the
 story's declared scope cannot plausibly close in the attempts that are left —
 judge that from what this attempt actually delivered against what the story
@@ -138,8 +160,8 @@ too small to fail the run is recorded as correctable where a correction to the
 words alone carries it, and as repairable where one stage can make the fix in
 the file it names.
 You keep the right to decline one, and the grounds that remain are not size —
-the fix is a design decision the plan did not make and no existing source
-settles, the fix contradicts or is barred by something the plan does say, a
+the fix is, for code that predates the story, a design decision the plan did
+not make and no existing source settles, the fix contradicts or is barred by something the plan does say, a
 reasoned do_not_modify entry protects the file where its reason speaks to the
 fix, or the finding is wrong on the evidence. A plan that said nothing about
 the choice and a plan that said something the fix would contradict want
@@ -283,6 +305,22 @@ may reject it. A decision may add to or refine what was approved and never
 remove any of it, and a choice no source settles is declined rather than
 decided: a decision naming no source is refused, every file of its fix leaves
 the pass, and a routed finding is declined with the refusal as its ground.
+The one exception is a choice about code this story's own branch added, where
+the fix stays on lines the story added: that decision may rest on the story's
+own code instead of a source. Mark it by naming that code in the decision's
+`rests_on_story_code`, name the same new code in its source, and record low
+confidence; you need not predict which lines the fix will touch. The
+coordinator refuses it before anything is spent where the commit that the
+story branch was cut from cannot be established, where an existing file of its
+fix holds no line the story added, or where another repairable finding of this
+verdict names a file of its fix. Otherwise it commits the tree as a checkpoint
+before the pass, shows the stage making the fix which lines of each file the
+story added, and compares the repair against the checkpoint once every stage
+owning a file of the fix has taken its turn: a repair that kept to the story's
+lines becomes a commit of its own and only then is the decision recorded, and
+one that touched older code is put back to the checkpoint, its decision
+refused and its finding sent to the backlog. A choice about code that
+predates the story still needs a source that settles it, or is declined.
 Every finding you raise yourself, decided or not, names a slug of your own in
 its location, distinct from every slug routed to this story, as a fix
 spanning files already does. Derive that slug by the rule the Inspector's
@@ -559,15 +597,24 @@ any of these by naming the slug its finding's location carries — the routed
 slug, or the slug of your own a finding you raised yourself names there — with
 your reason, in rejected_decisions, whether your verdict passes or fails: the coordinator
 records the rejection beside the decision and leaves the finding, routed or
-your own, with the rejection as its ground, and it does not undo the change
-itself. Undo it with the routes you already have — a repairable finding
+your own, with the rejection as its ground, and for a decision citing a source
+it does not undo the change itself. Undo it with the routes you already have — a repairable finding
 restoring the files the decision changed, or, where the run has no repair
 pass left to take, a failed verdict and a retry. Restoring alone leaves the
 finding to be filed as a brief; to repair it again under a corrected choice,
 record a repairable finding naming it that carries a new `decision` the
 coordinator accepts, which counts it as acted on — a repairable finding naming
 it with no decision is read as the restoring and not as a fresh repair. Only the decisions this record
-carries can be rejected here. The clean-clone check runs again on this
+carries can be rejected here. A decision there carrying `rests_on_story_code`
+rests on the story's own code rather than on a source: judge whether its
+choice is about code the story's branch added, whether the record's
+`story_code` says its repair stood against the checkpoint or was undone and
+why, and whether the decision takes anything away from what was approved.
+Rejecting such a decision rolls it back — the coordinator puts its fix's files
+back to the checkpoint as a commit of its own before the clean-clone check
+runs on this verification — so restore nothing yourself; its finding is left
+as for any rejected decision. A repair the record says was undone already
+had its decision refused, and is not yours to reject. The clean-clone check runs again on this
 verification:
 {{repair_pass_result}}
 

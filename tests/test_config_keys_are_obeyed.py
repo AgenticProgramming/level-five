@@ -63,7 +63,6 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import fcntl
 import io
 import json
 import shutil
@@ -133,12 +132,6 @@ TOKEN_EXEMPT: dict[str, str] = {
     "max_pause_wait_seconds": (
         "the value is a duration in seconds, parsed to a number and refused at "
         "pre-flight when it is not one, so it cannot carry a word"
-    ),
-    "suite_turn_wait_suite_runs": (
-        "the value is a count of suite runs — how many suite runs' worth of "
-        "time a run waits for the repository's turn at the whole suite — "
-        "parsed to a non-negative number and refused at pre-flight when it is "
-        "not one, so it cannot carry a word"
     ),
     "history_retention_days": (
         "the value is a retention bound in days, parsed to a non-negative "
@@ -211,27 +204,14 @@ PAUSE_WAIT = 4919
 WITHIN_THE_BOUND = PAUSE_WAIT - 19
 BEYOND_THE_BOUND = PAUSE_WAIT + 61
 
-#: How many suite runs' worth of time the fixture lets a run wait for the
-#: repository's turn at the suite. Not a whole number, which no harness would
-#: pick: the default written in harness source is five and this repository
-#: configures five. It stands in for the token the value cannot carry, and its
-#: proof pins it from both sides through an injected clock — a holder that
-#: lets go inside the bound is waited for and the turn taken, and one that
-#: never lets go is waited for exactly the count times the estimate and no
-#: longer before the turn is taken from it. The estimate of a suite run the
-#: proof establishes is the test's, through `set_duration_estimates`, so the
-#: bound in seconds is the product below and nothing measured. Nothing
-#: sleeps: the clock is the test's.
-SUITE_TURN_WAIT = 0.7
-SUITE_RUN_ESTIMATE_SECONDS = 100.0
-SUITE_TURN_WAIT_SECONDS = SUITE_TURN_WAIT * SUITE_RUN_ESTIMATE_SECONDS
-HOLDER_LETS_GO_AT = SUITE_TURN_WAIT_SECONDS / 2
-
-#: The default the fallback comparison and the ordering above are stated
-#: against, read off the coordinator rather than written here, and the bound
-#: a harness that stopped reading the estimate would fall back to.
-DEFAULT_SUITE_TURN_WAIT = story_coordinator.DEFAULT_SUITE_TURN_WAIT_SUITE_RUNS
-SUITE_TURN_WAIT_FALLBACK = story_coordinator.SUITE_TURN_WAIT_FALLBACK_SECONDS
+#: The moment the pause wait proof's runs read as the current time, through
+#: the clock `run_story` is handed, and the moment each reset time is set
+#: from. Fixed, so the two offsets above are exactly the distance from the
+#: decision to the reset and nothing the machine does between setting a reset
+#: and deciding on it moves either one across the bound. Years in the past,
+#: so a run that read the real clock instead would find every reset long gone
+#: and wait for nothing, which the proof's first half reports.
+PAUSE_PROOF_NOW = 1_000_000_000.0
 
 #: How far back the retention fixture is configured to keep records. A bound no
 #: harness would choose and this repository does not configure, standing in for
@@ -600,7 +580,6 @@ VARYING: dict[str, object] = {
     "stories_dir": ".harness/xyzzy-stories",
     "suite_pass_command": PASS_COMMAND_REL,
     "suite_pass_timeout_seconds": str(SUITE_PASS_TIMEOUT),
-    "suite_turn_wait_suite_runs": str(SUITE_TURN_WAIT),
     "sweep_max_entries": str(SWEEP_MAX_ENTRIES),
     "sync_command": SYNC_COMMAND_REL,
     "sync_timeout_seconds": str(SYNC_TIMEOUT),
@@ -664,7 +643,6 @@ FALLBACKS: dict[str, object] = {
     # nothing is said after a completed run's push.
     "suite_pass_command": None,
     "suite_pass_timeout_seconds": DEFAULT_SUITE_PASS_TIMEOUT,
-    "suite_turn_wait_suite_runs": DEFAULT_SUITE_TURN_WAIT,
     "sweep_max_entries": DEFAULT_SWEEP_MAX_ENTRIES,
     "sync_command": None,
     "sync_timeout_seconds": DEFAULT_SYNC_TIMEOUT,
@@ -800,9 +778,6 @@ KEY_PROOFS: dict[str, Proof] = {
     # The killed half, for the reason given at `item_update_timeout_seconds`.
     "suite_pass_timeout_seconds": Proof(
         "test_a_pass_command_sleeping_past_the_bound_is_killed_and_publishes_nothing",
-        BEHAVIOURAL),
-    "suite_turn_wait_suite_runs": Proof(
-        "test_suite_turn_wait_suite_runs_is_the_bound_on_waiting_for_a_turn_at_the_suite",
         BEHAVIOURAL),
     "sweep_max_entries": Proof(
         "test_sweep_max_entries_is_the_bound_on_what_one_sweep_attempts",
@@ -1036,11 +1011,6 @@ MUTATIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("orchestration/suite_pass.py",
          "declared = config.get(TIMEOUT_KEY)",
          "declared = None"),
-    ),
-    "suite_turn_wait_suite_runs": (
-        ("orchestration/story_coordinator.py",
-         'config.get("suite_turn_wait_suite_runs", DEFAULT_SUITE_TURN_WAIT_SUITE_RUNS)',
-         "DEFAULT_SUITE_TURN_WAIT_SUITE_RUNS"),
     ),
     # The three sweep keys are read in the seam rather than in the script.
     # story-092 moved the transport build out of `scripts/l5-sync` and into
@@ -1820,15 +1790,6 @@ def test_every_token_exempt_key_states_why_and_carries_a_value_of_its_own():
 
     assert WITHIN_THE_BOUND < PAUSE_WAIT < BEYOND_THE_BOUND
     assert KEPT_AT_THE_BOUND < RETENTION_DAYS < DROPPED_AT_THE_BOUND
-    # And the suite-turn bound, pinned the same way: the holder lets go inside
-    # the configured value, and the value sits below the default written in
-    # harness source at the same estimate — and below the fallback a harness
-    # that stopped reading the estimate would wait — so a harness that fell
-    # back to either would keep waiting long past the point the configured
-    # bound stops.
-    assert 0 < HOLDER_LETS_GO_AT < SUITE_TURN_WAIT_SECONDS \
-        < float(DEFAULT_SUITE_TURN_WAIT) * SUITE_RUN_ESTIMATE_SECONDS
-    assert SUITE_TURN_WAIT_SECONDS < SUITE_TURN_WAIT_FALLBACK
     # And the sync bound, which is pinned on both sides at once: a command
     # sleeping past it is killed under the configured value and would finish
     # and land under the default, so the second half of its proof is what
@@ -3276,8 +3237,10 @@ def test_census_command_is_the_command_the_suite_census_runs(tmp_path):
 class PausingRunner(RecordingRunner):
     """A `RecordingRunner` whose first invocation stops for capacity.
 
-    The reset time is handed in as an offset from the moment the run starts,
-    so the two halves of the proof differ in one number and in nothing else.
+    The reset time is handed in as an offset from `PAUSE_PROOF_NOW`, the
+    moment the run's clock reads, so the two halves of the proof differ in
+    one number and in nothing else — not in how long the run took to reach
+    the invocation, which no longer moves the reset.
     """
 
     def __init__(self, run_dir: Path, offset: int):
@@ -3297,10 +3260,10 @@ class PausingRunner(RecordingRunner):
             return AgentResult(
                 ok=False,
                 result_text="Claude AI usage limit reached|"
-                            f"{int(time.time()) + self.offset}",
+                            f"{int(PAUSE_PROOF_NOW) + self.offset}",
                 capacity=CapacityStop(
                     signal="claude ai usage limit reached",
-                    reset_at=time.time() + self.offset,
+                    reset_at=PAUSE_PROOF_NOW + self.offset,
                 ),
             )
         return super().__call__(prompt, **keywords)
@@ -3311,7 +3274,9 @@ def paused_run(tmp_path: Path, offset: int) -> tuple[Run, list[float]]:
 
     The sleep is injected rather than taken, so nothing here waits: what the
     proof observes is the duration the harness decided on, which is the whole
-    of what the configured bound governs.
+    of what the configured bound governs. The clock is injected beside it and
+    reads `PAUSE_PROOF_NOW` however long the run has taken, so the reset is
+    exactly `offset` seconds from the moment the decision reads.
     """
     values = fixture_config()
     harness = build_harness(tmp_path)
@@ -3325,7 +3290,8 @@ def paused_run(tmp_path: Path, offset: int) -> tuple[Run, list[float]]:
     runner = PausingRunner(run_dir, offset)
     slept: list[float] = []
     code = story_coordinator.run_story(
-        STORY_ID, harness, target, runner, sleep=slept.append)
+        STORY_ID, harness, target, runner, sleep=slept.append,
+        clock=lambda: PAUSE_PROOF_NOW)
     return (
         Run(target=target, harness=harness, config=config, run_dir=run_dir,
             runner=runner, code=code, values=values),
@@ -3342,9 +3308,13 @@ def test_max_pause_wait_seconds_is_the_only_bound_on_an_in_place_wait(tmp_path):
     only in that reset time, so what separates them can only be the number the
     configuration carries — and a harness that had stopped reading the key
     would fall back to never waiting and fail the first half.
+
+    Both resets are set against the clock the runs are handed, so the wait
+    is the offset exactly and neither half's verdict depends on how long the
+    machine took to reach the decision.
     """
     inside, slept = paused_run(tmp_path / "inside", WITHIN_THE_BOUND)
-    assert slept and slept[0] == pytest.approx(WITHIN_THE_BOUND, abs=30)
+    assert slept and slept[0] == float(WITHIN_THE_BOUND)
     assert inside.code == 0
     assert inside.state["status"] == "completed"
     # Re-entered at the same stage, and the run went on from there.
@@ -3356,103 +3326,6 @@ def test_max_pause_wait_seconds_is_the_only_bound_on_an_in_place_wait(tmp_path):
     assert outside.state["status"] == "paused"
 
     assert story_coordinator.pause_wait_bound(inside.config) == float(PAUSE_WAIT)
-
-
-class TurnClock:
-    """The clock and the sleep `suite_turn` is handed, so nothing waits.
-
-    Each sleep the turn asks for is recorded and added to the clock. A holder
-    handed in is closed — which releases the kernel lock it holds — once the
-    clock passes `lets_go_at`, so the turn is granted mid-wait exactly as it
-    would be when another run's suite ended.
-    """
-
-    def __init__(self, holder=None, lets_go_at: float | None = None):
-        self.now_at = 0.0
-        self.slept: list[float] = []
-        self.holder = holder
-        self.lets_go_at = lets_go_at
-
-    def now(self) -> float:
-        return self.now_at
-
-    def sleep(self, seconds: float) -> None:
-        self.slept.append(seconds)
-        self.now_at += seconds
-        if (self.holder is not None and self.lets_go_at is not None
-                and self.now_at >= self.lets_go_at and not self.holder.closed):
-            self.holder.close()
-
-
-def turn_under_a_held_lock(tmp_path: Path, *, lets_go_at: float | None
-                           ) -> tuple[TurnClock, list[str]]:
-    """One turn at the fixture target's suite while its lock is held.
-
-    The lock is the one the coordinator derives for the target, held here by
-    a second handle; `lets_go_at` is when that handle is closed on the injected
-    clock, or None to hold it for the whole wait. The estimate of a suite run
-    the bound multiplies is established for the turn and cleared after it, so
-    the bound is the configured count times `SUITE_RUN_ESTIMATE_SECONDS` and
-    nothing this worker measured. Returns what the turn slept and the events
-    it wrote.
-    """
-    values = fixture_config()
-    target = build_target(tmp_path, values)
-    config = harness_config.load_config(target)
-    run_dir = tmp_path / "turn-run"
-    run_dir.mkdir()
-    lock = story_coordinator.suite_lock_path(target, config)
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    holder = open(lock, "a", encoding="utf-8")
-    fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    clock = TurnClock(holder, lets_go_at)
-    story_coordinator.set_duration_estimates(
-        {story_coordinator.SUITE_RUN_OPERATION: SUITE_RUN_ESTIMATE_SECONDS})
-    try:
-        with story_coordinator.suite_turn(
-                run_dir, target, config, "xyzzy-stage", "xyzzy-suite.json",
-                sleep=clock.sleep, clock=clock.now):
-            pass
-    finally:
-        holder.close()
-        story_coordinator.set_duration_estimates({})
-    events = [entry["event"] for entry in json.loads(
-        (run_dir / "execution-history.json").read_text(encoding="utf-8"))]
-    return clock, events
-
-
-def test_suite_turn_wait_suite_runs_is_the_bound_on_waiting_for_a_turn_at_the_suite(
-        tmp_path):
-    """The configured count decides both halves, observed rather than read.
-
-    A holder that lets go inside the bound is waited for until it does and the
-    turn is then taken, with the wait announced and no note; one that never
-    lets go is waited for exactly the configured count times the established
-    estimate and then the turn is taken from it, with a note saying the bound
-    expired. The two differ only in when the holder lets go, so what separates
-    the second from a wait of five suite runs' worth can only be the number
-    the configuration carries — and a harness that had stopped reading the key
-    would wait the default five estimates' worth and fail the second half.
-    """
-    granted, events = turn_under_a_held_lock(
-        tmp_path / "granted", lets_go_at=HOLDER_LETS_GO_AT)
-    assert HOLDER_LETS_GO_AT <= sum(granted.slept) \
-        < HOLDER_LETS_GO_AT + 2 * story_coordinator.SUITE_TURN_POLL_SECONDS
-    assert events == ["suite-turn-waited"]
-
-    expired, events = turn_under_a_held_lock(tmp_path / "expired", lets_go_at=None)
-    assert sum(expired.slept) == pytest.approx(
-        SUITE_TURN_WAIT_SECONDS, abs=story_coordinator.SUITE_TURN_POLL_SECONDS)
-    assert max(expired.slept) <= story_coordinator.SUITE_TURN_POLL_SECONDS
-    assert events == ["suite-turn-waited", "note"]
-
-    config = harness_config.load_config(build_target(tmp_path / "read", fixture_config()))
-    story_coordinator.set_duration_estimates(
-        {story_coordinator.SUITE_RUN_OPERATION: SUITE_RUN_ESTIMATE_SECONDS})
-    try:
-        assert story_coordinator.suite_turn_wait_seconds(config) == SUITE_TURN_WAIT_SECONDS
-    finally:
-        story_coordinator.set_duration_estimates({})
 
 
 def test_verification_runner_is_the_executable_the_check_resolves(tmp_path):

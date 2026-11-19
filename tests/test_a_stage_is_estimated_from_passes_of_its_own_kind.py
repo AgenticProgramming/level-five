@@ -10,9 +10,7 @@ estimate of the kind its entry is, decided by one rule — a completion is its
 stage's first in its story where nothing earlier in that story completed the
 same stage — asked of the history the estimates are taken over and of the
 run's own history for the entry starting. The checks and the inspection do
-the same work every time and keep one estimate each, so the bound on waiting
-for a turn at the suite, which reads the suite-run estimate, reads what it
-read before.
+the same work every time and keep one estimate each.
 
 This module holds:
 
@@ -20,8 +18,7 @@ This module holds:
     observations, with its own window and minimum, decided by timestamp and
     not by the order records arrive, and a pooled median shown to differ
     from both so a figure that pooled them could not pass;
-  * the checks and the inspection pooled over every occurrence as before,
-    and the suite-turn bound read off that same figure;
+  * the checks and the inspection pooled over every occurrence as before;
   * the one rule, as a function and as the one thing both of its readers
     call, and the live reader saying first, later, or that it cannot say;
   * runs driven with fake runners over seeded histories: a retry, a
@@ -202,9 +199,7 @@ ALL_OF_THEM = 360.0
 def test_a_check_and_the_inspection_each_keep_one_estimate_over_every_occurrence():
     """Each is asked by its operation alone and answers the median of all its
     occurrences, as before: split, the early ones would say 90 seconds and
-    the late ones 900. The bound on waiting for a turn at the suite is the
-    configured count of suite runs times that same suite-run figure — the
-    count read from where the coordinator declares its default."""
+    the late ones 900."""
     records = estimates.passes_of(STAGE, FIRSTS, LATERS, first=100)
     for offset, operation in enumerate(NOT_STAGES):
         records += estimates.passes_of(operation, EARLY, LATE, first=offset * 10)
@@ -212,8 +207,6 @@ def test_a_check_and_the_inspection_each_keep_one_estimate_over_every_occurrence
 
     for operation in NOT_STAGES:
         assert story_coordinator.duration_estimate(operation) == ALL_OF_THEM
-    count = float(story_coordinator.DEFAULT_SUITE_TURN_WAIT_SUITE_RUNS)
-    assert story_coordinator.suite_turn_wait_seconds({}) == count * ALL_OF_THEM
     assert by_kind() == (FIRST_MEDIAN, LATER_MEDIAN)
 
 

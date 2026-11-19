@@ -36,6 +36,27 @@
       "type": "boolean",
       "description": "On a repair record alone: whether a clean-clone check ran on the verdict that routed the pass. True where the verifier stage declares clean_clone, so the pass was built on a tree whose suite passed where the code ships and the statement below says so; false where the workflow declares a repair pass and no clean-clone check, so the tree was verified where the verifier stood and nowhere else, and the statement says that instead of asserting a check nobody made. Absent on a correction record."
     },
+    "story_code": {
+      "type": "object",
+      "description": "Optional, on a repair record alone, present exactly where the pass carries an accepted decision resting on the story's own code. checkpoint names the commit the coordinator made of the working tree on the story branch before any stage of the pass was entered — or the branch tip, where nothing was uncommitted — and cut names the commit the story branch was cut from. fixes holds one entry per such decision: the decided finding's location, the stages owning a file of its fix, the fix's findings, and files, giving for each file of the fix whether it exists at the checkpoint, whether it was absent at the cut (whole, so every line is the story's), and the line numbers the story added as the checkpoint holds them. Where git could not read that file at the checkpoint or the cut, or could not compare the two, its entry carries git's error in read_problem, and such a fix does not stand at the check: it is undone, its reason naming the file and git's error. The stage making the fix keeps its edits to those lines. Once every stage owning a file of the fix has taken its turn, the coordinator compares the repair against the checkpoint and writes the outcome onto the entry: stood, with repair_commit naming the commit that holds exactly the fix's files, or empty where no such commit was made — nothing in those files differed from what was already committed, or git could not make it, which commit_problem then says, and the repair lands in the next commit; or undone, with the reason naming the file and an older line the repair touched — the fix's files are put back to what the checkpoint held, the repair's own versions are kept in the run directory, the decision is refused, and the finding goes to the backlog, except that where the put-back itself cannot be made the reason says so and the run stops naming the files. A fix whose decision the returning verification rejected carries rolled_back, the commit that put its files back to the checkpoint, or empty where nothing differed from the checkpoint so no commit was needed. The verification the pass returns to reads all of it in its repair_pass_result slot, and a run resumed inside the pass reads it so nothing is checked, committed, recorded or rolled back twice.",
+      "properties": {
+        "checkpoint": {
+          "type": "string",
+          "description": "The commit the repair is compared against and put back to."
+        },
+        "cut": {
+          "type": "string",
+          "description": "The commit the story branch was cut from, which what the story added is read against."
+        },
+        "fixes": {
+          "type": "array",
+          "description": "One entry per decision resting on the story's own code the pass carries, as described above.",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
     "findings": {
       "type": "array",
       "description": "The correctable findings the verdict carried, copied verbatim. The item shape is declared inline rather than referenced, because this validator subset has no cross-file reference and a finding recorded here must validate identically to one in verification-result.schema.json's correctable_findings — the duplication is stated here so the two are edited together rather than drifting.",
@@ -68,7 +89,7 @@
     },
     "statement": {
       "type": "string",
-      "description": "What the coordinator tells the stage the pass routes to: that the verification passed, that this is not a retry and no retry budget was spent, and — on a correction record — that a correction pass corrects words and never behaviour. On a repair record it says the clean-clone check passed only where clean_clone_checked is true, and where any finding the record carries rests on a decision it adds that such a finding is made as its correction says and its question is not decided again — the choice was made by the verification and the source it names, and the verification the pass returns to is what may reject it. This is the coordinator's own statement and says so — a passing verdict writes no retry guidance, so there is no agent-authored guidance behind the pass."
+      "description": "What the coordinator tells the stage the pass routes to: that the verification passed, that this is not a retry and no retry budget was spent, and — on a correction record — that a correction pass corrects words and never behaviour. On a repair record it says the clean-clone check passed only where clean_clone_checked is true, and where any finding the record carries rests on a decision it adds that such a finding is made as its correction says and its question is not decided again — the choice was made by the verification and the source it names, and the verification the pass returns to is what may reject it. Only where the record carries story_code, it adds one more sentence: in each file of such a fix the stage keeps its edits on the lines the story added — rewriting or deleting only those and inserting only beside them — and an edit to an older line puts the fix back to the checkpoint and sends the finding to the backlog. A pass carrying no such decision is told exactly what it was told before. This is the coordinator's own statement and says so — a passing verdict writes no retry guidance, so there is no agent-authored guidance behind the pass."
     }
   }
 }
