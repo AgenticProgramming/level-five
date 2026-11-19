@@ -1,0 +1,3 @@
+{"story_id": "story-241", "status": "escalated", "retry_count": 0, "verifier_outcome": "failed", "timestamp": "2026-11-18 09:10:44"}
+{"story_id": "story-241", "status": "resumed", "retry_count": 0, "timestamp": "2026-11-18 09:20:16"}
+{"story_id": "story-241", "status": "completed", "retry_count": 1, "timestamp": "2026-11-18 15:29:20"}

@@ -1,0 +1,409 @@
+story:
+  id: story-241
+  title: Runs of one repository run their whole suites side by side instead of taking turns, and the tests that needed a quiet machine no longer do
+  description: |
+    Every time a story run needs this repository's whole test suite, it
+    first takes an exclusive turn at the machine. When several runs of one
+    repository are in flight, their suite runs happen one at a time and the
+    rest wait. On 2026-11-14 four runs spent much of the day waiting, and one
+    estimated at under two hours was still going after three and a half. The
+    turn was added because some tests failed or skipped whenever the machine
+    was busy, and each such failure cost a retry that added more load.
+    story-230 removed the cause it found. A repeat of the load run made after
+    it merged, five copies of the suite at once and twice over, found three
+    more tests that failed only on a busy machine, all in one module and for
+    one reason. Each checks that a run stops when capacity will be back later
+    than the run may wait, and sets that "back at" time eleven seconds past
+    the limit before the run starts, so a machine that takes longer than
+    eleven seconds to reach the decision turns the stop into a wait.
+
+    This story removes the turn. Every whole-suite run starts when a run
+    reaches it, and suites share the machine's cores, so no run waits for
+    another's suite. What existed only to manage the queue goes with it: the
+    setting for how long to wait, taking over a turn held too long,
+    restarting the wait when the turn changes hands, the "waiting for the
+    turn" messages, and the bookkeeping that left time spent waiting out of
+    each step's measured time. Timing records already written that way are
+    still read correctly. A repository whose configuration still sets the
+    retired setting has its next run stopped before it starts, by the
+    existing check that refuses any setting the harness does not read, with a
+    message naming the setting and saying to remove it. The estimate a run
+    prints when it starts stops saying it excludes waiting for the machine,
+    because nothing waits. The story also repairs the tests whose verdict
+    depended on a quiet machine: the capacity-pause tests the load run found,
+    by handing a run the clock its pause decision reads the way it is already
+    handed the sleep it waits with, so those tests place a "back at" time
+    exactly; and the planning test from brief #446, which passes only if the
+    planning script commits and pushes within twenty seconds.
+
+    It does not make anything faster. Suites sharing cores each take longer,
+    five at once finishing in about the time five one after another would,
+    and the estimates take that in as it is measured. It leaves the test
+    command alone, so every suite still asks for every core, and it leaves
+    alone how many whole-suite runs a story makes, every time limit in the
+    suite, and the cap on how many tests one suite run may report as
+    unreachable on a busy machine.
+
+    This story was planned from the brief filed under 426. It folds in the
+    brief filed under 446, which is closed as superseded by it, and the brief
+    filed under 221, about the wording of a refusal this story deletes, is
+    closed as superseded too.
+
+    The load run. Made on 2026-11-17 from 04:32, on main at e1e1634, once no
+    run and no suite was left on the machine: the configured test_command
+    once on its own, then two rounds of five copies at once, each copy in its
+    own clone and recording every test's outcome as JUnit XML with its skip
+    reasons, under a terminal's environment without the planning session's
+    Claude variables, and held awake with caffeinate -i.
+      - The quiet copy: 9,305 passed, 2 failed and 1 skipped, in 17m50s.
+      - Round one took 86 to 88 minutes a copy, and round two 93 minutes.
+      - Every test whose outcome differed from the quiet copy is in
+        tests/test_capacity_pause.py, and every failure is a reset set
+        beyond the bound that was waited for:
+        test_state_json_gains_no_field_and_holds_no_reset_time in 5 of the
+        ten loaded copies, test_a_reset_beyond_the_bound_sleeps_not_at_all
+        in one (it slept 732.9 s), and
+        test_the_harness_obeys_a_bound_it_would_never_have_chosen in one
+        (its just-outside half slept 732.9 s).
+      - No copy reported a test inconclusive. The blocked-offer control #446
+        names passed in all ten copies, and the 61-second margin in the
+        pause-wait proof in tests/test_config_keys_are_obeyed.py held in all
+        ten. Both are repaired anyway, because each is a window on the
+        machine.
+      - The two failures every copy shared, including the quiet one, are in
+        tests/test_git_history_loading_retired.py and came from how the
+        clones were built: .venv and .venv310 were linked into each clone,
+        and the repository's own local exclude file covers those links while
+        a fresh clone's does not.
+
+    What goes. In orchestration/story_coordinator.py:
+      - The turn: the "Suite runs take turns" comment block, suite_lock_path,
+        _try_suite_lock, _inode_held, _inode_at, _stamp_suite_turn,
+        _stamp_at, _suite_turn_changed_hands, _takeover_lock_path,
+        _confirm_suite_turn, _take_over_suite_turn and suite_turn, with
+        SUITE_TURN_POLL_SECONDS, SUITE_LOCK_NAME, SUITE_TAKEOVER_LOCK_NAME and
+        COUNTED_IN_NO_ESTIMATE.
+      - The wait's configuration: DEFAULT_SUITE_TURN_WAIT_SUITE_RUNS,
+        SUITE_TURN_WAIT_FALLBACK_SECONDS, _suite_turn_wait_count,
+        suite_turn_wait_seconds, suite_turn_wait_cost,
+        suite_turn_wait_problems, and _refuse_bad_suite_turn_wait with its
+        pre-flight call in run_story.
+      - The recording side of story-233's wait bookkeeping: the held wait
+        (_suite_wait_seconds, reset_suite_wait, suite_wait_held and
+        _add_suite_wait), its subtraction in elapsed(), waited() and its call
+        sites, and append_event's suite_wait_seconds keyword.
+      - "Excludes waiting for the machine." from whole_story_run_time's line.
+    The key suite_turn_wait_suite_runs leaves
+    schemas/harness-config.schema.json, .harness/config.yaml and
+    templates/config.yaml, with its comment. The suite-turn-waited kind and
+    the suite_wait_seconds property leave
+    schemas/execution-history.schema.json, which the coordinator never
+    validates a run's history against while the run is going.
+
+    What stays. Stage records written while runs took turns, from story-233's
+    merge until this story's, leave the wait out of their duration and carry
+    it in suite_wait_seconds. The whole-run total adds it back to find where
+    the stage began, so a check that ran in the stage before the wait is not
+    counted twice. SUITE_WAIT_FIELD, _suite_wait_of and the span arithmetic
+    in whole_story_totals keep reading it, the cross-run duration log keeps
+    declaring the field, and their texts say which records carry it and that
+    no run writes it now. This story's own run is one place such records will
+    come from, since it runs with the turn.
+
+    What is added. run_story is handed the clock its capacity-pause decision
+    reads the current time from, defaulting to the real wall clock, beside
+    the sleep it is already handed. pause_wait_seconds and what the run does
+    with its answer are unchanged. In a real run nothing changes; in a test,
+    a fixed clock lets a reset be set exactly so many seconds from the moment
+    the decision reads.
+
+    The tests. tests/test_suite_turns.py keeps its path and is rewritten for
+    the new subject. Every test of the lock, its scope, the wait and its
+    bound, the takeover, the stamp, the poll, the key, the wait event and the
+    recording of a wait goes, and so does "the selector runs and the census
+    take no turn". The two-run test is inverted: from the intervals the
+    configured command itself recorded, two runs' whole-suite commands were
+    running at the same moment. The overlap reading's control, the scan that
+    no orchestration module names the worker-count option, the test that the
+    command sees exactly its configured arguments, and the test that the
+    configured command reads the machine's core count are kept. The retired
+    key's refusal is carried forward for both retired names. FakeClock moves
+    to tests/test_inspection_findings_reach_the_story.py, its one remaining
+    user. tests/test_capacity_pause.py and the pause-wait proof set their
+    reset times against the clock they hand run_story. The blocked-offer
+    control in tests/test_plan_run_offer.py waits on what l5-plan prints on
+    its way into the offer. The announcement, stage-estimate, whole-story
+    estimate and execution-history tests lose what they held about the wait,
+    and the load guard and the live-artifact registry follow what each
+    module now depends on and reads.
+
+    Why the turn's test module keeps its path.
+    tests/test_validation_module_naming.py requires every tests/ file
+    .harness/docs/ARCHITECTURE.md names to exist. The document names
+    tests/test_suite_turns.py, and only the documenter updates it, after the
+    suite run declared on the tester. A renamed module would turn that suite
+    run red and cost a retry.
+
+    What the change could break, by question.
+
+    A second implementation: nothing found. The change deletes the turn and
+    the recording of its wait and adds one injectable clock, which follows
+    the existing injected sleep rather than deciding the pause a second way.
+    The rewritten module keeps the two-run fixture it owns and imports what
+    it imports today, FakeClock moves to its one user rather than being
+    copied, and the #446 control waits on l5-plan's output through the
+    suite's existing reader, wait_for_the_pty_to_say in
+    tests/test_plan_commit.py, where it fits. Both kinds of place were
+    searched:
+      - The system: orchestration/, scripts/ and hooks/. No other lock, queue
+        or wait sits around a suite run; the planning lock serialises l5-plan
+        sessions, not suites. The pause decision is the coordinator's only
+        comparison of the real clock against a time a test can choose:
+        history retention compares in days, and the turn's stamp goes. The
+        agent runner reads no clock and takes the reset time from the CLI.
+      - The machinery that validates it: helpers, fixtures and scaffolding
+        under tests/. The only other turn scaffolding, TurnClock and
+        turn_under_a_held_lock in tests/test_config_keys_are_obeyed.py, goes
+        with the key's proof. Every test that builds a capacity reset from
+        the real clock was found by its reset_at.
+
+    Another path that has to move in step. The three call sites move
+    together; the nomination's selector runs and the census never took a
+    turn. The stage clock and the whole-run total, which story-233 tied to
+    the turn, move with it, and only the total's reader stays. The rest
+    moves in step: the start-of-run estimate's closing clause, the event
+    vocabulary and both history schemas' descriptions, both configurations
+    and the template, the README, the announcement, estimate and
+    execution-history tests, the load guard and the live-artifact registry.
+    The login pause never waits, so it needs no clock. CI's suite run and
+    l5-check take no turn. Looked in: the places the sweep covered, plus
+    README.md, plugin/, .github/, .harness/scripts/ and the project website's
+    source.
+
+    The second time through. Nothing about the turn is kept between entries,
+    so a retry, a resume or a later entry runs its suites the same way. A run
+    resumed after this lands may hold old wait events and fields in its
+    history, which nothing validates while a run is going. Committed stage
+    records carrying a wait keep being read with it. Runs of an older harness
+    still take turns among themselves while new runs ignore their lock, and
+    the lock files they leave beside the worktrees are read by nothing and
+    deleted by nothing. A run paused for capacity and resumed in a fresh
+    process decides afresh against the clock it is handed, as before.
+
+    Whether the validation can fail when the change is wrong:
+      - The inverted two-run test fails, rather than reporting inconclusive,
+        when suites are serialised, which is checked once against the base
+        revision.
+      - The capacity tests are checked once with a slow runner on both
+        revisions.
+      - The carried-forward refusal fails if the key is read or declared
+        again, and so does the config-key coverage check.
+      - The estimate test fails if the clause is still printed, the
+        announcer mapping if the wait's kind is still emitted, and the
+        execution-history field list if append_event still takes the wait.
+      - The estimate scan reports a read in any function that is not a
+        renderer, and its planted control shows it can.
+      - The whole-run tests that read a recorded wait fail if that reading
+        changes.
+      - The #446 control is judged by the verifier, with a one-time run under
+        a shortened limit.
+
+    A value that is absent, unwritable or unreadable. The turn's own failure
+    paths go with it, since nothing is opened. A recorded wait that is
+    absent, not a number or negative still reads as zero. A configuration
+    still setting the retired key is refused at pre-flight before anything
+    is created, naming the key and saying to remove it; l5-plan does not run
+    that check, so planning still works. The cost is that each existing
+    install's first run after upgrading stops once, until the line is
+    deleted.
+
+    Written statements the change makes untrue, all corrected: the
+    coordinator's comments and docstrings around everything that goes, the
+    three schemas, both configurations and the template, the README, the
+    docstrings of the test modules named above, and the
+    .harness/docs/ARCHITECTURE.md paragraphs the implementation steps list.
+    .harness/standards/testing.md makes no statement about the turn and is
+    not touched. Looked in: the places the sweep covered, plus README.md,
+    plugin/, .github/, .harness/scripts/ and the project website's source.
+
+    Other briefs. The brief filed under 320, which carries 405, cites the
+    estimate's "excludes waiting for the machine" as evidence that machines
+    sleep during runs. After this story the line no longer says it, but that
+    brief's case stands on its own, and it is not touched.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) Remove the turn and its wait configuration from orchestration/story_coordinator.py, so the declared suite run, the clean-clone check and the revert check's whole-suite fallthrough start their suite when reached, announced and timed as before.
+  - (implementer) Remove the recording of a suite wait - the held wait, its subtraction in the stage clock and the field on the completing entry - and keep the whole-run total's reading of a wait already recorded.
+  - (implementer) Hand run_story the clock its capacity-pause decision reads the current time from, defaulting to the real wall clock, beside the sleep it is handed.
+  - (implementer) Remove suite_turn_wait_suite_runs, with its comment, from the configuration schema, .harness/config.yaml and templates/config.yaml; remove the wait's kind and field from the execution-history schema; and correct both history schemas' descriptions.
+  - (implementer) Drop "Excludes waiting for the machine." from the start-of-run estimate, and correct the coordinator comments and docstrings and the README passages the changes make untrue.
+  - (tester) Rewrite tests/test_suite_turns.py for the new subject, keeping its path, and move FakeClock to tests/test_inspection_findings_reach_the_story.py.
+  - (tester) Remove the key from tests/test_config_keys_are_obeyed.py, and put its pause-wait proof on the clock it hands run_story.
+  - (tester) Put the capacity-pause tests in tests/test_capacity_pause.py on the clock they hand run_story.
+  - (tester) Bring the announcement, stage-estimate, whole-story estimate and execution-history tests in line with what goes and what stays.
+  - (tester) Make the blocked-offer control in tests/test_plan_run_offer.py wait for l5-plan to say it is at the offer before it checks the commit and the push, and bring the load guard's entries and the live-artifact registry in line with what each module now depends on and reads.
+  - (documenter) Rewrite the ARCHITECTURE.md section on the turn to say why runs of one repository share the machine, correct the paragraphs the implementation steps list, and record the load run.
+
+acceptance_criteria:
+  - A run that reaches a whole-suite run - the declared suite run, the clean-clone check or the revert check's whole-suite fallthrough - starts the suite then, whether or not another run of the same repository is running its suite. Nothing in the harness takes a lock, waits, or announces a wait before a whole-suite run.
+  - A test shows two runs of one repository with their whole-suite commands running at the same moment, read from what the command itself recorded rather than from the runs' events. That test fails, rather than reporting inconclusive, when the two runs' suites are made to run one after the other.
+  - Each whole-suite run still announces itself before it starts, is timed around the work its announcement precedes, and records the result it recorded before. The configured command runs exactly as configured, and no module under orchestration/ names the worker-count option.
+  - No stage's recorded duration has a wait subtracted from it, and no entry or record a run writes carries a wait for the suite. A duration-log stage record that carries one, written while runs took turns, is still read with it, and the whole-run total spans that stage as before.
+  - The harness reads no setting that bounds a wait for the suite. suite_turn_wait_suite_runs is declared nowhere - not in the configuration schema, this repository's configuration or the template - and every remaining declared key keeps its proof. A run whose configuration still sets it, or the earlier suite_turn_wait_minutes, is refused at pre-flight by the existing refusal of keys the harness does not read, naming the key, with no run directory, state or branch created and no agent invoked.
+  - The line a starting run prints about the whole story no longer says it excludes waiting for the machine. Its figures, the share sent back, the rounding, and when it is said are unchanged.
+  - The run's event vocabulary declares no kind and no field for waiting on the suite, and every kind and field the coordinator can write is still declared.
+  - Every read of a duration estimate in the coordinator is handed to an announcement renderer, with no function exempted. A read in any other function is reported, and a planted one is shown being reported.
+  - The capacity-pause decision reads the current time through a clock run_story is handed, defaulting to the real wall clock. No test's verdict depends on how much real time passes between setting a capacity reset time and the run's decision about it - neither which side of the configured bound the reset falls on, nor how long the run waited.
+  - The blocked-offer control in tests/test_plan_run_offer.py establishes that the plan was committed and pushed from what l5-plan says on its way into the offer, not from l5-plan finishing inside a time limit. A machine that did not let it reach the offer is reported inconclusive, and the control's limit only stops the blocked offer.
+  - The load guard in tests/test_no_test_bounds_the_machine.py classifies each module this story repairs or rewrites by what it now depends on, and no comment there defers a dependence to later work.
+  - Every assertion removed from the suite asserted something about the turn, its wait, its setting or its event, the recording of a wait, the estimate's exclusion clause, or the exemption for the wait's estimate read. Every other assertion in the modules this story touches stands.
+  - No text this repository ships says that runs of one repository take turns at the suite, queue for it or wait for a turn, that a stage's measured time leaves such a wait out, or that the start-of-run estimate excludes such a wait. Three things are excepted - .harness/docs/ARCHITECTURE.md's account of what the turn was and why it went, the account of the stage records written while runs took turns, and the story artifacts and the history.
+  - The section of .harness/docs/ARCHITECTURE.md on the turn is rewritten rather than deleted. It says why runs of one repository share the machine, records the load run and what this story repaired, and says the lock files older versions left beside the worktrees are read by nothing.
+  - The whole suite passes.
+
+technical_plan:
+  implementation_steps:
+    - (implementer) In orchestration/story_coordinator.py, delete the turn and the wait's configuration as the description lists, and have clean_clone_check, suite_run_check and the revert check's whole-suite fallthrough run the suite directly, with their announcement and timing unchanged. Drop imports nothing else uses; fcntl is used only by the turn.
+    - (implementer) Delete the recording side of story-233's wait bookkeeping - _suite_wait_seconds, reset_suite_wait, suite_wait_held, _add_suite_wait, the subtraction in elapsed(), waited() and its call sites, and append_event's suite_wait_seconds keyword. Keep SUITE_WAIT_FIELD, _suite_wait_of and whole_story_totals' span arithmetic, and say in their comments which records carry the field.
+    - (implementer) Give run_story a keyword-only parameter for the wall clock its pause decision reads, defaulted to time.time and documented beside sleep, and pass it to pause_wait_seconds in place of the inline read.
+    - (implementer) Drop the closing clause from whole_story_run_time, and correct the comment above NO_PAUSE_WAIT, the "Every long operation" comment block, the comment above set_duration_estimates in run_story, the docstrings of set_history_dir, _timing, whole_story_totals, whole_story_run_time, inspection_started and run_story, and the docstrings and comments at the three whole-suite call sites.
+    - (implementer) Remove suite_turn_wait_suite_runs from schemas/harness-config.schema.json, .harness/config.yaml and templates/config.yaml, leaving the test command and its comment as they are. Remove suite-turn-waited and suite_wait_seconds from schemas/execution-history.schema.json and correct duration_seconds' description there. In schemas/cross-run-history.schema.json, correct the duration log's account of what is untimed, what a stage record measures and what the whole-story line says, and describe suite_wait_seconds as carried only by records written while runs took turns.
+    - (implementer) In README.md, replace the Execution paragraph's account of the turn with a sentence saying whole-suite runs of one repository share the machine, and drop the Observability paragraph's claim that the estimate excludes time spent waiting for the machine.
+    - (tester) Rewrite tests/test_suite_turns.py as the description says. One way to make the two-run test fail rather than go inconclusive when suites are serialised is a recording command that holds until it sees another run's command running, under a ceiling that only stops a hang. Move FakeClock to tests/test_inspection_findings_reach_the_story.py.
+    - (tester) In tests/test_capacity_pause.py, hand run_story a fixed clock and set every reset relative to it, keeping PAUSE_BOUND and its offsets. stop(), run(), paused_at_the_first_invocation and the module's other fakes keep serving the modules that import them, including one that hands run_story no clock. Do the same for the pause-wait proof in tests/test_config_keys_are_obeyed.py, and remove the key's entries, its proof, the turn helpers only that proof uses and the ordering assertion about it.
+    - (tester) Remove the wait's kind from tests/test_a_run_announces_what_it_is_waiting_on.py and from the untimed-kinds test in tests/test_an_operation_announces_what_it_has_taken_before.py, and remove that module's sanctioned-reader exemption so every estimate read must reach a renderer. Remove the suite-turn bound's assertions from tests/test_a_stage_is_estimated_from_passes_of_its_own_kind.py, the closing clause from tests/test_a_run_estimates_the_whole_story.py while keeping its tests of reading a recorded wait, and suite_wait_seconds from OPTIONAL_FIELDS in tests/test_execution_history.py.
+    - (tester) In tests/test_plan_run_offer.py, have the blocked-offer control read l5-plan's output until the offer's prompt line, reporting a machine that never got there through tests/machine_load.py, then check the planned paths, leaving the limit's value as it is. wait_for_the_pty_to_say in tests/test_plan_commit.py may serve if generalised to any readable descriptor.
+    - (tester) In tests/test_no_test_bounds_the_machine.py, rewrite the entries for test_suite_turns.py, test_plan_run_offer.py and test_capacity_pause.py to say what each now depends on, or follow the scan where a module no longer reads a clock. In tests/test_baseline_honesty.py, rewrite the reason for test_suite_turns.py for what it now reads live, or remove the entry if it reads nothing live.
+    - (documenter) Rewrite "Suite runs in flight at once take the machine in turn" in .harness/docs/ARCHITECTURE.md. Correct "The process waits only when it has been told how long", "Every wait comes from configuration", "Every timed operation carries operation", "Not everything that announces is timed", "History is still evidence and not state", story-205's whole-story estimate paragraph, story-233's paragraphs on waiting for a turn, on how time nests, on the whole-run total and on every figure being a report, the load guard's classification account, story-230's paragraph on the interrupt cases, "History is evidence, never state", "What this does not settle", "The timeout is not optional and its absence is not zero", "The announcement of the retry is a wording of the existing announcer" and "The rule's first search found one pin outside the workflows". Update every reference to the old section title.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The turn, its wait configuration and the recording of a wait go; run_story gains the pause decision's clock; the estimate's closing clause goes; the texts around them are corrected.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: suite_turn_wait_suite_runs is no longer declared.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The wait's event kind and field go, and duration_seconds' description stops describing a wait.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The duration log's description stops describing the turn's wait, and suite_wait_seconds is described as carried only by records written while runs took turns.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: The key and its comment go.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: The key and its comment go.
+    - file: README.md
+      stage: implementer
+      reason: The Execution and Observability paragraphs stop describing the turn and the excluded wait.
+    - file: tests/test_suite_turns.py
+      stage: tester
+      reason: Rewritten for runs that share the machine, keeping its path; FakeClock moves out.
+    - file: tests/test_inspection_findings_reach_the_story.py
+      stage: tester
+      reason: Takes in FakeClock, its one remaining user.
+    - file: tests/test_capacity_pause.py
+      stage: tester
+      reason: Its runs hand run_story a fixed clock and set every reset against it.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: The key's entries and proof go, and the pause-wait proof moves onto the clock it hands run_story.
+    - file: tests/test_a_run_announces_what_it_is_waiting_on.py
+      stage: tester
+      reason: The wait's kind leaves the announcer mapping and the cross-run-log loop.
+    - file: tests/test_an_operation_announces_what_it_has_taken_before.py
+      stage: tester
+      reason: The wait's kind leaves the untimed-kinds test, and the sanctioned-reader exemption goes.
+    - file: tests/test_a_stage_is_estimated_from_passes_of_its_own_kind.py
+      stage: tester
+      reason: The suite-turn bound's assertions and docstring sentences go.
+    - file: tests/test_a_run_estimates_the_whole_story.py
+      stage: tester
+      reason: The expected line ends after the share, and the docstrings stop describing a fourth part.
+    - file: tests/test_execution_history.py
+      stage: tester
+      reason: suite_wait_seconds leaves OPTIONAL_FIELDS.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: The entries for the turn module, the plan-offer module and the capacity-pause module say what each now depends on.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The turn module's live-artifact reason follows what it now reads.
+    - file: tests/test_plan_run_offer.py
+      stage: tester
+      reason: The blocked-offer control waits for l5-plan to reach the offer rather than for a window to be enough.
+    - file: tests/test_plan_commit.py
+      stage: tester
+      reason: Only if the blocked-offer control reuses wait_for_the_pty_to_say and it needs generalising to a pipe.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The turn's section is rewritten, the paragraphs the implementation steps list are corrected, and the load run is recorded.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - schemas/harness-config.schema.json
+    - schemas/execution-history.schema.json
+    - schemas/cross-run-history.schema.json
+    - .harness/config.yaml
+    - templates/config.yaml
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_suite_turns.py
+    - tests/test_inspection_findings_reach_the_story.py
+    - tests/test_capacity_pause.py
+    - tests/test_config_keys_are_obeyed.py
+    - tests/test_a_run_announces_what_it_is_waiting_on.py
+    - tests/test_an_operation_announces_what_it_has_taken_before.py
+    - tests/test_a_stage_is_estimated_from_passes_of_its_own_kind.py
+    - tests/test_a_run_estimates_the_whole_story.py
+    - tests/test_execution_history.py
+    - tests/test_no_test_bounds_the_machine.py
+    - tests/test_baseline_honesty.py
+    - tests/test_plan_run_offer.py
+    - tests/test_plan_commit.py
+  do_not_modify:
+    - the refusal of undeclared keys, undeclared_config_problems in orchestration/harness_config.py and _refuse_undeclared_config_keys in orchestration/story_coordinator.py (what this protects is its wording and its place above every other pre-flight check: it already tells a target still setting the retired key to remove it, and story-043 chose it over a message for each retired key)
+    - the whole-run total's reading of a recorded wait in orchestration/story_coordinator.py - SUITE_WAIT_FIELD, _suite_wait_of and the span arithmetic in whole_story_totals (what this protects is how a stage record carrying a wait is read, so stories run while runs took turns keep their totals; only the comments saying which records carry the field change)
+    - pause_wait_seconds in orchestration/story_coordinator.py (what this protects is the three cases it decides, pure over the time it is handed; only where run_story gets that time from changes)
+    - tests/test_undeclared_config_keys.py (what this protects is the generic refusal, that the shipped configurations and the template carry no undeclared key, and that no retirement mapping survives; this story relies on those claims rather than changing them)
+    - tests/test_validation_module_naming.py (what this protects is the check that every test path the architecture document names exists, which is why the turn's test module keeps its path)
+    - tests/test_a_run_whose_agent_cannot_log_in_pauses.py, tests/test_a_paused_run_is_inspected_again_on_resume.py and tests/test_a_run_commits_the_history_it_writes.py (they set capacity resets inside the bound or none, which no delay changes; what this protects is their tests as written, which the capacity-pause fakes they import must keep serving)
+    - tests/test_suite_parallelism.py (what this protects is the test command and its worker count, which this story leaves alone)
+    - tests/machine_load.py (what this protects is the cap on how many tests one run may report as unreachable, which stays the safeguard once suites share the machine)
+    - workflows/ (what this protects is how many whole-suite runs a story makes and where)
+    - .harness/standards/testing.md (it states nothing about the turn; what this protects is the suite's load rules, which hold as written when suites share the machine)
+
+verification_requirements:
+  - The serialisation check - in a scratch clone of the base revision, with the turn still in the coordinator, run the rewritten two-run test once and confirm it fails there, neither passing nor reporting inconclusive; confirm it passes on the story's tree. Record both outcomes.
+  - The capacity check - run the capacity tests that set a reset beyond the bound once with a runner that takes longer than their margin before returning the capacity stop. On the base revision such a reset is waited for; on the story's tree it is not. Record both outcomes. This is a one-time check of this story's revisions, not a standing test.
+  - The #446 check - run the blocked-offer control once with its limit shortened below what l5-plan's commit and push take on this machine. The planned-path assertion fails on the base revision and passes on the story's tree. Record both outcomes.
+  - The removed assertions - compare the base and story revisions of each test module the story touches, and confirm every removed assertion is one the acceptance criteria allow to go.
+  - The retired key - confirm from the carried-forward test's result in the coordinator's suite run that a configuration setting suite_turn_wait_suite_runs is refused at pre-flight, naming it, with nothing created.
+  - The text - search the shipped text for what the acceptance criteria rule out about the turn and its wait, and confirm none remains outside the stated exceptions.
+  - The documents - confirm .harness/docs/ARCHITECTURE.md and README.md describe the code as it now stands, and that the architecture document records the load run as the description gives it.
+  - The suite - confirm the suite passed in the coordinator's runs.
+
+constraints:
+  - The test command and its worker count are unchanged in both configurations, and the comment above the test command in .harness/config.yaml is unchanged.
+  - How many whole-suite runs a story makes, and where, is unchanged.
+  - No time limit in the suite changes value - the blocked-offer control's limit, PAUSE_BOUND and its offsets, and the pause-wait proof's offsets included - and the cap on inconclusive reports, MAX_INCONCLUSIVE, and its hooks are unchanged.
+  - The capacity-pause decision itself is unchanged; only where run_story gets the current time from becomes something a caller can hand it.
+  - The refusal of keys the harness does not read keeps its wording and its place at the top of pre-flight, and no retired key gets a message of its own.
+  - The whole-run total's reading of a wait carried by a stage record already written is unchanged, and so is how the per-operation and whole-story estimates are computed.
+  - tests/test_suite_turns.py keeps its path.
+  - Nothing deletes or opens the lock files older versions left beside the worktrees, because a run of an older harness may still hold one.
+  - The capacity-pause module's fakes that other modules import - stop, run, paused_at_the_first_invocation, Runner and the rest - keep working for those modules unchanged, so a reset set inside the bound through stop() is still waited for by a run handed no clock.
+  - tests/test_plan_commit.py changes, if at all, only so the blocked-offer control can reuse its output-wait helper; the interrupt cases' spawn and drain are unchanged.
+  - tests/test_inspection_findings_reach_the_story.py changes only to take in FakeClock.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-17 09:20:13
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 426
