@@ -1,0 +1,357 @@
+story:
+  id: story-244
+  title: A run paused after a verdict resumes with the inspection and every decision already made, and only a pause before the first verdict makes the inspection again
+  description: |
+    Before the verifier judges a story, a separate inspector agent reviews
+    the change and writes a findings file. After a verdict, the run writes a
+    decisions file recording what the verifier decided about each finding:
+    which a repair fixed, which it declined and why, which it dropped as too
+    small to file, and which problems it raised itself and left for the
+    backlog. When a run pauses because its agent can't log in or capacity
+    runs out, resuming it at the verifier today moves both files into a
+    folder nothing reads, and the inspector reviews the change again. That
+    is right when the pause hit the verifier's first look, because the pause
+    may have cut the inspector off. But when the pause lands on the
+    verifier's second look, after a repair or correction pass sent the run
+    back, the resumed check is treated as the first and every earlier
+    decision is lost. The completion report stops naming the repair, a
+    finding left for the backlog can go unfiled, and a finding already seen
+    fixed or dropped is filed as a brief if the new review raises it again.
+    An escalated run's resume, by contrast, keeps those decisions where the
+    end-of-run filing reads them.
+
+    This story makes a paused resume move nothing, and skip the second
+    review, once the current attempt already has a decisions file. An
+    attempt is the round of work since the run last went back for a retry;
+    a repair or correction pass stays within it. The resume checks only
+    whether the file exists, never what it says. On a second look the
+    inspector's review finished before the first verdict, so the pause
+    cannot have cut it off; the resumed check sees exactly what it would
+    have seen without the pause, and updates the decisions file as any
+    second look does. A pause before the first verdict still moves the files
+    aside and has the inspector review again, as story-232 made it. Tests
+    will hold that a pause on a second look loses none of the earlier
+    decisions, and every statement saying a paused resume at the verifier
+    always reviews again is corrected. The story also folds in a small fault
+    in the same file: when the decisions file cannot be written, the run's
+    log today says the decisions were recorded anyway, and the run will now
+    say the write failed.
+
+    It leaves alone how a verdict's decisions are worked out and what the
+    decisions file holds, what the verifier is told, the escalated resume,
+    and the rule that files moved aside are kept and never read. It narrows
+    one decision approved in story-232, which re-ran the inspector on every
+    paused run that stopped at or resumed at the verifier: that now holds
+    only before the attempt's first verdict, which the developer chose over
+    teaching the decisions file to merge two findings files. This story was
+    planned from the brief filed under 450.
+
+    How it works today. resume_from_capacity
+    (orchestration/story_coordinator.py:12497) is the one function both
+    resume paths of a paused run call: the fresh-process branch in run_story
+    (:14116) and the in-place capacity wait. It first calls
+    set_aside_interrupted_inspection (:12430), which, where the stage the run
+    paused at or the stage it resumes at declares an inspection, takes the
+    names inspection_artifacts(run_dir, stages, retry_count + 1) returns
+    (:4199) and moves them into set-aside/set-aside-N/, which nothing reads.
+    Those names are the attempt's findings record (findings_artifact_file),
+    its accounting (accounting_artifact_file, the decisions file above) and
+    its held findings (held_artifact_file). The pre-stage inspection then
+    runs again, because the findings record is gone (:14532). On a
+    verification a correction or repair pass returned to, the verdict is
+    accounted under the same attempt, since a pass spends no retry; with no
+    accounting present, _account_after_verdict in
+    orchestration/story_inspection.py takes it for the attempt's first
+    verdict, and every earlier decision is gone. _assemble reads accounting
+    only from the run root and the entry directories, so the earlier
+    verdict's acted-on slugs never reach repaired and its own_left entries
+    are never filed. An escalated resume carries the same files into
+    resumes/resume-K/, which entry_directories does read.
+
+    Why the brief's suggested fix was not taken. The brief proposed keeping
+    the accounting while setting aside the findings record and the held
+    findings. The accounting cannot be separated from its findings record:
+    remainder_findings reads a left finding's text from the findings record
+    by slug, and every later verdict rebuilds the accounting's routed lists
+    from the current findings record alone. Against a re-made findings
+    record, a finding the earlier verdict left could never be filed if the
+    new inspection does not raise it; a finding it acted on drops out of
+    acted_on_slugs at the next write if the new inspection does not raise
+    it; and a finding only the new inspection raises is taken as acted on
+    when the verdict leaves it unnamed, because _decide with no prior entry
+    and default false keeps it acted on. The brief's other proposal,
+    carrying the accounting forward, meets the same coupling unless the
+    accounting learns to merge two findings records, which would change its
+    update rule, remainder_findings, and how the coordinator tells routed
+    findings from the verifier's own, since routed_named is read off the
+    current findings record; it would also stay exposed to the Inspector
+    naming one defect under a second slug. The developer chose the narrower
+    fix below.
+
+    The change. On a verification a pass returned to, the inspection was not
+    running when the pause landed: it runs only on the inspected stage's
+    first entry of an attempt, before any verdict, and later entries render
+    the record already there. So set_aside_interrupted_inspection keeps the
+    attempt's records in place where the attempt's accounting exists, and
+    sets them aside exactly as today where it does not. The accounting's
+    presence already means a verdict of the attempt has been recorded:
+    accounting_artifact_file and ARCHITECTURE.md's "Once per attempt,
+    decided by a second file" both say its presence tells the first verdict
+    from a later one. The resume asks only whether it is present, through
+    that one composer, and never opens it. A verdict that routes a pass is
+    always accounted unless the write fails, because the finding it routes
+    is either one the inspection routed or one of the verifier's own, keyed
+    by the location the verdict schema requires. Where no accounting exists,
+    no decision is on record, so setting the records aside loses nothing
+    that was not already lost. The run's events.log says which happened.
+
+    A run resumed with --stage follows the same rule. One paused at the
+    verifier after a verdict and resumed at an earlier stage reaches the
+    verifier with the findings record from before the pause, which is what
+    an unpaused second look has; one paused during a pass and resumed at the
+    verifier keeps the records too.
+
+    Folded in from the same record. accounting_artifact_file's docstring has
+    said since story-152 that a later verdict finds the record and "accounts
+    nothing"; a later verdict has amended it since story-194
+    (ARCHITECTURE.md:2573), and this story now decides the resume by that
+    record's presence, so the docstring is corrected. And
+    _account_after_verdict ignores what write_accounting returns, so a
+    record that could not be written is silent: the split event still reads
+    as though the decisions were recorded, and the completion filing finds
+    nothing that verdict left. _record_started_fixes, the record's other
+    writer, already raises on a failed write so its guard reports it; the
+    verdict's own writes are made to fail the same way, so
+    account_after_verdict's existing guard reports them on stderr and in
+    events.log. Routing, status and exit code still do not change.
+
+    What the sweep found. The rule this story changes is that a paused run
+    which paused at, or resumes at, the stage an inspection precedes always
+    has that attempt's inspection records set aside and the inspection made
+    again; the story also gives the decisions record's presence a new
+    reader. The sweep searched for every text stating or consuming either,
+    in the declared source directories (orchestration/, scripts/, prompts/,
+    schemas/, workflows/, hooks/, templates/), .harness/docs/ARCHITECTURE.md
+    and tests/, and beyond them in README.md, plugin/, .github/, the
+    installed .harness/scripts/ and .harness/config.yaml.
+
+    Changed. In orchestration/story_coordinator.py, the docstrings of
+    set_aside_interrupted_inspection (:12430) and resume_from_capacity ("It
+    moves one thing, and only where...", :12523), the comment on the
+    paused-resume branch in run_story (:14116), and the once-per-attempt
+    comment at the pre-stage inspection call (:14509). In
+    orchestration/story_inspection.py, the module docstring on when an
+    attempt is inspected a second time (:87), findings_artifact_file's "the
+    one re-entry within an attempt that does not find it" (:877),
+    inspect_before_stage's "a paused run ... inspects again too" (:1564), and
+    accounting_artifact_file's "accounts nothing" (:893). The scripts/l5-run
+    docstring on what a paused resume sets aside (:37-46). README.md's
+    "Pausing and resuming" paragraph (:40). In .harness/docs/ARCHITECTURE.md,
+    the third-status paragraph (:362), "A paused resume resets nothing"
+    (:462), "A paused resume makes the interrupted inspection again" (:468)
+    including the price it gives, "Once per attempt, decided by the file
+    rather than by a counter" (:2549), "A resume had to be made to carry its
+    record with it" (:2551), and "Once per attempt, decided by a second
+    file" (:2573), which gains the record's new reader. In
+    tests/test_a_paused_run_is_inspected_again_on_resume.py, its module
+    docstring and the cases asserting the inspection is made again on a
+    verification a pass returned to: the control half of
+    test_a_pause_at_a_stage_the_inspection_does_not_precede_sets_nothing_aside,
+    and
+    test_a_run_paused_elsewhere_and_resumed_at_the_inspected_stage_is_inspected_again.
+
+    Checked, still true, and left alone for the reasons under do_not_modify:
+    prompts/story-verifier.md and prompts/refactor-verifier.md, whose
+    statement that a finding left unnamed on a returning verification "keeps
+    what was decided before" becomes true again;
+    tests/test_a_run_whose_agent_cannot_log_in_pauses.py, whose check that
+    the README's pausing paragraph names the inspection stays true; and
+    tests/test_inspection_findings_reach_the_story.py,
+    tests/test_capacity_pause.py and
+    tests/test_a_run_stands_on_its_branch_first.py. The other hits for the
+    same words name other mechanisms: orchestration/inspection.py,
+    orchestration/outbox.py, the github.sh scripts and
+    tests/test_an_inspection_that_was_not_made.py.
+    .harness/stories/story-232.yaml records what that story was approved to
+    do; it is not a statement of the current rule, and no stage may write
+    it. schemas/, workflows/, hooks/, plugin/ and .github/ say nothing about
+    the set-aside.
+
+    What the change could break, question by question.
+
+    A second implementation. The decision reuses what already answers its
+    questions: inspection_artifacts for which records an attempt has, and
+    story_inspection.accounting_artifact_file for the decisions record's
+    name, so the set-aside gains no list of names and no composer of its
+    own, and the move stays move_entry_artifacts. The write-failure fix
+    reuses the report account_after_verdict's guard already makes, by
+    failing the way _record_started_fixes does. The tests reuse the harness
+    tests/test_a_paused_run_is_inspected_again_on_resume.py already builds,
+    its story driver, stopping runner, lapsing Inspector and readings, on
+    tests/test_inspection_findings_reach_the_story.py's fixture, and read
+    the decisions record and the completion account through the readers the
+    accounting's own tests use.
+
+    Another path doing the same job. Both resume paths of a paused run go
+    through resume_from_capacity, so one change covers either kind of pause
+    resumed either way. The escalated and crashed resume moves the same
+    records into resumes/resume-K/ through entry_artifacts; it stays
+    unchanged, and after this story both kinds of resume agree that an
+    interrupted attempt's decisions count. _record_started_fixes, the
+    decisions record's other writer, already fails loudly on a write it
+    could not make, and the fix gives the verdict's own writes the same
+    behaviour.
+
+    The second time through. A second pause on the same returning
+    verification keeps the records again, because the decisions record is
+    still there. A login pause re-run before the developer logs in again
+    moves nothing and makes no inspector call, where today the first such
+    re-run moves the decisions into set-aside-1, as the brief records. A
+    pause before the first verdict sets aside and re-makes as today, and the
+    verdict that follows writes the decisions record, so any later pause in
+    that attempt keeps it. A retry opens a new attempt with no decisions
+    record, where the first-look rule applies afresh. The verdict that
+    resumes amends the decisions record as an unpaused returning
+    verification does, on every verdict rather than the first. An escalated
+    resume after a kept pause carries all the records into its entry, as
+    today.
+
+    Whether the validation can fail. The test of a pause on a returning
+    verification compares what the resumed run files and reports with the
+    same run unpaused, so a pause that lost any decision makes the two
+    differ, and the comparison carries a control showing it reports that
+    difference. The earlier verdict makes every kind of decision the record
+    holds, a repair, a correction, a decline with a reason, a drop as not
+    worth filing and a finding of the verifier's own left for the backlog,
+    through both a correction pass and a repair pass, and the resumed
+    verification leaves a fixed finding and a dropped one unnamed, which is
+    where the loss showed. The check that the inspection is not made again
+    sits beside the identical story paused on the first look, which is
+    inspected again. The reported write failure sits beside the same run
+    with the write working, whose log carries the decisions.
+
+    Absent, unwritable or unreadable values. The resume reads only whether
+    the decisions record exists. Absent, which is every pause before the
+    first verdict: the records are set aside and the inspection made again,
+    as today; nothing can be lost because nothing was decided, and
+    events.log says the records were set aside. Unwritable after a verdict:
+    today this is silent, and the filing at completion then files nothing
+    that verdict left; it is now reported on stderr and in events.log, and a
+    later pause on that attempt sets the records aside, which loses nothing
+    the failed write had not already lost. Unreadable, present but not
+    parseable: the resume keeps it without opening it, and the resuming
+    verdict reads it as every reader of the record does and as an unpaused
+    returning verification would, which this story does not change. A move
+    that fails still raises before the stage runs.
+
+    Written statements made untrue. These are the texts listed as changed
+    under "What the sweep found", looked for in the same places.
+
+    The questions about a second implementation, another path doing the
+    same job, and the second time through found nothing the plan has to fix
+    beyond what their answers say it reuses or leaves as it is. For the
+    first, the system was searched where the names are composed and the
+    records moved and read (orchestration/story_coordinator.py,
+    orchestration/story_inspection.py), and so was the machinery that
+    validates it: tests/test_a_paused_run_is_inspected_again_on_resume.py,
+    tests/test_inspection_findings_reach_the_story.py,
+    tests/test_one_defect_found_on_several_attempts_is_filed_once.py,
+    tests/test_capacity_pause.py,
+    tests/test_a_run_whose_agent_cannot_log_in_pauses.py, and the
+    accounting's readers in
+    tests/test_what_became_of_a_finding_is_true_on_every_path.py,
+    tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+    and tests/test_a_completed_run_says_what_became_of_its_findings.py. For
+    the second, the places the sweep covered, plus plugin/, .github/ and the
+    installed .harness/scripts/.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) In orchestration/story_coordinator.py, make a paused resume keep the attempt's inspection records in place where the attempt already has a record of a verdict's decisions, decided by that record's name through story_inspection.accounting_artifact_file and never by its contents, and set them aside as today where it has none; say in events.log which happened; and correct the docstrings and comments there that say a paused resume at the inspected stage always sets the records aside.
+  - (implementer) In orchestration/story_inspection.py, make a verdict's decisions record that cannot be written fail the way a failed record of started fixes already fails, so the existing guard reports it, and correct the docstrings that say a paused resume always inspects again and that a later verdict finds the decisions record and accounts nothing.
+  - (implementer) Correct the scripts/l5-run docstring and the README's paragraph on pausing and resuming.
+  - (tester) Write the tests that hold that a pause on a returning verification loses none of the earlier verdict's decisions, against the same run unpaused, through a correction pass and a repair pass, under either kind of pause and either resume path; the narrowed set-aside, including both --stage cases; the events.log line; and the reported write failure. Reuse the story-232 module's harness and the inspection fixtures, rewrite the story-232 cases that assert re-inspection on a verification a pass returned to so they assert the narrowed rule, each keeping a control that shows a set-aside where one is due, and correct that module's docstring.
+  - (documenter) Bring .harness/docs/ARCHITECTURE.md in line with the narrowed set-aside and the reported write failure, correcting the paragraphs the description's sweep lists.
+
+acceptance_criteria:
+  - Where a run paused for either reason resumes on an attempt that already has a record of a verdict's decisions, none of that attempt's inspection records is set aside, the inspection is not made again, and the inspected stage is handed the findings record it would have been handed had the run not paused. This holds in a fresh process and in the in-place wait, for a run paused at the inspected stage, including one resumed at an earlier stage with --stage, and for a run paused at the stage a pass re-entered and resumed at the inspected stage with --stage.
+  - A pause on a verification a correction or repair pass returned to loses none of what the attempt's earlier verdicts decided. Once the resumed run completes, the briefs it files, and what its completion report says became of each finding, are what the same run would have filed and reported had it not paused. Among them, a finding a pass fixed is reported repaired; a finding declined with a reason is filed with that reason; a finding dropped as not worth filing is not filed; a finding the verifier raised itself and left for the backlog is filed; and a finding fixed or dropped earlier that the resumed verification leaves unnamed is not filed.
+  - A pause before the attempt's first verdict, including one that cost the inspection its own call, still sets the attempt's records aside where nothing reads them and has the inspection made again before the stage runs, as before this story. Whether a resume sets records aside is decided by where the run stands and by whether the attempt's decisions record exists, never by what any record says.
+  - When a paused resume finds the attempt's inspection records, the run's events.log says either that they were set aside and the inspection will be made again, or that they were kept because a verdict of the attempt is on record.
+  - A verdict's decisions record that cannot be written is reported on stderr and in events.log, and no line the run writes says the decisions were recorded when they were not. The run's routing, status and exit code are what they would have been had the write succeeded.
+  - An escalated or crashed resume still carries the attempt's findings record, decisions record and held findings into the entry it archives, where the filing at completion reads them.
+  - No statement the description lists as made untrue still says that a paused resume at the inspected stage always sets the attempt's records aside or makes the inspection again, or that a later verdict of an attempt finds the decisions record and accounts nothing.
+  - Every existing test passes together with the tests this story adds. No existing assertion is weakened or removed, except the story-232 assertions that a pause on a verification a pass returned to makes the inspection again, which are rewritten to assert the narrowed rule, each keeping a control that shows the same check reporting a set-aside where one is due.
+
+technical_plan:
+  implementation_steps:
+    - In set_aside_interrupted_inspection, which takes its names from inspection_artifacts(run_dir, stages, state.retry_count + 1), move nothing where the attempt's decisions record, named by story_inspection.accounting_artifact_file, exists; append a note saying the records were kept and why, worded beside the existing set-aside note; leave inspection_artifacts returning the findings record, the decisions record and the held findings; and correct the docstrings of set_aside_interrupted_inspection and resume_from_capacity, the paused-resume comment in run_story and the once-per-attempt comment at the inspection call.
+    - In _account_after_verdict, treat a False answer from each write_accounting call as a failure raised before any event says the split or the amendment was made, as _record_started_fixes raises, so account_after_verdict's guard prints it and records it in the accounting event kind it already uses; and correct the docstrings the description's sweep lists.
+    - Correct scripts/l5-run's docstring and README.md's "Pausing and resuming" paragraph so each says a paused resume makes the inspection again only where the pause came before the attempt's first verdict; the paragraph keeps naming the inspection.
+    - (tester) Add tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py, driving runs through the story-232 module's harness, and rewrite the story-232 cases the description names and that module's docstring. If the new module reads a clock, classify it in tests/test_no_test_bounds_the_machine.py, and register it wherever else the suite's standing rules require.
+    - (documenter) Correct the ARCHITECTURE.md paragraphs the description's sweep lists, stating the set-aside's price as one more inspection whenever a pause lands at the verifier before the attempt's first verdict, and recording why a decisions record on hand means the inspection was not interrupted.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The narrowed set-aside, its note, and the docstrings and comments the description's sweep lists.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The failed write raised to the existing guard, and the docstrings the description's sweep lists.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: The docstring on what a paused resume sets aside.
+    - file: README.md
+      stage: implementer
+      reason: The paragraph on pausing and resuming.
+    - file: tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py
+      stage: tester
+      reason: New, holding that a pause after a verdict loses none of its decisions, the narrowed set-aside, the events.log line and the reported write failure.
+    - file: tests/test_a_paused_run_is_inspected_again_on_resume.py
+      stage: tester
+      reason: The cases that assert re-inspection on a verification a pass returned to, rewritten for the narrowed rule, and the module docstring.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The paragraphs the description's sweep lists.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/story_inspection.py
+    - scripts/l5-run
+    - README.md
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - prompts/story-verifier.md (its statements that a finding left unnamed on a returning verification keeps what was decided before, and that a finding seen fixed is left unnamed rather than declined, become true again under this story; what it tells the verifier about deciding and naming findings must not change)
+    - prompts/refactor-verifier.md (the same statements in the refactor workflow's verifier become true again; what it tells that verifier must not change, and the passages it shares with prompts/story-verifier.md must stay as the parity tests hold them)
+    - tests/test_inspection_findings_reach_the_story.py (it holds that the pre-stage inspection supplies evidence, never stops a run and gives the coordinator nothing to read back, and that a failure inside the accounting leaves routing alone; this story keeps both, so its assertions must pass as they stand, and the new tests import its fixtures rather than changing them)
+    - tests/test_capacity_pause.py (it holds the capacity pause itself, which this story leaves alone; its assertions must pass as they stand, and the new tests import its fakes rather than changing them)
+    - tests/test_a_run_whose_agent_cannot_log_in_pauses.py (it holds the login pause and that the README's paragraph on pausing names the inspection, which stays true because a pause before the first verdict still makes it again; its assertions must pass as they stand)
+    - tests/test_a_run_stands_on_its_branch_first.py (it holds by name the order of a run's first acts, the paused resume among them; the resume keeps its name and its place, so its assertions must pass as they stand)
+
+verification_requirements:
+  - Confirm each criterion is held by a test that fails when the behaviour is wrong, and name the test; confirm each new assertion of an absence carries a control showing the same check reporting the violation.
+  - Confirm the test of a pause on a returning verification compares the resumed run's filings and completion account with the same run unpaused, and that its earlier verdict makes each kind of decision the description names, through both a correction pass and a repair pass.
+  - Confirm the story-232 cases describing a pause before the attempt's first verdict pass with their assertions unchanged, and that the cases rewritten for the narrowed rule assert it rather than dropping the check, each still demonstrating a set-aside where one is due.
+  - Confirm by reading that set_aside_interrupted_inspection still takes its names from inspection_artifacts, decides by the decisions record's name through accounting_artifact_file and opens no record, and that inspection_artifacts still returns the findings record, the decisions record and the held findings, so the escalated resume is unchanged.
+  - Confirm by reading that each text the description lists as made untrue was corrected, and each it lists as left alone still reads true.
+  - Confirm the suite passes in a clean clone.
+
+constraints:
+  - Whether a paused resume sets an attempt's records aside is decided by where the run stands and by records' names; the decisions record's presence is asked through story_inspection.accounting_artifact_file, and no record is opened to decide it.
+  - inspection_artifacts keeps returning the findings record, the decisions record and the held findings, because the escalated and crashed resume carries them into the entry it archives, and that must not change.
+  - A pause before the attempt's first verdict sets aside and re-makes the inspection exactly as today; records set aside are kept beneath set-aside/, read by nothing, and never deleted.
+  - How a verdict's decisions are worked out, what the decisions record holds and what the filing at completion reads do not change. The one behaviour orchestration/story_inspection.py gains is that a failed write of that record after a verdict is reported rather than silent, without changing routing, status or exit code.
+  - The pre-stage inspection gains no way to stop a run and no value the coordinator reads back; its record is still read only to be rendered.
+  - state.json gains no field.
+  - No test pins a configurable value or a shipped vocabulary, and none bounds wall-clock time; tests read stage names, artifact names and ordinals off the workflow they build, as the story-232 module does.
+  - New test modules are named for the behaviour they validate.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-16 22:57:21
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 450

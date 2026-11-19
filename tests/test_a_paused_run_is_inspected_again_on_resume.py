@@ -1,5 +1,6 @@
 """Independent validation for story-232: a paused run is inspected again when
-it resumes at the stage the inspection precedes.
+it resumes at the stage the inspection precedes, before the attempt's first
+verdict.
 
 Just before the verifier judges a story, the run makes a separate agent call to
 inspect the change, once per attempt — and whether the attempt has been
@@ -8,25 +9,36 @@ that call (a lapsed login loses it) or during the stage after it, and a paused
 run, unlike an escalated one, used to move nothing when it resumed: the resumed
 stage then judged the attempt on whatever record the interrupted inspection had
 left, or on none. This story has the resume set that attempt's records aside,
-so the inspection is made again before the stage runs. This module holds that:
+so the inspection is made again before the stage runs.
+
+Since story-244 that holds only until the attempt's first verdict. A verdict
+writes a decisions record, and the inspection finished before that verdict, so
+a pause after it cannot have cut the inspection off; the resume then keeps the
+records, and the decisions with them. That side is held by
+`tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py`; this
+module holds the side before it, and where the two meet:
 
   * **it is made again, and the stage reads the new reading** — after a login
-    pause and after a capacity pause, resumed in a fresh process and waited out
-    in place, and after a pause that cost the inspection its own call;
+    pause and after a capacity pause on the attempt's first look, resumed in a
+    fresh process and waited out in place, and after a pause that cost the
+    inspection its own call;
   * **what a record says does not decide it** — a record saying the
     inspection ran, one saying it could not be made, and one nothing can parse
     are each set aside alike;
   * **what is set aside is kept and read by nothing** — not by the
     once-per-attempt rule, not by the stage, and not by the filing at
     completion, even after a second pause or a later escalated resume;
-  * **only where the run stands decides it** — a pause at a stage the
-    inspection does not precede sets nothing aside, a self-route re-entering
-    the inspected stage inspects nothing again, and an earlier attempt's
-    records stay where they are;
+  * **only where the run stands, and whether a verdict of the attempt is on
+    record, decides it** — a pause at a stage the inspection does not precede
+    sets nothing aside, with a verdict on record or without one; a self-route
+    re-entering the inspected stage inspects nothing again; and an earlier
+    attempt's records stay where they are;
   * **a resume naming a stage of its own is decided by either stage** — a run
-    paused at the inspected stage and resumed earlier with `--stage` is
-    inspected again when it next reaches that stage, and a run paused
-    elsewhere and resumed at the inspected stage is inspected again there;
+    paused at the inspected stage before a verdict and resumed earlier with
+    `--stage` is inspected again when it next reaches that stage, and a run
+    paused elsewhere and resumed at the inspected stage is inspected again
+    there where no verdict of the attempt is on record, and keeps its records
+    where one is;
   * **a set-aside that cannot be made stops the run** before the stage reads
     the interrupted record.
 
@@ -53,7 +65,13 @@ the violation it exists to catch:
   * "a self-route inspects nothing again and sets nothing aside" sits beside
     the identical story whose invocation lost its login instead;
   * "a pause at a stage the inspection does not precede sets nothing aside"
-    sits beside the identical story pausing at the inspected stage;
+    sits beside the identical story pausing at the inspected stage; the
+    control has the attempt's decisions record taken away between the
+    processes, as a write that failed leaves it, and so does a second subject
+    beside the first, so that where the run stood is all that differs;
+  * "a run paused elsewhere after a verdict and resumed at the inspected stage
+    keeps its records" sits beside the identical story with its decisions
+    record taken away, which is inspected again there;
   * "the queue holds no reading a resume set aside" sits beside an
     uninterrupted story, whose queue holds that same reading;
   * "the record kept from before the pause is not inside an entry's directory"
@@ -155,6 +173,21 @@ def findings_name(attempt: int = 1) -> str:
 
 def held_name(attempt: int = 1) -> str:
     return story_inspection.held_artifact_file(ARTIFACT, attempt)
+
+
+def decisions_name(attempt: int = 1) -> str:
+    """The attempt's decisions record: the accounting a verdict writes, whose
+    presence since story-244 tells a paused resume a verdict is on record."""
+    return story_inspection.accounting_artifact_file(ARTIFACT, attempt)
+
+
+def take_the_decisions_record_away(run: Run) -> None:
+    """Remove the attempt's decisions record between two processes, as a write
+    that failed would have left it, so nothing tells the resume a verdict of
+    the attempt was made."""
+    record = run.run_dir / decisions_name()
+    assert record.is_file()
+    record.unlink()
 
 
 # --------------------------------------------------------------------------
@@ -587,14 +620,24 @@ def test_a_pause_at_a_stage_the_inspection_does_not_precede_sets_nothing_aside(
         story):
     """A passing verdict carrying a correctable finding sends a correction
     pass back through the attempt, and the login lapses at the stage the pass
-    re-enters — after the inspection has been made for the attempt. The
+    re-enters — after the inspection has been made for the attempt, and after
+    the verdict that routed the pass wrote the attempt's decisions record. The
     resumed stage is not one the inspection precedes, so nothing is set aside,
     and the inspected stage, re-entered within the attempt, is handed the
     record already there.
 
-    The control is the identical story whose login lapses one stage later, at
-    the inspected stage itself: the same counts read a second inspection and a
-    kept copy — so the absences here are where the run stood deciding.
+    The same holds for the identical story whose decisions record is taken
+    away between the processes, as a write that failed leaves it: with no
+    verdict on record, the stage the run stood at is all that decides, and it
+    is still not one the inspection precedes.
+
+    The control is that story's twin whose login lapses one stage later, at
+    the inspected stage itself, with its decisions record taken away too: the
+    same counts read a second inspection and a kept copy — so the absences
+    here are where the run stood deciding. Since story-244 the twin's
+    decisions record has to be taken away for a set-aside to be due there: a
+    pause at the inspected stage after a verdict keeps the records, which
+    `tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py` holds.
     """
     verdicts = [passing_with(CORRECTABLE_FINDING), PASS]
     subject = story(readings=[FIRST, SECOND], verdicts=verdicts,
@@ -602,6 +645,7 @@ def test_a_pause_at_a_stage_the_inspection_does_not_precede_sets_nothing_aside(
     paused = subject.run()
     assert paused.code == story_coordinator.PAUSE_EXIT_CODE
     assert paused.state["current_stage"] == CORRECTION_ENTRY != INSPECTED
+    assert (paused.run_dir / decisions_name()).is_file()
     run = subject.run()
 
     assert run.code == 0
@@ -610,11 +654,25 @@ def test_a_pause_at_a_stage_the_inspection_does_not_precede_sets_nothing_aside(
         [[FIRST[0]], [FIRST[0]]]
     assert kept_copies(run, findings_name()) == []
 
+    elsewhere = story(name="paused-elsewhere-with-no-verdict-on-record",
+                      readings=[FIRST, SECOND], verdicts=verdicts,
+                      stops={CORRECTION_REENTRY: logged_out()})
+    paused_elsewhere = elsewhere.run()
+    assert paused_elsewhere.code == story_coordinator.PAUSE_EXIT_CODE
+    take_the_decisions_record_away(paused_elsewhere)
+    run_elsewhere = elsewhere.run()
+    assert run_elsewhere.code == 0
+    assert len(elsewhere.inspector.invocations) == 1
+    assert [one["findings"] for one in elsewhere.given] == \
+        [[FIRST[0]], [FIRST[0]]]
+    assert kept_copies(run_elsewhere, findings_name()) == []
+
     control = story(name="paused-at-the-inspected-stage", readings=[FIRST, SECOND],
                     verdicts=verdicts,
                     stops={JUDGED_AGAIN_IN_THE_PASS: logged_out()})
     paused_there = control.run()
     assert paused_there.state["current_stage"] == INSPECTED
+    take_the_decisions_record_away(paused_there)
     resumed = control.run()
     assert resumed.code == 0
     assert len(control.inspector.invocations) == 2
@@ -688,19 +746,24 @@ def test_a_run_paused_at_the_inspected_stage_and_resumed_earlier_is_inspected_ag
     assert len(kept_holding(resumed, held_name(), [FIRST[1]])) == 1
 
 
-def test_a_run_paused_elsewhere_and_resumed_at_the_inspected_stage_is_inspected_again(
+def test_a_run_paused_elsewhere_and_resumed_at_the_inspected_stage_is_inspected_again_only_with_no_verdict_on_record(
         story):
     """A passing verdict carrying a correctable finding sends a correction
     pass back through the attempt, and the login lapses at the stage the pass
-    re-enters, after the inspection has been made for the attempt. The
-    developer resumes the run with `--stage` naming the inspected stage: the
-    inspection is made again before that stage runs, the stage is handed the
-    new reading rather than the one made before the pause, and that one is
-    kept.
+    re-enters, after the inspection has been made for the attempt and after
+    that verdict wrote the attempt's decisions record. The developer resumes
+    the run with `--stage` naming the inspected stage. Since story-244 the
+    decisions record keeps the attempt's records where they are: the
+    inspection is not made again, the stage is handed the reading made before
+    the pause, as an unpaused later look is, and nothing is set aside.
 
-    The stage the run paused at is not one the inspection precedes, so what
-    sets the records aside here is the stage the resume names — the one
-    execution re-enters at.
+    The control is the identical story whose decisions record is taken away
+    between the processes, as a write that failed leaves it, so no verdict of
+    the attempt is on record: there the inspection is made again before the
+    inspected stage runs, the stage is handed the new reading rather than the
+    one made before the pause, and that one is kept. The stage the run paused
+    at is not one the inspection precedes, so what sets the records aside
+    there is the stage the resume names — the one execution re-enters at.
     """
     verdicts = [passing_with(CORRECTABLE_FINDING), PASS]
     subject = story(readings=[FIRST, SECOND], verdicts=verdicts,
@@ -710,16 +773,41 @@ def test_a_run_paused_elsewhere_and_resumed_at_the_inspected_stage_is_inspected_
     assert paused.code == story_coordinator.PAUSE_EXIT_CODE
     assert paused.state["current_stage"] == CORRECTION_ENTRY != INSPECTED
     assert len(subject.inspector.invocations) == 1
+    assert (paused.run_dir / decisions_name()).is_file()
 
-    resumed = subject.run(start_stage=INSPECTED)
+    kept = subject.run(start_stage=INSPECTED)
+
+    assert kept.code == 0
+    assert len(subject.inspector.invocations) == 1
+    assert kept.lines == BEFORE_THE_INSPECTED_STAGE + [
+        INSPECTED_LINE, entered(INSPECTED), stopped(CORRECTION_ENTRY),
+        entered(INSPECTED)]
+
+    given = subject.given
+    assert [one["findings"] for one in given] == [[FIRST[0]], [FIRST[0]]]
+    assert given[1]["attempt"] == given[0]["attempt"]
+
+    assert kept_copies(kept, findings_name()) == []
+
+    control = story(name="paused-elsewhere-with-no-verdict-on-record",
+                    readings=[FIRST, SECOND], verdicts=verdicts,
+                    stops={CORRECTION_REENTRY: logged_out()})
+
+    paused_there = control.run()
+    assert paused_there.code == story_coordinator.PAUSE_EXIT_CODE
+    assert paused_there.state["current_stage"] == CORRECTION_ENTRY != INSPECTED
+    assert len(control.inspector.invocations) == 1
+    take_the_decisions_record_away(paused_there)
+
+    resumed = control.run(start_stage=INSPECTED)
 
     assert resumed.code == 0
-    assert len(subject.inspector.invocations) == 2
+    assert len(control.inspector.invocations) == 2
     assert resumed.lines == BEFORE_THE_INSPECTED_STAGE + [
         INSPECTED_LINE, entered(INSPECTED), stopped(CORRECTION_ENTRY),
         INSPECTED_LINE, entered(INSPECTED)]
 
-    given = subject.given
+    given = control.given
     assert [one["findings"] for one in given] == [[FIRST[0]], [SECOND[0]]]
     assert given[1]["attempt"] == given[0]["attempt"]
 
