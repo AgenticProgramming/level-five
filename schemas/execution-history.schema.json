@@ -51,6 +51,9 @@
           "decision-refused",
           "decision-recorded",
           "decision-rejected",
+          "story-code-checkpointed",
+          "story-code-repair-committed",
+          "story-code-rolled-back",
           "self-routed",
           "budget-stopped",
           "capacity-paused",
@@ -156,7 +159,7 @@
       },
       "finding": {
         "type": "string",
-        "description": "The location of the repairable finding a decision was made for, as the verdict recorded it. Present on the decision-recorded entry, written once for each finding carrying a decision when the repair pass carrying it is routed, and on the decision-rejected entry, written once for each decided finding a rejection named on the verification that pass returned to. Absent on every other entry, including the decision-refused entry, whose decision is never recorded."
+        "description": "The location of the repairable finding a decision was made for, as the verdict recorded it. Present on the decision-recorded entry — written once for each finding carrying a decision citing an existing source when the repair pass carrying it is routed, and once for a decision resting on the story's own code when its repair has been compared against the checkpoint and stood — and on the decision-rejected entry, written once for each decided finding a rejection named on the verification that pass returned to. Present too on the story-code-checkpointed, story-code-repair-committed and story-code-rolled-back entries, naming the decided finding the checkpoint was taken for, the repair committed or the roll-back made. Absent on every other entry, including the decision-refused entry, whose decision is never recorded."
       },
       "question": {
         "type": "string",
@@ -168,7 +171,7 @@
       },
       "source": {
         "type": "string",
-        "description": "The existing source the decision names as settling its question, as the verdict recorded it. Present on the decision-recorded entry alone: a decision naming no source is refused before any pass is routed and is recorded by nothing."
+        "description": "The existing source the decision names as settling its question, as the verdict recorded it — for a decision resting on the story's own code, the words naming the new code the choice builds on. Present on the decision-recorded entry alone: a decision naming no source is refused before any pass is routed and is recorded by nothing."
       },
       "rationale": {
         "type": "string",
@@ -187,6 +190,18 @@
       "rejection": {
         "type": "string",
         "description": "Why the verification a decided repair returned to rejected the decision, in that verification's own words. Present on the decision-rejected entry alone, which is a record of its own: the decision's entry is never rewritten."
+      },
+      "rests_on_story_code": {
+        "type": "string",
+        "description": "The mark a decision carries that it rests on code this story's own branch added rather than on an existing source, in the verdict's own words. Present on the decision-recorded entry of such a decision alone — written once its repair has been compared against the checkpoint and stood — and absent on the record of a decision citing an existing source. Routed on by nothing."
+      },
+      "checkpoint": {
+        "type": "string",
+        "description": "The commit the coordinator made of the working tree, on the story branch, before the repair pass carrying a decision resting on the story's own code was entered — or the branch tip where nothing was uncommitted. Present on the story-code-checkpointed, story-code-repair-committed and story-code-rolled-back entries and on the decision-recorded entry of such a decision; absent everywhere else."
+      },
+      "repair_commit": {
+        "type": "string",
+        "description": "The commit holding exactly the files of a repair resting on the story's own code that stood against its checkpoint. Present on the story-code-repair-committed entry where the commit was made, on the decision-recorded entry of such a decision, and on the story-code-rolled-back entry naming the repair it undid; absent where git could not make the commit, in which case the repair lands in the next commit, absent where nothing in the fix's files differed from what was already committed, so no commit was needed, and absent on every other entry."
       }
     }
   }

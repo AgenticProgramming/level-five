@@ -370,6 +370,18 @@ def story_commit_range(validation_file: Path,
     the case an uncommitted story already resolves to and the only reading
     under which a validation module runs while its own story is in flight.
 
+    Since story-240 the coordinator also commits partway through a run: a
+    checkpoint before a repair resting on the story's own code, the repair
+    itself, and the roll-back of one a verification rejected. A checkpoint
+    captures the run's work so far, so it is usually the commit that added the
+    validation file, and a range ending there would stop short of the repair
+    and everything after it. So when the oldest add is one of those mid-run
+    commits, the endpoint advances past it exactly as it advances past an
+    escalation: to the commit that completed the story, or to the working tree
+    while the story is still running. The mid-run commit is recognised by
+    `story_coordinator.mid_run_story`, the coordinator's one recognizer for
+    them, never by a spelling of its marker here.
+
     Which file identifies the story is `STORY_ORIGINS`' answer when the
     module declares one, and the module's own path otherwise.
     """
@@ -397,6 +409,12 @@ def story_commit_range(validation_file: Path,
             f"compare against"
         )
     baseline = parent.stdout.strip()
+    mid_run = story_coordinator.mid_run_story(
+        _git(repo, "log", "-1", "--format=%s", run_commit).stdout.strip())
+    if mid_run is not None:
+        return StoryRange(baseline=baseline,
+                          endpoint=_completion_commit_after(repo, run_commit,
+                                                            mid_run))
     subject = _git(repo, "log", "-1", "--format=%s", run_commit).stdout.strip()
     escalated = story_coordinator.escalated_story(subject)
     if escalated is None:

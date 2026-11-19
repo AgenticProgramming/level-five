@@ -215,8 +215,14 @@ SMALLER_PHRASE = "smaller"
 #: contradict or bar is a ground of its own, because it wants the plan changed
 #: rather than a decision made. Both are pinned whole, so the narrowing cannot
 #: be lost while the older words survive inside the newer ones.
+#:
+#: story-240 narrowed the first again, to a choice about code that predates the
+#: story: a choice about code the story's own branch added, whose fix stays on
+#: the story's lines, is repaired under a decision resting on that code. The
+#: ground is pinned whole with its narrowing on the same terms.
 GROUNDS = (
-    "a design decision the plan did not make and no existing source settles",
+    "for code that predates the story, a design decision the plan did not make "
+    "and no existing source settles",
     "contradicts or is barred by something the plan does say",
     "do_not_modify entry protects the file",
     "the finding is wrong on the evidence",

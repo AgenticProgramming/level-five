@@ -2186,6 +2186,9 @@ def append_event(
     confidence: str | None = None,
     blast_radius: str | None = None,
     rejection: str | None = None,
+    rests_on_story_code: str | None = None,
+    checkpoint: str | None = None,
+    repair_commit: str | None = None,
 ) -> None:
     """Append one event in both renderings, from one call.
 
@@ -2294,6 +2297,15 @@ def append_event(
         "confidence": confidence,
         "blast_radius": blast_radius,
         "rejection": rejection,
+        # A decision resting on the story's own code rather than on an
+        # existing source: its mark as the verdict carried it, the commit the
+        # coordinator made of the tree before the repair pass carrying it was
+        # entered, and the commit holding the repair. Carried on the record of
+        # such a decision and on the checkpoint, repair and roll-back entries,
+        # omitted everywhere else, and routed on by nothing.
+        "rests_on_story_code": rests_on_story_code,
+        "checkpoint": checkpoint,
+        "repair_commit": repair_commit,
     }
     entry.update({key: value for key, value in optional.items() if value is not None})
     history.append(entry)
@@ -7845,11 +7857,18 @@ def claim_support_check(
     artifact: str,
     base: str,
     story_id: str,
+    *,
+    branch: str = "HEAD",
 ) -> ClaimSupportResult:
     """Report the added claims about another story that nothing tracked can hold.
 
     Scans the text this run added to each of the target's configured
-    architecture documents, against the run's resolved base. The merged
+    architecture documents, against the commit the story branch was cut from
+    — the merge base of the run's resolved base and `branch`, established by
+    `story_cut_point` as every reading of what a story added is — and never
+    against the base's current tip, so a paragraph the base amended after the
+    cut that the story never touched is not read as text this run added. The
+    merged
     question is put to `completion_commits`, the same reader the finished-branch
     pre-flight uses, so what counts as a story's merged work is one fact.
 
@@ -7892,6 +7911,20 @@ def claim_support_check(
             ),
         )
 
+    cut = story_cut_point(target_root, base, branch)
+    if not cut.commit:
+        return _record_claim_support(
+            run_dir,
+            artifact,
+            ClaimSupportResult(
+                ran=False,
+                base=base,
+                story_id=story_id,
+                documents=documents,
+                reason=cut.reason,
+            ),
+        )
+
     merged: dict[str, bool] = {}
 
     def has_merged_work(story: str) -> bool:
@@ -7901,7 +7934,7 @@ def claim_support_check(
 
     reports: list[dict] = []
     for document in documents:
-        diff = _git(target_root, "diff", base, "--", document)
+        diff = _git(target_root, "diff", cut.commit, "--", document)
         if diff.returncode != 0:
             return _record_claim_support(
                 run_dir,
@@ -7913,7 +7946,8 @@ def claim_support_check(
                     documents=documents,
                     reason=(
                         f"the text this run added to {document} could not be "
-                        f"read: git diff against {base} failed: "
+                        f"read: git diff against {cut.commit}, the commit the "
+                        f"story branch was cut from, failed: "
                         f"{diff.stderr.strip()}"
                     ),
                 ),
@@ -9007,7 +9041,8 @@ def _repair_pass_findings(
 
 
 def repair_pass_statement(
-    entry_stage: str, *, clean_clone_checked: bool = True, decided: bool = False
+    entry_stage: str, *, clean_clone_checked: bool = True, decided: bool = False,
+    story_code: bool = False,
 ) -> str:
     """What the coordinator tells the stages a repair pass re-enters.
 
@@ -9029,6 +9064,14 @@ def repair_pass_statement(
     names, so the stage makes the correction as the finding says and does not
     decide the question again. A pass carrying no decision is told exactly
     what it was told before the field existed.
+
+    `story_code` adds one more, only where the pass carries a decision resting
+    on the story's own code: its fix's files may be changed only on the lines
+    the story added, which the pass record gives per file as the checkpoint
+    holds them — rewrite or delete only those, insert only beside them — and
+    an edit to an older line puts the fix back to the checkpoint and sends the
+    finding to the backlog. A pass carrying no such decision is told exactly
+    what it was told before.
     """
     deciding = (
         " A finding carrying a decision rests on a choice the approved plan "
@@ -9037,6 +9080,17 @@ def repair_pass_statement(
         "the question again."
         if decided else ""
     )
+    if story_code:
+        deciding += (
+            " A decision marked as resting on this story's own code was made "
+            "on code the story's branch added, and the coordinator committed "
+            "the tree as a checkpoint before this pass: in each file of that "
+            "fix, keep your edits on the lines the story added, which the "
+            "pass record lists per file as the checkpoint holds them — "
+            "rewrite or delete only those lines and insert only beside them. "
+            "An edit to an older line puts the fix back to the checkpoint "
+            "and sends the finding to the backlog."
+        )
     if clean_clone_checked:
         opening = (
             "The verification passed, and the clean-clone check on that "
@@ -9901,17 +9955,27 @@ def _abandoned_among(findings, routed_slugs, reason: str, *,
 #   repair carrying none is the restoring the rejection asks for. A finding
 #   the checking stage raised itself is followed by its own key on the same
 #   terms and, if the run leaves it, filed from the classification it carries.
-#   The coordinator does not undo the
+#   For a decision citing a source the coordinator does not undo the
 #   change: it cannot tell what later work leans on it, and a tree it changed
 #   after the verification would be a tree nothing verified. Undoing it is
 #   that verification's job, with the routes it already has.
 #
+# One exception rides on the same decision field, and its own section below
+# states it: a decision marked as resting on code this story's own branch
+# added (`rests_on_story_code`) needs no existing source. It is refused at
+# verdict time where its repair could never stand, its pass is entered only
+# after a checkpoint commit, its repair is compared against that checkpoint
+# and recorded only once it stood and was committed, and its rejection is
+# rolled back by the coordinator — which can undo that change, because the
+# checkpoint says exactly what the tree was before it.
+#
 # The independence this buys is weak and is stated as such: the verifier
 # decides, the owning stage repairs, and a second invocation of the same stage
 # judges the decision. The safety is that a decision names a source a reviewer
-# can open and is visible in a record that outlives the run. Nothing routes on
-# confidence or blast_radius; they are recorded so a reviewer can read the
-# risky decisions first.
+# can open — or, resting on the story's own code, a repair commit the harness
+# proved stayed on the story's own lines — and is visible in a record that
+# outlives the run. Nothing routes on confidence or blast_radius; they are
+# recorded so a reviewer can read the risky decisions first.
 
 
 #: The field a repairable finding carries to record the decision its fix
@@ -9936,7 +10000,9 @@ def decision_of(finding) -> dict | None:
 
 def decision_names_a_source(decision: dict) -> bool:
     """Whether a decision names a source that records words: present, a
-    string, and not blank. The whole of what the refusal turns on.
+    string, and not blank. The whole of what the sourceless refusal turns on,
+    and true of every decision the coordinator accepts — a decision resting on
+    the story's own code included, whose source names that new code in words.
     """
     source = decision.get("source")
     return isinstance(source, str) and bool(source.strip())
@@ -9948,15 +10014,24 @@ class RefusedDecision:
     its fix rests on names no source: the finding as the verdict carried it,
     the stage its category resolved to, and the finding that carried the
     decision — the finding itself, or the one whose routed slug it shares.
+
+    `ground` is empty for the refusal of a decision naming no source, and
+    otherwise says which refusal of a decision resting on the story's own code
+    this was: the cut point could not be established, a file of the fix holds
+    no line the story added, another finding of the verdict names a file of
+    the fix, the checkpoint could not be made, or the repair touched older
+    code. Each is worded once, by `decision_refusal_reason`.
     """
 
     finding: dict
     stage: str
     decided: dict
+    ground: str = ""
 
 
 def decision_check(
-    check: ScopeExtensionCheck, routes: dict, routed_slugs=()
+    check: ScopeExtensionCheck, routes: dict, routed_slugs=(), *,
+    story_code: "StoryCode | None" = None,
 ) -> ScopeExtensionCheck:
     """`check` with every finding whose fix rests on a decision naming no
     source moved from accepted to refused.
@@ -9972,42 +10047,69 @@ def decision_check(
     findings of a fix of its own spanning files share, but the coordinator
     holds only the routed slugs, so nothing it can read ties those files
     together: a sibling sharing that slug still routes unless it carries a
-    sourceless decision itself.
+    sourceless decision itself. That holds of a decision without the mark; one
+    carrying it, as the paragraph below says, takes those siblings with it.
 
     A finding whose category the routing table does not define is left
     accepted, on the terms `scope_extension_check` states: the routing that
     follows escalates naming the category, and a refusal here would hide it
     behind a stage it could not name. A check refusing no decision is
     returned as it was given.
+
+    A decision carrying the mark that it rests on the story's own code is
+    refused here too, before anything is spent on it, through the same seam
+    and with every finding of its fix, where its repair could never stand:
+    `story_code` is what the coordinator established about the story's own
+    code for this verdict, and None — or a cut point it could not establish —
+    refuses every such decision. A file of the fix git could not read at the
+    cut, or compare against it, refuses it, naming git's error; so does a file
+    of the fix that already exists and holds no line the story added, and a
+    repairable finding of the verdict outside the fix that names a file of the
+    fix. The fix here
+    is the decided finding and every finding whose location names the same
+    slug — the routed slug, or, for a finding the verifier raised itself, the
+    slug of its own its classification carries — and that is the fix such a
+    decision takes with it when it is refused for naming no source as well. A
+    decision without the mark is accepted or refused exactly as before.
     """
     def stage_of(finding) -> str | None:
         route = routes.get(finding.get("category")) if isinstance(finding, dict) else None
         return route.get("stage") if isinstance(route, dict) else None
 
-    sourceless = [
-        finding for finding in check.accepted
+    grounds: list[tuple[dict, str]] = [
+        (finding, "") for finding in check.accepted
         if stage_of(finding) is not None
         and (decision := decision_of(finding)) is not None
         and not decision_names_a_source(decision)
     ]
-    if not sourceless:
+    for finding in check.accepted:
+        if stage_of(finding) is None or any(finding is one for one, _ in grounds):
+            continue
+        if story_code_mark(decision_of(finding)) is None:
+            continue
+        ground = story_code_refusal_ground(
+            finding, check.accepted, routed_slugs, story_code
+        )
+        if ground:
+            grounds.append((finding, ground))
+    if not grounds:
         return check
     taken: dict[int, RefusedDecision] = {}
-    for decided in sourceless:
-        slugs = tuple(
-            slug for slug in routed_slugs
-            if isinstance(slug, str) and slug
-            and story_inspection.names_a_slug(decided.get("location"), (slug,))
+    for decided, ground in grounds:
+        # A decision carrying the mark takes the findings sharing the slug of
+        # its own with it on every ground, the sourceless one included, since
+        # the fix of a decision on the story's own code is read that way; one
+        # without the mark is refused alone, as before.
+        in_fix = _fix_membership(
+            decided, routed_slugs,
+            own=story_code_mark(decision_of(decided)) is not None,
         )
         for finding in check.accepted:
             if id(finding) in taken or stage_of(finding) is None:
                 continue
-            if finding is decided or (
-                slugs and story_inspection.names_a_slug(
-                    finding.get("location"), slugs)
-            ):
+            if in_fix(finding):
                 taken[id(finding)] = RefusedDecision(
-                    finding, stage_of(finding), decided)
+                    finding, stage_of(finding), decided, ground)
     return ScopeExtensionCheck(
         accepted=[one for one in check.accepted if id(one) not in taken],
         refused=list(check.refused) + [
@@ -10023,6 +10125,18 @@ def decision_refusal_reason(refused: RefusedDecision) -> str:
     finding = refused.finding
     decided = refused.decided
     question = (decision_of(decided) or {}).get("question")
+    if refused.ground:
+        part = (
+            "" if decided is finding else
+            f" — it is part of the fix the decision on "
+            f"{decided.get('location')} would have made —"
+        )
+        return (
+            f"decision refused for {finding.get('location')}: {refused.stage} "
+            f"may not change {finding.get('path')} for this pass{part} because "
+            f"the decision it rests on ({question}) rests on this story's own "
+            f"code and {refused.ground}, so the finding goes to the backlog"
+        )
     because = (
         "the decision it rests on names no source that settles its question"
         if decided is finding else
@@ -10052,24 +10166,35 @@ def _decision_refused(
     )
 
 
-def _decision_recorded(run_dir: Path, stage_name: str, finding: dict) -> None:
+def _decision_recorded(run_dir: Path, stage_name: str, finding: dict, *,
+                       checkpoint: str = "", repair_commit: str = "") -> None:
     """Record one decision a routed repair pass carries.
 
-    Called from the repair block's routing branch alone, where the pass record
-    is written, so this is the one place a decision becomes a record. The
-    entry carries the decision's own words, and the cross-run projection
-    writes them to the decision log under the story's segment, where they
-    outlive the run directory. `stage_name` is the stage whose verdict made
-    the decision.
+    The one place a decision becomes a record. A decision citing an existing
+    source is recorded from the repair block's routing branch, where the pass
+    record is written, and its record carries none of the fields below. A
+    decision resting on the story's own code is recorded only once its repair
+    has been compared against the checkpoint and stood, from
+    `check_story_code_repairs`, and its record carries the mark beside the
+    checkpoint and repair commits. The entry carries the decision's own words,
+    and the cross-run projection writes them to the decision log under the
+    story's segment, where they outlive the run directory. `stage_name` is
+    the stage whose verdict made the decision.
     """
     decision = decision_of(finding) or {}
     location = finding.get("location")
+    mark = story_code_mark(decision)
+    settled = (
+        f"resting on this story's own code ({mark}), its repair committed as "
+        f"{repair_commit or 'no commit of its own'} on checkpoint {checkpoint}"
+        if mark else f"settled by {decision.get('source')}"
+    )
     append_event(
         run_dir,
         f"decision recorded for {location}: {decision.get('question')} — "
-        f"answered {decision.get('answer')}, settled by "
-        f"{decision.get('source')} (confidence {decision.get('confidence')}, "
-        f"blast radius {decision.get('blast_radius')})",
+        f"answered {decision.get('answer')}, {settled} (confidence "
+        f"{decision.get('confidence')}, blast radius "
+        f"{decision.get('blast_radius')})",
         kind="decision-recorded",
         stage=stage_name,
         finding=location,
@@ -10079,6 +10204,9 @@ def _decision_recorded(run_dir: Path, stage_name: str, finding: dict) -> None:
         rationale=decision.get("rationale"),
         confidence=decision.get("confidence"),
         blast_radius=decision.get("blast_radius"),
+        rests_on_story_code=mark,
+        checkpoint=(checkpoint or None) if mark else None,
+        repair_commit=(repair_commit or None) if mark else None,
     )
 
 
@@ -10148,6 +10276,10 @@ def judge_rejections(
     repairable finding carrying a decision: a repair naming it with no
     decision is the restoring a rejection asks for, and is not a fresh
     repair. The accounting decides that; this only reports the rejections.
+    Putting a rejected decision's change back is not done here either: for a
+    decision resting on the story's own code `roll_back_rejected_story_code`
+    does it from the checkpoint, and for one citing a source it is the
+    verification's to do.
 
     A record the state says exists and that cannot be read raises, as it does
     for every reader of a pass record.
@@ -10201,6 +10333,919 @@ def judge_rejections(
             if own and own not in rejected:
                 rejected[own] = decision_rejection_reason(finding, reason)
     return rejected
+
+
+# --------------------------------------------------------------------------
+# A decision resting on the story's own code
+#
+# A decision citing an existing source is the rule above. Beside it is one
+# exception: a choice about code this story's own branch added — the
+# unfinished edge of a feature the run wrote — may be made by the verifier
+# with no existing source, marked as resting on the story's own code, because
+# the code the choice builds on is the story's and the fix stays on it. The
+# harness does not take the verifier's word that the fix stays there; it
+# proves it from the change.
+#
+# What a line the story added means is decided against the commit the story
+# branch was cut from — the merge base of the run's resolved base and the
+# story branch — never the base's current tip, so a line the base changed
+# after the cut is never counted as the story's. A file absent at that commit
+# is the story's throughout. That commit is established by `story_cut_point`
+# alone, and the claim-support check reads it too.
+#
+# Before a repair pass carrying such a decision is entered, the coordinator
+# commits the tree as a checkpoint and records, for each file of the fix, the
+# lines the story added as the checkpoint holds them. Once every stage owning
+# a file of the fix has taken its turn, the repair is compared against the
+# checkpoint: every line it deleted or rewrote must be one the story added,
+# and every line it inserted must sit directly beside one, or be in a file
+# absent at the cut. A repair that stands becomes a commit of its own and only
+# then is its decision recorded; one that does not is put back to the
+# checkpoint, its decision refused, and its finding sent to the backlog. A
+# decision the returning verification rejects is rolled back the same way, as
+# a commit of its own, before the clean-clone check runs on that verdict.
+#
+# The commits made here carry a marker of their own, recognised by
+# `mid_run_story`, which neither completion_commits nor escalated_story takes
+# for theirs. Every one is an event, and the pass record says what was done,
+# so a resumed run neither checkpoints twice nor checks, commits, records or
+# rolls back a repair a second time.
+# --------------------------------------------------------------------------
+
+
+#: The field a decision carries to say it rests on code this story's own
+#: branch added rather than on an existing source. Presence-as-signal: its
+#: words name the code the choice builds on.
+STORY_CODE_MARK = "rests_on_story_code"
+
+#: The pass record's field holding the checkpoint, the cut point and each
+#: such fix with the lines the story added per file and what became of it.
+STORY_CODE = "story_code"
+
+#: The field a file's entry in that record carries git's error in, where git
+#: could not read the file at the checkpoint or the cut or compare the two
+#: when the record was written. A fix with such a file does not stand.
+READ_PROBLEM = "read_problem"
+
+#: The marker every commit the coordinator makes partway through a run
+#: carries at the head of its subject. It is not the completion subject's
+#: shape and not the escalation's or the pause's marker, so none of those
+#: recognitions takes one of these commits for theirs.
+MID_RUN_COMMIT_MARKER = "l5 mid-run:"
+
+#: A mid-run commit's subject, written once so the composition and
+#: `mid_run_story` are one fact.
+MID_RUN_SUBJECT_TEMPLATE = f"{MID_RUN_COMMIT_MARKER} {{story_id}} {{what}}"
+
+#: Where the run directory keeps the versions of a repair the coordinator
+#: undid, as the revert check keeps the edits it undoes.
+STORY_CODE_UNDONE_DIR = "story-code-undone"
+
+
+def story_code_mark(decision) -> str | None:
+    """The mark a decision carries that it rests on the story's own code —
+    its words, stripped — or None where it carries none the coordinator can
+    read as one.
+    """
+    if not isinstance(decision, dict):
+        return None
+    mark = decision.get(STORY_CODE_MARK)
+    if isinstance(mark, str) and mark.strip():
+        return mark.strip()
+    return None
+
+
+def mid_run_commit_subject(story_id: str, what: str) -> str:
+    """The subject of a commit the coordinator makes partway through a run."""
+    return MID_RUN_SUBJECT_TEMPLATE.format(story_id=story_id, what=what)
+
+
+def mid_run_story(subject: str) -> str | None:
+    """The story id a mid-run commit's subject names, or None.
+
+    The one recognizer for the commits the coordinator makes partway through
+    a run — a checkpoint, a repair, a roll-back — built from
+    `MID_RUN_SUBJECT_TEMPLATE` as `escalated_story` is built from its own, so
+    a reader of a story's history asks this rather than spelling the marker.
+    """
+    pattern = re.escape(MID_RUN_SUBJECT_TEMPLATE)
+    pattern = pattern.replace(re.escape("{story_id}"), r"(?P<story_id>\S+)")
+    pattern = pattern.replace(re.escape("{what}"), r"\S.*")
+    match = re.fullmatch(pattern, (subject or "").strip())
+    return match.group("story_id") if match else None
+
+
+@dataclass(frozen=True)
+class CutPoint:
+    """The commit the story branch was cut from, or why it is not known.
+
+    `commit` is empty exactly where `reason` is not.
+    """
+
+    commit: str = ""
+    reason: str = ""
+
+
+def story_cut_point(target_root: Path, base: str, branch: str = "HEAD") -> CutPoint:
+    """The commit the story branch was cut from: the merge base of the run's
+    resolved base and the story branch.
+
+    The one place that commit is established. Never the base's current tip —
+    a line the base changed after the cut is not the story's. Reads only, and
+    answers with a reason rather than raising where either ref does not
+    resolve or git cannot name a merge base.
+    """
+    for ref in (base, branch):
+        if not ref or _git(target_root, "rev-parse", "--verify", "--quiet",
+                           f"{ref}^{{commit}}").returncode != 0:
+            return CutPoint(reason=(
+                f"'{ref}' does not resolve, so the commit the story branch was "
+                f"cut from cannot be established"
+            ))
+    merged = _git(target_root, "merge-base", base, branch)
+    commit = merged.stdout.strip() if merged.returncode == 0 else ""
+    if not commit:
+        return CutPoint(reason=(
+            f"git names no merge base of '{base}' and '{branch}', so the commit "
+            f"the story branch was cut from cannot be established"
+        ))
+    return CutPoint(commit=commit)
+
+
+@dataclass(frozen=True)
+class StoryLines:
+    """What the story added to one file, as one revision of it holds it.
+
+    `exists` is whether the file is there at that revision; `whole` is whether
+    it was absent at the cut, which makes every line of it the story's; and
+    `lines` is the line numbers, as that revision numbers them, that the
+    comparison against the cut shows as added — written or rewritten by the
+    story. `problem` is git's error where git could not read the file at the
+    cut or at the revision, or could not compare the two: a failure, never
+    read as the file being absent or holding no line the story added, so no
+    line of such a file counts as the story's.
+    """
+
+    exists: bool
+    whole: bool
+    lines: frozenset = frozenset()
+    problem: str = ""
+
+    def is_storys(self, line: int) -> bool:
+        """Whether one line, as this revision numbers it, is the story's."""
+        return not self.problem and (self.whole or line in self.lines)
+
+    def as_record(self) -> dict:
+        """How the pass record gives it: git's error in a field of its own,
+        `read_problem`, only where the reading failed.
+        """
+        record = {"exists": self.exists, "whole": self.whole,
+                  "lines": sorted(self.lines)}
+        if self.problem:
+            record[READ_PROBLEM] = self.problem
+        return record
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _hunks(diff: str) -> list[tuple[int, int, int, int]]:
+    """Each hunk of a zero-context diff as (old start, old count, new start,
+    new count).
+    """
+    found = []
+    for line in diff.splitlines():
+        match = _HUNK.match(line)
+        if match:
+            found.append((
+                int(match.group(1)),
+                int(match.group(2)) if match.group(2) is not None else 1,
+                int(match.group(3)),
+                int(match.group(4)) if match.group(4) is not None else 1,
+            ))
+    return found
+
+
+def _presence_at(target_root: Path, revision: str, path: str) -> tuple[bool, str]:
+    """Whether a revision holds a path, and git's error where git could not
+    say.
+
+    Absent is answered only where git answered it: `git ls-tree` exiting 0
+    and listing no entry of that name. Any other answer — a revision that does
+    not resolve, a repository git cannot read — comes back as the error, with
+    held false, and a caller treats it as a failure rather than as absence.
+    """
+    listed = _git(target_root, "ls-tree", "-z", revision, "--", path)
+    if listed.returncode != 0:
+        return False, ((listed.stderr or listed.stdout).strip()
+                       or f"git ls-tree exited {listed.returncode}")
+    for entry in listed.stdout.split("\0"):
+        if entry.partition("\t")[2] == path:
+            return True, ""
+    return False, ""
+
+
+def story_lines(target_root: Path, cut: str, path: str,
+                revision: str | None = None) -> StoryLines:
+    """What the story added to `path`, as `revision` holds it — the working
+    tree where `revision` is None.
+
+    Read from a zero-context comparison of the file at the cut against the
+    file at `revision`: every line the comparison shows as added is the
+    story's. A file absent at the cut is the story's throughout. Where git
+    cannot read the file at the cut or at `revision`, or cannot make the
+    comparison, the answer carries git's error as its `problem` and nothing
+    else is read into it.
+    """
+    if revision is None:
+        exists = (target_root / path).exists()
+    else:
+        exists, problem = _presence_at(target_root, revision, path)
+        if problem:
+            return StoryLines(exists=False, whole=False, problem=(
+                f"git could not read whether {revision} holds it: {problem}"))
+    at_cut, problem = _presence_at(target_root, cut, path)
+    if problem:
+        return StoryLines(exists=exists, whole=False, problem=(
+            f"git could not read whether the cut {cut} holds it: {problem}"))
+    if not at_cut:
+        return StoryLines(exists=exists, whole=True)
+    if not exists:
+        return StoryLines(exists=False, whole=False)
+    args = ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", cut]
+    if revision is not None:
+        args.append(revision)
+    diff = _git(target_root, *args, "--", path)
+    if diff.returncode != 0:
+        return StoryLines(exists=True, whole=False, problem=(
+            f"git could not compare it against the cut {cut}: "
+            f"{(diff.stderr or diff.stdout).strip() or diff.returncode}"))
+    lines: set[int] = set()
+    for _old, _count, start, count in _hunks(diff.stdout):
+        lines.update(range(start, start + count))
+    return StoryLines(exists=True, whole=False, lines=frozenset(lines))
+
+
+@dataclass(frozen=True)
+class StoryCode:
+    """What the coordinator established about the story's own code for one
+    verdict, for `decision_check` to refuse a decision resting on it.
+
+    `cut` is the commit the story branch was cut from, empty where `reason`
+    says why it is not known; `lines` answers what the story added to a path
+    as the working tree holds it; `findings` is every repairable finding of
+    the verdict as the verifier wrote it.
+    """
+
+    cut: str
+    reason: str
+    lines: Callable[[str], StoryLines]
+    findings: tuple = ()
+
+
+def _fix_membership(decided: dict, routed_slugs=(), *, own: bool = False):
+    """The predicate saying whether a finding is part of the fix a decided
+    finding's decision would make: the decided finding itself, and every
+    finding whose location names a routed slug the decided finding's location
+    names — and, where `own` is set, the slug of its own a finding the
+    verifier raised itself carries, which `own_finding_key` reads.
+    """
+    slugs = tuple(
+        slug for slug in routed_slugs
+        if isinstance(slug, str) and slug
+        and story_inspection.names_a_slug(decided.get("location"), (slug,))
+    )
+    key = (story_inspection.own_finding_key(decided, routed_slugs)
+           if own and not slugs else "")
+
+    def member(finding) -> bool:
+        if finding is decided:
+            return True
+        if not isinstance(finding, dict):
+            return False
+        if slugs and story_inspection.names_a_slug(finding.get("location"), slugs):
+            return True
+        return bool(key) and story_inspection.entry_names_key(finding, key)
+
+    return member
+
+
+def story_code_refusal_ground(decided: dict, accepted, routed_slugs,
+                              story_code: StoryCode | None) -> str:
+    """Why a decision resting on the story's own code could never stand, in
+    words that complete `decision_refusal_reason`'s sentence, or "" where
+    nothing refuses it at verdict time.
+    """
+    if story_code is None or not story_code.cut:
+        reason = (story_code.reason if story_code is not None else
+                  "no cut point was established for this verdict")
+        return (f"the commit the story branch was cut from cannot be "
+                f"established ({reason})")
+    member = _fix_membership(decided, routed_slugs, own=True)
+    fix = [finding for finding in accepted if member(finding)]
+    paths = []
+    for finding in fix:
+        path = finding.get("path")
+        if isinstance(path, str) and path and path not in paths:
+            paths.append(path)
+    for path in paths:
+        lines = story_code.lines(path)
+        if lines.problem:
+            return (f"{path}, a file of its fix, could not be read against the "
+                    f"commit the story branch was cut from — {lines.problem}")
+        if lines.exists and not lines.whole and not lines.lines:
+            return f"{path}, a file of its fix, holds no line the story added"
+    for other in story_code.findings:
+        if not isinstance(other, dict) or member(other):
+            continue
+        if other.get("path") in paths:
+            return (f"{other.get('location')}, a repairable finding outside "
+                    f"its fix, also names {other.get('path')}, a file of the "
+                    f"fix")
+    return ""
+
+
+def story_code_fixes(findings, routed_slugs=()) -> list[tuple[dict, list]]:
+    """Each finding of a routed pass carrying a decision resting on the
+    story's own code, with every finding of its fix, in the pass's order.
+    """
+    fixes = []
+    for decided in findings or ():
+        if story_code_mark(decision_of(decided)) is None:
+            continue
+        member = _fix_membership(decided, routed_slugs, own=True)
+        fixes.append((decided, [one for one in findings if member(one)]))
+    return fixes
+
+
+def older_line_touched(target_root: Path, checkpoint: str, path: str,
+                       story: StoryLines) -> str:
+    """Where a repair of `path` touched code older than the story, compared
+    against the checkpoint, or "" where it stands.
+
+    It stands when every line it deleted or rewrote is one the story had added
+    as of the checkpoint, and every line it inserted sits directly beside such
+    a line or is in a file absent at the cut — so a line slipped into the
+    middle of older code counts as touching older code. The answer names the
+    file and an older line it touched, as the checkpoint numbers it. Where the
+    story's lines in the file could not be read when the pass record was
+    written, no line of it can be shown to be the story's, so the repair does
+    not stand and the answer names the file and git's error.
+    """
+    if story.problem:
+        return (f"{path}, whose lines the story added could not be read when "
+                f"the pass record was written: {story.problem}")
+    if story.whole:
+        return ""
+    if not story.exists:
+        if (target_root / path).exists():
+            return (f"{path} line 1: the repair wrote a file the story had "
+                    f"removed, which is older code")
+        return ""
+    diff = _git(target_root, "diff", "-U0", "--no-color", "--no-ext-diff",
+                "--no-renames", checkpoint, "--", path)
+    if diff.returncode != 0:
+        return (f"{path}: the repair could not be compared against the "
+                f"checkpoint: {diff.stderr.strip()}")
+    for old, count, _start, _new_count in _hunks(diff.stdout):
+        if count:
+            for line in range(old, old + count):
+                if not story.is_storys(line):
+                    return (f"{path} line {line}, which the repair rewrote "
+                            f"or deleted and the story did not add")
+            continue
+        beside = [line for line in (old, old + 1) if line >= 1]
+        if not any(story.is_storys(line) for line in beside):
+            return (f"{path} line {max(old, 1)}, beside which the repair "
+                    f"inserted lines, and which the story did not add")
+    return ""
+
+
+@dataclass(frozen=True)
+class MidRunCommit:
+    """A commit the coordinator made partway through a run, or why it could
+    not be made. `made` says whether a commit was written: a checkpoint of a
+    tree with nothing uncommitted is the branch tip, and is not one.
+    """
+
+    commit: str = ""
+    made: bool = False
+    problem: str = ""
+
+
+def make_checkpoint(target_root: Path, story_id: str, pass_number: int) -> MidRunCommit:
+    """Commit the working tree on the story branch as the checkpoint a repair
+    resting on the story's own code is compared against and put back to.
+
+    Where nothing is uncommitted the branch tip is the checkpoint and no
+    commit is made. A commit git cannot make is reported, never raised.
+    """
+    status = _git(target_root, "status", "--porcelain")
+    if status.returncode != 0:
+        return MidRunCommit(problem=(
+            f"the working tree could not be read: {status.stderr.strip()}"))
+    if status.stdout.strip():
+        _git(target_root, "add", "-A")
+        committed = _git(
+            target_root, "commit", "-m",
+            mid_run_commit_subject(
+                story_id, f"checkpoint before repair pass {pass_number}"),
+        )
+        if committed.returncode != 0:
+            _git(target_root, "reset", "-q")
+            return MidRunCommit(problem=(
+                f"git could not commit the checkpoint: "
+                f"{(committed.stderr or committed.stdout).strip()}"))
+        return MidRunCommit(commit=_revision(target_root), made=True)
+    head = _revision(target_root)
+    if not head:
+        return MidRunCommit(problem="the branch tip could not be read")
+    return MidRunCommit(commit=head)
+
+
+def _commit_paths(target_root: Path, paths, subject: str) -> MidRunCommit:
+    """Commit the changes to `paths` as one commit holding them and nothing
+    else, or say why git would not.
+
+    git refuses the whole set where any one pathspec matches nothing — `add`
+    one matching nothing in the working tree or the index, `commit` one
+    matching nothing in the index or the branch tip — so only the paths the
+    working tree or the index holds are staged, and only those git then shows
+    a staged change for against the branch tip are committed. A file a finding
+    named that no stage wrote is left out rather than stopping the commit.
+    Where nothing is left to stage or nothing shows a change, no commit is made
+    and the branch tip is answered, made false.
+    """
+    paths = [path for path in paths if isinstance(path, str) and path]
+    if not paths:
+        return MidRunCommit(commit=_revision(target_root))
+    indexed = _git(target_root, "ls-files", "-z", "--", *paths)
+    if indexed.returncode != 0:
+        return MidRunCommit(problem=(
+            f"git could not list {', '.join(paths)} in the index: "
+            f"{indexed.stderr.strip()}"))
+    in_index = set(indexed.stdout.split("\0"))
+    present = [path for path in paths
+               if path in in_index or (target_root / path).exists()
+               or (target_root / path).is_symlink()]
+    if not present:
+        return MidRunCommit(commit=_revision(target_root))
+    added = _git(target_root, "add", "-A", "--", *present)
+    if added.returncode != 0:
+        return MidRunCommit(problem=(
+            f"git could not stage {', '.join(present)}: {added.stderr.strip()}"))
+    staged = _git(target_root, "diff", "--cached", "--name-only",
+                  "--no-renames", "-z", "--", *present)
+    if staged.returncode != 0:
+        return MidRunCommit(problem=(
+            f"git could not read what is staged of {', '.join(present)}: "
+            f"{staged.stderr.strip()}"))
+    changed = [name for name in staged.stdout.split("\0") if name]
+    if not changed:
+        return MidRunCommit(commit=_revision(target_root))
+    committed = _git(target_root, "commit", "-m", subject, "--", *changed)
+    if committed.returncode != 0:
+        return MidRunCommit(problem=(
+            f"git could not commit {', '.join(changed)}: "
+            f"{(committed.stderr or committed.stdout).strip()}"))
+    return MidRunCommit(commit=_revision(target_root), made=True)
+
+
+def _restore_paths(target_root: Path, checkpoint: str, paths) -> str:
+    """Put each path back to the checkpoint, removing one the checkpoint did
+    not hold, answering "" or why it could not be done.
+
+    A path is removed only where git answered that the checkpoint does not
+    hold it. Where git could not say, or could not read the checkpoint's
+    version, the path is left as it is and the answer is why: a put-back that
+    cannot be made, never a removal.
+    """
+    for path in paths:
+        destination = target_root / path
+        try:
+            held, problem = _presence_at(target_root, checkpoint, path)
+            if problem:
+                return (f"{path}: git could not read whether checkpoint "
+                        f"{checkpoint} holds it, so it was neither restored "
+                        f"nor removed: {problem}")
+            if held:
+                shown = subprocess.run(
+                    ["git", "-C", str(target_root), "show",
+                     f"{checkpoint}:{path}"],
+                    capture_output=True,
+                )
+                if shown.returncode != 0:
+                    return (f"{path} could not be read at the checkpoint: "
+                            f"{shown.stderr.decode(errors='replace').strip()}")
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(shown.stdout)
+            elif destination.exists() or destination.is_symlink():
+                destination.unlink()
+        except OSError as error:
+            return f"{path} could not be put back to the checkpoint: {error}"
+    return ""
+
+
+def _story_code_checkpointed(run_dir: Path, stage_name: str, decided,
+                             made: MidRunCommit) -> None:
+    """One event per checkpoint: the commit the repairs resting on the story's
+    own code that a pass carries are compared against and put back to, naming
+    the decided findings it was taken for.
+    """
+    how = ("the coordinator committed the working tree"
+           if made.made else
+           "nothing was uncommitted, so the branch tip is the checkpoint")
+    named = "; ".join(str(one.get("location")) for one in decided)
+    append_event(
+        run_dir,
+        f"checkpoint {made.commit} taken before the repair pass carrying a "
+        f"decision resting on this story's own code, for {named}: {how}",
+        kind="story-code-checkpointed",
+        stage=stage_name,
+        finding=named,
+        checkpoint=made.commit,
+    )
+
+
+def _story_code_repair_committed(run_dir: Path, stage_name: str, fix: dict,
+                                 made: MidRunCommit) -> None:
+    """One event per repair resting on the story's own code that stood: its
+    commit, that nothing differed from the checkpoint so no commit was needed,
+    or that git could not make it and the repair lands in the next. Only the
+    first names a repair commit, so the event, the pass record and the decision
+    record agree on whether there is one.
+    """
+    if made.problem:
+        message = (
+            f"the repair resting on this story's own code for "
+            f"{fix.get('finding')} stands, but its commit could not be made, "
+            f"so it lands in the next commit: {made.problem}"
+        )
+    elif made.made:
+        message = (
+            f"the repair resting on this story's own code for "
+            f"{fix.get('finding')} stands against checkpoint "
+            f"{fix.get('checkpoint')} and is committed as {made.commit}"
+        )
+    else:
+        message = (
+            f"the repair resting on this story's own code for "
+            f"{fix.get('finding')} stands against checkpoint "
+            f"{fix.get('checkpoint')}: nothing in its files differed from what "
+            f"is already committed, so no commit was needed"
+        )
+    append_event(
+        run_dir,
+        message,
+        kind="story-code-repair-committed",
+        stage=stage_name,
+        finding=fix.get("finding"),
+        checkpoint=fix.get("checkpoint"),
+        repair_commit=made.commit if made.made else None,
+    )
+
+
+def _story_code_rolled_back(run_dir: Path, stage_name: str, fix: dict,
+                            made: MidRunCommit) -> None:
+    """One event per decision resting on the story's own code whose repair was
+    put back to its checkpoint because the returning verification rejected it.
+    """
+    what = (f"committed as {made.commit}" if made.made else
+            "nothing differed from the checkpoint, so no commit was needed")
+    append_event(
+        run_dir,
+        f"the repair resting on this story's own code for {fix.get('finding')} "
+        f"was rolled back to checkpoint {fix.get('checkpoint')} after the "
+        f"verification it returned to rejected its decision: {what}",
+        kind="story-code-rolled-back",
+        stage=stage_name,
+        finding=fix.get("finding"),
+        checkpoint=fix.get("checkpoint"),
+        repair_commit=fix.get("repair_commit") or None,
+    )
+
+
+def story_code_record(target_root: Path, cut: str, checkpoint: str,
+                      fixes, decided_by: str) -> dict:
+    """The pass record's account of the decisions resting on the story's own
+    code it carries: the checkpoint, the cut, and per fix the files with the
+    lines the story added as the checkpoint holds them.
+    """
+    entries = []
+    for decided, members in fixes:
+        files: dict = {}
+        for finding in members:
+            path = finding.get("path")
+            if isinstance(path, str) and path and path not in files:
+                files[path] = story_lines(
+                    target_root, cut, path, revision=checkpoint).as_record()
+        entries.append({
+            "finding": decided.get("location"),
+            "decided_by": decided_by,
+            "decided": decided,
+            "stages": sorted({one.get("stage") for one in members
+                              if isinstance(one.get("stage"), str)}),
+            "findings": members,
+            "files": files,
+        })
+    return {"checkpoint": checkpoint, "cut": cut, "fixes": entries}
+
+
+def _story_lines_of(entry) -> StoryLines:
+    """A file's entry in the pass record, read back as `StoryLines`."""
+    entry = entry if isinstance(entry, dict) else {}
+    problem = entry.get(READ_PROBLEM)
+    return StoryLines(
+        exists=bool(entry.get("exists")),
+        whole=bool(entry.get("whole")),
+        lines=frozenset(one for one in entry.get("lines") or ()
+                        if isinstance(one, int)),
+        problem=problem if isinstance(problem, str) else "",
+    )
+
+
+def _write_pass_record(run_dir: Path, declared: str, number: int,
+                       record: dict) -> None:
+    """Rewrite one repair pass record in place."""
+    (run_dir / repair_pass_result_file(declared, number)).write_text(
+        json.dumps(record, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def check_story_code_repairs(
+    run_dir: Path, target_root: Path, stages: list[dict], state: RunState,
+    attempt: int, stage_name: str, inspection_artifact: str | None,
+    routed_slugs=(),
+) -> str:
+    """Compare each repair resting on the story's own code against its
+    checkpoint, once the last stage owning a file of its fix has taken its
+    turn, answering "" or the files a put-back git could not make.
+
+    Called after `stage_name`'s own checks and before any suite run declared
+    on it. A fix whose last owning stage is not `stage_name`, and one already
+    checked, are left alone, so a resumed run checks nothing twice. A repair
+    that stands is committed as a commit of its own holding exactly the fix's
+    files, and only then is its decision recorded. One that does not — it
+    touched a line older than the story, or a file of its fix carries git's
+    error in `read_problem` because its story lines could not be read when the
+    record was written — is put back to the checkpoint, the repair's own
+    versions kept in the run directory, its decision refused through the seam
+    the verdict-time refusals take, the accounting amended so the finding is
+    left, and the pass record told why, so the verification the pass returns
+    to reads it. A put-back that cannot be made is answered rather than passed
+    over, so the caller stops the run naming the files: the tree would
+    otherwise carry a change the check refused. A repair version that cannot
+    be kept in the run directory is said in an event naming the path.
+    """
+    declared = repair_pass_declaration(stages).get("result")
+    live = _live_pass_record(run_dir, declared, state.repair_pass_count,
+                             state, attempt)
+    if live is None:
+        return ""
+    record = live.parsed
+    story = record.get(STORY_CODE)
+    if not isinstance(story, dict):
+        return ""
+    names = [one["name"] for one in stages]
+    checkpoint = story.get("checkpoint") or ""
+    for fix in story.get("fixes") or ():
+        if not isinstance(fix, dict) or fix.get("outcome"):
+            continue
+        owners = [one for one in fix.get("stages") or () if one in names]
+        if not owners or max(owners, key=names.index) != stage_name:
+            continue
+        files = fix.get("files") or {}
+        touched = ""
+        unread = False
+        for path, entry in files.items():
+            lines = _story_lines_of(entry)
+            unread = bool(lines.problem)
+            touched = older_line_touched(target_root, checkpoint, path, lines)
+            if touched:
+                break
+        # A file whose story lines git could not read when the record was
+        # written cannot be shown to keep the repair on them, so the fix does
+        # not stand, worded for that rather than as an older line touched.
+        cause = ("the lines the story added to a file of the fix could not be "
+                 "read, so the repair cannot be shown to stay on them"
+                 if unread else "the repair touched code older than the story")
+        decided = fix.get("decided") if isinstance(fix.get("decided"), dict) else {}
+        if not touched:
+            made = _commit_paths(
+                target_root, list(files),
+                mid_run_commit_subject(
+                    state.story_id,
+                    f"repair of {fix.get('finding')} on repair pass "
+                    f"{record.get('pass')}"),
+            )
+            fix["outcome"] = "stood"
+            fix["repair_commit"] = made.commit if made.made else ""
+            if made.problem:
+                fix["commit_problem"] = made.problem
+            _write_pass_record(run_dir, declared, state.repair_pass_count, record)
+            fix = {**fix, "checkpoint": checkpoint}
+            _story_code_repair_committed(run_dir, stage_name, fix, made)
+            _decision_recorded(
+                run_dir, str(fix.get("decided_by") or stage_name), decided,
+                checkpoint=checkpoint,
+                repair_commit=made.commit if made.made else "",
+            )
+            continue
+        kept = run_dir / STORY_CODE_UNDONE_DIR / f"pass-{record.get('pass')}"
+        for path in files:
+            source = target_root / path
+            if source.is_file():
+                destination = kept / path
+                try:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, destination)
+                except OSError as error:
+                    append_event(
+                        run_dir,
+                        f"the repair's own version of {path}, resting on this "
+                        f"story's own code for {fix.get('finding')}, could not "
+                        f"be kept at {destination.relative_to(run_dir)} in the "
+                        f"run directory before the file was put back to "
+                        f"checkpoint {checkpoint}: {error}",
+                        stage=stage_name,
+                    )
+        problem = _restore_paths(target_root, checkpoint, list(files))
+        fix["outcome"] = "undone"
+        if problem:
+            fix["reason"] = (
+                f"{cause} — {touched} — "
+                f"and putting the files of the fix back to checkpoint "
+                f"{checkpoint} failed, so the run stops naming them: {problem}"
+            )
+        else:
+            fix["reason"] = (
+                f"{cause} — {touched} — "
+                f"so every file of the fix was put back to checkpoint "
+                f"{checkpoint}, its own versions kept under "
+                f"{STORY_CODE_UNDONE_DIR}/ in the run directory, and the "
+                f"finding goes to the backlog"
+            )
+        _write_pass_record(run_dir, declared, state.repair_pass_count, record)
+        ground = (f"the lines the story added to a file of its fix could not "
+                  f"be read: {touched}" if unread else
+                  f"the repair touched older code: {touched}")
+        undone: dict = {}
+        for finding in fix.get("findings") or ():
+            if not isinstance(finding, dict):
+                continue
+            same = (finding.get("location") == decided.get("location")
+                    and finding.get("path") == decided.get("path"))
+            refused = RefusedDecision(finding, str(finding.get("stage") or ""),
+                                      finding if same or not decided else decided,
+                                      ground)
+            _decision_refused(run_dir, stage_name, refused)
+            for key in _keys_named(finding, routed_slugs):
+                undone.setdefault(key, refusal_reason(refused))
+        if inspection_artifact and undone:
+            story_inspection.record_undone_repairs(
+                run_dir, artifact=inspection_artifact, attempt=attempt,
+                undone=undone, findings=fix.get("findings") or ())
+        if problem:
+            return (f"the repair resting on this story's own code for "
+                    f"{fix.get('finding')} did not stand ({cause}) and could "
+                    f"not be put back to checkpoint {checkpoint}, so the tree "
+                    f"would carry a change the check refused — "
+                    f"{', '.join(files)}: {problem}")
+    return ""
+
+
+def checkpoint_story_code(
+    run_dir: Path, target_root: Path, stage_name: str, state: RunState,
+    routing: "RepairRouting", stage_names: list[str], base: str,
+    inspection_artifact: str | None, attempt: int, routed_slugs=(),
+) -> tuple["RepairRouting", dict | None]:
+    """Take the checkpoint a repair pass carrying a decision resting on the
+    story's own code is compared against, before any stage of it is entered.
+
+    Answers the routing the pass goes ahead with and the pass record's account
+    of the decisions it carries, or None where it carries none — in which case
+    nothing is committed and the routing is returned as it was given. Where
+    the checkpoint cannot be made, each such decision is refused, saying why,
+    with every finding of its fix, the accounting amended, and the rest of the
+    pass routes: the routing answered then carries the other findings alone,
+    and none where nothing is left.
+    """
+    fixes = story_code_fixes(routing.resolved, routed_slugs)
+    if not fixes:
+        return routing, None
+    cut = story_cut_point(target_root, base, state.branch)
+    made = (make_checkpoint(target_root, state.story_id,
+                            state.repair_pass_count + 1)
+            if cut.commit else MidRunCommit(problem=cut.reason))
+    if not made.problem:
+        _story_code_checkpointed(
+            run_dir, stage_name, [decided for decided, _ in fixes], made)
+        return routing, story_code_record(
+            target_root, cut.commit, made.commit, fixes, stage_name)
+    ground = (f"the checkpoint its repair would be compared against could not "
+              f"be made: {made.problem}")
+    taken: list[dict] = []
+    undone: dict = {}
+    for decided, members in fixes:
+        for finding in members:
+            if any(finding is one for one in taken):
+                continue
+            taken.append(finding)
+            refused = RefusedDecision(finding, str(finding.get("stage") or ""),
+                                      decided, ground)
+            _decision_refused(run_dir, stage_name, refused)
+            for key in _keys_named(finding, routed_slugs):
+                undone.setdefault(key, refusal_reason(refused))
+    if inspection_artifact and undone:
+        story_inspection.record_undone_repairs(
+            run_dir, artifact=inspection_artifact, attempt=attempt,
+            undone=undone, findings=taken)
+    remaining = [one for one in routing.resolved
+                 if not any(one is gone for gone in taken)]
+    if not remaining:
+        return RepairRouting(None, [], []), None
+    return repair_destination(remaining, _routes_of(remaining), stage_names), None
+
+
+def _routes_of(resolved) -> dict:
+    """The routing table a resolved finding list implies: each category to
+    the stage it already resolved to, so a narrowed pass re-resolves to the
+    stages it had.
+    """
+    return {one.get("category"): {"stage": one.get("stage")}
+            for one in resolved if isinstance(one, dict)}
+
+
+def roll_back_rejected_story_code(
+    run_dir: Path, target_root: Path, stages: list[dict], state: RunState,
+    attempt: int, stage_name: str, verdict: dict,
+) -> str:
+    """Put back to its checkpoint each repair resting on the story's own code
+    whose decision the verification it returned to rejects, as a commit of its
+    own, answering "" or why a roll-back git could not make stops the run.
+
+    Run after `judge_rejections` and before the clean-clone check on the same
+    verdict, so the tree that check clones no longer carries the rejected
+    change. Matched against the live repair pass record by the reading
+    `judge_rejections` matches by. A fix already rolled back is not rolled
+    back again. A rejection of a decision citing an existing source is left
+    as it was: its change is the verification's to undo.
+
+    A roll-back has two steps and the answer says which failed, naming the
+    files and git's error. Where the files could not be put back, the tree
+    would carry the change the verification rejected. Where they were put back
+    and only the roll-back's commit could not be made, they are as the
+    checkpoint held them, uncommitted, and only the commit is missing.
+    """
+    entries = verdict.get(REJECTED_DECISIONS) if isinstance(verdict, dict) else None
+    if not entries:
+        return ""
+    declared = repair_pass_declaration(stages).get("result")
+    live = _live_pass_record(run_dir, declared, state.repair_pass_count,
+                             state, attempt)
+    if live is None:
+        return ""
+    record = live.parsed
+    story = record.get(STORY_CODE)
+    if not isinstance(story, dict):
+        return ""
+    slugs = [entry.get("slug") for entry in entries
+             if isinstance(entry, dict) and isinstance(entry.get("slug"), str)]
+    checkpoint = story.get("checkpoint") or ""
+    for fix in story.get("fixes") or ():
+        if not isinstance(fix, dict) or fix.get("outcome") != "stood":
+            continue
+        if fix.get("rolled_back") is not None:
+            continue
+        decided = fix.get("decided") if isinstance(fix.get("decided"), dict) else {}
+        if not any(story_inspection.entry_names_key(decided, slug)
+                   for slug in slugs if slug):
+            continue
+        files = list((fix.get("files") or {}).keys())
+        problem = _restore_paths(target_root, checkpoint, files)
+        if problem:
+            return (f"the repair resting on this story's own code for "
+                    f"{fix.get('finding')} could not be rolled back to "
+                    f"checkpoint {checkpoint}, so the tree would carry a "
+                    f"change the verification rejected — {', '.join(files)}: "
+                    f"{problem}")
+        made = _commit_paths(
+            target_root, files,
+            mid_run_commit_subject(
+                state.story_id,
+                f"roll-back of {fix.get('finding')}, whose decision the "
+                f"verification rejected"),
+        )
+        if made.problem:
+            return (f"the files of the repair resting on this story's own code "
+                    f"for {fix.get('finding')} — {', '.join(files)} — are back "
+                    f"as checkpoint {checkpoint} held them, uncommitted, but "
+                    f"the roll-back commit could not be made: {made.problem}")
+        fix["rolled_back"] = made.commit if made.made else ""
+        _write_pass_record(run_dir, declared, state.repair_pass_count, record)
+        _story_code_rolled_back(run_dir, stage_name,
+                                {**fix, "checkpoint": checkpoint}, made)
+    return ""
 
 
 # --------------------------------------------------------------------------
@@ -12121,19 +13166,29 @@ def _named_decisions(decisions) -> list[str]:
     and a value the record did not carry is said to be missing rather than
     left blank. No decision renders nothing at all, which is what keeps the
     report of a run that recorded none what it was.
+
+    A decision resting on the story's own code rather than on an existing
+    source is told apart in its paragraph: its head says so, and a line
+    beneath its source names the code it rests on and the repair commit that
+    holds its change, so a reviewer reads that commit rather than looking for
+    a source that supports it. It takes its place in the same order as every
+    other decision. A decision citing a source is rendered as it always was.
     """
     if not decisions:
         return []
     paragraphs = [
         "Decisions this run made on the developer's behalf where its approved "
-        "plan left a choice open, each resting on a source it cites. They are "
-        "listed costliest to get wrong first and, among decisions equally "
-        "costly, least sure first:"
+        "plan left a choice open, each resting on a source it cites or on code "
+        "this story's own branch added. They are listed costliest to get "
+        "wrong first and, among decisions equally costly, least sure first:"
     ]
     for one in decisions:
+        mark = getattr(one, "rests_on_story_code", "")
         head = (f"- {_decision_text(one.finding)} — blast radius "
                 f"{_decision_text(one.blast_radius)}, confidence "
                 f"{_decision_text(one.confidence)}")
+        if mark:
+            head += " — rests on the story's own code"
         if one.rejections:
             head += " — rejected"
         lines = [
@@ -12141,8 +13196,17 @@ def _named_decisions(decisions) -> list[str]:
             f"  - Question: {_decision_text(one.question)}",
             f"  - Answer: {_decision_text(one.answer)}",
             f"  - Source: {_decision_text(one.source)}",
-            f"  - Rationale: {_decision_text(one.rationale)}",
         ]
+        if mark:
+            lines.append(
+                f"  - Rests on code this story's own branch added rather than "
+                f"on an existing source: {_decision_text(mark)}; its change is "
+                f"the repair commit "
+                f"{_decision_text(getattr(one, 'repair_commit', ''))}, made "
+                f"on top of the checkpoint "
+                f"{_decision_text(getattr(one, 'checkpoint', ''))}"
+            )
+        lines.append(f"  - Rationale: {_decision_text(one.rationale)}")
         for reason in one.rejections:
             said = " ".join(str(reason).split())
             lines.append(
@@ -14702,8 +15766,39 @@ def run_story(
                 claim_artifact,
                 resolved_base,
                 story_id,
+                branch=state.branch,
             )
             _claim_support_recorded(run_dir, name, claim_artifact, supported)
+
+        # A repair resting on the story's own code is compared against the
+        # checkpoint taken before its pass once the last stage owning a file of
+        # its fix has taken its turn — here, after that stage's own checks, the
+        # revert check among them, and before the suite next runs on the tree.
+        # It does nothing on a stage the live repair pass record names no such
+        # fix for, and nothing for a fix it has already checked, so a run
+        # carrying no such decision is untouched and a resumed run checks
+        # nothing twice. A fix whose story lines git could not read when the
+        # pass record was written does not stand, as one touching older code
+        # does not. A repair that stands or is put back escalates nothing; a
+        # put-back git cannot make — a checkpoint version git could not read
+        # among them — stops the run naming the files, as a roll-back git
+        # cannot make does, because the tree would otherwise carry a change
+        # the check refused.
+        inspected_by = inspection_declaration(stages).get("result")
+        not_put_back = check_story_code_repairs(
+            run_dir, target_root, stages, state, attempt, name, inspected_by,
+            story_inspection.findings_slugs(run_dir, inspected_by, attempt)
+            if inspected_by else (),
+        )
+        if not_put_back:
+            return _escalate(
+                run_dir,
+                state,
+                not_put_back,
+                target_root=target_root,
+                harness_root=harness_root,
+                duration_seconds=elapsed(),
+            )
 
         # The suite run a stage declares, run here because the stage that
         # authors validation cannot run a command longer than its own turn. It
@@ -14964,8 +16059,27 @@ def run_story(
             # bounds accepted: the finding and every finding sharing its
             # routed slug leave the pass, and each is one event. It is not a
             # malformed verdict — the verdict is not sent back for a source —
-            # and nothing here escalates.
-            extensions = decision_check(extensions, routes, routed_named)
+            # and nothing here escalates. A decision marked as resting on the
+            # story's own code is refused through the same seam where its
+            # repair could never stand — no cut point, a file of its fix git
+            # could not read against the cut, a file of its fix holding no
+            # line the story added, or another finding of the verdict naming
+            # a file of the fix — read against the commit the
+            # story branch was cut from, which is established only where a
+            # finding carries the mark.
+            story_code = None
+            if any(story_code_mark(decision_of(one)) is not None
+                   for one in repairable_as_written):
+                cut = story_cut_point(target_root, resolved_base, state.branch)
+                story_code = StoryCode(
+                    cut=cut.commit,
+                    reason=cut.reason,
+                    lines=lambda path, root=target_root, at=cut.commit: (
+                        story_lines(root, at, path)),
+                    findings=tuple(repairable_as_written),
+                )
+            extensions = decision_check(extensions, routes, routed_named,
+                                        story_code=story_code)
             for refused in extensions.refused:
                 if isinstance(refused, RefusedDecision):
                     _decision_refused(run_dir, name, refused)
@@ -15123,6 +16237,33 @@ def run_story(
             rejected = judge_rejections(
                 run_dir, name, stages, state, attempt, verdict, routed_named
             )
+            # The exception to the paragraph above: a rejected decision that
+            # rests on the story's own code is rolled back here, by the
+            # coordinator, to the checkpoint taken before its repair pass, as a
+            # commit of its own — before the clean-clone check runs on this
+            # verdict, so the tree it clones no longer carries the change. The
+            # coordinator can undo it because the checkpoint says exactly what
+            # the tree was. A roll-back git cannot make stops the run naming
+            # the files and saying which step failed: where the files could
+            # not be put back, the tree would carry the change the
+            # verification rejected; where they were put back and only the
+            # roll-back's commit could not be made, they are as the checkpoint
+            # held them and only the commit is missing. A rejection of a
+            # decision citing an existing source is left to the verification,
+            # as before.
+            unrolled = roll_back_rejected_story_code(
+                run_dir, target_root, stages, state, attempt, name, verdict
+            )
+            if unrolled:
+                return _escalate(
+                    run_dir,
+                    state,
+                    unrolled,
+                    target_root=target_root,
+                    harness_root=harness_root,
+                    duration_seconds=elapsed(),
+                    verifier_outcome=verdict.get("status"),
+                )
             routed_slugs: tuple = ()
             # What the accounting is told about this verdict, gathered once
             # and handed to both calls below — this one, and the repair
@@ -15495,8 +16636,23 @@ def run_story(
                     # branches on and the record of an abandonment is decided
                     # by, so all three agree about what a spent allowance is.
                     repair_budget = pass_budget(repair)
-                    if pass_allowance_spent(repair, repairable,
-                                            state.repair_pass_count):
+                    spent = pass_allowance_spent(repair, repairable,
+                                                 state.repair_pass_count)
+                    # A pass carrying an accepted decision resting on the
+                    # story's own code has its checkpoint taken here — after
+                    # the clean-clone check on this verdict and before the pass
+                    # record is written, so the record can name it — and a
+                    # checkpoint git cannot make refuses that decision while
+                    # the rest of the pass routes. A pass carrying no such
+                    # decision makes no commit and is routed exactly as before.
+                    story_code_entry = None
+                    if not spent:
+                        routing, story_code_entry = checkpoint_story_code(
+                            run_dir, target_root, name, state, routing,
+                            stage_names, resolved_base, declared_inspection,
+                            attempt, routed_named,
+                        )
+                    if spent:
                         _repair_pass_recorded(
                             run_dir, name, repairable, repair_budget
                         )
@@ -15534,7 +16690,7 @@ def run_story(
                                     abandoned={**abandoned, **left},
                                     **accounting_facts,
                                 )
-                    else:
+                    elif routing.resolved:
                         state.repair_pass_count += 1
                         clean_clone_checked = bool(artifact)
                         carrying_decisions = [
@@ -15553,8 +16709,11 @@ def run_story(
                                 routing.stage,
                                 clean_clone_checked=clean_clone_checked,
                                 decided=bool(carrying_decisions),
+                                story_code=story_code_entry is not None,
                             ),
                         }
+                        if story_code_entry is not None:
+                            record[STORY_CODE] = story_code_entry
                         (
                             run_dir
                             / repair_pass_result_file(
@@ -15569,11 +16728,15 @@ def run_story(
                         # the pass runs back into.
                         state.guidance_in_force = []
                         save_state(run_dir, state)
+                        # The findings the pass carries: the verdict's, less
+                        # any a checkpoint that could not be made refused.
                         _repair_pass_routed(
                             run_dir,
                             name,
                             routing.stage,
-                            repairable,
+                            repairable
+                            if len(routing.resolved) == len(repairable)
+                            else routing.resolved,
                             state.repair_pass_count,
                             repair_budget,
                             routed_slugs,
@@ -15586,9 +16749,13 @@ def run_story(
                         # a run resumed inside this pass re-enters at the saved
                         # stage without routing again, so it records nothing
                         # twice. The verification the pass returns to is handed
-                        # the decision in the record just written.
+                        # the decision in the record just written. A decision
+                        # resting on the story's own code is not recorded here:
+                        # it is recorded only once its repair has been compared
+                        # against the checkpoint and stood.
                         for finding in carrying_decisions:
-                            _decision_recorded(run_dir, name, finding)
+                            if story_code_mark(decision_of(finding)) is None:
+                                _decision_recorded(run_dir, name, finding)
                         # The fixes this pass carries, noted here and recorded
                         # as started once the stage it enters passes the run
                         # ceiling check — not before, so a pass the ceiling

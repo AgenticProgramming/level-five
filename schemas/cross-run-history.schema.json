@@ -248,7 +248,7 @@
     },
     "decision-log.jsonl": {
       "type": "array",
-      "description": "One record per decision a run made and one per decision it rejected: the ledger of the choices a run made where its approved plan was silent and an existing source settled the question. Written to decision-log.jsonl under the segment of the history directory named for the story whose run made the record, one JSON object per line, appended as each decision is made and as each rejection is judged. A decision is recorded where the repair pass carrying it is routed, and nowhere else: a decision whose pass a spent allowance refused, one a correction pass deferred, and one the coordinator refused for naming no source record nothing here, and a run resumed inside the pass records nothing twice, because a resume re-enters at the saved stage without routing again. A rejection is a record of its own — the verification the pass returned to rejected the decision, and the line says which decision and why — and the decision's own record is never rewritten, so the log is append-only in the sense the book's decision ledger is. The two are told apart by their fields, since the kind is not projected: a decision record carries answer, source, rationale, confidence and blast_radius, and a rejection record carries rejection. Unlike the logs beside it, a record here carries the decision's own words rather than counts — the exception the top-level description states, because once the run directory is deleted nothing else holds them and a reviewer reading the decisions after the run is the reason the log exists. Nothing routes on any field here, confidence and blast_radius included: they are recorded so a reviewer can read the risky decisions first.",
+      "description": "One record per decision a run made and one per decision it rejected: the ledger of the choices a run made where its approved plan was silent and an existing source settled the question, or where the choice was about code the story's own branch added. Written to decision-log.jsonl under the segment of the history directory named for the story whose run made the record, one JSON object per line, appended as each decision is made and as each rejection is judged. A decision citing an existing source is recorded where the repair pass carrying it is routed, and nowhere else. A decision resting on the story's own code is recorded only once its repair has been compared against the checkpoint taken before its pass and stood, and after the commit holding that repair is made, where one is made; its record carries rests_on_story_code and checkpoint beside the decision's words, and repair_commit where that commit was made, and a decision citing a source carries none of the three. A repair that touched older code is put back to the checkpoint and records nothing here. Beyond that: a decision whose pass a spent allowance refused, one a correction pass deferred, and one the coordinator refused for naming no source record nothing here, and a run resumed inside the pass records nothing twice, because a resume re-enters at the saved stage without routing again. A rejection is a record of its own — the verification the pass returned to rejected the decision, and the line says which decision and why — and the decision's own record is never rewritten, so the log is append-only in the sense the book's decision ledger is. The two are told apart by their fields, since the kind is not projected: a decision record carries answer, source, rationale, confidence and blast_radius, and a rejection record carries rejection. Unlike the logs beside it, a record here carries the decision's own words rather than counts — the exception the top-level description states, because once the run directory is deleted nothing else holds them and a reviewer reading the decisions after the run is the reason the log exists. Nothing routes on any field here, confidence and blast_radius included: they are recorded so a reviewer can read the risky decisions first.",
       "items": {
         "type": "object",
         "required": ["story_id", "timestamp", "finding", "question"],
@@ -287,7 +287,7 @@
           },
           "source": {
             "type": "string",
-            "description": "The existing source that settles the question — a repository standard, a configured architecture document, or the place in the codebase that already solves the same problem — so a reviewer can open it and check the decision against it. On a decision record alone."
+            "description": "The existing source that settles the question — a repository standard, a configured architecture document, or the place in the codebase that already solves the same problem — so a reviewer can open it and check the decision against it; for a decision resting on the story's own code, the words naming the new code the choice builds on. On a decision record alone."
           },
           "rationale": {
             "type": "string",
@@ -306,6 +306,18 @@
           "rejection": {
             "type": "string",
             "description": "Why the verification the decided repair returned to rejected the decision, in its own words. On a rejection record alone."
+          },
+          "rests_on_story_code": {
+            "type": "string",
+            "description": "The decision's mark that it rests on code this story's own branch added rather than on an existing source, in the verdict's own words. On the record of such a decision alone, so a reviewer reads its repair commit rather than looking for a source that supports it; absent on a decision citing a source."
+          },
+          "checkpoint": {
+            "type": "string",
+            "description": "The commit of the tree the coordinator made before the repair pass carrying a decision resting on the story's own code was entered, which the repair was compared against. On the record of such a decision alone."
+          },
+          "repair_commit": {
+            "type": "string",
+            "description": "The commit holding exactly the files of the repair a decision resting on the story's own code made, made before the decision was recorded. On the record of such a decision alone, and absent where no such commit was made: nothing in the fix's files differed from what was already committed, or git could not make the commit and the repair landed in a later one."
           }
         }
       }

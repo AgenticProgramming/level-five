@@ -671,6 +671,12 @@ OPTIONAL_FIELDS = {
     # decision's own words, which the decision log keeps.
     "finding", "question", "answer", "source", "rationale", "confidence",
     "blast_radius", "rejection",
+    # A decision resting on the story's own code rather than on an existing
+    # source: its mark, on the entry recording it once its repair stood, and
+    # the checkpoint the repair was compared against and the commit holding
+    # the repair, on that entry and on the checkpoint, repair-commit and
+    # roll-back entries.
+    "rests_on_story_code", "checkpoint", "repair_commit",
 }
 
 
