@@ -44,10 +44,18 @@ renamed or removed can still be planned. A kind the list neither declares nor
 records as replaced is refused as any unknown kind is, and the refusal adds
 how to record it as a name a current kind replaced, naming the list's file.
 
-**The brief is a plan-time input only.** Nothing here writes it anywhere,
-stores it or reads it back, and no coordinator, run, resume or sweep path
-reaches this module: the only trace of a brief after the planning session is
-its key in the story's description, as prose.
+**The question is asked in one place, for two callers.** `_ask` runs it and
+checks the envelope; the plan-time `fetch` reads the whole brief out of the
+answer and validates it, and `resolve` — what `story_lookup` calls when
+`l5-run` or `l5-status` is given a key — reads only the canonical key and the
+display label. The fetch refuses on every failure; the resolution never does,
+and answers the key as typed with the reason the command could not resolve it.
+
+**The brief itself is a plan-time input only.** Nothing here writes the brief
+anywhere, stores it or reads it back, and no coordinator, run, resume or sweep
+path reaches this module. What survives the planning session is the canonical
+key and label `l5-plan` records on the artifact; `story_lookup` asks the
+question again only to resolve a typed key to that canonical key.
 """
 from __future__ import annotations
 
@@ -78,11 +86,120 @@ class Fetched:
 
     brief: dict | None = None
     reason: str = ""
+    key: str = ""
+    label: str = ""
 
     @property
     def fetched(self) -> bool:
         """Whether there is a brief to plan from."""
         return self.brief is not None
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """What a typed key resolves to: the canonical key and a display label.
+
+    `key` is the canonical key the command answered, or the key as typed where
+    it answered none; `label` is the display label it answered, or empty.
+    `reason` says why a configured command could not resolve the key, and is
+    empty where it did and where no command is configured at all — a target
+    that configures none is answered silently with the key as typed.
+    """
+
+    key: str
+    label: str = ""
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class _Answer:
+    """The one ask's outcome: the checked document, or why there is none."""
+
+    document: dict | None = None
+    reason: str = ""
+    configured: bool = True
+
+
+def _ask(key: str, config: dict, target_root: Path | None,
+         harness_root: Path | None) -> _Answer:
+    """Ask the configured command the fetch question about `key`, once.
+
+    The one place the question is asked: the settings resolved, the command
+    run under its bound, its stdout read as one JSON document and held to the
+    fetched-brief envelope. Raises on nothing.
+    """
+    settings, problem = filed_query.resolve_settings(config)
+    if problem:
+        return _Answer(
+            reason=f"the configuration a fetch runs under was refused: {problem}"
+        )
+    if settings is None:
+        return _Answer(
+            reason=(
+                f"no {filed_query.COMMAND_KEY} is configured, so there is no "
+                "command to ask what is filed under that key"
+            ),
+            configured=False,
+        )
+    question = json.dumps({"key": key}, sort_keys=True)
+    text, problem = filed_query.run_bounded(settings, question, target_root)
+    if text is None:
+        return _Answer(reason=problem)
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError as error:
+        return _Answer(reason=(
+            "the command's stdout is not a single JSON document, so nothing "
+            f"was read from it: {error}. Diagnostics belong on stderr; stdout "
+            "carries the document and nothing else"
+        ))
+    # A shape that cannot be loaded is refused naming the file, and never as
+    # the answer being malformed: nothing has been judged against it.
+    envelope, unreadable = schema_validator.load_schema_or_reason(
+        ENVELOPE_SCHEMA, harness_root
+    )
+    if envelope is None:
+        return _Answer(reason=unreadable)
+    problems = schema_validator.validate(document, envelope)
+    if problems:
+        return _Answer(reason=(
+            "the command's answer does not satisfy the fetched-brief schema: "
+            + "; ".join(problems)
+        ))
+    return _Answer(document=document)
+
+
+def _answered(document: dict, field: str) -> str:
+    """A string field of the answer, or the empty string where it has none."""
+    value = document.get(field)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def resolve(key: str, config: dict, target_root: Path | None = None,
+            harness_root: Path | None = None) -> Resolved:
+    """The canonical key and label `key` resolves to, asked once and bounded.
+
+    Never refuses: where no command is configured the key is answered as typed
+    and nothing more is said, and where a configured command cannot answer —
+    its settings refused, it failed, ran past its bound, answered unreadably,
+    or answered without a key — the key is answered as typed with the reason.
+    The key is compared, never interpreted: whatever the command answers is
+    the canonical key.
+    """
+    typed = str(key)
+    if not typed.strip():
+        return Resolved(typed)
+    answer = _ask(typed, config, target_root, harness_root)
+    if answer.document is None:
+        return Resolved(typed, "", answer.reason if answer.configured else "")
+    canonical = _answered(answer.document, "key")
+    label = _answered(answer.document, "label")
+    if not canonical:
+        return Resolved(typed, label, (
+            "the command answered without a key, so the key could not be "
+            "resolved to the one the tracker records"
+        ))
+    return Resolved(canonical, label, "")
 
 
 def _refused(reason: str) -> Fetched:
@@ -122,45 +239,10 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
             "no brief key was given, and an empty key names nothing to fetch"
         )
 
-    settings, problem = filed_query.resolve_settings(config)
-    if problem:
-        return _refused(
-            f"the configuration a fetch runs under was refused: {problem}"
-        )
-    if settings is None:
-        return _refused(
-            f"no {filed_query.COMMAND_KEY} is configured, so there is no "
-            "command to ask what is filed under that key"
-        )
-
-    question = json.dumps({"key": key}, sort_keys=True)
-    text, problem = filed_query.run_bounded(settings, question, target_root)
-    if text is None:
-        return _refused(problem)
-
-    try:
-        document = json.loads(text)
-    except json.JSONDecodeError as error:
-        return _refused(
-            "the command's stdout is not a single JSON document, so nothing "
-            f"was read from it: {error}. Diagnostics belong on stderr; stdout "
-            "carries the document and nothing else"
-        )
-
-    # A shape that cannot be loaded, or a list of kinds that cannot, is
-    # refused naming the file, and never as the answer or the brief being
-    # malformed: nothing has been judged against it.
-    envelope, unreadable = schema_validator.load_schema_or_reason(
-        ENVELOPE_SCHEMA, harness_root
-    )
-    if envelope is None:
-        return _refused(unreadable)
-    problems = schema_validator.validate(document, envelope)
-    if problems:
-        return _refused(
-            "the command's answer does not satisfy the fetched-brief schema: "
-            + "; ".join(problems)
-        )
+    answer = _ask(key, config, target_root, harness_root)
+    if answer.document is None:
+        return _refused(answer.reason)
+    document = answer.document
 
     brief = document.get("brief")
     if brief is None:
@@ -220,7 +302,12 @@ def fetch(key: str, config: dict, target_root: Path | None = None,
     if undefined:
         return _refused(undefined)
 
-    return Fetched(brief=brief, reason="")
+    return Fetched(
+        brief=brief,
+        reason="",
+        key=_answered(document, "key") or key,
+        label=_answered(document, "label"),
+    )
 
 
 def workflow_problem(brief: dict, harness_root: Path | None = None) -> str:
@@ -254,9 +341,10 @@ def render(brief: dict, key: str) -> str:
     brief rather than written at a call site.
 
     The key is carried into it with the instruction to record it in the story's
-    description, which is the whole of the traceability this adds: the brief is
-    not written into the artifact, not stored and not re-read, so its key as
-    prose is the only trace of it that survives the session.
+    description, as prose a reader can follow. The brief itself is not written
+    into the artifact, stored or re-read; what traces the story to it is the
+    canonical key and label `l5-plan` records on the artifact once the plan is
+    approved, which `l5-run` and `l5-status` find the story by.
     """
     lines = [brief["title"], "", brief["body"]]
 

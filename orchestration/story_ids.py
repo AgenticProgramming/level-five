@@ -32,6 +32,29 @@ import story_coordinator
 #: composes a branch name from and the shape a story artifact is named with.
 STORY_NUMBER = re.compile(r"story-(\d+)$")
 
+
+def format_story_id(number: int) -> str:
+    """The story id for a story number, in the one format ids are written in.
+
+    The reservation writes every id it claims through this, and `story_id_of`
+    reads `--story`'s value back into it, so a number typed on the command line
+    and an id the reservation claimed are spelled one way.
+    """
+    return f"story-{number:03d}"
+
+
+def story_id_of(value: str) -> str | None:
+    """The story id `value` names, or None where it names none.
+
+    Both a story number (`239`) and a story id (`story-239`) name the same
+    story; anything else is not a story id and is answered with None, so a
+    caller refuses it rather than guessing.
+    """
+    text = str(value).strip()
+    match = STORY_NUMBER.match(text)
+    digits = match.group(1) if match else (text if text.isdigit() else "")
+    return format_story_id(int(digits)) if digits else None
+
 #: How many ids one invocation may try to claim before it gives up. A refused
 #: claim means somebody else took that id, so the next one is tried; a bound
 #: exists because a remote refusing every claim for some reason other than the
@@ -220,7 +243,7 @@ def reserve(
     """
     candidate = highest_known(target_root, config) + 1
     if not remote:
-        story_id = f"story-{candidate:03d}"
+        story_id = format_story_id(candidate)
         return Reservation(
             story_id,
             story_coordinator.story_branch(config, story_id),
@@ -231,14 +254,14 @@ def reserve(
         )
     refusals: list[str] = []
     for attempt in range(1, maximum + 1):
-        story_id = f"story-{candidate:03d}"
+        story_id = format_story_id(candidate)
         branch = story_coordinator.story_branch(config, story_id)
         made, detail = claim(target_root, remote, branch, start_point)
         if made:
             return Reservation(story_id, branch, remote, True, attempts=attempt)
         refusals.append(f"{story_id}: {detail}")
         candidate += 1
-    story_id = f"story-{candidate - 1:03d}"
+    story_id = format_story_id(candidate - 1)
     return Reservation(
         story_id,
         story_coordinator.story_branch(config, story_id),

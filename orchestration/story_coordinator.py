@@ -1400,6 +1400,17 @@ WHOLE_STORY_ESTIMATE_MINIMUM = 3
 #: drag a median down.
 COMPLETED_EXECUTION_STATUS = "completed"
 
+#: The recorded run statuses `l5-run` continues when a developer runs the story
+#: again: an escalated run is re-entered and a paused one continued. Declared
+#: once, and read by `run_story`'s clean-tree check, which refuses a run or a
+#: resume of a run in these statuses over uncommitted work, and by
+#: `story_picker`, which offers exactly the stories in these statuses beside
+#: the ones waiting for approval or approved and not yet run. The resume
+#: decision itself spells the statuses it branches on and does not read this.
+#: A run recorded as running is continued too after a crash, but nothing local
+#: tells it from a run still going, so it is not offered from a list.
+CONTINUED_RUN_STATUSES = ("escalated", "paused")
+
 #: The fixed operation names for the checks and the inspection. A stage's
 #: operation is its own name, so it is not spelled here.
 CLEAN_CLONE_OPERATION = "clean-clone"
@@ -2428,6 +2439,7 @@ def append_event(
     invocations: int | None = None,
     dedupe_ran: bool | None = None,
     inspection_made: bool | None = None,
+    min_severity: int | None = None,
     routed: int | None = None,
     acted_on: int | None = None,
     abandoned: int | None = None,
@@ -2528,6 +2540,14 @@ def append_event(
         # record zero findings, which is indistinguishable from one that looked
         # and found nothing.
         "inspection_made": inspection_made,
+        # The severity floor an inspection ran under, or the floor a filing at
+        # a run's completion applied: the one value its bounds resolved, which
+        # the Inspector was told and the filing applied. Omitted when absent
+        # on the same terms as the counts above, and absent is an inspection
+        # or a filing that resolved no floor — bounds refused, nothing in
+        # scope, an inspection that could not run — rather than a default
+        # nobody resolved.
+        "min_severity": min_severity,
         # The accounting after a verdict: how many findings the pre-stage
         # inspection routed to the story, and how many of those the verdict
         # acted on. On the same omitted-when-None terms as the counts above;
@@ -3348,7 +3368,10 @@ def fetch_story_branch(
     A plan is pushed from the worktree it was written in and that worktree is
     removed when its run offer is declined, so a story's artifact is routinely
     on its branch on the remote and in no tree here. Fetching it is what makes
-    `l5-run <story-id>` work from a clone that has never seen the story.
+    `l5-run --story <story-id>` work from a clone that has never seen the
+    story. A brief key given to `l5-run` finds only the stories this clone
+    knows, so a story planned elsewhere and never fetched is reached by
+    `--story`, which takes this path.
 
     It reports whether the branch resolves afterwards *and* why it could not
     ask, in the shape `refresh_base` uses: a spawn the platform refused, a
@@ -4235,8 +4258,10 @@ def inspection_artifacts(
     names: list[str] = []
     # The accounting artifact travels with the findings record it accounts
     # for, and for the same reason: its presence is what says an attempt was
-    # accounted, so one left behind would have the next entry's attempt 1
-    # account nothing for findings it routed. The held artifact travels with
+    # accounted, so one left behind would have the next entry's first verdict
+    # of attempt 1 taken for a later verdict, amending the previous entry's
+    # record and counting as acted on a finding that record said nothing of
+    # and the verdict left unnamed. The held artifact travels with
     # both, because the filing at completion files the highest attempt that
     # holds one, and one left behind would have a resumed run file the
     # previous entry's reading of a tree it no longer has.
@@ -5421,6 +5446,43 @@ def _suite_rerun_started(
     )
 
 
+#: The brief key and label the story each run directory belongs to records,
+#: read from the run's one reading of its artifact and keyed by the resolved
+#: run directory. It holds the recorded fields and never a name: a line that
+#: names the story composes the name from them, through `story_named`, at the
+#: moment it is printed. Keyed by run directory rather than story id, so a
+#: line about a run this process never started — a run directory nothing
+#: established — finds nothing and names the story by its number alone,
+#: rather than by the key another run of the same id recorded.
+_recorded_briefs: dict[str, tuple[str, str]] = {}
+
+
+def set_recorded_brief(run_dir: Path, story: dict | None) -> None:
+    """Hold the brief key and label `story` records, for `run_dir`'s lines.
+
+    Established once per run, from the run's one reading of its artifact, so
+    the lines a run prints from functions that are handed only its run
+    directory and its story id still name the story brief-first.
+    """
+    _recorded_briefs[str(Path(run_dir).resolve())] = (
+        brief_key.key_of(story), brief_key.label_of(story)
+    )
+
+
+def story_named(run_dir: Path, story_id: str) -> str:
+    """The story `run_dir` belongs to, named as every line names it.
+
+    Composed by `brief_key.story_name` from the fields `set_recorded_brief`
+    holds for that run directory; the number alone where none are held.
+    Raises on nothing.
+    """
+    try:
+        key, label = _recorded_briefs.get(str(Path(run_dir).resolve()), ("", ""))
+    except (OSError, RuntimeError, TypeError):
+        key, label = "", ""
+    return brief_key.story_name(story_id, key, label)
+
+
 def inspection_started(run_dir: Path, story_id: str, scope_files: int,
                        *, retrying: bool = False) -> None:
     """Announce an inspection invocation, before the invocation is made.
@@ -5454,11 +5516,12 @@ def inspection_started(run_dir: Path, story_id: str, scope_files: int,
     invocation rather than a remainder of the first: what the wait is worth is
     what it was worth a moment ago.
     """
+    named = story_named(run_dir, story_id)
     began = (
-        f"the inspection of what {story_id} changed produced no findings "
+        f"the inspection of what {named} changed produced no findings "
         f"file; inspecting it again, over {scope_files} file(s)"
     ) if retrying else (
-        f"inspecting what {story_id} changed, over {scope_files} file(s)"
+        f"inspecting what {named} changed, over {scope_files} file(s)"
     )
     append_event(
         run_dir,
@@ -11822,6 +11885,17 @@ def paused_story(subject: str) -> str | None:
     return match.group("story_id") if match else None
 
 
+def resume_command(story_id: str) -> str:
+    """The `l5-run` command a run's own texts name to continue it.
+
+    Composed by `brief_key.run_arguments`, the one composition of the arguments
+    that name a story to `l5-run`. The coordinator reads no other story, so it
+    cannot know whether a brief key is carried by one story alone, and names the
+    story by `--story` and its id, which always reaches exactly this story.
+    """
+    return " ".join(["l5-run", *brief_key.run_arguments(story_id)])
+
+
 def login_continuation(story_id: str) -> str:
     """What a login pause tells a developer to do, worded once.
 
@@ -11831,7 +11905,7 @@ def login_continuation(story_id: str) -> str:
     """
     return (
         f"log in again, or replace the token runs are given, then run "
-        f"`l5-run {story_id}` to continue the run from the stage it paused "
+        f"`{resume_command(story_id)}` to continue the run from the stage it paused "
         f"at; to stop this happening mid-run, see {LOGIN_GUIDANCE}"
     )
 
@@ -11884,7 +11958,7 @@ def pause_commit_message(
         f"\n"
         f"Nothing about the work has been rejected. No stage failed, no "
         f"verifier judged it, and no attempt was spent: the invocation did "
-        f"not run. Running `l5-run {state.story_id}` again resumes this run "
+        f"not run. Running `{resume_command(state.story_id)}` again resumes this run "
         f"at stage {stage}, with every counter exactly where it is now.\n"
         f"\n"
         f"Paused because: {reason}\n"
@@ -12135,7 +12209,7 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     # this block says the same split so the developer is not sent to change
     # something the resume itself is about to restore.
     blocks.append(
-        f"`l5-run {state.story_id}` resumes this run at the stage it stopped "
+        f"`{resume_command(state.story_id)}` resumes this run at the stage it stopped "
         f"at ({state.current_stage}); `--stage <stage>` overrides that and "
         f"enters somewhere else. A run stopped because its retries were spent, "
         f"its self-route budget was spent, or a cost ceiling was reached "
@@ -12333,8 +12407,8 @@ def _resume_refusal(
 ) -> str:
     reason = escalation_reason(run_dir)
     lines = [
-        f"{state.story_id} escalated at stage {state.current_stage} and nothing "
-        f"establishable has changed since:",
+        f"{story_named(run_dir, state.story_id)} escalated at stage "
+        f"{state.current_stage} and nothing establishable has changed since:",
         *(f"  - {item}" for item in evidence),
     ]
     if reason:
@@ -13060,7 +13134,8 @@ def set_aside_interrupted_inspection(
     *,
     paused_at: str | None = None,
 ) -> list[str]:
-    """Set aside the inspection records of the attempt a paused run resumes.
+    """Set aside the inspection records of the attempt a paused run resumes,
+    unless a verdict of that attempt is already on record.
 
     A pause may land while the stage the inspection precedes is being run, or
     while the inspection's own agent call is being made — a lapsed login loses
@@ -13068,29 +13143,46 @@ def set_aside_interrupted_inspection(
     says the inspection could not be made. The once-per-attempt rule is
     decided by the record being there, so a resume that left it would hand the
     stage a reading it may never have had. So where the stage the run paused
-    at, or the stage it now resumes at, declares an inspection, that attempt's
-    records are moved aside here and the inspected stage's next entry inspects
-    again.
+    at, or the stage it now resumes at, declares an inspection, and no verdict
+    of the attempt has been recorded yet, that attempt's records are moved
+    aside here and the inspected stage's next entry inspects again.
+
+    Where the attempt's decisions record — the accounting a verdict writes,
+    named by `story_inspection.accounting_artifact_file` — is present, the
+    records are kept where they are and nothing is made again. The inspection
+    runs only on the inspected stage's first entry of an attempt, before any
+    verdict, so a decisions record on hand means that inspection finished
+    before the first verdict and the pause cannot have cut it off: the pause
+    landed on a later look, the one a correction or repair pass returns to.
+    Setting the records aside there would lose every decision the earlier
+    verdicts made, because the next verdict would be taken for the attempt's
+    first. Kept, the resumed look sees exactly what it would have seen without
+    the pause. Where no decisions record exists, no decision is on record, so
+    setting the records aside loses nothing that was not already lost.
 
     Either stage is enough, and both count for a reason. The stage it paused
     at is where the interrupted call may have been made: a run paused there
     and resumed earlier with `--stage` runs forward within the same attempt
     and would otherwise reach that stage and find the interrupted record. The
     stage it resumes at is where execution re-enters: a run resumed at an
-    inspected stage from a pause elsewhere is inspected afresh there, as it
-    always was. `--stage` decides only where execution re-enters, which is how
-    the escalated resume already treats it. `paused_at` is the stage
+    inspected stage from a pause elsewhere is inspected afresh there. Both
+    are subject to the same rule about the decisions record, so a run paused
+    after a verdict and resumed earlier with `--stage` reaches the inspected
+    stage with the findings record from before the pause, as an unpaused
+    later look has. `--stage` decides only where execution re-enters, which is
+    how the escalated resume already treats it. `paused_at` is the stage
     `state.json` recorded before any override; a caller that passes none — the
     in-place wait, which applies no override — has the two stages agree.
 
-    What is moved is decided by where the run stands — the stage it paused
-    at, the stage it resumes at, and the attempt it is on — and by the
+    What is moved, or kept, is decided by where the run stands — the stage it
+    paused at, the stage it resumes at, and the attempt it is on — and by the
     records' names, through `inspection_artifacts`, the same set an escalated
-    resume carries; nothing here reads what any record says, so the
-    inspection still supplies and never decides. Nothing is deleted: the
-    records are kept beneath `set_aside_dir`, which nothing reads. Where
-    neither stage declares an inspection, and where the attempt has no
-    records yet, nothing is set aside and nothing is said.
+    resume carries, and whether the decisions record is among them; nothing
+    here opens or reads what any record says, so the inspection still
+    supplies and never decides. Nothing is deleted: records set aside are kept
+    beneath `set_aside_dir`, which nothing reads. Where neither stage declares
+    an inspection, and where the attempt has no records yet, nothing is set
+    aside, nothing is kept and nothing is said; otherwise a note says which.
 
     A move that fails raises, so the run stops loudly before the stage runs
     rather than letting the stage read the interrupted record.
@@ -13102,8 +13194,22 @@ def set_aside_interrupted_inspection(
         inspected = paused_stage
     else:
         return []
-    names = inspection_artifacts(run_dir, stages, state.retry_count + 1)
+    attempt = state.retry_count + 1
+    names = inspection_artifacts(run_dir, stages, attempt)
     if not names:
+        return []
+    decisions = story_inspection.accounting_artifact_file(
+        inspection_declaration(stages)["result"], attempt
+    )
+    if (run_dir / decisions).is_file():
+        append_event(
+            run_dir,
+            f"kept the inspection records of attempt {attempt}: "
+            f"{', '.join(names)}; a verdict of the attempt is on record in "
+            f"{decisions}, so the inspection is not made again before "
+            f"{inspected} runs",
+            stage=state.current_stage,
+        )
         return []
     destination = _next_set_aside_dir(run_dir)
     moved = move_entry_artifacts(run_dir, names, destination)
@@ -13111,7 +13217,7 @@ def set_aside_interrupted_inspection(
         append_event(
             run_dir,
             f"set aside the inspection records of attempt "
-            f"{state.retry_count + 1} in "
+            f"{attempt} in "
             f"{destination.relative_to(run_dir)}: "
             f"{', '.join(moved)}; the inspection is made again before "
             f"{inspected} runs",
@@ -13147,9 +13253,13 @@ def resume_from_capacity(
     allowance survives the pause exactly as the retry count does.
 
     It moves one thing, and only where the stage the run paused at or the
-    stage it resumes at declares an inspection: that attempt's inspection
-    records, set aside by `set_aside_interrupted_inspection` so the inspection
-    is made again before the inspected stage next runs. `paused_at` is the
+    stage it resumes at declares an inspection and no verdict of the attempt
+    is on record yet: that attempt's inspection records, set aside by
+    `set_aside_interrupted_inspection` so the inspection is made again before
+    the inspected stage next runs. Where the attempt's decisions record is
+    already present the pause landed after a verdict, the inspection had
+    finished, and the records stay where they are, so every decision the
+    earlier verdicts made carries through the pause. `paused_at` is the
     stage `state.json` recorded before a `--stage` override replaced it, and
     defaults to the stage being resumed, which is what the in-place wait has.
     Which kind of pause it was is not known here and is not needed — a fresh
@@ -13951,11 +14061,12 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # Nothing branches on the result: the return below is 0 whatever it found,
     # and a story carrying no brief key or a target configuring no command
     # invokes nothing and says nothing.
+    named = brief_key.story_name_of(state.story_id, story)
     if push is None or not push.may_announce:
         if item_status_would_be_sent(story, config or {}):
             print(
                 f"item status {item_update.READY_TO_MERGE} was withheld for "
-                f"{state.story_id}: {_withheld_because(push, state.branch)}",
+                f"{named}: {_withheld_because(push, state.branch)}",
                 file=sys.stderr,
             )
         return 0
@@ -13964,11 +14075,10 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     )
     if moved is not None:
         print(
-            f"item status {item_update.READY_TO_MERGE} sent for "
-            f"{state.story_id}"
+            f"item status {item_update.READY_TO_MERGE} sent for {named}"
             if moved.published
             else f"item status {item_update.READY_TO_MERGE} was not sent for "
-            f"{state.story_id}: {moved.reason}",
+            f"{named}: {moved.reason}",
             file=sys.stderr,
         )
     return 0
@@ -13999,6 +14109,7 @@ def _publish_suite_pass(
     a file, retries, refuses or changes the run's exit status, and a failure
     anywhere in it is that one line rather than a raise.
     """
+    named = story_named(run_dir, state.story_id)
     try:
         command, declared = suite_pass.settings(config)
         if not command:
@@ -14008,7 +14119,7 @@ def _publish_suite_pass(
             "a suite-pass command",
         )
         if problem:
-            print(f"no suite pass was published for {state.story_id}: the "
+            print(f"no suite pass was published for {named}: the "
                   f"configuration it runs under was refused: {problem}",
                   file=sys.stderr)
             return
@@ -14021,21 +14132,21 @@ def _publish_suite_pass(
             commit=push.standing.local_tip if landed else "",
         )
         if decision.question is None:
-            print(f"no suite pass was published for {state.story_id}: "
+            print(f"no suite pass was published for {named}: "
                   f"{decision.reason}", file=sys.stderr)
             return
         answer = item_update.invoke(command, timeout, decision.question,
                                     target_root)
         question = decision.question
         if answer.published:
-            print(f"published the suite pass for {state.story_id} on "
+            print(f"published the suite pass for {named} on "
                   f"{question['commit'][:12]} at {question['remote']}, naming "
                   f"tree {question['tree']}", file=sys.stderr)
         else:
-            print(f"no suite pass was published for {state.story_id}: "
+            print(f"no suite pass was published for {named}: "
                   f"{answer.reason}", file=sys.stderr)
     except Exception as problem:  # noqa: BLE001 - a publish may not fail a completion
-        print(f"no suite pass was published for {state.story_id}: {problem}",
+        print(f"no suite pass was published for {named}: {problem}",
               file=sys.stderr)
 
 
@@ -14279,14 +14390,16 @@ def _commit_completion_records(
         )
         if changed and not sha:
             print(
-                f"the records {state.story_id}'s run wrote after its completion "
+                f"the records {story_named(run_dir, state.story_id)}'s run wrote "
+                f"after its completion "
                 f"commit could not be committed on {state.branch}, so the run "
                 f"directory is left with them uncommitted",
                 file=sys.stderr,
             )
     except Exception as problem:  # noqa: BLE001 - recording may not fail a completion
         print(
-            f"the records {state.story_id}'s run wrote after its completion "
+            f"the records {story_named(run_dir, state.story_id)}'s run wrote "
+            f"after its completion "
             f"commit could not be committed on {state.branch}: {problem}",
             file=sys.stderr,
         )
@@ -14563,6 +14676,8 @@ def run_story(
         return refuse_unloadable_brief_categories(invoked_root, kinds_problems)
 
     run_dir = run_root.path / config.get("runs_dir", ".harness/runs") / story_id
+    set_recorded_brief(run_dir, reading.parsed)
+    story_shown = brief_key.story_name_of(story_id, reading.parsed)
     state = load_state(run_dir)
     # Whether this entry is a fresh run rather than a resume, read off the same
     # loaded state the resume decision below is made from — captured here
@@ -14824,7 +14939,7 @@ def run_story(
     # that work is in a tree the run never touches and no file of it appears in
     # any commit the run makes — while a resume, whose run root is the worktree
     # its earlier entry left, is still refused for a dirty one.
-    if state is None or state.status in ("escalated", "paused"):
+    if state is None or state.status in CONTINUED_RUN_STATUSES:
         dirty = dirty_paths(run_root.path)
         if dirty:
             return _refuse_dirty_tree(run_root.path, dirty)
@@ -14840,7 +14955,7 @@ def run_story(
         # finished work; an escalated run resumes below, because its work is
         # not finished and its evidence is what the resume exists to keep.
         print(
-            f"{story_id} already ended with status '{state.status}'. "
+            f"{story_shown} already ended with status '{state.status}'. "
             f"Inspect {run_dir} to review it.\n"
             f"To run the story again, delete {run_dir} *and* reset branch "
             f"{state.branch}, which still holds the finished work. Archive both "
@@ -14924,7 +15039,7 @@ def run_story(
         if destination.exists():
             print(
                 f"{destination} already holds an archived attempt, and "
-                f"resuming {story_id} would write attempt {resume_attempt} over "
+                f"resuming {story_shown} would write attempt {resume_attempt} over "
                 f"it. Move or remove it if that attempt is not worth "
                 f"keeping, then run the story again.",
                 file=sys.stderr,
@@ -14935,7 +15050,7 @@ def run_story(
         if opened.exists():
             print(
                 f"{opened} already holds an archived entry, and resuming "
-                f"{story_id} would open entry {resume_entry} over it. Move or "
+                f"{story_shown} would open entry {resume_entry} over it. Move or "
                 f"remove it if that entry is not worth keeping, then run the "
                 f"story again.",
                 file=sys.stderr,
@@ -15080,9 +15195,12 @@ def run_story(
         # escalation and has nothing to establish about a pause. It continues
         # at the recorded stage with every counter carried forward, through the
         # one function the in-process wait also calls; the one thing that
-        # function moves is an interrupted inspection's records, set aside
+        # function may move is an interrupted inspection's records, set aside
         # where the stage the run paused at, or the stage it resumes at,
-        # declares an inspection so it is made again. The stage it paused at is
+        # declares an inspection and no verdict of the attempt is on record yet,
+        # so it is made again. Where the attempt's decisions record is present
+        # the inspection finished before that verdict, so the records are kept
+        # and the earlier decisions carry through. The stage it paused at is
         # read before `--stage` overrides it, because a pause at an inspected
         # stage may have interrupted the inspection's own call whichever stage
         # execution re-enters at.
@@ -15273,7 +15391,8 @@ def run_story(
         title = story_title(reading.parsed)
         append_event(
             run_dir,
-            f"workflow {workflow_name} started for {story_id}"
+            f"workflow {workflow_name} started for "
+            f"{brief_key.story_name_of(story_id, reading.parsed)}"
             + (f": {title}" if title else ""),
             kind="workflow-started",
         )
@@ -15364,10 +15483,10 @@ def run_story(
         if moved is not None:
             append_event(
                 run_dir,
-                f"item status {item_update.IN_PROGRESS} sent for {story_id}"
+                f"item status {item_update.IN_PROGRESS} sent for {story_shown}"
                 if moved.published
                 else f"item status {item_update.IN_PROGRESS} was not sent for "
-                f"{story_id}: {moved.reason}",
+                f"{story_shown}: {moved.reason}",
                 kind="note",
             )
 
@@ -15460,12 +15579,15 @@ def run_story(
         # pass re-entering this stage within the attempt finds the file and
         # renders it, and a retry — which means the code changed, and a stale
         # reading is worse than none — writes its own under the next attempt's
-        # name. A paused run that paused at, or resumes at, this stage is the
-        # one re-entry within an attempt that does not find the file:
-        # `resume_from_capacity` has set the attempt's records aside, because a
-        # pause can interrupt the inspection's own call, so this entry inspects
-        # again — including where `--stage` resumed the run earlier and it has
-        # run forward to here within the same attempt. The declaration
+        # name. A paused run that paused at, or resumes at, this stage before
+        # the attempt's first verdict is the one re-entry within an attempt that
+        # does not find the file: `resume_from_capacity` has set the attempt's
+        # records aside, because a pause can interrupt the inspection's own
+        # call, so this entry inspects again — including where `--stage`
+        # resumed the run earlier and it has run forward to here within the
+        # same attempt. A pause after that verdict finds the file, because the
+        # attempt's decisions record says the inspection had finished and the
+        # resume kept the records. The declaration
         # is read off the stage about to be entered, so no
         # stage name and no artifact name is written here, and a workflow
         # declaring none renders None and inspects from `_complete` as before.

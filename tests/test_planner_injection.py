@@ -531,7 +531,7 @@ NO_CONFIG_MESSAGE = "No .harness/config.yaml found here or above. Run l5-init fi
 #: calls the shared lookup, and that each one refuses identically without a
 #: config — so a script added here is a script both of them cover.
 ENTRY_POINTS = (
-    ("l5-run", ("story-001",)),
+    ("l5-run", ("--story", "story-001")),
     ("l5-status", ()),
     ("l5-plan", ("a story request",)),
     ("l5-sync", ()),
@@ -1158,7 +1158,7 @@ def test_l5_run_still_finds_the_target_root_from_a_subdirectory(target_root):
     )
     nested = target_root / "src" / "deep"
     nested.mkdir(parents=True)
-    result = run_script("l5-run", "story-001", cwd=nested)
+    result = run_script("l5-run", "--story", "story-001", cwd=nested)
     assert result.returncode == 1
     assert "reviewer" in result.stderr
     assert NO_CONFIG_MESSAGE not in result.stderr

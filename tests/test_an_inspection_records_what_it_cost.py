@@ -589,11 +589,47 @@ def test_a_broad_mode_inspection_records_its_cost_its_mode_its_scope_and_its_cou
     assert record["scope_files"] == len(TRACKED)
     assert (record["filed"], record["dropped"]) == (len(report.filed),
                                                     len(report.dropped))
-    assert record["findings"] == len(report.filed) + len(report.dropped)
+    # Since story-242 the findings count is every filed brief and every drop
+    # that names a finding an invocation produced, the rule both run-time
+    # records count by; this report drops nothing, so the two rules agree here
+    # and the case where they differ is the one below.
+    assert record["findings"] == len(report.filed) + len(
+        [one for one in report.dropped
+         if one.reason not in inspection.NOT_A_FINDING])
     assert (record["findings"], record["filed"], record["dropped"]) == \
         (len(inspector.invocations), len(inspector.invocations), 0)
     assert datetime.strptime(record["timestamp"],
                              story_coordinator.HISTORY_TIMESTAMP_FORMAT)
+    assert problems_with(record) == [], record
+
+
+def test_a_drop_that_is_not_a_finding_is_counted_dropped_and_not_found(target):
+    """The broad record counts findings by the rule the run-time records count
+    by: an invocation that wrote no findings artifact, and an area suggestion
+    the reader refused, are each among the dropped and neither is a finding.
+
+    One filed brief, one malformed finding and one of each of those two drops:
+    the malformed finding is a finding an invocation produced and is counted;
+    the other two are not. The run-time count over the same report is the
+    same three figures, so the same outcome records the same findings count in
+    either mode.
+    """
+    one_filed = inspection.Filed(key="zzz-key", slug="zzz-filed",
+                                 title="zzz something filed",
+                                 severity=min(SEVERITY_ENUM), scope=SOURCE_DIR)
+    report = inspection.Report(
+        filed=(one_filed,), invocations=3,
+        dropped=(inspection.Drop(inspection.NO_ARTIFACT, "both invocations"),
+                 inspection.Drop(inspection.UNUSABLE_SUGGESTION,
+                                 "the suggestion at position 1"),
+                 inspection.Drop(inspection.MALFORMED, "position 2: title")))
+
+    inspection.record(target, harness_config.load_config(target), report)
+
+    record = one_record(target)
+    assert (record["findings"], record["filed"], record["dropped"]) == (2, 1, 3)
+    assert (record["findings"], record["filed"], record["dropped"]) == \
+        story_inspection._counts(report)
     assert problems_with(record) == [], record
 
 

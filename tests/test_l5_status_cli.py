@@ -131,7 +131,7 @@ def test_cli_detail_shows_full_state_and_last_ten_events(cli_root):
         "\n".join(f"[t] event-{n:02d}" for n in range(25)) + "\n", encoding="utf-8"
     )
 
-    result = run_cli(cli_root, "story-001")
+    result = run_cli(cli_root, "--story", "story-001")
     assert result.returncode == 0, result.stderr
     out = result.stdout
     for expected in ("story-001", "running", "tester", "story/story-001", "4"):
@@ -144,7 +144,7 @@ def test_cli_detail_shows_full_state_and_last_ten_events(cli_root):
 def test_cli_unknown_story_id_exits_nonzero_naming_where_it_looked(cli_root):
     write_state(cli_root, "story-001")
 
-    result = run_cli(cli_root, "story-404")
+    result = run_cli(cli_root, "--story", "story-404")
     assert result.returncode != 0
     assert "story-404" in result.stderr
     assert result.stdout == ""
@@ -230,7 +230,7 @@ def test_cli_details_lists_every_story_the_repository_knows(cli_root, flag):
 def test_cli_details_with_a_story_id_is_a_usage_error(cli_root):
     write_state(cli_root, "story-001")
 
-    result = run_cli(cli_root, "-d", "story-001")
+    result = run_cli(cli_root, "-d", "--story", "story-001")
 
     assert result.returncode != 0
     assert result.stderr != ""
@@ -248,8 +248,8 @@ def test_cli_is_read_only(cli_root):
 
     assert run_cli(cli_root).returncode == 0
     assert run_cli(cli_root, "-d").returncode == 0
-    assert run_cli(cli_root, "story-001").returncode == 0
-    assert run_cli(cli_root, "story-404").returncode != 0
+    assert run_cli(cli_root, "--story", "story-001").returncode == 0
+    assert run_cli(cli_root, "--story", "story-404").returncode != 0
     assert run_cli(tree_of(cli_root, "story-001")).returncode == 0
 
     assert snapshot(cli_root, trees) == before

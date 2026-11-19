@@ -37,13 +37,20 @@ back is rendered as the request the planning session is given. The fetch
 happens above everything -- above the workflow decision, above the template
 render and above the stories directory snapshot -- so a refused fetch leaves
 nothing invoked and nothing written. The key is opaque and is sent exactly as
-it was given.
+it was given; the command may answer with a canonical key and a display label
+beside the brief, and from then on the canonical key — the key as typed where
+it answered none — is the key this script uses everywhere: in the planning
+record, in the move to planning, in the request's line naming the brief and on
+the artifact.
 
 The brief itself is read at plan time and nowhere else: it is not stored and
-not re-read, and what survives the session is its key — recorded on the
-artifact's brief_key field by this script, which already holds it, or, for a
-plan approved later, by l5-run from the planning record this script leaves —
-and named in the story's description as prose by the planner. Planning still
+not re-read, and what survives the session is its canonical key and label —
+recorded together on the artifact's brief_key and brief_label fields by this
+script, which already holds them, or, for a plan approved later, by l5-run
+from the planning record this script leaves — and named in the story's
+description as prose by the planner. l5-run and l5-status find the story by
+that key; every line this script prints that names a story names it by the
+brief first and its story number in parentheses. Planning still
 happens the way it always has: the interview happens, the developer approves,
 and the mandate is stamped from what this process observed them answer.
 
@@ -117,8 +124,10 @@ later.
 
 A rejection stamps nothing, commits nothing and pushes nothing, removes
 nothing, and says where the artifacts are, what removes them, and that
-running the story with l5-run from a terminal, under the id the plan carries,
-offers the plan for approval again. Every other outcome that leaves the plan
+running the story with l5-run --story and the id the plan carries, from a
+terminal, offers the plan for approval again — by --story, because the command
+must reach exactly the plan it names, which --story and the id do whatever
+else records the same brief. Every other outcome that leaves the plan
 uncommitted says the same sentence, composed by orchestration and printed by
 l5-run too, and names anything it left that would stop that command asking.
 
@@ -151,6 +160,7 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import brief_fetch  # noqa: E402
+import brief_key as brief_key_field  # noqa: E402
 import context_assembler  # noqa: E402
 import git_remote  # noqa: E402
 import harness_config  # noqa: E402
@@ -158,6 +168,7 @@ import plan_approval  # noqa: E402
 import plan_commit  # noqa: E402
 import plan_mandate  # noqa: E402
 import plan_run_offer  # noqa: E402
+import run_status  # noqa: E402
 import story_coordinator  # noqa: E402
 import story_ids  # noqa: E402
 import workflow_selection  # noqa: E402
@@ -214,6 +225,7 @@ def main() -> None:
     base = None
     selected = None
     brief_key = None
+    brief_label = ""
     # --base, --workflow and --brief come ahead of the request; everything
     # after them is the request text, passed to the session unchanged. A loop
     # rather than positional cases, so no option's presence decides whether
@@ -269,6 +281,13 @@ def main() -> None:
         if not fetched.fetched:
             sys.exit(refuse_fetch(brief_key, fetched.reason))
         brief = fetched.brief
+        # From here on the key is the canonical one the command answered — the
+        # key as typed where it answered none — so the planning record, the
+        # move to planning, the request's key line and the artifact all name
+        # the brief the way the tracker records it, and the label beside it is
+        # what every line names the story's brief by.
+        brief_key = fetched.key or brief_key
+        brief_label = fetched.label
         request = brief_fetch.render(brief, brief_key)
     else:
         request = " ".join(argv)
@@ -383,7 +402,9 @@ def main() -> None:
     # Neither refuses anything: a plan with no record is approved later on the
     # workflow it names and the key it carries, and planning without the lock
     # is planning as it was before either existed.
-    unrecorded = plan_approval.write_planning_record(worktree, workflow_name, brief_key)
+    unrecorded = plan_approval.write_planning_record(
+        worktree, workflow_name, brief_key, brief_label=brief_label
+    )
     if unrecorded:
         print(f"l5-plan: {unrecorded}; planning carries on without it.")
     planning_lock = plan_approval.take_planning_lock(worktree)
@@ -485,7 +506,7 @@ def main() -> None:
     # nothing and says nothing, and a move that does not succeed is one line
     # and refuses nothing.
     plan_approval.move_to_planning(
-        PROCESS, brief_key, reservation.story_id, config, worktree
+        PROCESS, brief_key, reservation.story_id, config, worktree, brief_label
     )
     before = plan_commit.snapshot(stories_dir)
     if permission.named:
@@ -542,6 +563,7 @@ def main() -> None:
             invoked_root=target_root,
             remote=remote,
             brief_key=brief_key,
+            brief_label=brief_label,
         )
     except KeyboardInterrupt:
         # An interrupt that lands *after* the session is the same end reached
@@ -933,6 +955,7 @@ def report(
     invoked_root: Path | None = None,
     remote: str = "",
     brief_key: str | None = None,
+    brief_label: str = "",
 ) -> int:
     """Compose planning's approval and commit of the session's artifacts.
 
@@ -996,7 +1019,17 @@ def report(
         path: story_coordinator.read_story(text).parsed
         for path, text in texts.items()
     }
-    plans = [plan_approval.plan_of(path, texts[path], parses[path]) for path in artifacts]
+    # Each plan is named on the approval screen by the brief it was planned
+    # from, which it does not carry yet — the key is recorded after the
+    # approval — so the session's own canonical key and label name it.
+    plans = [
+        plan_approval.with_brief(
+            plan_approval.plan_of(path, texts[path], parses[path]),
+            brief_key,
+            brief_label,
+        )
+        for path in artifacts
+    ]
     written = [plan.path for plan in plans if plan.carries_a_mandate]
     titles = {
         path: story_coordinator.story_title(parsed)
@@ -1041,6 +1074,7 @@ def report(
             carried,
             selected,
             brief_key,
+            brief_label,
         ):
             reserved = reservation.story_id
             story_coordinator.refuse(
@@ -1104,6 +1138,7 @@ def report(
             conferred,
             discarding=bool(written),
             now=approved_at,
+            names=plan_approval.names_of(plans),
         ):
             print(
                 "l5-plan: stamped nothing and committed nothing; "
@@ -1123,7 +1158,10 @@ def report(
         # planner, for the reason the block above it is: a key a model retypes
         # into prose is a key that can be retyped wrong, and this process
         # already holds the one it was given.
-        plan_approval.record_keys(PROCESS, artifacts, brief_key)
+        plan_approval.record_keys(
+            PROCESS, artifacts, brief_key, brief_label,
+            names=plan_approval.names_of(plans),
+        )
     # Validation sits between the snapshot and the commit, so an artifact that
     # would be refused at pre-flight is never committed. It refuses rather
     # than warning — a warning here is a warning nobody sees, because the
@@ -1173,7 +1211,10 @@ def report(
     # rather than at the stamp: a plan the checks refuse then leaves nothing in
     # the history file, and nothing to collide with when it is repaired and
     # approved later on a base that has moved on.
-    if not plan_approval.record_conferrals(PROCESS, target_root, config or {}, conferred):
+    if not plan_approval.record_conferrals(
+        PROCESS, target_root, config or {}, conferred,
+        names=plan_approval.names_of(plans),
+    ):
         print(
             "l5-plan: committed nothing; "
             f"{', '.join(str(path) for path in artifacts)} "
@@ -1248,7 +1289,10 @@ def report(
     # committed brief key names, exactly as the run-time approval publishes:
     # one where the session wrote a key of its own goes onto that item, and
     # the item --brief named stays in planning, as an abandoned session's does.
-    plan_approval.publish(PROCESS, artifacts, config or {}, target_root)
+    plan_approval.publish(
+        PROCESS, artifacts, config or {}, target_root,
+        names=plan_approval.names_of(plans),
+    )
     return offer(
         artifacts,
         base,
@@ -1256,6 +1300,8 @@ def report(
         worktree=target_root,
         invoked_root=invoked_root,
         branch=branch,
+        briefs={plan.path: (plan.brief_key, plan.brief_label) for plan in plans},
+        config=config,
     )
 
 
@@ -1371,6 +1417,8 @@ def offer(
     worktree: Path | None = None,
     invoked_root: Path | None = None,
     branch: str = "",
+    briefs: dict | None = None,
+    config: dict | None = None,
 ) -> int:
     """Offer to run the story that was just committed, or say how to run it.
 
@@ -1387,17 +1435,29 @@ def offer(
     asked and nothing is read, and the skip path's command is printed exactly as
     it would have been had the developer declined.
 
-    The prompt and each skip line name the story's title beside its id, so a
-    developer offered a run recognises what they are being offered. The command
-    a skip line hands over is unchanged, and a story with no title is named by
-    its id alone.
+    The prompt and each skip line name the story brief-first — its brief's
+    label, else its key, then its number in parentheses, through the one name
+    composition — with its title beside it, so a developer offered a run
+    recognises what they are being offered. The command a skip line hands over
+    names the story through the one argument composition: by its brief where
+    no other story records the same key, and by `--story` where another plan of
+    this session, or any other story this clone knows (merged ones included),
+    does — the enumeration `l5-run`'s lookup searches, so a printed command is
+    never one the lookup would refuse as naming several stories. Where that
+    enumeration cannot be read, `--story` is printed, which reaches the story
+    whatever else records the key. Enter starts the story by its number, which
+    the offer knows exactly.
     """
     named = {artifact.stem: (titles or {}).get(artifact, "") for artifact in artifacts}
     story_ids = list(named)
+    keyed = {artifact.stem: (briefs or {}).get(artifact, ("", "")) for artifact in artifacts}
+    carried = [keyed[story_id][0] for story_id in story_ids if keyed[story_id][0]]
 
     def naming(story_id: str) -> str:
+        key, label = keyed[story_id]
         title = named.get(story_id, "")
-        return f"{story_id}: {title}" if title else story_id
+        name = brief_key_field.story_name(story_id, key, label)
+        return f"{name}: {title}" if title else name
 
     if len(story_ids) == 1 and plan_run_offer.can_prompt(sys.stdin):
         print(
@@ -1433,8 +1493,23 @@ def offer(
                 + (f" and the local branch {branch}" if branch else "")
                 + f": {'; '.join(removal.problems)}"
             )
+    def shared(story_id: str, key: str) -> bool:
+        if not key or carried.count(key) > 1:
+            return bool(key)
+        if config is None:
+            return False
+        try:
+            return run_status.recorded_elsewhere(
+                key, story_id, invoked_root or worktree or Path.cwd(), config
+            )
+        except Exception:  # noqa: BLE001 — --story reaches the story whatever else records the key
+            return True
+
     for story_id in story_ids:
-        command = plan_run_offer.run_command(HARNESS_ROOT, story_id, base)
+        key = keyed[story_id][0]
+        command = plan_run_offer.run_command(
+            HARNESS_ROOT, story_id, base, key=key, shared=shared(story_id, key)
+        )
         print(f"l5-plan: run {naming(story_id)} with: {command}")
     return 0
 

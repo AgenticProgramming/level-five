@@ -353,7 +353,7 @@ def test_l5_run_exits_1_on_a_rejected_story_without_invoking_an_agent(
     refusal happens before the coordinator reaches agent invocation."""
     rewrite_story(target_root, "verification_requirements:", "checks:")
     result = subprocess.run(
-        [sys.executable, str(harness_root / "scripts" / "l5-run"), "story-001"],
+        [sys.executable, str(harness_root / "scripts" / "l5-run"), "--story", "story-001"],
         cwd=target_root, capture_output=True, text=True,
     )
     assert result.returncode == 1

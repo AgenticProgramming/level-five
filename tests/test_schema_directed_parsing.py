@@ -467,7 +467,7 @@ def test_l5_run_exits_1_and_creates_nothing_for_a_rejected_story(target_root):
     story_file(target_root).write_text(
         VALID_STORY.replace("\ntasks:", "\nwork_items:"), encoding="utf-8")
     result = subprocess.run(
-        [sys.executable, str(HARNESS_ROOT / "scripts" / "l5-run"), "story-001"],
+        [sys.executable, str(HARNESS_ROOT / "scripts" / "l5-run"), "--story", "story-001"],
         cwd=target_root, capture_output=True, text=True,
     )
     assert result.returncode == 1, result.stderr

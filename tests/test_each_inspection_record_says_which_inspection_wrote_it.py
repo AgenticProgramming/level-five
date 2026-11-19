@@ -482,13 +482,14 @@ def test_a_broad_record_carries_no_position_beside_a_narrow_record_that_does(
 
 def test_no_inspection_record_is_written_without_saying_which_wrote_it(
         tmp_path):
-    """Required of the writer, so no path can leave it off: an inspection
-    record handed no position is not written anywhere, and the reason comes
-    back the way any append that could not be made does.
+    """Required of the writer, so no path can leave it off: the writer of an
+    inspection record refuses a call handed no position, or a position that
+    is not one of the two, and writes nothing anywhere; and the writer of the
+    other records takes no position at all, so neither of them can carry one.
 
-    The control is the same call handed one, which writes the record with it —
-    and a record of another kind handed one, which is written without it,
-    because only an inspection has a position to carry.
+    The control is the same call handed one, which writes the record with it,
+    and an accounting record written through the other writer, which carries
+    none.
     """
     target, run_dir, _config = hand_built_run(
         tmp_path, "required", [prestage.CHANGED_FILE])
@@ -496,24 +497,31 @@ def test_no_inspection_record_is_written_without_saying_which_wrote_it(
                   invocations=0, dedupe_ran=False, inspection_made=False)
 
     with history_established(target):
-        refused = story_inspection._say(run_dir, "a record handed no position",
-                                        **counts)
-        assert refused, "the record was refused without saying why"
+        with pytest.raises(TypeError):
+            story_inspection._say_inspection(
+                run_dir, "a record handed no position", **counts)
+        with pytest.raises(TypeError):
+            story_inspection._say_inspection(
+                run_dir, "a record handed no known position",
+                position="neither", **counts)
         assert inspection_entries(run_dir) == []
         assert [one for one in log_records(target)
                 if is_an_inspection_record(one)] == []
 
-        assert story_inspection._say(run_dir, "a record handed one",
-                                     position=BEFORE, **counts) == ""
+        assert story_inspection._say_inspection(
+            run_dir, "a record handed one", position=BEFORE, **counts) == ""
         assert positions_of(inspection_entries(run_dir)) == {BEFORE}
         assert positions_of(
             one for one in log_records(target)
             if is_an_inspection_record(one)) == {BEFORE}
 
-        story_inspection._say(run_dir, "an accounting handed one",
+        with pytest.raises(TypeError):
+            story_inspection._say(run_dir, "an accounting handed one",
+                                  kind=story_inspection.ACCOUNTING_EVENT,
+                                  position=BEFORE, routed=0, acted_on=0)
+        story_inspection._say(run_dir, "an accounting",
                               kind=story_inspection.ACCOUNTING_EVENT,
-                              position=BEFORE, routed=0, acted_on=0,
-                              filed=0, dropped=0)
+                              routed=0, acted_on=0)
     accounted = [entry for entry in history_entries(run_dir)
                  if entry["event"] == story_inspection.ACCOUNTING_EVENT]
     assert len(accounted) == 1, accounted

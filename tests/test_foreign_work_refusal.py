@@ -1264,18 +1264,54 @@ def _guard_statement(source: str) -> ast.If:
     )
 
 
+def _string_tuple_constants(source: str) -> dict[str, tuple[str, ...]]:
+    """Each module-level name bound to a tuple of string literals, and the
+    literals it holds.
+
+    Such a name is a declaration rather than a way in: it holds exactly the
+    values written beside it, and nothing at run time can change what it
+    reads. The guard reads one — the run statuses `l5-run` continues, declared
+    once so the clean-tree check and the list read one spelling — and reading
+    it is reading those literals.
+    """
+    found: dict[str, tuple[str, ...]] = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if not (isinstance(value, ast.Tuple) and value.elts and all(
+                isinstance(one, ast.Constant) and isinstance(one.value, str)
+                for one in value.elts)):
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                found[target.id] = tuple(one.value for one in value.elts)
+    return found
+
+
 def escapes_in(source: str) -> list[str]:
     """Every way the given source could be told to stand down: an environment
     read anywhere in it, or a configuration key or callable argument the guard
-    consults besides the state and the tree."""
+    consults besides the state and the tree.
+
+    A name the guard reads that is a module-level constant bound to a tuple of
+    string literals is reported as the literals it holds, as a literal written
+    in the condition is; every other name the guard reads is reported as a
+    name."""
     found = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Attribute) and node.attr in {"environ", "getenv"}:
             found.append(node.attr)
         if isinstance(node, ast.Name) and node.id in {"environ", "getenv", "os"}:
             found.append(node.id)
+    constants = _string_tuple_constants(source)
     for node in ast.walk(_guard_statement(source).test):
-        if isinstance(node, ast.Name):
+        if isinstance(node, ast.Name) and node.id in constants:
+            found.extend(f"guard-literal:{value}" for value in constants[node.id])
+        elif isinstance(node, ast.Name):
             found.append(f"guard:{node.id}")
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             found.append(f"guard-literal:{node.value}")
@@ -1287,8 +1323,9 @@ def test_no_flag_environment_variable_or_configuration_key_reaches_the_check():
     module reads no environment at all."""
     escapes = escapes_in(COORDINATOR_SOURCE)
     assert [e for e in escapes if not e.startswith("guard")] == []
-    # The only name the condition reads is the run's own state. The literals
-    # it carries are status values, which the parametrized control below
+    # The only name the condition reads, other than a declared tuple of
+    # status literals, is the run's own state. The literals it carries are
+    # status values, which the parametrized control below
     # distinguishes from a configuration key by the name that would read one.
     assert {e for e in escapes if e.startswith("guard:")} == {"guard:state"}
 

@@ -118,6 +118,7 @@ from test_an_inspection_records_what_it_cost import (  # noqa: F401 - the
     STORY_ID,
     Inspector,
     Runner,
+    finding as cost_finding,
     harness,
     messages,
     no_model,
@@ -630,6 +631,35 @@ def test_the_broad_modes_record_says_whether_its_inspection_was_made(
     assert record["mode"] == inspection.MODE_BROAD, record
     assert record["inspection_made"] is made, record
     assert record["invocations"] == len(inspector.invocations), record
+    assert problems_with(record) == [], record
+
+
+def test_a_scope_that_produced_no_report_is_counted_dropped_and_not_found(
+        target, harness):
+    """The broad record counts findings by the one rule the run-time records
+    count by, driven over the outcome the two rules used to disagree on.
+
+    The first scope's invocation produces no findings artifact, twice; the
+    second's produces a report carrying one malformed finding. Both are
+    dropped, and only the malformed one is a finding: what never produced a
+    report found nothing, and counting it as a finding would say the
+    Inspector reported something that was lost. The malformed finding being
+    counted is the control that the count still sees drops.
+    """
+    malformed = {key: value for key, value in cost_finding().items()
+                 if key != "title"}
+    report, inspector = broadly(target, harness, delivers=(False, False, True),
+                                findings=[malformed])
+
+    assert len(report.scopes) == 2, report.scopes
+    assert len(inspector.invocations) == 3, inspector.invocations
+    assert len(report.dropped_for(inspection.NO_ARTIFACT)) == 1, report.dropped
+    assert len(report.dropped_for(inspection.MALFORMED)) == 1, report.dropped
+    assert report.filed == ()
+
+    record = one_record(target)
+    assert (record["findings"], record["filed"], record["dropped"]) == (1, 0, 2)
+    assert record["inspection_made"] is False
     assert problems_with(record) == [], record
 
 
@@ -1388,6 +1418,12 @@ def test_with_no_earlier_entry_the_filing_and_its_line_are_what_they_were(
 
     The control for the absence of that clause is every case above, where the
     same reading of the same line finds it.
+
+    Since story-242 the line closes with the floor the filing applied, stated
+    wherever one was resolved. That clause is worded by the one function both
+    run-time lines share and its value is the floor this target's bounds
+    resolve, so both are read from there rather than spelled here: what this
+    case holds is that nothing else was added.
     """
     completion = completing("never-interrupted")
     entry_holding(completion.run_dir, 1,
@@ -1395,11 +1431,15 @@ def test_with_no_earlier_entry_the_filing_and_its_line_are_what_they_were(
 
     completion.file()
 
+    bound, problem = inspection.bounds(
+        harness_config.load_config(completion.target))
+    assert bound is not None, problem
     assert completion.slugs == sorted([THIS_ENTRY_HELD["slug"],
                                        THIS_ENTRY_LEFT["slug"]])
     assert completion.line == (
         f"filing at the completion of {prestage.STORY_ID}: 1 held and 1 left "
-        f"by the verdict on attempt 1; 2 filed as briefs, 0 dropped")
+        f"by the verdict on attempt 1; 2 filed as briefs, 0 dropped"
+        + story_inspection.floor_clause(bound.min_severity))
 
 
 def test_an_earlier_entry_that_cannot_be_read_costs_the_recovery_and_no_more(

@@ -332,7 +332,7 @@ def test_a_brief_whose_read_was_refused_once_still_comes_back_whole(tmp_path):
         TEMPLATE_SCRIPT, tmp_path, refused(ISSUE_VIEW_CALL, times=1))
 
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {"brief": a_filed_brief()}
+    assert json.loads(result.stdout)["brief"] == a_filed_brief()
     assert attempts(ledger, ISSUE_VIEW_CALL) == [ISSUE_VIEW_CALL] * 2
 
 

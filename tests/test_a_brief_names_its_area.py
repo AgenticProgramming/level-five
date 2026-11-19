@@ -1324,10 +1324,13 @@ def test_the_broad_report_prints_no_suggestion_for_a_finding_it_did_not_file():
 # ==========================================================================
 # A refused suggestion is evidence of a vocabulary, and is not a finding
 #
-# The gate in `Report.unnamed_areas` and the count in `story_inspection._counts`
-# are one derivation each beneath both surfaces, so they are asserted once
-# here on constructed reports — the driven tests above show the same rule
-# through each surface, and these show that the reason itself is what decides.
+# The gate in `Report.unnamed_areas` and the count in `inspection.counts` are
+# one derivation each beneath both surfaces, so they are asserted once here on
+# constructed reports — the driven tests above show the same rule through each
+# surface, and these show that the reason itself is what decides. Since
+# story-242 the count is the inspection module's, beside the drop vocabulary it
+# names, and the broad record counts by it as the run-time records do; the
+# run-time module keeps its old names only as references to it.
 # ==========================================================================
 
 
@@ -1376,8 +1379,9 @@ def test_a_refused_suggestion_beside_a_brief_that_named_an_area_names_nothing():
 
 
 def test_a_refused_suggestion_is_dropped_but_is_not_counted_as_a_finding():
-    """`_counts` is what the summary line's findings figure comes from, so a
-    suggestion counted there would read as a finding the inspection lost.
+    """`inspection.counts` is what every inspection record's and the summary
+    line's findings figure comes from, so a suggestion counted there would
+    read as a finding the inspection lost.
 
     The control is the same report with a malformed-finding drop in the
     refusal's place, which the same count does count as a finding: so the
@@ -1386,13 +1390,22 @@ def test_a_refused_suggestion_is_dropped_but_is_not_counted_as_a_finding():
     """
     refused = dataclasses.replace(a_report(a_filed(UNNAMED)),
                                   dropped=(a_refusal(),))
-    assert story_inspection._counts(refused) == (1, 1, 1)
-    assert inspection.UNUSABLE_SUGGESTION in story_inspection.NOT_A_FINDING
+    assert inspection.counts(refused) == (1, 1, 1)
+    assert inspection.UNUSABLE_SUGGESTION in inspection.NOT_A_FINDING
 
     malformed = dataclasses.replace(
         refused,
         dropped=(inspection.Drop(inspection.MALFORMED, "position 1: title"),))
-    assert story_inspection._counts(malformed) == (2, 1, 1)
+    assert inspection.counts(malformed) == (2, 1, 1)
+
+
+def test_the_run_time_module_holds_no_count_of_its_own():
+    """The run-time summary line and record count through the names the
+    run-time module has always used, and each is the inspection module's own
+    object rather than a second derivation beside it — so the broad record and
+    the run-time ones cannot count one outcome two ways."""
+    assert story_inspection._counts is inspection.counts
+    assert story_inspection.NOT_A_FINDING is inspection.NOT_A_FINDING
 
 
 # ==========================================================================

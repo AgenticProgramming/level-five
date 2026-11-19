@@ -2014,11 +2014,11 @@ def test_l5_run_passes_the_stage_through_and_decides_nothing_itself(
     monkeypatch.setattr(story_coordinator, "run_story", spy)
     monkeypatch.setattr(harness_config, "find_target_root", lambda cwd: target)
 
-    monkeypatch.setattr(sys, "argv", ["l5-run", STORY_ID, "--stage", RETRY_STAGE])
+    monkeypatch.setattr(sys, "argv", ["l5-run", "--story", STORY_ID, "--stage", RETRY_STAGE])
     assert script.main() == 0
-    monkeypatch.setattr(sys, "argv", ["l5-run", STORY_ID, "--stage", "reviewer"])
+    monkeypatch.setattr(sys, "argv", ["l5-run", "--story", STORY_ID, "--stage", "reviewer"])
     assert script.main() == 0
-    monkeypatch.setattr(sys, "argv", ["l5-run", STORY_ID])
+    monkeypatch.setattr(sys, "argv", ["l5-run", "--story", STORY_ID])
     assert script.main() == 0
 
     assert [call["start_stage"] for call in seen] == [RETRY_STAGE, "reviewer", None]
