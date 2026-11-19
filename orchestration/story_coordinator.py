@@ -59,6 +59,7 @@ import brief_key
 import context_assembler
 import git_remote
 import harness_config
+import held_answers
 import item_update
 import outbox_sweep
 import story_inspection
@@ -2985,19 +2986,45 @@ def _base_tracking_ref(target_root: Path, base: str) -> str | None:
     is what a branch pushed without tracking configuration has. Anything that
     does not resolve is no counterpart at all, and the caller then says
     nothing rather than something false.
+
+    Within a run the counterpart is held through the pre-flight base checks,
+    which are its only readers in a run — the refresh, the check that the base
+    agrees with its remote, and the check that the base has not already
+    finished the story — and the run forgets it at the cut of its worktree,
+    where the pre-flight ends. Nothing in that stretch can change it: the
+    refresh fetches only into a counterpart that already exists, which moves
+    where the ref points and never its name or whether it exists, and nothing
+    else in the pre-flight writes a ref or a branch's configuration. A
+    counterpart that vanished anyway would be read by each of those readers as
+    absent, the same answer as having none. A named counterpart is held, and
+    so is "none" where the run holds git's answer that the base has no remote
+    to name one under. A remote that names no `refs/remotes/<remote>/<base>`
+    is not told from a git that failed by anything read here, so that "none"
+    is asked again by the next reader.
     """
-    upstream = _git(
-        target_root, "rev-parse", "--verify", "--symbolic-full-name", f"{base}@{{upstream}}"
-    )
-    if upstream.returncode == 0 and upstream.stdout.strip():
-        return upstream.stdout.strip()
-    remote = _base_remote(target_root, base)
-    if not remote:
-        return None
-    candidate = f"refs/remotes/{remote}/{base}"
-    if _git(target_root, "rev-parse", "--verify", candidate).returncode != 0:
-        return None
-    return candidate
+
+    def ask() -> tuple[str | None, bool]:
+        upstream = _git(
+            target_root, "rev-parse", "--verify", "--symbolic-full-name",
+            f"{base}@{{upstream}}"
+        )
+        if upstream.returncode == 0 and upstream.stdout.strip():
+            return upstream.stdout.strip(), True
+        remote = _base_remote(target_root, base)
+        if not remote:
+            # No remote at all is git's own answer where the run holds it, and
+            # a base with no remote has no counterpart to name.
+            return None, git_remote.answered(target_root, base)
+        candidate = f"refs/remotes/{remote}/{base}"
+        if _git(target_root, "rev-parse", "--verify", candidate).returncode != 0:
+            return None, False
+        return candidate, True
+
+    return held_answers.held(BASE_TRACKING, (str(target_root), base), ask)
+
+
+#: The kind of answer `_base_tracking_ref` holds within a run.
+BASE_TRACKING = "base's remote-tracking counterpart"
 
 
 def base_problems(
@@ -3404,16 +3431,18 @@ def read_remote_standing(
     URL where no separate one is set: the question is where a push of this
     branch lands, and a remote whose fetch URL names somewhere else would
     otherwise be read at a repository the push never reached. It is the same
-    remote `git_remote.resolve` answered, asked at the address a push to it
-    goes to, so no second rule chooses between remotes.
+    remote `git_remote.resolve` answered, asked at the address
+    `git_remote.push_address` gives — the one asker of where a push to a
+    remote lands, which the published pass reads too and which a run holds
+    from this read-back until it ends — so no second rule chooses between
+    remotes and no second place asks where a push goes.
 
     Raises on nothing: a remote that cannot be read is a standing whose
     `read_problem` says why, in the words `_remote_detail` gives every remote
     command.
     """
     local = _branch_tip(target_root, branch)
-    push_url = _git(target_root, "remote", "get-url", "--push", remote)
-    address = push_url.stdout.strip() if push_url.returncode == 0 else ""
+    address = git_remote.push_address(target_root, remote)
     read = _bounded_remote(
         [
             *NO_TERMINAL_PROMPT,
@@ -3616,8 +3645,15 @@ def push_story_branch(target_root: Path, branch: str) -> BranchPush:
 
     The remote is `git_remote.resolve(target_root, branch)`, the one rule every
     asker in the harness calls, so no second place in the source decides
-    between remotes. Where it answers nothing, nothing is spawned and the push
-    reports no remote. Otherwise `refs/heads/<branch>` is pushed to the same
+    between remotes. Within a run it is the answer the completion report's
+    branch section was resolved from only where no agent took a turn between
+    that section and this push, so there the section names the remote this
+    push reaches; where the post-story inspection ran between them, `_complete`
+    forgets that answer after it — an agent may run `git branch`, which can
+    write a branch's tracking setting — and this asks git again. The read-back
+    asks the remote at the one push address `git_remote.push_address` gives.
+    Where it answers nothing, nothing is spawned and the push reports no
+    remote. Otherwise `refs/heads/<branch>` is pushed to the same
     name on the remote -- never forcing, so a remote branch holding commits this
     one lacks is refused rather than overwritten, and never with `-u`, so no
     upstream or other configuration is written into the repository -- through
@@ -13447,8 +13483,12 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # Written now, before the completion commit, so where a remote resolves it
     # says what is about to happen and that it is rewritten if that does not
     # happen; the push itself comes after every commit this run makes. The
-    # remote is the one `push_story_branch` will push to, resolved by the same
-    # rule, so the section cannot name a remote the push does not reach.
+    # remote is found by the lookup `push_story_branch` uses. Where no agent
+    # takes a turn between here and the push, the push reads the answer the run
+    # holds from here, so the section cannot name a remote the push does not
+    # reach. Where the post-story inspection runs below, an agent's turn comes
+    # between them, so the run forgets that answer after it and the push asks
+    # git again, as it did before the run held anything.
     remote = git_remote.resolve(target_root, state.branch)
     branch_report = branch_section(remote, state.branch)
     # The existing tests this run removed, each with the criterion it meets
@@ -13608,6 +13648,14 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
             run_dir, target_root, config or {}, harness_root, state.story_id,
             stages or [],
         )
+        # That inspection is an agent's turn, and an agent may run
+        # `git branch` — the Bash guard denies no form of it and both shipped
+        # configurations grant it — whose `--set-upstream-to`, `--track` and
+        # `--unset-upstream` write a branch's tracking setting. So the answer
+        # to which remote answers for a branch, which the report's branch
+        # section above was resolved from, is not held across it: the push
+        # below asks git again, as it did before the run held anything.
+        held_answers.forget(git_remote.REMOTE_FOR_A_BRANCH)
     else:
         # A workflow declaring an inspection inspected each attempt's change
         # before its declaring stage and filed none of it: what those
@@ -14157,6 +14205,7 @@ def _report_moved_item_command(
         pass
 
 
+@held_answers.for_the_run
 def run_story(
     story_id: str,
     harness_root: Path,
@@ -14192,6 +14241,11 @@ def run_story(
     waits, depend on nothing the machine does in between. Only where the
     current time comes from is injected: `pause_wait_seconds` and what the run
     does with its answer are unchanged.
+
+    A run holds the git answers nothing it does can change, from git's first
+    answer until it ends: `held_answers.for_the_run`, above, opens the holding
+    as the run starts and drops it however the run ends — completed, refused,
+    escalated, paused or raising. A resume is a new run and asks again.
     """
     config = harness_config.load_config(target_root)
 
@@ -14728,6 +14782,23 @@ def run_story(
         )
         if made.problems:
             return _refuse_checkout(story_branch_name, made.problems)
+
+    # The pre-flight ends here, and so does every held answer that the cut
+    # above could have changed or that only the pre-flight reads. Two kinds of
+    # act in a run can write a branch's tracking setting: cutting the worktree
+    # — git may record one for the new branch, depending on the developer's
+    # branch.autoSetupMerge — and an agent's turn, since an agent may run
+    # `git branch`, which the Bash guard denies in no form and both shipped
+    # configurations grant, and whose `--set-upstream-to`, `--track` and
+    # `--unset-upstream` write that setting. No pre-flight reader runs after an
+    # agent's turn, so which remote answers for a branch is forgotten here, at
+    # the cut, and asked again by its next reader, the completion report's
+    # branch section; `_complete` forgets it again after the post-story
+    # inspection, the one agent turn that can come after that reader. The
+    # base's remote-tracking counterpart has no reader below. Forgotten whether
+    # or not a tree was cut, so what is held below this line never depends on
+    # which way the run root was resolved.
+    held_answers.forget(git_remote.REMOTE_FOR_A_BRANCH, BASE_TRACKING)
 
     # Every act below is against the tree the run works in.
     target_root = run_root.path
