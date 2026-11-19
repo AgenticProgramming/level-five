@@ -1,0 +1,317 @@
+story:
+  id: story-251
+  title: The filing at a run's completion drops what the tracker or the local queue already holds, every reader of the local queue counts an entry a sweep is filing as waiting, and a finding a later check fixed is reported fixed rather than dropped
+  description: |
+    When a run finishes, it files what it found and did not fix as briefs -
+    backlog items for later stories. Every other route that files a brief
+    first asks whether the same brief is already filed, either on the
+    tracker or in this machine's local queue of briefs waiting to be sent,
+    and skips it if so. The filing at the end of a run asks both questions
+    and then ignores both answers. Most of what it files was checked when
+    the review that found it ran, but the problems the run's own reviewer
+    raised itself were never checked, and the earlier check of the rest can
+    be hours old - days, for a run that was stopped and resumed. So a brief
+    that is already filed is queued again, and the queue's record of it,
+    including how many times filing it has been tried, is overwritten. In
+    this repository the tracker script searches for the brief before
+    creating an issue, so the cost here is a wasted filing round; a target
+    whose filing command does not search gets a duplicate issue.
+
+    Two neighbouring faults go with it. While a filing sweep is sending an
+    entry to the tracker, the entry sits in a holding folder that neither
+    the duplicate checks nor l5-status look in, so for that moment it looks
+    as if it was never filed: a check queues a second copy, and l5-status
+    reports an empty queue. And the message saying a brief is already filed
+    by this harness names a folder - a different one on each route, and the
+    wrong one for some entries. Separately, when one check of a run drops a
+    finding as not worth filing, or as wrong, and a later check fixes it
+    anyway, the completion report and the judgement log still call it
+    dropped, which invites the developer to file a brief for a problem the
+    run already fixed.
+
+    This story makes the end-of-run filing apply the duplicate check the
+    reviews apply, to everything it files, at the moment it files. Every
+    reader of the local queue counts an entry a sweep is holding as the
+    waiting entry it is, and l5-status says how many a sweep holds. The
+    already-filed-by-this-harness message is worded once and names no
+    folder. A finding a later check fixed is reported as fixed. What stays
+    as it is: a brief whose earlier filing failed for good is still filed
+    again rather than skipped; the severity floor and the cap on how many
+    briefs one filing makes; the sweep itself, which must still never send
+    an entry another sweep is holding; the fields a filing's permanent
+    record carries; and the rule that a dropped finding is never filed.
+
+    This story was planned from the brief filed under 483. The developer
+    chose in planning to fold in the brief filed under 273, which already
+    carries those filed under 219 and 236, and the brief filed under 458;
+    273 and 458 are closed as superseded by this story.
+
+    Decisions made in planning, each put to the developer in the draft they
+    approved:
+    - Every brief the completion filing is handed is checked, not only the
+      checking stage's own: the final attempt's held findings and
+      remainder, what earlier entries of a resumed run left and the
+      checking stage's own leftovers alike, against the tracker's answer
+      and the local queue as they stand when the filing runs. The answer
+      and the queue read are the ones the filing already makes, so nothing
+      more is asked.
+    - Where no filed-query command is configured, the completion filing
+      still asks nothing and says nothing about the tracker, as story-227
+      settled; the inspection line of every attempt of the same run already
+      says dedupe did not run. Where a configured command could not answer,
+      its existing one-line note also says the tracker's half of the check
+      did not run, so a brief it filed may already be filed.
+    - The completion filing's records in both history logs keep exactly the
+      fields they carry. A filing record is told apart from an inspection
+      record by carrying no dedupe_ran, as the cross-run schema states, so
+      it gains none; events.log carries the tracker failure, as today.
+    - The already-filed-by-this-harness outcome is worded once, in
+      orchestration/outbox.py, which both routes that state it import, and
+      names no directory.
+    - l5-status counts an entry a sweep holds among the pending and says
+      beside the count how many a sweep holds.
+    - The existing assertions that state the rules this story changes are
+      rewritten by the tester rather than adapted by the implementer: they
+      become the validation of the new rule.
+    - Two stale schema sentences about the filing record are corrected with
+      the rest: the cross-run log's account of what the filing record
+      counts as filed omits what earlier entries left and the checking
+      stage's own findings, and the execution history's list of the reasons
+      a dropped count covers omits the verdict's two drops and the drop of
+      an own finding left unclassified.
+
+    Where the work lands.
+    - orchestration/inspection.py: the decision whether a finding is
+      already filed is lifted out of inspect_scope into one function that
+      inspect_scope and the completion filing both call; the landed-locally
+      drop detail takes the one wording; the module docstring's account of
+      which routes consult both sources.
+    - orchestration/story_inspection.py: _file_at_completion applies that
+      decision to every assembled brief before its one file_findings call;
+      its unreadable-queue note and its note for a tracker that could not
+      answer; the precedence of a later fix over an earlier drop in
+      _assemble; and the docstrings and comments saying the filing makes no
+      already-filed or queue-based duplicate check.
+    - orchestration/outbox.py: local_index and local_state read the
+      in-flight directory beneath the queue; the one wording of the
+      landed-locally outcome; the docstrings of LocalIndex, local_index and
+      local_state.
+    - orchestration/brief_filing.py: the landed outcome's detail takes the
+      one wording; the module docstring's account of what the local check
+      reads.
+    - orchestration/run_status.py: format_queue counts the entries a sweep
+      holds among the pending and says how many.
+    - plugin/skills/file-a-brief/SKILL.md: its gloss of the
+      already-filed-by-this-harness outcome names no directory. It lives
+      outside the declared source directories; the sweep looked there
+      because it decides what the assist agent tells the developer.
+    - schemas/cross-run-history.schema.json and
+      schemas/execution-history.schema.json: the filing record's
+      descriptions made true of what the completion filing files and drops.
+    - .harness/docs/ARCHITECTURE.md: the documenter's sections.
+
+    What the change could break, from the planning trace.
+    - A second implementation. Whether a finding is already filed is
+      decided today in two places: inspection.inspect_scope for the
+      inspections, and brief_filing.file_brief for a brief filed by hand.
+      The story adds no third - the decision is lifted out of inspect_scope
+      into one function the completion filing calls too. Hand filing keeps
+      its own reading on purpose: it asks one key at a time through
+      outbox.local_state and refuses to file over an entry it cannot judge,
+      where a run's routes read the whole index once and degrade. It gains
+      the in-flight reading and the one wording through the functions it
+      already calls. The in-flight directory is reached through
+      outbox.in_flight_beside and listed with outbox.entry_files, as
+      reclaim_stale and outbox_sweep.attempts_to_file already do. The
+      precedence of a later fix over an earlier drop is decided in the walk
+      _assemble already makes over every attempt of every entry. Searched in
+      the system (orchestration/, scripts/, plugin/) and in the machinery
+      that validates it - the helpers that plant queue states (planted in
+      tests/test_inspection.py, refused_for, seeded_pending), the
+      completion-filing driver with its before_filing hook, the fake tracker
+      answers, the claim helpers, and the run drivers and accounting
+      fixtures for routed and own findings - and the new validation reuses
+      them.
+    - Another path doing the same job. Hand filing makes the same check and
+      gets the in-flight reading and the one wording; the post-story and
+      broad inspections get the in-flight reading through local_index;
+      l5-status's queue listing counts held entries. The sweep's own
+      listing and its count of what a drain will attempt answer a different
+      question - they must not offer a held entry - and stay as they are.
+      The completion report's account, the judgement log and the filing
+      line all read _assemble, so the precedence reaches all three through
+      it. Looked in the declared source directories, the architecture
+      document and tests/, and beyond them README.md,
+      plugin/skills/file-a-brief/SKILL.md, templates/config.yaml and the
+      installed .harness/scripts/github.sh, whose search before it creates
+      an issue is unchanged.
+    - The second time through. A run's completion filing runs once - a
+      completed run is refused a second run - but on a resumed run it files
+      what earlier entries left, whose inspections checked the tracker and
+      the queue as they stood then; checking at filing time covers them.
+      Two runs finishing close together: the second's filing meets the
+      first's briefs pending or held by a sweep, and with the in-flight
+      reading both are seen. The precedence follows the order of the run's
+      stretches - the latest fix or drop of a finding decides - so a finding
+      dropped, then fixed, then found again and left is sent on, as the
+      report already says of a finding fixed and found again.
+    - Whether the validation can fail. Each new assertion is driven where
+      the base and the change differ, beside a control: a brief whose key
+      the tracker reports or the queue holds landed, pending or held by a
+      sweep is enqueued over at the base and dropped under its reason after,
+      beside the same brief with the queue holding it failed, which is still
+      filed and marked, and one nothing holds; the index and l5-status after
+      a claim; the two routes' already-filed-locally texts; a drop on one
+      attempt and a fix on the next, beside a fix followed by a drop, which
+      stays dropped. The checking stage's own finding under the same
+      drop-then-fix sequence is already reported fixed at the base; it is
+      held beside the routed one as the parity the brief filed under 458
+      asks for, and no other test drives it.
+    - A value absent or unreadable. No query command: nothing asked and
+      nothing said, as today. A configured command that could not answer:
+      the existing note says the tracker's half of the check did not run. A
+      local queue that could not be read: the completion filing's note
+      names both costs, the refile report and the queue's half of the check.
+      An in-flight directory that cannot be listed: the index reads as not
+      read with the reason, which costs that tier alone, and l5-status says
+      so; an in-flight file that cannot be read contributes no key, is
+      counted as unreadable, and is named by l5-status as a poisoned queue
+      file is. A brief whose keys cannot be worked out is passed to the
+      filing, which decides it as it does today, and the briefs beside it
+      are checked as usual. An in-flight entry whose shape cannot be judged
+      makes hand filing refuse, as it does for one in the queue.
+    - Written statements made untrue. Many, every one in scope and named in
+      the tasks; looked in the same places as for another path doing the
+      same job.
+    No question came back empty.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) Lift the decision whether a finding is already filed - the tracker reported one of its keys, the local queue holds one landed, or the local queue holds one pending - out of inspection.inspect_scope into one function in orchestration/inspection.py that returns the drop under its reason and detail, or none; have inspect_scope call it, deciding what it decides today.
+  - (implementer) In _file_at_completion, ask the tracker and read the local queue before deciding, then put every assembled brief through that function - asked about under every key inspection.identity_keys gives it from the list of kinds and the answer's items - before the one inspection.file_findings call; join what it drops to the filing's drops so the completion line counts and names them; hand file_findings what survives, with the failed keys of that same queue read. A brief whose keys cannot be worked out is passed through unchecked.
+  - (implementer) Make the completion filing's notes true - the unreadable-queue note names the queue's half of the check beside the refile report; the note for a configured tracker that could not answer says, in the same one line, that the tracker's half of the check did not run and a brief it filed may already be filed; a target with no query command is asked nothing and told nothing, as before.
+  - (implementer) Make outbox.local_index and outbox.local_state read the in-flight directory beneath the queue on the queue's terms, so an entry a sweep holds counts as the pending entry it is - an unreadable file there contributing no key and counted, a directory that cannot be listed reading as not read with the reason; make run_status.format_queue count those entries among the pending, say beside the count how many a sweep holds, and name one it cannot read as it names a poisoned queue file. outbox.sync's listing and outbox_sweep.attempts_to_file stay as they are.
+  - (implementer) Declare once, in orchestration/outbox.py, the wording of the already-filed-by-this-harness outcome - what the local record establishes, naming no directory - and use it for the inspections' ALREADY_FILED_LOCALLY drop detail and hand filing's ALREADY_FILED_LOCALLY outcome detail; make plugin/skills/file-a-brief/SKILL.md's gloss of that outcome name no directory.
+  - (implementer) In _assemble, let a verdict of a later attempt of the same entry, or of a newer entry, that acted on a finding with its fix started - as a routed slug or as a key of the checking stage's own - outrank an earlier verdict's drop of it, so the completion filing's line, the report's account and the judgement log no longer read it as dropped; a drop later than every fix of the finding still stands. Decide it in the walk _assemble already makes.
+  - (implementer) Correct every other statement the sweep found - in orchestration/inspection.py the module docstring's account of which routes consult both sources and the comment on ALREADY_FILED_LOCALLY; in orchestration/story_inspection.py file_at_completion's docstring, the comments in _file_at_completion saying the filing makes no already-filed or queue-based duplicate check and uses the tracker's answer only for kinds, note_unreadable_queue's docstring, _assemble's comment on gathering drops in both directions and _Assembly.dropped_why's comment; in orchestration/outbox.py the docstrings of LocalIndex, local_index and local_state; orchestration/brief_filing.py's module docstring on what the local check reads; run_status.format_queue's docstring; and the filing record's descriptions in both history schemas - what it counts as filed, and which reasons its dropped count covers.
+  - (tester) Write the validation that holds each acceptance criterion, built on the existing helpers, and rewrite the existing assertions that state the rules this story changes - in tests/test_a_refile_over_a_failure_is_reported.py the completion filing's unreadable-queue note, which now names both costs, and the module docstring's account of it; in tests/test_an_entry_one_sweep_is_filing_is_not_offered_to_another.py what the index and l5-status read after a claim.
+  - (documenter) Bring the architecture document in line - "Each filing uses a tracker answer it already holds", which says end-of-run filing has no already-filed check of its own; "Every already-filed check asks under every key", which names the inspections' and hand filing's checks alone; "A refile is reported on every route that files", which says the completion filing makes no queue-based duplicate check; the claim section's statement that local_index, l5-status and every other reader of the queue read it exactly as before; the moved-names paragraph's statement that the already-filed-locally outcome names the receipt index; "The filing excludes the drops in both directions", now that a later fix outranks an earlier drop; and the own-findings paragraph's claim of duplicate detection - and add a section for this story.
+
+acceptance_criteria:
+  - A brief the completion filing would file is dropped where the tracker's answer reported one of the keys it may already be filed under, where the local queue holds one of them landed, or where it holds one pending - in the queue or held by a sweep - and is reported under the reason the inspections use for that case; this holds for every brief the filing is handed, the final attempt's held findings and remainder, what earlier entries of a resumed run left, and the checking stage's own leftovers alike.
+  - A brief whose key the local queue holds failed is still filed by the completion filing and marked as filed over a terminal failure, and a brief nothing holds is filed as before.
+  - The already-filed decision is made before the severity floor and the brief cap, so a brief it drops never takes one of the cap's places and is never reported as beneath the floor or past the cap; one function makes that decision for the inspections and the completion filing; and the completion filing still files through exactly one call to inspection.file_findings and reaches the queue by no other name.
+  - The completion filing's line in events.log counts and names its already-filed drops beside its other drops; where the local queue could not be read its note names both costs; where a configured query command could not answer, its one note says the tracker's half of the check did not run, so a brief it filed may already be filed; where no query command is configured it asks nothing and says nothing of the tracker; and its records in both history logs carry the fields they carried.
+  - An entry a sweep holds is counted as pending by the local index and by the one-key lookup, so the inspections, the completion filing and a brief filed by hand each drop a finding carrying its key as already queued; l5-status counts it among the pending and says how many a sweep holds; an in-flight file that cannot be read contributes no key and is named by l5-status; and a sweep is still never offered an entry another sweep holds.
+  - The inspections' and hand filing's already-filed-by-this-harness outcomes state it in one wording, declared once, which names no directory, and the file-a-brief skill's gloss of that outcome names none either.
+  - Where a verdict of a later attempt or a newer entry acted on a finding and the run started its fix, an earlier verdict's drop of it no longer stands - the completion report names it among the repaired, the judgement log keeps no drop record for it, and the completion filing's line does not count it as dropped - for a routed finding and for one the checking stage raised itself; a drop made after every fix of the finding still stands, and a dropped finding still reaches no queue.
+  - Every docstring, comment, schema description, skill passage and architecture-document section the tasks name describes what the code now does and nothing it no longer does.
+
+technical_plan:
+  implementation_steps:
+    - In orchestration/inspection.py, write one function deciding whether a finding is already filed from its keys (identity_keys), the keys the tracker's answer reported and a LocalIndex - a Drop under ALREADY_FILED where a reported key matches, ALREADY_FILED_LOCALLY where the index holds one landed, ALREADY_QUEUED where it holds one pending, None otherwise - with the details inspect_scope words today, the landed one taking the wording declared in orchestration/outbox.py; replace inspect_scope's inline block with a call to it.
+    - In _file_at_completion, read the list of kinds once; after asking the tracker, read the local index as it does now, guarded; for each assembled brief derive identity_keys(brief, kinds, reported) inside its own guard, a brief whose keys raise passing through unchecked, and ask the function with the answer's item keys where the answer was had and none where it was not; hand the survivors to the one file_findings call with failed=index.failed, and add the drops to the list the completion line counts and names, in the order they were decided.
+    - Call note_unreadable_queue for the completion filing with both costs, and extend the one note written where a configured query command could not answer so it says the tracker's half of the check did not run and a brief it filed may already be filed; leave the no-command path asking and saying nothing.
+    - In orchestration/outbox.py, have local_index read the in-flight directory, through in_flight_beside and _keys_in, for the states the queue is read for, and merge its keys into the sets - a claimed entry is pending, so it lands in queued - with a directory that cannot be listed making the index not read with its reason and its unreadable files counted; have local_state look for the key in the in-flight directory after the receipt index and the queue; declare there the wording of the landed-locally outcome.
+    - In orchestration/run_status.py, have format_queue also read the in-flight directory beneath the queue where it exists, count its readable entries among the pending in the headline the summary composes, add a line saying how many of the pending a sweep holds - being filed, or left by a sweep that stopped, which the next sync returns to the queue - and name an unreadable one as it names a poisoned queue file, reporting a directory that cannot be listed in the section as it reports the queue.
+    - Give brief_filing's ALREADY_FILED_LOCALLY outcome the declared wording, and rewrite plugin/skills/file-a-brief/SKILL.md's gloss of that outcome so it names no directory.
+    - In _assemble, note for each slug in dropped_why the stretch and attempt its kept drop came from, and the latest stretch and attempt at which a verdict acted on it with its fix started - through acted_on_slugs and own_acted_on_keys, read in the walk as now; remove from dropped_why each slug acted on later than its drop, before dropped_by_verdict is formed and before as_written is overwritten from it.
+    - Correct the statements the tasks name, then write and rewrite the validation, then the architecture document, as their tasks say.
+  likely_file_changes:
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: The one already-filed decision lifted out of inspect_scope, the landed-locally drop detail, and the module docstring's account of which routes consult both sources.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The check in the completion filing, its two notes, the precedence of a later fix over an earlier drop in _assemble, and the docstrings and comments that state the old behaviour.
+    - file: orchestration/outbox.py
+      stage: implementer
+      reason: The in-flight reading in local_index and local_state, the one wording of the landed-locally outcome, and their docstrings.
+    - file: orchestration/brief_filing.py
+      stage: implementer
+      reason: The landed outcome's detail in the one wording, and the module docstring on what the local check reads.
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: format_queue counts the entries a sweep holds among the pending and says how many, and its docstring.
+    - file: plugin/skills/file-a-brief/SKILL.md
+      stage: implementer
+      reason: The gloss of the already-filed-by-this-harness outcome names no directory.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The filing record's account of what it counts as filed, made true of what the completion filing files.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The dropped count's account of its reasons, made true of the completion filing's drops.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections the documenter's task names, and a section for this story.
+    - file: tests/test_the_completion_filing_drops_what_is_already_filed.py
+      stage: tester
+      reason: New - the completion filing's already-filed drops for every kind of brief it is handed, with the failed and unheld controls, its notes, and the order before the floor and the cap.
+    - file: tests/test_a_refile_over_a_failure_is_reported.py
+      stage: tester
+      reason: The completion filing's unreadable-queue note rewritten to name both costs, and the module docstring's account of it.
+    - file: tests/test_an_entry_one_sweep_is_filing_is_not_offered_to_another.py
+      stage: tester
+      reason: What the index and l5-status read after a claim, rewritten to the new behaviour, beside the sweep that is still not offered the held entry.
+    - file: tests/test_the_status_prints_the_queue_and_the_receipts_each_in_its_own_section.py
+      stage: tester
+      reason: l5-status counting the entries a sweep holds and naming one it cannot read.
+    - file: tests/test_the_assist_agent_files_a_brief.py
+      stage: tester
+      reason: Hand filing over an entry a sweep holds, and the one wording of the landed-locally outcome.
+    - file: tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py
+      stage: tester
+      reason: A drop on one attempt and a fix on the next, routed and own, beside a fix followed by a drop.
+
+scope:
+  modify:
+    - orchestration/inspection.py
+    - orchestration/story_inspection.py
+    - orchestration/outbox.py
+    - orchestration/brief_filing.py
+    - orchestration/run_status.py
+    - plugin/skills/file-a-brief/SKILL.md
+    - schemas/cross-run-history.schema.json
+    - schemas/execution-history.schema.json
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - orchestration/story_coordinator.py (the completion sequence - the completion commit, then the filing, then the sweep - and its one call to the filing, from which it reads nothing, must not change; this story changes what the filing decides, not when it runs)
+    - orchestration/outbox_sweep.py (a sweep must still never be offered an entry another sweep holds, and its count of what a drain will attempt must still count only the claims that drain will reclaim)
+    - orchestration/story_brief.py (the identity a brief is filed under, and the keys of the other names it may be filed under, must not move, so no brief already filed is filed again under a different key)
+    - schemas/outbox-entry.schema.json (its account of where an entry lives in each state, a pending entry a sweep holds in the in-flight directory among them, stays true, and the entry's shape must not change)
+    - schemas/story-brief.schema.json (what a brief must carry to be filed must not change)
+    - prompts/story-verifier.md and prompts/refactor-verifier.md (their account that a finding the checking stage raises and the run leaves is filed from its classification stays true; the drops a filing applies are the filing's to make, and nothing the checking stage writes changes with them)
+    - prompts/inspector.md (its account of what is already filed and why it is not filed again stays true, and the block of already-filed items it renders must not change)
+    - README.md (its accounts of the outbox deduplicating entries by identity, and of a left finding reaching the backlog and a dropped one being named, stay true)
+    - templates/scripts/github.sh and .harness/scripts/github.sh (the search for a brief's key before an issue is created stays as it is; it remains the defence wherever the harness's own check cannot see a duplicate)
+
+verification_requirements:
+  - Each acceptance criterion is held by an assertion that reaches no model, driving the routes through the existing fake-runner fixtures and filing drivers or calling the functions directly.
+  - Each new assertion of changed behaviour fails on the code at the story's base, beside a control in which the same reading finds what it looks for; the checking stage's own finding under a drop on one attempt and a fix on the next, already reported fixed at the base, is held beside the routed one.
+  - No test holds a configured value or a shipped vocabulary - drop reasons, directory names and the declared wording are read from where they are declared.
+  - The docstrings, comments, schema descriptions, skill passage and document sections the tasks name match the code, judged by reading; no test is written for them.
+  - The suite is judged from the coordinator's recorded suite run and clean-clone check.
+
+constraints:
+  - The coordinator stays deterministic and makes no model call.
+  - A failed entry suppresses nothing on any route - a brief whose key the local queue holds failed is filed and marked as filed over a terminal failure.
+  - The severity floor and the brief cap keep their meaning and their order, applied to what the already-filed check leaves.
+  - The completion filing, both run-time inspections and the hand-filing entry point stay total - nothing added may block, delay or refuse a run, and a failure inside the check costs the check and not the filing.
+  - What a sweep lists and offers, and what it counts as a drain's attempts, are unchanged.
+  - The identity a brief is filed under, its key and the keys of its other names are unchanged.
+  - The completion filing's records in both history logs carry exactly the fields they carry today.
+  - A dropped finding reaches no queue, and within one attempt the latest verdict decides, as today.
+  - New validation is built on the existing helpers - planted in tests/test_inspection.py and refused_for in tests/test_a_refile_over_a_failure_is_reported.py, filing_driven in tests/test_the_post_story_inspection_reports_its_other_outcomes.py, the fake tracker answers in tests/test_a_kind_missing_from_the_list_is_tried_as_an_old_name.py, the claim helpers in tests/test_an_entry_one_sweep_is_filing_is_not_offered_to_another.py, and the run drivers and accounting fixtures in tests/test_one_defect_found_on_several_attempts_is_filed_once.py and tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py - rather than on copies of them.
+  - A test module that reads a shipped artifact for the first time is declared in tests/test_baseline_honesty.py's reader lists in the same story.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-19 15:06:37
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-run
+
+brief_key: 483
+brief_label: #483
