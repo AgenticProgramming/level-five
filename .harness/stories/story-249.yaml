@@ -1,0 +1,239 @@
+story:
+  id: story-249
+  title: The suite carries no test the testing standard says is not needed, and every test removed is listed with the criterion it meets
+  description: |
+    The test suite holds hundreds of tests that no longer earn their place. Some
+    guard wording a past story already removed. Some repeat another test exactly.
+    Some compare frozen copies of a finished story's files, so they can never
+    fail. Many test the suite's own helper code, and many check how other tests
+    are written. Story-247 wrote into the testing standard which tests are not
+    needed, but nothing has removed the ones the suite already held. They slow
+    every run, and they turn the suite red when someone legitimately rewrites a
+    test or helper they pin.
+
+    This story removes them, once. It first adds one more reason to the standard:
+    a test that tests another test, by reading its source, running it, or
+    checking what it asserts, names or holds, is not needed. With it go a rule
+    that a test which could pass by checking nothing checks for itself that it
+    has something to check, and an exception to the rule that every suite-wide
+    scan stays: a scan that runs exactly the check another scan runs, over the
+    same modules, goes. The tester then removes every existing test the standard
+    now calls unneeded and lists each one in the run's record with the reason it
+    meets. Where a removed test was what stopped other tests from passing while
+    checking nothing, that check moves into the helper, fixture or test it
+    protected. The story also renames tests/test_suite_turns.py so its name says
+    what it now proves.
+
+    It leaves alone every test the standard keeps: the suite-wide scans that
+    enforce how tests are written, with their planted controls; planted controls
+    whose check reads something the repository ships; any test that is the only
+    thing that would fail if shipped behaviour broke; and the guards for wording
+    agents keep drifting back to. No shipped code, prompt, schema or workflow
+    changes.
+
+    This story was planned from the brief filed under key 466. It folds in the
+    brief filed under key 469, which asked for the module proving that runs of
+    one repository share the machine to be named for that behaviour; 469 is
+    closed as superseded once this artifact is written.
+
+    The criteria, as the tasks name them. Criterion 1: it only guards wording a
+    past story already removed, unless that wording is a rule an agent tends to
+    drift back toward. Criterion 2: another test asserts the same behaviour at
+    the same point and fails in every case this one does. Criterion 3: it can no
+    longer fail. Criterion 4: it tests the behaviour of a test helper. Criterion
+    5, which this story adds: it tests another test, reading its source, running
+    it, or checking what it asserts, names or holds. A control that backs only a
+    test that goes is recorded under criterion 4: it exercises that test's check
+    on planted input and backs nothing once the check goes. Each copied scan is
+    recorded under criterion 2, with the stays-rule's new exception named.
+
+    How the standard's clauses were read, as the developer decided. "The only
+    thing that would fail if a behaviour broke" means behaviour the repository
+    ships: its code, scripts, prompts, schemas, workflows, configuration and
+    documents. A test of a helper, a fixture or another test is not kept because
+    its breakage would be silent; the premise rule closes that silence where the
+    tests are used instead. A planted control plants a violation and shows the
+    check reports it. A test that only shows a check staying quiet on a harmless
+    input the test built plants nothing, so where the check is test code it is a
+    test of a helper. A scan reads every module under tests/, or every test of a
+    kind across the suite, to enforce a written rule about how tests are written;
+    a test that checks one or a few named tests or modules is not one, even
+    inside a scan module.
+
+    What stays. The suite-wide scans named under do_not_modify, with their
+    planted controls. Every planted control of a check over shipped code,
+    prompts, schemas, workflows or documents, the mutation controls that run a
+    broken copy of the coordinator among them. The candidates found to be the
+    only test failing if a shipped behaviour broke:
+    tests/test_retained_suite_runs.py::test_the_interrupted_attempt_wrote_a_retained_pair_per_suite_run,
+    tests/test_revert_baseline.py::test_no_prefix_and_neither_declared_name_is_in_the_code,
+    tests/test_turn_ending_instructions.py::test_the_whole_suite_still_runs_after_the_stage_that_authors_validation
+    and
+    tests/test_validation_module_naming.py::test_all_three_statements_of_the_convention_decide_a_name_alike.
+    The guards kept under criterion 1's exception: tests/test_filed_query.py::test_no_sync_script_lists_a_project_or_bounds_a_listing; tests/test_turn_ending_instructions.py::test_the_rendering_directs_no_run_of_the_whole_suite; tests/test_a_brief_is_titled_for_its_end_state.py::test_no_document_carries_a_wording_this_story_superseded; tests/test_no_target_stack_in_harness_source.py::test_the_repaired_files_carry_no_mention_at_all; tests/test_no_target_stack_in_harness_source.py::test_the_repaired_schemas_carry_no_mention_at_all; tests/test_undeclared_config_keys.py::test_harness_config_no_longer_spells_any_stack_token; tests/test_every_story_and_brief_opens_in_plain_english.py::test_the_entry_no_longer_has_a_known_defect_set_out_as_a_gap_left. Drain's
+    deadline test,
+    tests/test_pty_drain.py::test_a_child_that_never_exits_fails_naming_the_deadline.
+    And every test_the_no_model_guard_fires_when_a_model_is_invoked.
+
+    The architecture document and the suite run.
+    tests/test_validation_module_naming.py fails the suite while
+    .harness/docs/ARCHITECTURE.md names a tests/ path that does not exist, and the
+    suite runs after the tester but before the documenter. So the implementer
+    changes the document's lines naming tests/test_suite_turns.py or a module this
+    story empties (tests/test_contract_run_is_built_once.py and tests/test_target_root_is_copied_per_test.py) before the tester renames or deletes them, and the
+    documenter writes the rest of the account afterwards. The implementer's tasks
+    are the two standards and those lines of the document; the reds the suite
+    shows before the tester's turn (the criteria test reading the amended
+    standard, the naming check reading the new path) are resolved by the tester's
+    tasks.
+
+    The list. Every test this story removes, with the criterion it meets, why,
+    and the controls that go with it, and every premise check it moves, with the
+    place it goes, the property it asserts and the tests it protects, is in
+    .harness/stories/story-249-removals.md, committed beside this artifact before the run and part of this
+    plan. It sits outside this artifact because every stage is handed the
+    artifact whole on every turn, and only the tester and the verifier need the
+    list; they read it by module or check against it by script rather than
+    carrying it. No stage may edit it: the stories directory is blocked to every
+    stage.
+
+    What the change could break. A second implementation: none. The new
+    criterion, the premise rule and the stays exception are stated in the
+    repository's standard and its starter only, and the moved checks add
+    assertions inside existing helpers, fixtures and tests rather than new
+    helpers; searched the source directories and the validation machinery
+    (tests/conftest.py, the helpers test modules share, the fixtures and
+    tests/history-fixtures/). Another path doing the same job: the starter
+    standard moves in step with the repository's, and the architecture
+    document's account of the criteria moves with both; targets that already
+    installed the four-criterion starter keep their own copy, which is theirs to
+    edit; searched the source directories, .harness/docs/, tests/, templates/,
+    .github/, README.md and every stage prompt. Second time through: a retried or
+    resumed tester finds its earlier removals already made, removes only what is
+    still there, and lists every removal made so far, as its prompt already asks;
+    the implementer's additions to the standard are made once however often it
+    runs. Can the validation fail: the run writes no new test, which is the point
+    of the new criterion, and what holds it is the suite run, the clean clone and
+    the verifier's check of every removal against the list; each moved check
+    is judged by whether breaking its premise fails the tests resting on it.
+    Absent or unreadable values: a helper, fixture or glob that now hands back
+    nothing fails the tests using it rather than letting them pass, and a list
+    that cannot be read means nothing is removed, which the verifier fails.
+    Statements
+    made untrue: the architecture document's statements about removed tests and
+    about the criteria, docstrings and comments naming removed tests, the
+    registries the scans read, and story-247's test reading the criteria
+    sentence; all are in the tasks. Story artifacts and history naming removed
+    tests are records and stay as they are; searched the same places as for
+    another path, and the main checkout the harness renders prompts from, whose
+    prompts point at the standard rather than restating its criteria.
+  workflow: story-workflow
+
+tasks:
+  - Add the fifth criterion and the premise rule to the criteria bullet of .harness/standards/testing.md, so its sentence ends "...; when it can no longer fail; when it tests the behaviour of a test helper; or when it tests another test, reading its source, running it, or checking what it asserts, names or holds." and is followed by "A test that could pass by checking nothing asserts for itself that it has something to check, in its own body or in the helper or fixture it rests on, rather than leaving that to a test of its own." Add to the bullet on what stays, after the sentence keeping a suite-wide scan with its planted controls: "A scan that runs the same check over the same modules as another scan is the exception: the copy goes, and so does any control of it that repeats one the remaining scan already has." Make the same additions to templates/standards/testing.md, which keeps naming no language, toolchain or directory.
+  - In .harness/docs/ARCHITECTURE.md, change the lines that name tests/test_suite_turns.py, tests/test_contract_run_is_built_once.py or tests/test_target_root_is_copied_per_test.py (1537, 1843, 1859, 2127, 2131, 2133 and 3592 at the planned base), so that once the tester has worked no line names a tests/ path that is missing: the renamed module by its new path, tests/test_runs_of_one_repository_run_their_suites_side_by_side.py, and the two emptied modules by what the document still needs to say without them. Leave every other line for the documenter.
+  - Remove every test .harness/stories/story-249-removals.md lists under "Removed", in the modules it names, together with the controls named beside each, and delete the modules it marks as deleted whole. Work by script from the list rather than by reading each module whole: delete each named function by its line range, then remove what that leaves unused. Where the list removes only part of a test, remove that part alone.
+  - Make each premise check .harness/stories/story-249-removals.md lists under "Premise checks moved to their point of use", at the place it names, asserting the property it states; where a check can sit in more than one place at a different cost, choose the place, keeping the property.
+  - Delete every registry or list entry in a kept module that names a removed test, or a module whose remaining tests no longer do what the entry registers: DECLARED_HISTORY_READERS and DECLARED_LIVE_ARTIFACT_READERS in tests/test_baseline_honesty.py and the load guard's CLASSIFICATION in tests/test_no_test_bounds_the_machine.py among them, and lists that exist only for removed tests, such as TEXT_ONLY and the RESTATED rows in tests/test_git_history_loading_retired.py. Give a module whose CLASSIFICATION kind no longer describes what it does the kind that does, and reword a registry reason that describes a removed test.
+  - Reword every docstring, comment and message in a kept module that names or describes a removed test as one the suite holds, among them the module docstrings of tests/test_baseline_honesty.py, tests/test_baseline_resolution_is_single.py, tests/test_shared_baseline_resolution.py, tests/test_story_range_endpoint.py, tests/test_mutation_controls.py, tests/test_revert_baseline.py, tests/test_validation_module_naming.py, tests/test_a_red_suite_is_described_where_it_lands.py and tests/test_config_keys_are_obeyed.py, the comment at tests/test_harness_layer_extraction.py:59-60, the prose at tests/test_the_approval_is_observed.py:35-40, and the docstring at tests/test_documenter_before_verification.py:633.
+  - Remove every helper, constant, fixture and history-fixture file that nothing reads once the listed tests go, and never one a kept module imports or reads; tests/conftest.py loses only what no kept test uses.
+  - Adapt tests/test_which_tests_are_not_needed_is_the_standards_to_say.py to the standard as amended: its reading of the criteria sentence (CRITERIA_CLAIMS and criteria_items) carries the fifth criterion, and the premise check moved for that module is written against the amended sentence.
+  - Rename tests/test_suite_turns.py to tests/test_runs_of_one_repository_run_their_suites_side_by_side.py, its remaining tests unchanged. Rename its key in tests/test_no_test_bounds_the_machine.py's CLASSIFICATION, and in tests/test_baseline_honesty.py's registry where that entry still holds; reword the prose at tests/test_inspection_findings_reach_the_story.py:144 and the module's own docstring, which says it keeps the old path because the architecture document names it.
+  - Record every removal in test-results.json under removed_tests, generated from .harness/stories/story-249-removals.md: the test as this repository names it (tests/<module>.py::<name>), the criterion it meets in the standard's own words as this story's description gives them, and why, as the list gives it. A removal of part of a test names the part. On every entry list every removal this run has made so far.
+  - Bring .harness/docs/ARCHITECTURE.md into line with the run. Its account of the criteria, in the section headed "A test that is not needed is the testing standard's to name", states the fifth criterion, the premise rule and the stays exception for a copied scan. Every statement that names or describes a removed test, or a scan, control or helper that goes, as something the suite holds is rewritten or removed; the lines to read at the planned base are 117, 119, 127, 1259, 1348, 1350, 1352, 1370, 1376, 1380, 1382, 1404, 1409, 1414-1417, 1419, 1421, 1423, 1437, 1537, 1631, 1633, 1635, 1737, 1741, 1745, 1753, 1757, 1759, 1773, 1783, 1785, 1815, 1817, 1819, 1821, 1827, 1829, 1843, 1855, 1859, 1861, 2107, 2127, 2131, 2133, 2361, 3209, 3265, 3267, 3369, 3387, 3411, 3429, 3453, 3586, 3592, 3620, 3796-3812, 4140, 4168, 4174, 4177, 4179, 4235-4236, 4239, 4241, 4245, 4249, 4255, 4257, 4260, 4263, 4267, 4269-4272, 4274, 4277, 4281-4282, 4296, 4303. The account of tests/test_suite_turns.py keeping its path, whose reason ended when story-241 merged, gives way to the new name. Add this story's own account. Accounts of what a past story did stay history.
+
+acceptance_criteria:
+  - This repository's testing standard, read as the stages receive it, states among its criteria that a test is not needed when it tests another test, reading its source, running it, or checking what it asserts, names or holds; states that a test that could pass by checking nothing asserts for itself that it has something to check, in its own body or in the helper or fixture it rests on; and states that a scan running the same check over the same modules as another scan goes, with any control of it repeating one the remaining scan has. The starter standard states the same and names no language, toolchain or directory. Nothing else in either standard changes.
+  - Every test .harness/stories/story-249-removals.md lists for removal, and every control named with it, is gone from the suite, and each module it marks as deleted whole is gone; each part-removal leaves the rest of its test in place.
+  - test-results.json lists under removed_tests every test the run removed, each with the criterion it meets in the standard's own words and why, and every test it lists is one .harness/stories/story-249-removals.md names.
+  - Every test the plan keeps is in the suite with its assertions as they were, apart from an added premise check the tasks name, a deleted registry entry naming a removed test or module, and reworded prose naming a removed test.
+  - Each premise check .harness/stories/story-249-removals.md moves is asserted at its point of use, so that a helper, fixture, constant or glob handing its users nothing, or the wrong shape the list names, fails those users rather than letting them pass.
+  - No kept text under tests/ names a removed test as one the suite holds, every registry a scan reads agrees with what the remaining modules do, and nothing that a kept module imports or reads was removed.
+  - The module proving that runs of one repository run their suites side by side is tests/test_runs_of_one_repository_run_their_suites_side_by_side.py, with its tests unchanged, and no tracked text outside story artifacts and history names tests/test_suite_turns.py.
+  - The architecture document states the fifth criterion, the premise rule and the stays exception where it accounts for the criteria, no longer names or describes a removed test as one the suite holds, and names no tests/ path that does not exist.
+  - The whole suite passes, in the run's tree and in a clean clone.
+  - No file under orchestration/, scripts/, hooks/, prompts/, schemas/ or workflows/ changes.
+
+technical_plan:
+  implementation_steps:
+    - Implementer: make the additions to both standards, then change the architecture document's lines naming the renamed module or an emptied one; run tests/test_which_tests_are_not_needed_is_the_standards_to_say.py only to see the expected red the tester resolves.
+    - Tester: read .harness/stories/story-249-removals.md by module and delete each named test and the controls named with it by script, then make the moved premise checks, the registry, prose and leftover edits, the criteria-test adaptation and the rename; write removed_tests from the list as it goes, so a retry finds it current.
+    - Tester: run the modules it edited, in groups, where its permissions allow, to catch a helper removed that a kept test still needs; the coordinator's suite run after the turn is the check that counts.
+    - Documenter: bring the architecture document's account into line, reading the lines the task names.
+  likely_file_changes:
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: gains the fifth criterion, the premise rule and the copied-scan exception
+    - file: templates/standards/testing.md
+      stage: implementer
+      reason: the starter gains the same additions
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: implementer
+      reason: the lines naming the renamed module or an emptied one change before the tester's turn, so the suite run stays green
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: the account of the criteria and every statement about a removed test
+    - file: tests/
+      stage: tester
+      reason: the removals, premise checks, registry and prose edits across the modules the tasks name
+    - file: tests/conftest.py
+      stage: tester
+      reason: a premise check moved into a shared fixture, and helpers no kept test uses
+    - file: tests/test_contract_run_is_built_once.py
+      stage: tester
+      reason: deleted: every test in it goes
+    - file: tests/test_target_root_is_copied_per_test.py
+      stage: tester
+      reason: deleted: every test in it goes
+    - file: tests/test_runs_of_one_repository_run_their_suites_side_by_side.py
+      stage: tester
+      reason: tests/test_suite_turns.py under the name of what it proves
+    - file: tests/test_which_tests_are_not_needed_is_the_standards_to_say.py
+      stage: tester
+      reason: its reading of the criteria carries the fifth criterion
+
+scope:
+  modify:
+    - tests/
+    - .harness/standards/testing.md
+    - templates/standards/testing.md
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/, scripts/, hooks/, schemas/ and workflows/ (the story changes which tests the suite holds and what the testing standard says, not what the harness does, so the suite's verdict on the run must speak to the removals alone)
+    - prompts/ (every stage that writes, judges or files tests takes the criteria from the standard, so the fifth criterion and the premise rule reach the planner, tester, verifier and Inspector without a prompt edit; a prompt restating them would be the second statement story-247 removed)
+    - The suite-wide scans, each enforcing a written rule about how tests are written across the whole suite, with their planted controls: tests/test_baseline_honesty.py's scans (test_no_module_in_the_suite_resolves_a_dishonest_baseline, test_no_module_runs_git_without_saying_where, test_no_module_under_tests_builds_a_module_at_runtime, test_no_module_under_tests_reads_a_repository_file_out_of_git, test_no_module_under_tests_mutates_a_pinned_revision, test_no_module_under_tests_is_named_for_a_story_number, test_the_modules_reading_a_live_artifact_are_exactly_the_declared_ones, test_the_modules_resolving_this_repositorys_history_are_exactly_declared, test_no_module_under_tests_asserts_the_phrase_it_planted); tests/test_no_test_bounds_the_machine.py's scans (test_every_module_the_scan_finds_is_classified_and_every_classified_one_is_found, test_no_module_is_left_pending_between_the_kinds, test_a_module_whose_only_limit_is_on_a_hang_reads_no_clock_and_reports_nothing, test_each_module_carrying_a_precondition_reaches_the_helper, test_no_module_skips_for_a_machine_load_reason_of_its_own); tests/test_git_history_loading_retired.py::test_no_module_under_tests_builds_a_module_except_the_shared_one and ::test_no_module_under_tests_reads_a_files_text_out_of_git_except_the_shared_one; tests/test_baseline_resolution_is_single.py::test_only_conftest_resolves_a_storys_own_commit_range; tests/test_no_test_reads_the_harness_records_this_repository_tracks.py::test_the_modules_reaching_a_tracked_record_directory_are_exactly_the_declared_ones; tests/test_schema_inventory_location.py::test_no_literal_inventory_of_schema_names_survives_under_tests_or_orchestration; tests/test_undeclared_config_keys.py::test_no_fixture_configuration_under_tests_carries_an_undeclared_key; tests/test_a_targets_configured_values_are_read_not_written.py::test_no_covered_module_writes_a_board_value_down and ::test_an_importing_module_binds_no_board_value_of_its_own; tests/test_revert_check.py::test_no_test_in_the_suite_states_the_prose_rule_this_story_supersedes (what each scan reports and what its controls show it reporting must stay as they are; the run may add a premise check a task names inside a helper they share and delete a registry entry naming a removed test or module, and nothing more)
+    - tests/machine_load.py (it holds the inconclusive route and the ceiling the standard names as what keeps the machine-load rule honest, and no removal here needs either changed)
+    - The guards kept under criterion 1's exception, tests/test_pty_drain.py::test_a_child_that_never_exits_fails_naming_the_deadline and every test_the_no_model_guard_fires_when_a_model_is_invoked (each meets a clause for keeping, so its assertions must stay as they are)
+    - The four existing criteria, the account of weakening and the rest of what stays, in .harness/standards/testing.md and templates/standards/testing.md (story-247 wrote them and this story applies them as written, adding only the fifth criterion, the premise rule and the copied-scan exception)
+    - README.md (its account that an absence assertion carries a demonstration it can fail, and that a standing check names a control which asserts the phrase it planted, stays true: planted controls stay, and honesty's planted-phrase scan stays)
+    - .github/workflows/tests.yml (its fetch-depth comment names DECLARED_HISTORY_READERS, which stays, so the comment stays true however many entries the list loses)
+
+verification_requirements:
+  - Check by script that the tests the diff removes are exactly those .harness/stories/story-249-removals.md names, with the controls beside them, and that removed_tests lists the same; read a removal only where the two disagree.
+  - Confirm no kept test lost or loosened an assertion, reading every hunk in a kept test.
+  - Confirm, by reading each premise check .harness/stories/story-249-removals.md moves, that breaking the premise it states would fail the tests it names.
+  - Confirm both standards carry the additions word for word apart from line wrapping, and nothing else in them changed.
+  - Confirm the suite run and the clean-clone check passed, from their records rather than by re-running them.
+  - Confirm the architecture document's lines named in the tasks no longer describe a removed test as held, and its criteria account carries the additions.
+
+constraints:
+  - Shipped code, scripts, hooks, prompts, schemas and workflows stay exactly as they are; the suite's verdict on the run speaks to the removals alone.
+  - The run writes no new test whose subject is another test, or a helper, fixture or constant under tests/; a premise check is an assertion inside the helper, fixture or kept test it protects, never a test of its own.
+  - A kept test changes only by an added premise check the list names, a deleted registry entry naming a removed test or module, or reworded prose naming a removed test.
+  - The tester removes only what .harness/stories/story-249-removals.md names; a test it names that, read in the run, meets no criterion as written stays, with a one-line comment saying why.
+  - implementer may not create files under tests/; tester may only change files under tests/; documenter may only change files under .harness/docs/ARCHITECTURE.md.
+  - New and edited code under tests/ reads no clock, sleeps, or puts a time limit on a wait for a child process unless the load guard classifies it.
+
+gaps_left:
+  - Finding the tests another test fully covers, or that can no longer fail, beyond those reading shows here, by breaking the code a test runs and seeing which tests notice (it lies in a different part of the system, a weekly CI job rather than this suite's tests; carried by the brief filed under key 463, already filed before this planning)
+  - Publishing a plan longer than its tracker item allows: the item command writes the whole artifact into the issue body, which the tracker caps at 65,536 characters, and stops at the refused write before moving the brief to Planned (it lies in a different part of the system, the tracker commands, and no longer reaches this story's own plan, which fits; carried by the brief filed under key f0dfd5de30a0230ec0ea529b266a2188318696cff210e84eaa69ecd05b41d26b during this planning)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-19 14:35:17
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 466
+brief_label: #466
