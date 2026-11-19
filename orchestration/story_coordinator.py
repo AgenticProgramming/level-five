@@ -4220,8 +4220,10 @@ def inspection_artifacts(
     names: list[str] = []
     # The accounting artifact travels with the findings record it accounts
     # for, and for the same reason: its presence is what says an attempt was
-    # accounted, so one left behind would have the next entry's attempt 1
-    # account nothing for findings it routed. The held artifact travels with
+    # accounted, so one left behind would have the next entry's first verdict
+    # of attempt 1 taken for a later verdict, amending the previous entry's
+    # record and counting as acted on a finding that record said nothing of
+    # and the verdict left unnamed. The held artifact travels with
     # both, because the filing at completion files the highest attempt that
     # holds one, and one left behind would have a resumed run file the
     # previous entry's reading of a tree it no longer has.
@@ -12434,7 +12436,8 @@ def set_aside_interrupted_inspection(
     *,
     paused_at: str | None = None,
 ) -> list[str]:
-    """Set aside the inspection records of the attempt a paused run resumes.
+    """Set aside the inspection records of the attempt a paused run resumes,
+    unless a verdict of that attempt is already on record.
 
     A pause may land while the stage the inspection precedes is being run, or
     while the inspection's own agent call is being made — a lapsed login loses
@@ -12442,29 +12445,46 @@ def set_aside_interrupted_inspection(
     says the inspection could not be made. The once-per-attempt rule is
     decided by the record being there, so a resume that left it would hand the
     stage a reading it may never have had. So where the stage the run paused
-    at, or the stage it now resumes at, declares an inspection, that attempt's
-    records are moved aside here and the inspected stage's next entry inspects
-    again.
+    at, or the stage it now resumes at, declares an inspection, and no verdict
+    of the attempt has been recorded yet, that attempt's records are moved
+    aside here and the inspected stage's next entry inspects again.
+
+    Where the attempt's decisions record — the accounting a verdict writes,
+    named by `story_inspection.accounting_artifact_file` — is present, the
+    records are kept where they are and nothing is made again. The inspection
+    runs only on the inspected stage's first entry of an attempt, before any
+    verdict, so a decisions record on hand means that inspection finished
+    before the first verdict and the pause cannot have cut it off: the pause
+    landed on a later look, the one a correction or repair pass returns to.
+    Setting the records aside there would lose every decision the earlier
+    verdicts made, because the next verdict would be taken for the attempt's
+    first. Kept, the resumed look sees exactly what it would have seen without
+    the pause. Where no decisions record exists, no decision is on record, so
+    setting the records aside loses nothing that was not already lost.
 
     Either stage is enough, and both count for a reason. The stage it paused
     at is where the interrupted call may have been made: a run paused there
     and resumed earlier with `--stage` runs forward within the same attempt
     and would otherwise reach that stage and find the interrupted record. The
     stage it resumes at is where execution re-enters: a run resumed at an
-    inspected stage from a pause elsewhere is inspected afresh there, as it
-    always was. `--stage` decides only where execution re-enters, which is how
-    the escalated resume already treats it. `paused_at` is the stage
+    inspected stage from a pause elsewhere is inspected afresh there. Both
+    are subject to the same rule about the decisions record, so a run paused
+    after a verdict and resumed earlier with `--stage` reaches the inspected
+    stage with the findings record from before the pause, as an unpaused
+    later look has. `--stage` decides only where execution re-enters, which is
+    how the escalated resume already treats it. `paused_at` is the stage
     `state.json` recorded before any override; a caller that passes none — the
     in-place wait, which applies no override — has the two stages agree.
 
-    What is moved is decided by where the run stands — the stage it paused
-    at, the stage it resumes at, and the attempt it is on — and by the
+    What is moved, or kept, is decided by where the run stands — the stage it
+    paused at, the stage it resumes at, and the attempt it is on — and by the
     records' names, through `inspection_artifacts`, the same set an escalated
-    resume carries; nothing here reads what any record says, so the
-    inspection still supplies and never decides. Nothing is deleted: the
-    records are kept beneath `set_aside_dir`, which nothing reads. Where
-    neither stage declares an inspection, and where the attempt has no
-    records yet, nothing is set aside and nothing is said.
+    resume carries, and whether the decisions record is among them; nothing
+    here opens or reads what any record says, so the inspection still
+    supplies and never decides. Nothing is deleted: records set aside are kept
+    beneath `set_aside_dir`, which nothing reads. Where neither stage declares
+    an inspection, and where the attempt has no records yet, nothing is set
+    aside, nothing is kept and nothing is said; otherwise a note says which.
 
     A move that fails raises, so the run stops loudly before the stage runs
     rather than letting the stage read the interrupted record.
@@ -12476,8 +12496,22 @@ def set_aside_interrupted_inspection(
         inspected = paused_stage
     else:
         return []
-    names = inspection_artifacts(run_dir, stages, state.retry_count + 1)
+    attempt = state.retry_count + 1
+    names = inspection_artifacts(run_dir, stages, attempt)
     if not names:
+        return []
+    decisions = story_inspection.accounting_artifact_file(
+        inspection_declaration(stages)["result"], attempt
+    )
+    if (run_dir / decisions).is_file():
+        append_event(
+            run_dir,
+            f"kept the inspection records of attempt {attempt}: "
+            f"{', '.join(names)}; a verdict of the attempt is on record in "
+            f"{decisions}, so the inspection is not made again before "
+            f"{inspected} runs",
+            stage=state.current_stage,
+        )
         return []
     destination = _next_set_aside_dir(run_dir)
     moved = move_entry_artifacts(run_dir, names, destination)
@@ -12485,7 +12519,7 @@ def set_aside_interrupted_inspection(
         append_event(
             run_dir,
             f"set aside the inspection records of attempt "
-            f"{state.retry_count + 1} in "
+            f"{attempt} in "
             f"{destination.relative_to(run_dir)}: "
             f"{', '.join(moved)}; the inspection is made again before "
             f"{inspected} runs",
@@ -12521,9 +12555,13 @@ def resume_from_capacity(
     allowance survives the pause exactly as the retry count does.
 
     It moves one thing, and only where the stage the run paused at or the
-    stage it resumes at declares an inspection: that attempt's inspection
-    records, set aside by `set_aside_interrupted_inspection` so the inspection
-    is made again before the inspected stage next runs. `paused_at` is the
+    stage it resumes at declares an inspection and no verdict of the attempt
+    is on record yet: that attempt's inspection records, set aside by
+    `set_aside_interrupted_inspection` so the inspection is made again before
+    the inspected stage next runs. Where the attempt's decisions record is
+    already present the pause landed after a verdict, the inspection had
+    finished, and the records stay where they are, so every decision the
+    earlier verdicts made carries through the pause. `paused_at` is the
     stage `state.json` recorded before a `--stage` override replaced it, and
     defaults to the stage being resumed, which is what the in-place wait has.
     Which kind of pause it was is not known here and is not needed — a fresh
@@ -14123,9 +14161,12 @@ def run_story(
         # escalation and has nothing to establish about a pause. It continues
         # at the recorded stage with every counter carried forward, through the
         # one function the in-process wait also calls; the one thing that
-        # function moves is an interrupted inspection's records, set aside
+        # function may move is an interrupted inspection's records, set aside
         # where the stage the run paused at, or the stage it resumes at,
-        # declares an inspection so it is made again. The stage it paused at is
+        # declares an inspection and no verdict of the attempt is on record yet,
+        # so it is made again. Where the attempt's decisions record is present
+        # the inspection finished before that verdict, so the records are kept
+        # and the earlier decisions carry through. The stage it paused at is
         # read before `--stage` overrides it, because a pause at an inspected
         # stage may have interrupted the inspection's own call whichever stage
         # execution re-enters at.
@@ -14506,12 +14547,15 @@ def run_story(
         # pass re-entering this stage within the attempt finds the file and
         # renders it, and a retry — which means the code changed, and a stale
         # reading is worse than none — writes its own under the next attempt's
-        # name. A paused run that paused at, or resumes at, this stage is the
-        # one re-entry within an attempt that does not find the file:
-        # `resume_from_capacity` has set the attempt's records aside, because a
-        # pause can interrupt the inspection's own call, so this entry inspects
-        # again — including where `--stage` resumed the run earlier and it has
-        # run forward to here within the same attempt. The declaration
+        # name. A paused run that paused at, or resumes at, this stage before
+        # the attempt's first verdict is the one re-entry within an attempt that
+        # does not find the file: `resume_from_capacity` has set the attempt's
+        # records aside, because a pause can interrupt the inspection's own
+        # call, so this entry inspects again — including where `--stage`
+        # resumed the run earlier and it has run forward to here within the
+        # same attempt. A pause after that verdict finds the file, because the
+        # attempt's decisions record says the inspection had finished and the
+        # resume kept the records. The declaration
         # is read off the stage about to be entered, so no
         # stage name and no artifact name is written here, and a workflow
         # declaring none renders None and inspects from `_complete` as before.

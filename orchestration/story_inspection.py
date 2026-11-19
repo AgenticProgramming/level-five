@@ -85,8 +85,9 @@ finding stays correct; declining no longer deletes it.
 **Nothing an inspection finds during a run reaches the queue until the run
 completes.** A run of several attempts inspects once per attempt, and a
 second time within one attempt only where a paused run that paused at, or is
-resumed at, the stage the inspection precedes is continued, the earlier
-reading being set aside; and a
+resumed at, the stage the inspection precedes is continued before the
+attempt's first verdict, the earlier reading being set aside — a pause after
+that verdict keeps the reading and every decision made on it; and a
 defect re-found on a later attempt is the Inspector's second reading of it —
 under a slug, a category and a path set rephrased the way a title is — so a
 brief filed per attempt was filed once per attempt under keys nothing could
@@ -875,10 +876,13 @@ def findings_artifact_file(artifact: str, attempt: int) -> str:
     it and renders it rather than inspecting again — so nothing counts
     invocations and no state field is added for it. The one re-entry within an
     attempt that does not find it is a paused run that paused at, or is
-    resumed at, the declaring stage: the coordinator sets the attempt's records
-    aside on that resume, by their names and never by what they say, because a
-    pause can land during the inspection's own call, and the stage's next
-    entry inspects again.
+    resumed at, the declaring stage before the attempt's first verdict: the
+    coordinator sets the attempt's records aside on that resume, by their
+    names and never by what they say, because a pause can land during the
+    inspection's own call, and the stage's next entry inspects again. A pause
+    after that verdict finds it, because the attempt's decisions record, named
+    by `accounting_artifact_file`, says the inspection had finished, and the
+    resume keeps the records.
     """
     stem, _, suffix = str(artifact).rpartition(".")
     if not stem:
@@ -890,10 +894,18 @@ def accounting_artifact_file(artifact: str, attempt: int) -> str:
     """The name the accounting of one attempt's routed findings is written under.
 
     Keyed by the attempt for the reason the findings artifact is, and the
-    presence of this file is the whole of the accounted-once rule: the second
-    verdict of one attempt — the one a correction pass returns to — finds it
-    and accounts nothing, and a retry, whose findings artifact is its own,
-    accounts under the next attempt's name.
+    presence of this file is what tells an attempt's first verdict from a
+    later one: the first verdict finds none and makes the split, a later
+    verdict of the same attempt — the one a correction or repair pass returns
+    to — finds it and amends it by the one rule every verdict is decided by,
+    and a retry, whose findings artifact is its own, accounts under the next
+    attempt's name.
+
+    Its presence has a second reader, and only its presence: a paused resume
+    asks whether the attempt's file is there, never what it says, and keeps
+    the attempt's inspection records where it is — a verdict being on record
+    means the inspection finished before it, so the pause cannot have cut it
+    off — and sets them aside to be made again where it is not.
 
     The declared name is *prefixed* rather than suffixed, so this file is not
     matched by the findings artifact's own attempt-wildcarded glob and a reader
@@ -1561,10 +1573,12 @@ def inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
     what says the attempt has been inspected, so a self-route or a correction
     pass re-entering that stage within the attempt renders what is already
     there and a retry, which means the code changed, inspects again. A paused
-    run that paused at, or is resumed at, that stage inspects again too: the
-    coordinator sets the attempt's records aside on that resume, by their names
-    and never by what they say, so this is called once more for the same
-    attempt.
+    run that paused at, or is resumed at, that stage before the attempt's
+    first verdict inspects again too: the coordinator sets the attempt's
+    records aside on that resume, by their names and never by what they say,
+    so this is called once more for the same attempt. A pause after that
+    verdict is not inspected again, because the attempt's decisions record
+    says this call had finished and the resume keeps its records.
 
     What it does with what it finds is the whole of the difference from the
     post-story mode. A finding whose subject is among the files the story
@@ -2188,8 +2202,9 @@ def write_accounting(run_dir: Path, artifact: str, attempt: int,
     fix not started, so what a fix not started means is decided once, there.
 
     Returns False where the artifact could not be written, so a caller that
-    owes a report of that failure can make it; the accounting after a verdict
-    stays total either way.
+    owes a report of that failure can make it: each caller in this module
+    raises on that answer, so the guard around it reports the failure, and the
+    accounting after a verdict stays total either way.
     """
     if declined is None:
         declined = declined_accounting(remainder, {})
@@ -2571,6 +2586,13 @@ def account_after_verdict(run_dir: Path, target_root: Path, config: dict,
     no event are written for it. That is what keeps the events.log of a run
     whose inspection was switched off byte-for-byte what it was.
 
+    A decisions record that cannot be written raises before any line says the
+    split or the amendment was made, so the guard below prints it on stderr and
+    records it in events.log in this event kind, and no line the run writes
+    says the decisions were recorded when they were not. The verdict's
+    routing, the run's status and its exit code are what they would have been
+    had the write succeeded.
+
     No Inspector is invoked and nothing reaches the queue from here: the agent
     runner is not on this path at all.
     """
@@ -2774,10 +2796,16 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
     if first:
         if not routed and not own_left and not own_acted:
             return
-        write_accounting(run_dir, artifact, attempt, story_id, routed=routed,
-                         acted_on=acted, remainder=remainder,
-                         declined=declined, own_left=own_left,
-                         not_started=not_started, own_acted_on=own_acted)
+        # A record that could not be written raises before any line says the
+        # split was made, as a failed record of started fixes raises, so the
+        # guard above reports it on stderr and in events.log and the filing at
+        # completion is not left reading a split the run claimed and never kept.
+        if not write_accounting(run_dir, artifact, attempt, story_id,
+                                routed=routed, acted_on=acted,
+                                remainder=remainder, declined=declined,
+                                own_left=own_left, not_started=not_started,
+                                own_acted_on=own_acted):
+            raise OSError(f"{path.name} could not be written")
         if routed:
             _say_split(run_dir, label, attempt, routed, acted, remainder,
                        declined)
@@ -2794,10 +2822,14 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
     if unchanged:
         # A verdict that changes nothing writes nothing.
         return
-    write_accounting(run_dir, artifact, attempt, story_id, routed=routed,
-                     acted_on=acted, remainder=remainder, declined=declined,
-                     own_left=own_left, not_started=not_started,
-                     own_acted_on=own_acted)
+    # Raised before the amendment is said, for the reason the first split's
+    # write raises.
+    if not write_accounting(run_dir, artifact, attempt, story_id,
+                            routed=routed, acted_on=acted,
+                            remainder=remainder, declined=declined,
+                            own_left=own_left, not_started=not_started,
+                            own_acted_on=own_acted):
+        raise OSError(f"{path.name} could not be written")
     if moves:
         now = (f"; now {len(acted)} acted on by the verdict, "
                f"{len(remainder)} left by it")

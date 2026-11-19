@@ -38,11 +38,15 @@ The two resumes differ in what they restore. An escalated run is
 re-entered: its attempt allowance goes back to zero and the entry that
 ended is archived. A paused run simply continues — nothing failed and no
 attempt was spent, so no counter is reset and nothing is archived, except
-that where it paused at, or resumes at, a stage an inspection precedes,
-that attempt's inspection records are set aside in the run directory, kept
-and read by nothing, so the inspection a pause may have interrupted is made
-again. A run paused there and resumed earlier with --stage is therefore
-inspected again before it next reaches that stage.
+that where it paused at, or resumes at, a stage an inspection precedes
+before that attempt's first verdict, the attempt's inspection records are
+set aside in the run directory, kept and read by nothing, so the inspection
+a pause may have interrupted is made again. A run paused there and resumed
+earlier with --stage is therefore inspected again before it next reaches
+that stage. Once a verdict of the attempt is on record the inspection had
+finished before it, so a pause after it sets nothing aside and makes no
+inspection again: the records, and every decision the earlier verdicts made
+on them, carry through the pause.
 
 --base declares what a new story branch is cut from. Unstated, it is the
 repository's own default branch, and the coordinator refuses a run that
