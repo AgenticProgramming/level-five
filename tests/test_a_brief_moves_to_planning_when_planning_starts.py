@@ -145,9 +145,13 @@ def planning_worktree_of(session, story_id: str) -> Path:
 
 def move_lines(output: str) -> list[str]:
     """The printed lines about the move: those naming the brief's item beside
-    the planning token as a word of its own."""
+    the planning token as what the item is, or is moved, to. Read by that
+    phrasing rather than by the token as any word, because since story-248 the
+    run offer's lines name the story by its brief too, and the planning
+    harness's own path carries the word."""
     return [line for line in output.replace("\r", "").splitlines()
-            if KEY in line and re.search(rf"\b{re.escape(PLANNING)}\b", line)]
+            if KEY in line
+            and re.search(rf"\b(is|to) {re.escape(PLANNING)}\b", line)]
 
 
 # --------------------------------------------------------------------------

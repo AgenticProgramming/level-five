@@ -53,6 +53,7 @@ import pytest
 
 import conftest
 
+import brief_key
 import harness_config
 import plan_approval
 import run_status
@@ -165,19 +166,23 @@ def plan_of(tree: Path, story_id: str) -> Path:
     return tree / config_of(tree)["stories_dir"] / f"{story_id}.yaml"
 
 
-def a_planning_tree(root: Path, story_id: str, *, plan: bool = False) -> Path:
+def a_planning_tree(root: Path, story_id: str, *, plan: bool = False,
+                    brief_key: str | None = None, brief_label: str = "") -> Path:
     """A planning session's tree, standing on no branch, as l5-plan makes it.
 
     At the path `worktrees.worktree_path` derives for the story's branch, cut
     from the base, with the planning record a session leaves; and, where `plan`
-    is asked for, the story's plan written there and not committed.
+    is asked for, the story's plan written there and not committed. The record
+    names the brief key and label a session planned from a brief leaves in it,
+    where a caller gives them, and none otherwise.
     """
     config = config_of(root)
     tree = worktrees.worktree_path(root, config, branch_of(root, story_id))
     made = worktrees.add_detached(root, tree, base_of(root))
     assert not made.problems, made.problems
     assert plan_approval.write_planning_record(
-        tree, config.get("workflow", ""), None) == ""
+        tree, config.get("workflow", ""), brief_key,
+        brief_label=brief_label) == ""
     if plan:
         path = plan_of(tree, story_id)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -228,13 +233,15 @@ def a_story_branch(root: Path, story_id: str, *, finished: bool,
     return branch
 
 
-def an_approved_branch(root: Path, story_id: str, *, when: float | None = None) -> str:
+def an_approved_branch(root: Path, story_id: str, *, when: float | None = None,
+                       text: str | None = None) -> str:
     """The story's branch, one commit ahead of the base carrying the story's
     plan committed and nothing else, with no tree on it — what an approved
     plan leaves before its story is run.
 
     The plan sits in the configured stories directory, where
-    `story_coordinator.story_on_branch` reads it. The primary checkout is left
+    `story_coordinator.story_on_branch` reads it. It is `text` where a caller
+    gives one, and the bare story otherwise. The primary checkout is left
     standing on the base.
     """
     branch = branch_of(root, story_id)
@@ -242,7 +249,8 @@ def an_approved_branch(root: Path, story_id: str, *, when: float | None = None) 
     git(root, "checkout", "-q", "-b", branch, base)
     plan = plan_of(root, story_id)
     plan.parent.mkdir(parents=True, exist_ok=True)
-    plan.write_text(f"story:\n  id: {story_id}\n", encoding="utf-8")
+    plan.write_text(text if text is not None else f"story:\n  id: {story_id}\n",
+                    encoding="utf-8")
     git(root, "add", "--", str(plan.relative_to(root)))
     git(root, "commit", "-q", "-m", f"Plan {story_id}", env=dated(when))
     git(root, "checkout", "-q", base)
@@ -961,7 +969,7 @@ def test_the_shipped_command_writes_nothing(repository, tmp_path):
     trees = worktrees.worktree_root(repository, config_of(repository))
     before = snapshot(repository, trees, remote)
 
-    for arguments in ([], ["-d"], [STORY]):
+    for arguments in ([], ["-d"], [brief_key.STORY_OPTION, STORY]):
         result = subprocess.run([sys.executable, str(L5_STATUS), *arguments],
                                 cwd=the_tree_of(repository, STORY),
                                 capture_output=True, text=True)

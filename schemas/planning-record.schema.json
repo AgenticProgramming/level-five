@@ -11,7 +11,11 @@
     },
     "brief_key": {
       "type": "string",
-      "description": "Optional. The key --brief gave, held exactly as it was given and never resolved, normalized or interpreted. Absent when the session was planned from request text. A plan approved later records this key on its artifact as planning would have, and an artifact already carrying a key keeps the one it carries."
+      "description": "Optional. The canonical key of the brief --brief named: the key the target's filed-query command answered the typed key with when the brief was fetched, or the key as typed where it answered none. Held exactly as recorded and never normalized or interpreted. A record written by an l5-plan older than the canonical key holds the key as it was typed. Absent when the session was planned from request text. A plan approved later records this key on its artifact as planning would have, and an artifact already carrying a key keeps the one it carries."
+    },
+    "brief_label": {
+      "type": "string",
+      "description": "Optional. The one-line display label the filed-query command answered for the brief beside its canonical key. Recorded with brief_key and never without it, and recorded on the artifact with that key when a plan is approved later. Absent where the command answered no label, and in a record written by an l5-plan older than the field; the key is then shown in its place."
     },
     "claimed_id": {
       "type": "string",

@@ -42,6 +42,7 @@ from pathlib import Path
 
 import pytest
 
+import brief_key
 import context_assembler
 import harness_config
 import schema_validator
@@ -1528,7 +1529,7 @@ def test_l5_status_renders_a_run_whose_history_carries_the_announcement(green_ru
     assert any(entry["message"] in line for line in log_lines(run_dir)[-10:])
 
     result = subprocess.run(
-        [sys.executable, str(L5_STATUS), run_dir.name],
+        [sys.executable, str(L5_STATUS), brief_key.STORY_OPTION, run_dir.name],
         cwd=target_root, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert entry["message"] in result.stdout

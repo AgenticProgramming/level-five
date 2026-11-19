@@ -660,7 +660,7 @@ def test_every_escalation_says_how_the_run_is_continued(shape, request):
     investigation = section(summary_of(target), "Recommended Investigation")
 
     assert investigation.strip()
-    assert f"l5-run {STORY_ID}" in investigation
+    assert story_coordinator.resume_command(STORY_ID) in investigation
     assert "--stage" in investigation
     assert "refused" in investigation and "unchanged" in investigation
 

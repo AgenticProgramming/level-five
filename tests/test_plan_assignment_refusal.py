@@ -685,7 +685,7 @@ def test_pre_flight_does_not_start_refusing_the_assignment_class(planning: Plann
                      harness_config.load_config(planning.root), "story-900"))
     (planning.root / "dirty.txt").write_text("developer's own\n", encoding="utf-8")
 
-    result = run_script(L5_RUN, planning, "story-900")
+    result = run_script(L5_RUN, planning, "--story", "story-900")
 
     assert result.returncode == 1
     assert "dirty.txt" in result.stderr
@@ -695,7 +695,7 @@ def test_pre_flight_does_not_start_refusing_the_assignment_class(planning: Plann
     install(planning, "story-900",
             stamped(CONFLICTING_ARTIFACT
                     + exceptions_block(UNDEFINED_STAGE, RESTRICTED_PREFIX)))
-    refused = run_script(L5_RUN, planning, "story-900")
+    refused = run_script(L5_RUN, planning, "--story", "story-900")
     assert "story-900.yaml" in refused.stderr
 
 

@@ -265,7 +265,7 @@ def run_l5_run(planning: Planning, story_id: str, reply: str | None, *args: str,
     `reply` None gives it no terminal at all; otherwise stdin is a pty holding
     `reply`, and stdout and stderr are captured apart.
     """
-    command = [sys.executable, str(script), story_id, "--stage", UNDEFINED_STAGE,
+    command = [sys.executable, str(script), "--story", story_id, "--stage", UNDEFINED_STAGE,
                *args]
     where = cwd or planning.root
     if reply is None:
@@ -1159,7 +1159,9 @@ def test_a_key_the_artifact_already_carries_is_kept_and_published_instead(
                         script=planning_harness / "scripts" / "l5-run")
 
     screen = result.stdout[:result.stdout.index(RUN_QUESTION)]
-    key_line = line_holding(screen, OWN_KEY)
+    # The screen names the story by OWN_KEY too, so the key line is found by
+    # what it says about the key.
+    key_line = line_holding(screen, f"brief key {OWN_KEY}")
     assert KEY in key_line, key_line
     committed = planning.planned_file(stories_relative(planning, story_id), story_id)
     assert f"{brief_key_field.FIELD}: {OWN_KEY}\n" in committed
@@ -1184,7 +1186,7 @@ def test_an_interrupt_at_the_question_exits_with_the_interrupted_status_and_chan
     unapproved = leave_unapproved(tmp_path)
     before = state_of(unapproved)
     process, master = start_on_a_pty(
-        [sys.executable, str(L5_RUN), unapproved.story_id,
+        [sys.executable, str(L5_RUN), "--story", unapproved.story_id,
          "--stage", UNDEFINED_STAGE],
         cwd=unapproved.planning.root, env=unapproved.planning.env())
 

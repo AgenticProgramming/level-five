@@ -1,0 +1,510 @@
+story:
+  id: story-248
+  title: A developer starts, follows and reads every story by its brief, picks one to run from a list when naming none, and sees the story number only in parentheses
+  description: |
+    Today a developer starts a run, checks on it and reads its output by
+    story number (story-239), a number the harness hands out at planning and
+    that appears nowhere on the board. The developer tracks work by its
+    brief, which is the issue number (#464). So before running anything they
+    look up which story a brief became, and every line the harness prints
+    about the run has to be translated back the other way.
+
+    This story makes the brief the handle. `l5-run 464` and `l5-status 464`
+    find the story planned from brief 464; a story number is given only with
+    `--story` (`--story 239` or `--story story-239`), and `l5-run story-239`
+    stops being a way to start a run. Every line the planning, run and
+    status commands print names the brief first and the story number after
+    it in parentheses, as in `#464 (story-239)`; a story planned from typed
+    text has no brief and is named by its number alone. Typing `l5-run` on
+    its own at a terminal lists the stories that can be run, by brief, to
+    pick from with the arrow keys: Enter runs the chosen one and Escape
+    leaves. To make all of that work, the tracker command now tells the
+    harness a brief's canonical number and a short label (`#464`), and
+    planning records both on the story.
+
+    What stays as it is: the story number is still the run's internal name
+    (branches, worktree folders, run folders, history and commit messages
+    keep it), because it is the only name reserved uniquely across clones
+    and every story has one. The harness still never interprets a brief key:
+    only the tracker can say that `464` and the issue's web address are the
+    same brief. And the link from a brief to its story stays on the
+    committed story file; the tracker is asked only to resolve what was
+    typed, never which story a brief belongs to.
+
+    This story was planned from the brief filed under 56.
+
+    Decisions taken by default and approved with the plan. When the tracker
+    cannot be asked (down, slower than its bound, misconfigured),
+    `l5-run 464` still works: it matches `464` exactly as typed against what
+    the stories recorded and says the tracker could not be asked, so only a
+    key typed in another form, such as the issue's web address, is then
+    missed. Two stories planned from one brief, one already merged
+    included, are refused rather than guessed, naming each with its state
+    and its `--story` form. Only stories this clone knows are searched, the
+    same ones `l5-status` lists; a story planned in another clone and never
+    fetched here is reached with `--story`, which fetches its branch as
+    today, and the refusal for nothing found says so. Printed commands name
+    the brief (`l5-run 464`), but where the harness already knows exactly
+    which story is meant (Enter at the end of planning, and Enter in the
+    list) it starts that story by its number, so a brief split across
+    stories cannot turn a run the developer just chose into a refusal;
+    where planning wrote several plans from one brief, the commands it
+    prints use `--story`, since the brief alone would be ambiguous. Lines
+    whose subject is the number itself (reserving, claiming and releasing a
+    story number while planning) keep naming the number. Run-record files
+    keep the story number (the completion report, the escalation summary's
+    headings and the commit messages, some of which the coordinator reads
+    back), but the resume commands written inside them change to the new
+    form, because `l5-run story-239` stops working. Escape, and an empty
+    list, exit successfully: nothing went wrong and nothing was chosen.
+
+    The tracker's answer. The fetch answer
+    (schemas/fetched-brief.schema.json) may carry two optional properties
+    beside `brief`: `key`, the canonical key the command resolved the typed
+    key to, and `label`, a one-line display label. Both describe the item
+    the key resolved to, so they may be answered whether or not that item
+    carries a brief. The `filed_query_command` description in
+    schemas/harness-config.schema.json says what each buys, that `l5-run`
+    and `l5-status` now ask the fetch question to resolve a key, and that a
+    failure there matches the key as typed instead of refusing (the fetch at
+    planning still refuses as it does today); `filed_query_timeout_seconds`
+    says it bounds that ask too. The fetch branch of
+    templates/scripts/github.sh and of this repository's installed
+    .harness/scripts/github.sh answers the issue number as `key` and
+    `#<number>` as `label`, for an issue with or without a recorded payload.
+
+    What planning records. orchestration/brief_fetch.py asks the fetch
+    question in one place, used by the plan-time fetch (which still
+    validates the whole brief) and by a resolution that reads only the
+    canonical key and label. scripts/l5-plan then uses the canonical key
+    everywhere it used the typed one (the planning record, the move to
+    planning, the request's line naming the brief it was filed under, and
+    the artifact's `brief_key`) and records the label beside it.
+    orchestration/brief_key.py spells the label's field (`brief_label`)
+    beside `brief_key`, records the two together (an artifact already
+    carrying a key keeps it and gains neither) and reads the label off a
+    parsed story. schemas/story.schema.json and
+    schemas/planning-record.schema.json declare the label and say the key
+    held is the canonical one. orchestration/plan_approval.py writes and
+    reads the label in the planning record, and a plan approved later at
+    `l5-run` records both from there.
+
+    Finding a story by its brief. A new orchestration/story_lookup.py asks
+    the fetch question once, bounded, and matches the canonical key, or the
+    key as typed, against the recorded keys of every story
+    orchestration/run_status.py already enumerates: committed on the base,
+    on a local or remote-tracking story branch, in a tree standing on its
+    branch, or waiting for approval or being planned in a planning worktree
+    (the key from the artifact, or from its planning record before
+    approval). One match answers the story number, which then takes exactly
+    the path `--story` takes. None or several is refused before anything
+    runs, naming each story found with its state and place, the `--story`
+    form, and any artifact or planning record that could not be read. A
+    single readable match still runs when another artifact is unreadable,
+    because an unreadable artifact cannot run either.
+
+    The command line. scripts/l5-run takes a brief key as its positional
+    argument and a story number or id with `--story`, through one story-id
+    format that orchestration/story_ids.py gains and its reservation then
+    uses too; both together are refused. With neither, at a terminal, it
+    shows the list; without a terminal it prints its usage and fails, as
+    today. `--stage` and `--base` apply to whichever story runs.
+    scripts/l5-status takes a brief key positionally and `--story`; `-d`
+    with either is refused.
+
+    The list. A new orchestration/story_picker.py shows every story the
+    enumeration says `l5-run` can act on (waiting for approval, approved and
+    not yet run, stopped or paused, with or without a run folder), each
+    named brief-first with its state. Up and down move; Enter starts the
+    chosen story by its number through the same path as a named story;
+    Escape exits with nothing run. The terminal is put back as it was on
+    every exit, and Ctrl-C exits with the interrupted status `l5-run`
+    already uses, having started nothing. The run statuses it offers come
+    from the one declaration the coordinator's own resume decision reads,
+    not a second spelling.
+
+    Naming a story. One composition names a story for a person: its
+    recorded label, else its recorded key, then the story number in
+    parentheses; the number alone for a story with no brief. Every line the
+    three commands print that names a story goes through it: the approval
+    screen and the lines of each approval act, the run offer and its skip
+    line, the run's first line and the event lines that name the story,
+    refusals, the pause, escalation and completion console lines, and
+    `l5-status`'s rows and detail view. The name is composed wherever it is
+    shown from the recorded fields; nothing stores it a second time.
+
+    The commands the harness prints. One composition gives the arguments
+    that name a story to `l5-run` (its recorded key, or `--story <id>`), and
+    every printed command uses it: `l5-plan`'s skip line and its sentence on
+    approving the plan later (orchestration/plan_run_offer.py and
+    `plan_approval.offer_sentence`), the run-time approval's refusal advice,
+    and the coordinator's login-pause, pause-commit and escalation-summary
+    resume hints in orchestration/story_coordinator.py, which today spell
+    `l5-run {story_id}` themselves.
+
+    Statements the change makes untrue, each corrected by this story: the
+    usage lines and docstrings of scripts/l5-run and scripts/l5-status;
+    scripts/l5-plan's docstring ("sent exactly as it was given", "what
+    survives the session is its key", "under the id the plan carries");
+    orchestration/brief_fetch.py's account of the brief as a plan-time input
+    only, reached by no coordinator, run, resume or sweep path and leaving
+    its key as prose as its only trace, and `render`'s matching sentence;
+    orchestration/brief_key.py's "held and written exactly as it was
+    given"; orchestration/plan_run_offer.py's account of the developer
+    reading the story id off the screen to type the run command, and
+    `run_command` and `launch_run`; orchestration/plan_approval.py's
+    `offer_sentence`, the approval screen's description and `_key_line`;
+    orchestration/run_status.py's rows named by story number, with its
+    statement that it invokes no tracker command kept true of the listing
+    and made precise; orchestration/story_coordinator.py's
+    `login_continuation`, `pause_commit_message`, the escalation summary's
+    resume block, and `story_on_branch`'s account of `l5-run <story-id>`
+    working from a clone that has never seen the story; the fetched-brief
+    schema's answer carrying only `brief`, the story schema's `brief_key`
+    "held and sent exactly as it was given", the planning-record schema's
+    `brief_key` "held exactly as it was given and never resolved", and the
+    configuration schema's `filed_query_command` saying only `l5-plan` asks
+    the fetch question; both github.sh copies' query contract comment on
+    the fetch answer; README.md's token-expiry paragraph, its usage
+    example, its commands table and its observability paragraph; the
+    architecture document's `brief_key` section, its module list, the
+    resume and rejection sections that spell `l5-run <story-id>`, the
+    `l5-status` sections, the approval screen and offer-sentence sections,
+    its statement that the brief is a plan-time input leaving one trace,
+    and its statement that the key is sent exactly as it was given; and
+    tests/test_brief_fetch.py's exact importer set holding that only
+    `l5-plan` imports the fetch, which is rewritten to hold the new rule:
+    the lookup reaches the fetch question for the canonical key, and no
+    coordinator, run, resume or sweep path does.
+
+    What the consequence questions found.
+
+    A second implementation: searched the system and the machinery that
+    validates it. In the system, the story enumeration already exists in
+    run_status, so the lookup and the list use it rather than build
+    another; the fetch question is already asked in brief_fetch, so the
+    lookup shares that one ask; the terminal check already exists
+    (`plan_run_offer.can_prompt`); the `l5-run` command is already composed
+    twice and differently (`plan_run_offer.run_command` and the
+    coordinator's own `l5-run {story_id}` hints), and this story makes them
+    one; the story-id format is spelled three times inside
+    `story_ids.reserve`, so `--story` gets one formatter that the
+    reservation then uses; and the coordinator's resume decision spells the
+    resumable run statuses itself, so the list's statuses come from one
+    declaration both read. In the validation machinery, the stub fetch
+    commands (tests/test_brief_fetch.py), the stub `gh`
+    (tests/test_filed_query.py), the planning harness and pty drain
+    (tests/test_plan_commit.py), the target and run builders and
+    `a_terminal_for_stdin` (tests/conftest.py), the command as the script
+    types it (`run_command_as_the_script_types_it` in
+    tests/test_a_run_says_which_story_it_is.py) and the status tests' tree
+    and branch builders all exist, and the new tests reuse them.
+
+    Another path doing the same job: the approval screen is shared by
+    planning and the run-time approval, so both change together. The run
+    offer's Enter and the list's Enter both start an already-known story,
+    by its number. The positional argument of `l5-run` and of `l5-status`
+    resolves through one lookup. The template reference script and this
+    repository's installed copy both answer the fetch, so both change.
+    .harness/scripts/close-brief.sh reads `brief_key` as an issue number at
+    merge, which canonical keys keep true. Looked in: the declared source
+    directories, tests/, .harness/scripts/, .github/workflows/, plugin/,
+    README.md and the architecture document.
+
+    Right the second time through: a resumed run is found by its brief from
+    the artifact committed on its branch. A plan rejected at planning is
+    found by its planning record's key, and records it when approved later.
+    An artifact already carrying a key keeps it and gains no label. A
+    planning record written by today's `l5-plan` holds the typed key and no
+    label: it is matched as typed and shown by its key. The list is rebuilt
+    on every invocation.
+
+    Can the validation fail if the change is wrong: the lookup's tests use
+    a fake tracker answering a canonical key different from the typed one,
+    so a lookup matching only as typed fails them; the ambiguity tests plant
+    two stories under one key; the list's tests assert which story number
+    reached the run path for a key sequence, and that Escape reached none;
+    the reference-script tests run both shipped copies through the stub
+    `gh`, for an issue with and without a payload.
+
+    Absent, unwritable or unreadable values, and who is told: with no
+    command configured, the key is matched as typed, silently. A command
+    configured but unable to answer: matched as typed, and the invocation
+    says why. An unreadable artifact or planning record is named in the
+    refusal, and a single readable match still runs. With no label the
+    recorded key is shown. With no terminal, `l5-run` prints its usage and
+    exits non-zero. An empty list says so. An interrupt exits with the
+    interrupted status, nothing started and the terminal restored.
+
+    What written statement it makes untrue: the statements listed above.
+    Looked in: the declared source directories, tests/, the architecture
+    document, README.md, .harness/scripts/, .github/, plugin/, prompts/,
+    .harness/standards/ and the comments of .harness/config.yaml.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) Let the fetch answer carry a canonical key and a one-line display label: declare both in schemas/fetched-brief.schema.json; describe them, the run-time lookup and its fallback in the filed_query_command description and the lookup's bound in filed_query_timeout_seconds; make the fetch branch of templates/scripts/github.sh and .harness/scripts/github.sh answer the issue number and #<number>, with each copy's contract comment saying so.
+  - (implementer) In orchestration/brief_fetch.py, ask the fetch question in one place shared by the plan-time fetch and a resolution that reads only the canonical key and label; the fetch result carries the canonical key (the typed key where none was answered) and the label.
+  - (implementer) Record the canonical key and label on the planning record and the artifact (orchestration/brief_key.py, the story and planning-record schemas, scripts/l5-plan, orchestration/plan_approval.py), the two together and never onto an artifact already carrying a key; use the canonical key for the move to planning and the request's key line.
+  - (implementer) Compose a story's name in one place and use it on every line l5-plan, l5-run and l5-status print that names a story, except lines whose subject is the story number itself.
+  - (implementer) Compose the l5-run arguments that name a story in one place and use it for every command the harness prints, the coordinator's resume hints included; the run offer's Enter starts the committed story by its number.
+  - (implementer) Give story ids one format in orchestration/story_ids.py, used by the reservation and by --story.
+  - (implementer) Declare once the run statuses l5-run continues, read by the coordinator's resume decision and by the list.
+  - (implementer) Extend run_status's enumeration to carry each story's recorded key and label; name rows and the detail view through the composition; keep the listing free of tracker calls.
+  - (implementer) Add the lookup in orchestration/story_lookup.py, with its refusals.
+  - (implementer) Rework scripts/l5-run's arguments (a positional brief key, --story, the list at a terminal, usage without one, interrupts) and scripts/l5-status's (a positional brief key and --story), keeping both scripts thin.
+  - (implementer) Add the list in orchestration/story_picker.py.
+  - (implementer) Correct the statements the description lists as made untrue, outside the architecture document, and adapt the existing tests the change breaks to the new forms.
+  - (tester) Write new validation for each behaviour the acceptance criteria name, in modules named for the behaviour and built from the existing fixtures the description names, and classify any new clock, sleep or wait on a child process in tests/test_no_test_bounds_the_machine.py.
+  - (documenter) Bring .harness/docs/ARCHITECTURE.md up to date: the statements the description lists for it, and the lookup, the list and the two compositions.
+
+acceptance_criteria:
+  - The fetch answer's shape declares an optional canonical key and an optional one-line display label beside the brief, and the filed_query_command description states both, what each buys, that l5-run and l5-status ask the fetch question to resolve a key, and that a command answering neither leaves keys matched and shown exactly as typed.
+  - Both shipped copies of the reference script answer a fetch with the issue's number as the key and that number prefixed by # as the label, for an issue that records a brief and for one that records none.
+  - A story planned with --brief carries, once approved at either place, the canonical key the command answered (the key as typed where none was answered) and, where one was answered, the label; the planning record holds the same pair; an artifact that already carries a key keeps it and gains no label.
+  - Given a key, l5-run and l5-status make one bounded ask of the target's command and find the story whose recorded key equals the canonical key answered or the key as typed, wherever the repository knows it: committed on the base, committed on a local or remote-tracking story branch, in a tree standing on its branch, or waiting for approval or being planned in a planning worktree.
+  - Where no story or more than one is found, nothing runs and nothing is written; the refusal names each story found with its state and where it is, the --story form, any artifact or planning record that could not be read, and, where none was found, that only stories this clone knows were searched.
+  - With no filed-query command configured the key is matched as typed and nothing more is said; where one is configured and cannot answer (its settings refused, it failed, ran past its bound, or answered unreadably or without a key) the key is matched as typed and the invocation says why the target could not resolve it.
+  - --story accepts a story number and a story id and names the same story either way; a value that is neither is refused; a story id given without --story is treated as a brief key like any other.
+  - l5-run naming no story, at a terminal, lists exactly the stories it could act on (waiting for approval, approved and not yet run, stopped or paused), each named with its state; choosing one starts it through the path a named story takes; Escape exits successfully having started nothing; an empty list says so and exits successfully; without a terminal it prints its usage and exits non-zero; the terminal is left in the mode it was found in on every exit, and an interrupt exits with the interrupted status having started nothing.
+  - Every story the list shows is found by the lookup from its recorded key, or by --story where it has none.
+  - Every line l5-plan, l5-run and l5-status print that names a story names it as its brief's recorded label (else recorded key) followed by the story number in parentheses, or as the number alone where it has no brief, from one composition; lines whose subject is the number itself name the number; branch, worktree, run-folder and file names, commit subjects and the headings of run-record files are unchanged.
+  - Every l5-run command the harness prints for a story resolves to that story (its recorded key where it has one and the printing code knows of no other story carrying that key, --story with its id otherwise) from one composition; the run offer's Enter and the list's Enter start the story by its number.
+  - The in-flight and -d listings and the detail view of l5-status name each story brief-first through the same composition; the detail view is reached by a brief key or by --story; -d with either is refused; the listings invoke no tracker command.
+  - A story's name is composed wherever it is shown from the recorded fields of its artifact or planning record, and nothing stores it a second time.
+  - Every statement the description lists as made untrue says what the code then does.
+  - Existing tests the change breaks are adapted to the new forms without weakening what they assert, and new validation covers each behaviour the criteria above name.
+
+technical_plan:
+  implementation_steps:
+    - Extend the fetched-brief schema, the two filed-query descriptions in the configuration schema and the fetch branch of both github.sh copies, with their contract comments.
+    - Share the one ask of the fetch question in brief_fetch and add the resolution that reads only the canonical key and label.
+    - Add brief_label beside brief_key (the field, recording both together, reading the label), declare it in the story and planning-record schemas, and record both from l5-plan and from plan_approval's later approval.
+    - Add the story-id format to story_ids and use it in reserve.
+    - Add the name composition and the l5-run argument composition, and route every printed name and command through them, the coordinator's resume hints and console lines included.
+    - Declare the run statuses l5-run continues once, and read the declaration in the coordinator's resume decision.
+    - Extend run_status's enumeration with each story's recorded key and label, and name its rows and detail view through the composition.
+    - Add story_lookup over that enumeration, then story_picker over the same enumeration and declaration.
+    - Rework the arguments of l5-run and l5-status, keeping both scripts thin.
+    - Correct the statements the description lists as made untrue and adapt the existing tests the change breaks.
+  likely_file_changes:
+    - file: scripts/l5-run
+      stage: implementer
+      reason: A positional brief key, --story, the list at a terminal, usage without one, interrupts; handing the key to the lookup and the bare invocation to the list; its usage line and docstring.
+    - file: scripts/l5-status
+      stage: implementer
+      reason: A positional brief key and --story, -d with either refused; its usage line and docstring.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The canonical key and label recorded after the fetch and used for the planning record, the move to planning and the request's key line; printed names and commands through the compositions; its docstring's statements on the key.
+    - file: orchestration/brief_fetch.py
+      stage: implementer
+      reason: The one ask of the fetch question shared by the plan-time fetch and the resolution; the canonical key and label on the result; the module docstring's and render's statements on the brief as a plan-time input.
+    - file: orchestration/brief_key.py
+      stage: implementer
+      reason: The brief_label field beside brief_key, recording the two together, reading the label, and the name composition if it lives beside the fields it reads; the docstring's statement that the key is held exactly as given.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: The label written to and read from the planning record and recorded at a later approval; the approval screen and approval-act lines through the name composition; offer_sentence and the refusal advice through the argument composition; _key_line.
+    - file: orchestration/plan_run_offer.py
+      stage: implementer
+      reason: The one composition of l5-run's arguments if it stays where the offer's command is composed today; the offer's Enter launching the committed story by its number; run_command, launch_run and the docstring.
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: The enumeration carrying each story's recorded key and label for the listing, the lookup and the list; rows and the detail view named through the composition; the statement on tracker calls kept precise.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The one declaration of the run statuses l5-run continues, read by the resume decision; the resume hints in login_continuation, pause_commit_message and the escalation summary through the argument composition; console and event lines naming the story through the name composition; story_on_branch's docstring.
+    - file: orchestration/story_ids.py
+      stage: implementer
+      reason: One story-id format, used by reserve and by --story.
+    - file: orchestration/story_lookup.py
+      stage: implementer
+      reason: New. Finds a story by its brief over run_status's enumeration after one bounded ask, with the refusals for none and several.
+    - file: orchestration/story_picker.py
+      stage: implementer
+      reason: New. The list l5-run shows when naming no story, standard library only, restoring the terminal on every exit.
+    - file: schemas/fetched-brief.schema.json
+      stage: implementer
+      reason: The optional canonical key and display label beside the brief.
+    - file: schemas/story.schema.json
+      stage: implementer
+      reason: brief_label declared beside brief_key, and brief_key's description saying the key held is the canonical one.
+    - file: schemas/planning-record.schema.json
+      stage: implementer
+      reason: brief_label declared beside brief_key, and brief_key's description saying the key held is the canonical one.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The filed_query_command description on the key and label, the run-time lookup and its fallback; filed_query_timeout_seconds bounding that ask too.
+    - file: templates/scripts/github.sh
+      stage: implementer
+      reason: The fetch branch answering the issue number as key and #<number> as label, and the contract comment saying so.
+    - file: .harness/scripts/github.sh
+      stage: implementer
+      reason: The same change in this repository's installed copy.
+    - file: README.md
+      stage: implementer
+      reason: The token-expiry paragraph, the usage example, the commands table and the observability paragraph.
+    - file: tests/test_plan_run_offer.py
+      stage: implementer
+      reason: Its stub l5-run records the arguments the offer launches and its checks read the printed command; the offer now launches the story with --story and prints the command naming the brief or --story.
+      reverting_breaks_the_suite: The offer's launched arguments and printed command change form deliberately in this story, so expectations of the old positional form fail against the new offer until adapted.
+    - file: tests/test_l5_status_cli.py
+      stage: implementer
+      reason: Reaches the detail view with a positional story id, which now names a brief key; adapted to --story.
+      reverting_breaks_the_suite: A positional story id is now looked up as a brief key and finds no story, so the detail-view tests fail until they pass --story.
+    - file: tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+      stage: implementer
+      reason: Runs the real l5-run with a positional story id and reads the approval lines and the printed run command; adapted to --story and the composed forms.
+      reverting_breaks_the_suite: A positional story id now names a brief key and finds no plan, and the printed command changes form deliberately, so the tests fail until adapted.
+    - file: tests/test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py
+      stage: implementer
+      reason: Builds its expected offer sentence and run command from the composing functions with a story id; adapted to the compositions' new inputs and forms.
+      reverting_breaks_the_suite: The offer sentence and the printed run command change form deliberately in this story, so expectations built from the old calls fail until adapted.
+    - file: tests/test_a_waiting_plan_is_found_by_the_id_it_carries.py
+      stage: implementer
+      reason: Runs l5-run naming the waiting plan by a positional story id and checks the printed command; adapted to --story and the composed forms.
+      reverting_breaks_the_suite: A positional story id now names a brief key and finds no plan, so the tests fail until adapted.
+    - file: tests/test_brief_fetch.py
+      stage: implementer
+      reason: Holds as an exact importer set that only l5-plan imports the fetch; rewritten to hold the new rule, that the lookup reaches the fetch question and no coordinator, run, resume or sweep path does.
+      reverting_breaks_the_suite: The lookup's use of the fetch question is deliberate in this story, so the old importer set fails against it.
+    - file: tests/test_escalation_summary.py
+      stage: implementer
+      reason: Asserts the escalation summary's resume hint in the positional story-id form; adapted to the composed form.
+      reverting_breaks_the_suite: The resume hint changes form deliberately, so the old expectation fails until adapted.
+    - file: tests/test_coordinator_contract.py
+      stage: implementer
+      reason: Asserts the investigation's and the login pause's resume hints in the positional story-id form; adapted to the composed form.
+      reverting_breaks_the_suite: The resume hints change form deliberately, so the old expectations fail until adapted.
+    - file: tests/test_plan_time_validation.py
+      stage: implementer
+      reason: Runs the real l5-run with a positional story id, and its baseline comparison runs the earlier l5-run beside the current one; the current one is now given --story.
+      reverting_breaks_the_suite: A positional story id now names a brief key and is refused by the lookup before the plan-time refusals the tests compare, so they fail until adapted.
+    - file: tests/test_plan_assignment_refusal.py
+      stage: implementer
+      reason: Runs l5-run through the plan-time validation helper with a positional story id and builds its expected offer sentence from plan_approval.offer_sentence; adapted to --story and the sentence's new form.
+      reverting_breaks_the_suite: A positional story id now names a brief key, and the offer sentence changes form deliberately, so the tests fail until adapted.
+    - file: tests/test_validation_module_naming.py
+      stage: implementer
+      reason: Runs the real l5-run with a positional story id; adapted to --story.
+      reverting_breaks_the_suite: A positional story id now names a brief key and is refused by the lookup before the refusal the test expects, so it fails until adapted.
+    - file: tests/test_branch_base.py
+      stage: implementer
+      reason: Drives l5-run's argument parsing with a positional story id and asserts the run_story call it makes; adapted to --story.
+      reverting_breaks_the_suite: A positional story id now names a brief key rather than the story run_story is called with, so the tests fail until adapted.
+    - file: tests/test_story_coordinator.py
+      stage: implementer
+      reason: Runs scripts/l5-run with a positional story id; adapted to --story.
+      reverting_breaks_the_suite: A positional story id now names a brief key and finds no story, so the test fails until adapted.
+    - file: tests/test_schema_directed_parsing.py
+      stage: implementer
+      reason: Runs scripts/l5-run with a positional story id; adapted to --story.
+      reverting_breaks_the_suite: A positional story id now names a brief key and finds no story, so the test fails until adapted.
+    - file: tests/test_stage_output_ownership.py
+      stage: implementer
+      reason: Runs scripts/l5-run with a positional story id; adapted to --story.
+      reverting_breaks_the_suite: A positional story id now names a brief key and finds no story, so the test fails until adapted.
+    - file: tests/test_planner_injection.py
+      stage: implementer
+      reason: Runs l5-run from a nested directory with a positional story id and expects the refusal of an undefined stage; adapted to --story so the run reaches that refusal.
+      reverting_breaks_the_suite: A positional story id now names a brief key and is refused by the lookup before the stage refusal the test expects, so it fails until adapted.
+    - file: tests/test_a_run_says_which_story_it_is.py
+      stage: implementer
+      reason: Its run_command_as_the_script_types_it helper calls plan_run_offer.run_command with a story id; adapted if the composition's inputs change.
+      reverting_breaks_the_suite: Forced only where the argument composition's inputs change; the helper's old call then fails, and the tests importing it with it.
+    - file: tests/test_the_approval_is_observed.py
+      stage: implementer
+      reason: Imports run_command_as_the_script_types_it; adapted if the helper's call changes.
+      reverting_breaks_the_suite: Forced only where the helper's call changes; the old call then fails.
+    - file: tests/test_a_run_commits_the_history_it_writes.py
+      stage: implementer
+      reason: Builds a coordinator mutant by replacing the text of the pause lines; re-anchored if the change rewrites those lines.
+      reverting_breaks_the_suite: Forced only where the change rewrites the pause lines the mutant anchors on; the anchor text is then absent and the test fails until re-anchored.
+    - file: tests/test_a_story_with_no_run_folder_is_labelled_from_what_its_branch_carries.py
+      stage: implementer
+      reason: Calls story_coordinator.pause_commit_message to build a paused branch's commit; adapted if that function's inputs change.
+      reverting_breaks_the_suite: Forced only where pause_commit_message's inputs change; the old call then fails.
+    - file: tests/test_a_story_is_found_by_its_brief.py
+      stage: tester
+      reason: New. The lookup, with canonical and as-typed matches across every place a story can be known, the refusals for none and several, the fallback when the tracker cannot answer, and --story.
+    - file: tests/test_l5_run_offers_a_list_when_naming_no_story.py
+      stage: tester
+      reason: New. The list, with what it offers, Enter, Escape, the empty list, no terminal, an interrupt and the terminal restored.
+    - file: tests/test_every_line_names_a_story_by_its_brief_first.py
+      stage: tester
+      reason: New. The name composition and the l5-run argument composition across what l5-plan, l5-run and l5-status print.
+    - file: tests/test_a_fetched_brief_names_its_canonical_key_and_label.py
+      stage: tester
+      reason: New. Both shipped copies of the reference script answering the key and label, and planning recording them.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: Classifying any new clock, sleep or wait on a child process the new modules make.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections the description lists as made untrue, and the lookup, the list and the two compositions.
+
+scope:
+  modify:
+    - scripts/l5-run
+    - scripts/l5-status
+    - scripts/l5-plan
+    - orchestration/brief_fetch.py
+    - orchestration/brief_key.py
+    - orchestration/plan_approval.py
+    - orchestration/plan_run_offer.py
+    - orchestration/run_status.py
+    - orchestration/story_coordinator.py
+    - orchestration/story_ids.py
+    - orchestration/story_lookup.py
+    - orchestration/story_picker.py
+    - schemas/fetched-brief.schema.json
+    - schemas/story.schema.json
+    - schemas/planning-record.schema.json
+    - schemas/harness-config.schema.json
+    - templates/scripts/github.sh
+    - .harness/scripts/github.sh
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - .harness/scripts/close-brief.sh (what this protects is its read of brief_key at column zero as the issue number it closes at merge; the canonical key the reference script answers is that number, and a brief_label line does not match its anchored read)
+    - .github/workflows/close-brief-on-merge.yml (what this protects is the merge-time close, which hands the merged branch to close-brief.sh and reads no key itself)
+    - orchestration/item_update.py (what this protects is publishing onto whatever key the committed artifact records, sent exactly as recorded; the projection on the item is a tracker copy named by the story number, not a line the three commands print)
+    - orchestration/filed_query.py (what this protects is the one bounded runner both filed-query questions go through; the lookup reuses it unchanged, so every question keeps one bound and one kill)
+    - orchestration/story_parser.py (what this protects is the schema-directed reading every artifact goes through, which already reads a brief_label line like any other top-level string, a brief_label of #464 reading back as #464)
+    - orchestration/worktrees.py (what this protects is worktree paths derived from story numbers, which stay the internal name)
+    - schemas/filed-items.schema.json (what this protects is the shape of the dedupe answer, which the lookup does not ask for)
+    - schemas/cross-run-history.schema.json (what this protects is history records carrying story_id and no message text, which nothing in this story changes)
+    - prompts/planner.md (what this protects is that the planner writes neither key field, which the harness records, and its instruction to tell the developer the story id, which stays true)
+    - prompts/assist.md (what this protects is its account of l5-status listing every story in flight with its tree, which stays true)
+    - plugin/skills/file-a-brief/SKILL.md (what this protects is the filing skill's text, which mentions l5-status only as an example brief title)
+
+verification_requirements:
+  - Confirm from the tests' own fixtures that a story is found by a canonical key different from the typed key, and that matching only as typed would fail those tests.
+  - Confirm the refusals for no story found and for several name the stories found, their states and places, and the --story forms, and that nothing ran or was written.
+  - Confirm the list's tests assert which story number reached the run path for a given key sequence, that Escape reached none, and that the terminal mode was restored, driven without bounding the machine.
+  - Confirm both shipped copies of the reference script were run for the fetch answer.
+  - Read every site in the diff that prints a story's name or an l5-run command and confirm each goes through the two compositions, and that no commit subject or run-record heading changed.
+  - Confirm the statements the description lists as made untrue were corrected.
+  - Confirm no new test retypes a declared value (the statuses the list offers, the listing's columns, field names) and that new test modules are named for behaviour.
+
+constraints:
+  - A brief key stays opaque; the harness compares keys only for equality and never parses, normalizes or derives anything from one's form; the canonical key is whatever the target's command answers.
+  - The story number remains the internal name; branches, worktree directories, run folders, history segments, file names, the escalation, pause and completion commit subjects the coordinator's readers recognise, and the headings of run-record files keep it.
+  - The link from a brief to its story is the committed artifact's brief_key, or the planning record's for a plan not yet committed; the tracker is asked only to resolve the typed key.
+  - The coordinator never reaches the lookup; a key is resolved in l5-run's entry before run_story, which behaves for a story number exactly as before.
+  - One enumeration, one ask of the fetch question, one name composition, one l5-run argument composition, one story-id format, one terminal check, and one declaration of the run statuses l5-run continues.
+  - Scripts stay thin; argument parsing stays in scripts/, and the lookup, the list and the wording live in orchestration/.
+  - Standard library only, the list's terminal handling included.
+  - Tests are built from the existing fixtures the description names rather than from new copies; they read declared values from where they are declared; a wall-clock wait in a new test follows the testing standard's load rules.
+  - No existing assertion is weakened; an adapted test asserts the new form of what it asserted before.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-18 12:10:30
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 56

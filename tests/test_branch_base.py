@@ -2465,7 +2465,7 @@ def test_the_two_entry_points_print_the_same_condition_identically(
     planning.git("commit", "-q", "--allow-empty", "-m", "local, never pushed")
 
     from_run = subprocess.run(
-        [sys.executable, str(L5_RUN), STORY_ID],
+        [sys.executable, str(L5_RUN), "--story", STORY_ID],
         cwd=based, capture_output=True, text=True,
     )
     from_plan = run_plan(planning, "add a thing", L5_STUB_WRITE=planning_stub())
@@ -2508,10 +2508,10 @@ def test_l5_run_forwards_the_base_and_decides_nothing_itself(monkeypatch):
                         approval_spy)
 
     for argv, expected in [
-        (["story-001"], {"start_stage": None, "base": None}),
-        (["story-001", "--base", "trunk"], {"start_stage": None, "base": "trunk"}),
-        (["--base", "trunk", "story-001"], {"start_stage": None, "base": "trunk"}),
-        (["story-001", "--stage", "tester", "--base", "trunk"],
+        (["--story", "story-001"], {"start_stage": None, "base": None}),
+        (["--story", "story-001", "--base", "trunk"], {"start_stage": None, "base": "trunk"}),
+        (["--base", "trunk", "--story", "story-001"], {"start_stage": None, "base": "trunk"}),
+        (["--story", "story-001", "--stage", "tester", "--base", "trunk"],
          {"start_stage": "tester", "base": "trunk"}),
     ]:
         seen.clear()
@@ -2525,7 +2525,7 @@ def test_l5_run_forwards_the_base_and_decides_nothing_itself(monkeypatch):
     monkeypatch.setattr(script.plan_approval, "approve_waiting_plan",
                         lambda *args, **kwargs: refusing)
     seen.clear()
-    monkeypatch.setattr(sys, "argv", ["l5-run", "story-001", "--base", "trunk"])
+    monkeypatch.setattr(sys, "argv", ["l5-run", "--story", "story-001", "--base", "trunk"])
     assert script.main() == refusing.status
     assert seen == []
 

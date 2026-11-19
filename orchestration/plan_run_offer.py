@@ -1,12 +1,17 @@
 """Offer to run the story a planning session just committed.
 
-`l5-plan` commits the artifact its session wrote and pushes it, and then the
-developer reads the story id off the screen and types the run command. The
+`l5-plan` commits the artifact its session wrote and pushes it, and the
 script that just committed the artifact is the thing best placed to offer to
 run it, so this module holds the mechanism: deciding whether there is a
 terminal to ask at all, deciding run or skip from the developer's reply,
 launching the run, and rendering the command a skipped run would have been
-started with.
+started with. A launch starts the story it was offered by its number, through
+`--story`, because the offer knows exactly which story it means and a brief
+split across stories must not turn the run the developer just chose into a
+refusal; the command printed names the story the way every printed `l5-run`
+command does, through `brief_key.run_arguments` — by its brief where the
+caller passes its recorded key and knows of no other story carrying it, and by
+`--story` otherwise.
 
 Every function returns what happened rather than printing it, the way
 `plan_commit` does, so `l5-plan`'s `report()` remains the one place the
@@ -16,9 +21,12 @@ what the offer is worth: the script asks, this module answers.
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from typing import TextIO
+
+import brief_key
 
 
 def can_prompt(stream: TextIO) -> bool:
@@ -73,8 +81,17 @@ def run_script(harness_root: Path) -> Path:
     return harness_root / "scripts" / "l5-run"
 
 
-def _arguments(harness_root: Path, story_id: str, base: str | None) -> list[str]:
-    argv = [str(run_script(harness_root)), story_id]
+def _arguments(
+    harness_root: Path,
+    story_id: str,
+    base: str | None,
+    key: str = "",
+    shared: bool = False,
+) -> list[str]:
+    argv = [
+        str(run_script(harness_root)),
+        *brief_key.run_arguments(story_id, key, shared=shared),
+    ]
     if base is not None:
         argv += ["--base", base]
     return argv
@@ -86,9 +103,10 @@ def launch_run(
     base: str | None = None,
     cwd: Path | None = None,
 ) -> int:
-    """Run the story as a child process, returning its exit status.
+    """Run the story as a child process, by its number, returning its status.
 
-    No stdout, stderr or capture argument is passed at all, so the run inherits
+    The story is named by `--story` and its id, never by its brief: the offer
+    knows exactly which story it means. No stdout, stderr or capture argument is passed at all, so the run inherits
     the terminal `l5-plan` was given and nothing buffers its output.
 
     `cwd` is the directory the run is started in, and it is what makes an
@@ -106,18 +124,33 @@ def launch_run(
     ).returncode
 
 
-def run_command(harness_root: Path, story_id: str, base: str | None = None) -> str:
-    """The command a skipped run would be started with, as it must be typed.
+def run_command(
+    harness_root: Path,
+    story_id: str,
+    base: str | None = None,
+    key: str = "",
+    shared: bool = False,
+) -> str:
+    """The command that runs the story, as it must be typed.
+
+    The story is named by `brief_key.run_arguments`: by `key`, its recorded
+    brief key, where one is given and `shared` does not say another story
+    carries it too, and by `--story` and its id otherwise.
 
     The executable is the same one `launch_run` uses, made relative to the
     current directory when it lies beneath it and left absolute otherwise, so
     what is printed can be pasted back. A relative path that carries no
     separator is written with a leading `./`, because a bare name is looked up
     on PATH rather than in the current directory.
+
+    Every argument is shell-quoted where it needs to be, so that splitting
+    the printed command as a shell does yields exactly the arguments it was
+    composed from: a key is whatever a tracker answered, and one holding a
+    space, a `#` or a shell metacharacter must survive being pasted back.
     """
-    argv = _arguments(harness_root, story_id, base)
+    argv = _arguments(harness_root, story_id, base, key, shared)
     argv[0] = _typed_path(Path(argv[0]))
-    return " ".join(argv)
+    return shlex.join(argv)
 
 
 def _typed_path(script: Path) -> str:

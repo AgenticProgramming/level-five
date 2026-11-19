@@ -401,9 +401,10 @@ def escalation_summary_problems(
     if not investigation.strip():
         problems.append("the recommended investigation section is missing")
     else:
-        if f"l5-run {story_id}" not in investigation:
+        resume = story_coordinator.resume_command(story_id)
+        if resume not in investigation:
             problems.append(
-                f"the way to continue the run (l5-run {story_id}) is missing")
+                f"the way to continue the run ({resume}) is missing")
         if "--stage" not in investigation:
             problems.append("the --stage override is missing")
         if not ("refused" in investigation and "unchanged" in investigation):
@@ -809,7 +810,7 @@ def escalated_summary(escalated_run) -> tuple[str, dict, dict]:
     "## Retry History",
     "attempts/attempt-1",        # a recorded retry's `archive_directory`
     "## Recommended Investigation",
-    "l5-run story-001",
+    story_coordinator.resume_command("story-001"),
     "--stage",
     "refused",
 ])

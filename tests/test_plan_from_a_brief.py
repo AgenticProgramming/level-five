@@ -229,9 +229,9 @@ def test_a_brief_driven_session_is_given_the_briefs_own_prose(
 
 def test_the_session_is_told_to_record_the_briefs_key_in_the_description(
         briefed, planning_harness):
-    """The whole of the traceability this adds. The brief is not written into
-    the artifact and is not stored, so its key as prose is the only trace of
-    it that survives the session."""
+    """The prose half of the traceability. The brief is not written into the
+    artifact and is not stored; its key is named in the description as prose,
+    beside the canonical key and label l5-plan records on the artifact."""
     plan_without_a_terminal(briefed, planning_harness, "--brief", KEY)
 
     request = request_given(invocations(briefed)[0])

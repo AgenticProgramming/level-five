@@ -603,7 +603,7 @@ def test_the_refusal_reaches_the_entry_point_the_same_way(target_root, tmp_path)
     # The timeout is a guard, not a tolerance: a refusal returns immediately,
     # and anything slower means the entry point reached agent invocation.
     result = subprocess.run(
-        ["python3", str(harness_root / "scripts" / "l5-run"), "story-001"],
+        ["python3", str(harness_root / "scripts" / "l5-run"), "--story", "story-001"],
         cwd=target_root, capture_output=True, text=True, timeout=60,
     )
     assert result.returncode == 1

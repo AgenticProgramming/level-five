@@ -253,11 +253,15 @@ def test_both_places_call_the_one_publish_alike_and_hand_it_no_key():
 
 def test_the_call_scan_reports_a_publish_handed_a_key():
     """The control: the planning script's call as it stood before this story,
-    handing the publish the --brief key, is refused by the same reading."""
+    handing the publish the --brief key, is refused by the same reading. The
+    call is found by its own source text rather than by ast.unparse, which
+    renders it on one line however the script lays it out."""
     script = L5_PLAN.read_text(encoding="utf-8")
     (call,) = publish_calls(script, "plan_approval.publish")
+    segment = ast.get_source_segment(script, call)
+    assert segment and segment in script
     planted = script.replace(
-        ast.unparse(call),
+        segment,
         "plan_approval.publish(PROCESS, brief_key, artifacts, config or {}, "
         "target_root)")
     assert planted != script

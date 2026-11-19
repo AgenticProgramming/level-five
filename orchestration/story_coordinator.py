@@ -1307,6 +1307,17 @@ WHOLE_STORY_ESTIMATE_MINIMUM = 3
 #: drag a median down.
 COMPLETED_EXECUTION_STATUS = "completed"
 
+#: The recorded run statuses `l5-run` continues when a developer runs the story
+#: again: an escalated run is re-entered and a paused one continued. Declared
+#: once, and read by `run_story`'s clean-tree check, which refuses a run or a
+#: resume of a run in these statuses over uncommitted work, and by
+#: `story_picker`, which offers exactly the stories in these statuses beside
+#: the ones waiting for approval or approved and not yet run. The resume
+#: decision itself spells the statuses it branches on and does not read this.
+#: A run recorded as running is continued too after a crash, but nothing local
+#: tells it from a run still going, so it is not offered from a list.
+CONTINUED_RUN_STATUSES = ("escalated", "paused")
+
 #: The fixed operation names for the checks and the inspection. A stage's
 #: operation is its own name, so it is not spelled here.
 CLEAN_CLONE_OPERATION = "clean-clone"
@@ -3246,7 +3257,10 @@ def fetch_story_branch(
     A plan is pushed from the worktree it was written in and that worktree is
     removed when its run offer is declined, so a story's artifact is routinely
     on its branch on the remote and in no tree here. Fetching it is what makes
-    `l5-run <story-id>` work from a clone that has never seen the story.
+    `l5-run --story <story-id>` work from a clone that has never seen the
+    story. A brief key given to `l5-run` finds only the stories this clone
+    knows, so a story planned elsewhere and never fetched is reached by
+    `--story`, which takes this path.
 
     It reports whether the branch resolves afterwards *and* why it could not
     ask, in the shape `refresh_base` uses: a spawn the platform refused, a
@@ -5320,6 +5334,43 @@ def _suite_rerun_started(
     )
 
 
+#: The brief key and label the story each run directory belongs to records,
+#: read from the run's one reading of its artifact and keyed by the resolved
+#: run directory. It holds the recorded fields and never a name: a line that
+#: names the story composes the name from them, through `story_named`, at the
+#: moment it is printed. Keyed by run directory rather than story id, so a
+#: line about a run this process never started — a run directory nothing
+#: established — finds nothing and names the story by its number alone,
+#: rather than by the key another run of the same id recorded.
+_recorded_briefs: dict[str, tuple[str, str]] = {}
+
+
+def set_recorded_brief(run_dir: Path, story: dict | None) -> None:
+    """Hold the brief key and label `story` records, for `run_dir`'s lines.
+
+    Established once per run, from the run's one reading of its artifact, so
+    the lines a run prints from functions that are handed only its run
+    directory and its story id still name the story brief-first.
+    """
+    _recorded_briefs[str(Path(run_dir).resolve())] = (
+        brief_key.key_of(story), brief_key.label_of(story)
+    )
+
+
+def story_named(run_dir: Path, story_id: str) -> str:
+    """The story `run_dir` belongs to, named as every line names it.
+
+    Composed by `brief_key.story_name` from the fields `set_recorded_brief`
+    holds for that run directory; the number alone where none are held.
+    Raises on nothing.
+    """
+    try:
+        key, label = _recorded_briefs.get(str(Path(run_dir).resolve()), ("", ""))
+    except (OSError, RuntimeError, TypeError):
+        key, label = "", ""
+    return brief_key.story_name(story_id, key, label)
+
+
 def inspection_started(run_dir: Path, story_id: str, scope_files: int,
                        *, retrying: bool = False) -> None:
     """Announce an inspection invocation, before the invocation is made.
@@ -5353,11 +5404,12 @@ def inspection_started(run_dir: Path, story_id: str, scope_files: int,
     invocation rather than a remainder of the first: what the wait is worth is
     what it was worth a moment ago.
     """
+    named = story_named(run_dir, story_id)
     began = (
-        f"the inspection of what {story_id} changed produced no findings "
+        f"the inspection of what {named} changed produced no findings "
         f"file; inspecting it again, over {scope_files} file(s)"
     ) if retrying else (
-        f"inspecting what {story_id} changed, over {scope_files} file(s)"
+        f"inspecting what {named} changed, over {scope_files} file(s)"
     )
     append_event(
         run_dir,
@@ -11687,6 +11739,17 @@ def paused_story(subject: str) -> str | None:
     return match.group("story_id") if match else None
 
 
+def resume_command(story_id: str) -> str:
+    """The `l5-run` command a run's own texts name to continue it.
+
+    Composed by `brief_key.run_arguments`, the one composition of the arguments
+    that name a story to `l5-run`. The coordinator reads no other story, so it
+    cannot know whether a brief key is carried by one story alone, and names the
+    story by `--story` and its id, which always reaches exactly this story.
+    """
+    return " ".join(["l5-run", *brief_key.run_arguments(story_id)])
+
+
 def login_continuation(story_id: str) -> str:
     """What a login pause tells a developer to do, worded once.
 
@@ -11696,7 +11759,7 @@ def login_continuation(story_id: str) -> str:
     """
     return (
         f"log in again, or replace the token runs are given, then run "
-        f"`l5-run {story_id}` to continue the run from the stage it paused "
+        f"`{resume_command(story_id)}` to continue the run from the stage it paused "
         f"at; to stop this happening mid-run, see {LOGIN_GUIDANCE}"
     )
 
@@ -11749,7 +11812,7 @@ def pause_commit_message(
         f"\n"
         f"Nothing about the work has been rejected. No stage failed, no "
         f"verifier judged it, and no attempt was spent: the invocation did "
-        f"not run. Running `l5-run {state.story_id}` again resumes this run "
+        f"not run. Running `{resume_command(state.story_id)}` again resumes this run "
         f"at stage {stage}, with every counter exactly where it is now.\n"
         f"\n"
         f"Paused because: {reason}\n"
@@ -11993,7 +12056,7 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     # this block says the same split so the developer is not sent to change
     # something the resume itself is about to restore.
     blocks.append(
-        f"`l5-run {state.story_id}` resumes this run at the stage it stopped "
+        f"`{resume_command(state.story_id)}` resumes this run at the stage it stopped "
         f"at ({state.current_stage}); `--stage <stage>` overrides that and "
         f"enters somewhere else. A run stopped because its retries were spent, "
         f"its self-route budget was spent, or a cost ceiling was reached "
@@ -12191,8 +12254,8 @@ def _resume_refusal(
 ) -> str:
     reason = escalation_reason(run_dir)
     lines = [
-        f"{state.story_id} escalated at stage {state.current_stage} and nothing "
-        f"establishable has changed since:",
+        f"{story_named(run_dir, state.story_id)} escalated at stage "
+        f"{state.current_stage} and nothing establishable has changed since:",
         *(f"  - {item}" for item in evidence),
     ]
     if reason:
@@ -13804,11 +13867,12 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # Nothing branches on the result: the return below is 0 whatever it found,
     # and a story carrying no brief key or a target configuring no command
     # invokes nothing and says nothing.
+    named = brief_key.story_name_of(state.story_id, story)
     if push is None or not push.may_announce:
         if item_status_would_be_sent(story, config or {}):
             print(
                 f"item status {item_update.READY_TO_MERGE} was withheld for "
-                f"{state.story_id}: {_withheld_because(push, state.branch)}",
+                f"{named}: {_withheld_because(push, state.branch)}",
                 file=sys.stderr,
             )
         return 0
@@ -13817,11 +13881,10 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     )
     if moved is not None:
         print(
-            f"item status {item_update.READY_TO_MERGE} sent for "
-            f"{state.story_id}"
+            f"item status {item_update.READY_TO_MERGE} sent for {named}"
             if moved.published
             else f"item status {item_update.READY_TO_MERGE} was not sent for "
-            f"{state.story_id}: {moved.reason}",
+            f"{named}: {moved.reason}",
             file=sys.stderr,
         )
     return 0
@@ -13852,6 +13915,7 @@ def _publish_suite_pass(
     a file, retries, refuses or changes the run's exit status, and a failure
     anywhere in it is that one line rather than a raise.
     """
+    named = story_named(run_dir, state.story_id)
     try:
         command, declared = suite_pass.settings(config)
         if not command:
@@ -13861,7 +13925,7 @@ def _publish_suite_pass(
             "a suite-pass command",
         )
         if problem:
-            print(f"no suite pass was published for {state.story_id}: the "
+            print(f"no suite pass was published for {named}: the "
                   f"configuration it runs under was refused: {problem}",
                   file=sys.stderr)
             return
@@ -13874,21 +13938,21 @@ def _publish_suite_pass(
             commit=push.standing.local_tip if landed else "",
         )
         if decision.question is None:
-            print(f"no suite pass was published for {state.story_id}: "
+            print(f"no suite pass was published for {named}: "
                   f"{decision.reason}", file=sys.stderr)
             return
         answer = item_update.invoke(command, timeout, decision.question,
                                     target_root)
         question = decision.question
         if answer.published:
-            print(f"published the suite pass for {state.story_id} on "
+            print(f"published the suite pass for {named} on "
                   f"{question['commit'][:12]} at {question['remote']}, naming "
                   f"tree {question['tree']}", file=sys.stderr)
         else:
-            print(f"no suite pass was published for {state.story_id}: "
+            print(f"no suite pass was published for {named}: "
                   f"{answer.reason}", file=sys.stderr)
     except Exception as problem:  # noqa: BLE001 - a publish may not fail a completion
-        print(f"no suite pass was published for {state.story_id}: {problem}",
+        print(f"no suite pass was published for {named}: {problem}",
               file=sys.stderr)
 
 
@@ -14132,14 +14196,16 @@ def _commit_completion_records(
         )
         if changed and not sha:
             print(
-                f"the records {state.story_id}'s run wrote after its completion "
+                f"the records {story_named(run_dir, state.story_id)}'s run wrote "
+                f"after its completion "
                 f"commit could not be committed on {state.branch}, so the run "
                 f"directory is left with them uncommitted",
                 file=sys.stderr,
             )
     except Exception as problem:  # noqa: BLE001 - recording may not fail a completion
         print(
-            f"the records {state.story_id}'s run wrote after its completion "
+            f"the records {story_named(run_dir, state.story_id)}'s run wrote "
+            f"after its completion "
             f"commit could not be committed on {state.branch}: {problem}",
             file=sys.stderr,
         )
@@ -14416,6 +14482,8 @@ def run_story(
         return refuse_unloadable_brief_categories(invoked_root, kinds_problems)
 
     run_dir = run_root.path / config.get("runs_dir", ".harness/runs") / story_id
+    set_recorded_brief(run_dir, reading.parsed)
+    story_shown = brief_key.story_name_of(story_id, reading.parsed)
     state = load_state(run_dir)
     # Whether this entry is a fresh run rather than a resume, read off the same
     # loaded state the resume decision below is made from — captured here
@@ -14664,7 +14732,7 @@ def run_story(
     # that work is in a tree the run never touches and no file of it appears in
     # any commit the run makes — while a resume, whose run root is the worktree
     # its earlier entry left, is still refused for a dirty one.
-    if state is None or state.status in ("escalated", "paused"):
+    if state is None or state.status in CONTINUED_RUN_STATUSES:
         dirty = dirty_paths(run_root.path)
         if dirty:
             return _refuse_dirty_tree(run_root.path, dirty)
@@ -14680,7 +14748,7 @@ def run_story(
         # finished work; an escalated run resumes below, because its work is
         # not finished and its evidence is what the resume exists to keep.
         print(
-            f"{story_id} already ended with status '{state.status}'. "
+            f"{story_shown} already ended with status '{state.status}'. "
             f"Inspect {run_dir} to review it.\n"
             f"To run the story again, delete {run_dir} *and* reset branch "
             f"{state.branch}, which still holds the finished work. Archive both "
@@ -14764,7 +14832,7 @@ def run_story(
         if destination.exists():
             print(
                 f"{destination} already holds an archived attempt, and "
-                f"resuming {story_id} would write attempt {resume_attempt} over "
+                f"resuming {story_shown} would write attempt {resume_attempt} over "
                 f"it. Move or remove it if that attempt is not worth "
                 f"keeping, then run the story again.",
                 file=sys.stderr,
@@ -14775,7 +14843,7 @@ def run_story(
         if opened.exists():
             print(
                 f"{opened} already holds an archived entry, and resuming "
-                f"{story_id} would open entry {resume_entry} over it. Move or "
+                f"{story_shown} would open entry {resume_entry} over it. Move or "
                 f"remove it if that entry is not worth keeping, then run the "
                 f"story again.",
                 file=sys.stderr,
@@ -15111,7 +15179,8 @@ def run_story(
         title = story_title(reading.parsed)
         append_event(
             run_dir,
-            f"workflow {workflow_name} started for {story_id}"
+            f"workflow {workflow_name} started for "
+            f"{brief_key.story_name_of(story_id, reading.parsed)}"
             + (f": {title}" if title else ""),
             kind="workflow-started",
         )
@@ -15202,10 +15271,10 @@ def run_story(
         if moved is not None:
             append_event(
                 run_dir,
-                f"item status {item_update.IN_PROGRESS} sent for {story_id}"
+                f"item status {item_update.IN_PROGRESS} sent for {story_shown}"
                 if moved.published
                 else f"item status {item_update.IN_PROGRESS} was not sent for "
-                f"{story_id}: {moved.reason}",
+                f"{story_shown}: {moved.reason}",
                 kind="note",
             )
 
