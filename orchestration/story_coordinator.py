@@ -39,8 +39,6 @@ still permitted and left standing exactly as before.
 """
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import functools
 import hashlib
 import json
@@ -1007,10 +1005,9 @@ def effort_problems(workflow: dict) -> list[str]:
 
 
 #: What a target that configures no pause wait waits: nothing. Zero is the
-#: default here because here zero means "do not wait". The other default
-#: durations in harness source — `SUITE_TURN_WAIT_FALLBACK_SECONDS` below and
-#: the sync timeout in `orchestration/outbox_sweep.py` — are non-zero because
-#: for each of them zero means something else, and each says what.
+#: default here because here zero means "do not wait". The default sync
+#: timeout in `orchestration/outbox_sweep.py` is non-zero because there zero
+#: would mean no bound at all, and it says so.
 NO_PAUSE_WAIT = "0"
 
 
@@ -1046,157 +1043,6 @@ def pause_wait_problems(config: dict) -> list[str]:
         return [
             f"max_pause_wait_seconds is {configured!r}, which is not a "
             f"non-negative number of seconds"
-        ]
-    return []
-
-
-#: How many suite runs' worth of time a run waits for its turn at the whole
-#: suite when another run of the same repository holds it, unset. The number
-#: counts suite runs as this machine has measured them — the bound is the
-#: count times `duration_estimate(SUITE_RUN_OPERATION)` — because what the
-#: wait is for is the holder's suite to end, and how long that takes is a fact
-#: about this machine and not one to configure. Five, because a run that has
-#: outwaited five suites is behind a suite that hung rather than one that is
-#: merely slow, and a hung suite must not stall every run behind it, which is
-#: why the wait is bounded at all.
-DEFAULT_SUITE_TURN_WAIT_SUITE_RUNS = "5"
-
-#: The bound where the harness has not yet measured enough suite runs to know
-#: what one takes on this machine: a fresh target, or fewer than
-#: `DURATION_ESTIMATE_MINIMUM` observations. Sixty minutes is several suite
-#: runs on this repository, so a run that outlasts it is a suite hung in
-#: another run rather than one that is merely slow. It is the reason the
-#: minute default carried before the count replaced it.
-SUITE_TURN_WAIT_FALLBACK_SECONDS = 60 * 60.0
-
-#: How often a run waiting for its turn asks for the lock again. The poll is
-#: what makes a killed holder's release visible: the kernel drops the lock the
-#: moment the holder dies, and the next poll takes it. Five seconds because of
-#: what the poll is measured against: a suite run takes minutes, so a handoff
-#: delayed by at most five seconds is invisible, and a hung holder is measured
-#: in suite runs rather than seconds — while seven waiters each polling twice
-#: a second, as the half-second poll had them, is load for nothing. A blocking
-#: flock interrupted by an alarm was considered and not taken: signals in a
-#: process that also spawns and kills subprocesses are a mechanism this
-#: coordinator does not have and should not gain for sub-second latency.
-SUITE_TURN_POLL_SECONDS = 5.0
-
-#: The lock file's name under the worktree root. Beside the worktrees because
-#: that directory is already the harness's own, already outside the repository,
-#: and already shared by every worktree of one repository.
-SUITE_LOCK_NAME = "suite.lock"
-
-#: The second, momentary lock a waiter whose bound expired takes across the
-#: swap that takes the turn over — see `_take_over_suite_turn`. Beside the
-#: suite lock, and held only for the length of the swap.
-SUITE_TAKEOVER_LOCK_NAME = "suite.takeover.lock"
-
-
-def _suite_turn_wait_count(config: dict) -> float:
-    """The configured count of suite runs, read as the string `load_config`
-    produces and parsed here. Only ever called after
-    `suite_turn_wait_problems` has passed, so the parse cannot fail.
-    """
-    return float(
-        config.get("suite_turn_wait_suite_runs", DEFAULT_SUITE_TURN_WAIT_SUITE_RUNS)
-    )
-
-
-def suite_turn_wait_seconds(
-    config: dict, *, fallback: float | None = SUITE_TURN_WAIT_FALLBACK_SECONDS,
-) -> float | None:
-    """The bound on waiting for a turn at the suite, in seconds.
-
-    Shaped like `pause_wait_bound`: the key is read as the string `load_config`
-    produces, parsed here, and only ever read after `suite_turn_wait_problems`
-    has passed. The key counts suite runs, and the bound is that count times
-    what a suite run takes on this machine, read through
-    `duration_estimate(SUITE_RUN_OPERATION)` and nothing else. Where no
-    estimate exists the answer is `fallback` — `SUITE_TURN_WAIT_FALLBACK_SECONDS`
-    unless the caller says otherwise, and None where the caller wants to know
-    that the fallback applied rather than a bound to wait for, which is how
-    `suite_turn_wait_cost` learns where the bound came from without a read of
-    its own. Zero is zero either way: take the turn only if it is free, and
-    otherwise run at once.
-
-    This is the one function outside the announcement renderers that reads an
-    estimate, and `tests/test_an_operation_announces_what_it_has_taken_before.py`
-    names it as such. History is evidence and never state: no verdict, check,
-    retry or escalation may depend on what earlier runs took, because a
-    decision that reads history is a decision `state.json` and `events.log`
-    cannot reconstruct. A wait's length is not such a decision. The estimate
-    decides how long a run waits before taking a turn the holder is no longer
-    using, and nothing about which stage runs next, what a check concludes or
-    what a run records — two identical runs over a seeded duration log and over
-    none reach the same stages, the same verdicts and the same exit code, and
-    differ only in how long one of them waited. That is why this bound may read
-    the estimate where a verdict may not, and why it is the only bound that
-    does.
-    """
-    count = _suite_turn_wait_count(config)
-    if count == 0:
-        return 0.0
-    estimate = duration_estimate(SUITE_RUN_OPERATION)
-    if estimate is None:
-        return fallback
-    return count * estimate
-
-
-def suite_turn_wait_cost(config: dict) -> str:
-    """What a contended wait is worth, said with where its bound came from.
-
-    One of two wordings for a non-zero count — the count times the estimate,
-    or the fallback because too few suite runs have been measured here — and a
-    third for zero, whose bound comes from neither. Composed here so that
-    `suite_turn` does not branch on the estimate inline. The estimate is read
-    through `suite_turn_wait_seconds` alone — asked with no fallback, so that
-    None is the answer where too few suite runs have been measured — and the
-    estimate the wording names is the bound divided back by the count, so the
-    clause and the bound cannot come from two reads.
-    """
-    count = _suite_turn_wait_count(config)
-    if count == 0:
-        return (
-            "this waits for at most 0 minutes, because "
-            "suite_turn_wait_suite_runs is 0: the turn is taken only if it "
-            "is free, and otherwise the suite runs at once without one"
-        )
-    from_estimate = suite_turn_wait_seconds(config, fallback=None)
-    if from_estimate is None:
-        return (
-            f"this waits until that run's suite ends, or for at most "
-            f"{SUITE_TURN_WAIT_FALLBACK_SECONDS / 60:g} minutes, whichever "
-            f"comes first; that is the fallback bound, because too few suite "
-            f"runs have been measured here to know what one takes"
-        )
-    return (
-        f"this waits until that run's suite ends, or for at most "
-        f"{from_estimate / 60:g} minutes, whichever comes first; that is "
-        f"{count:g} suite run(s) at the {from_estimate / count / 60:g}-minute "
-        f"estimate measured here"
-    )
-
-
-def suite_turn_wait_problems(config: dict) -> list[str]:
-    """Check the configured suite-turn wait against what a count can be.
-
-    Shaped like `pause_wait_problems`, and for its reason: a count that cannot
-    be multiplied into a bound is a defect every run under that configuration
-    carries, so it is refused before a stage is spent on it. An absent key is
-    not checked at all — absent means five suite runs, which is what
-    `suite_turn_wait_seconds` answers for it.
-    """
-    if "suite_turn_wait_suite_runs" not in config:
-        return []
-    configured = config["suite_turn_wait_suite_runs"]
-    try:
-        bound = float(configured)
-    except (TypeError, ValueError):
-        bound = -1.0
-    if bound < 0 or bound != bound:  # NaN compares unequal to itself
-        return [
-            f"suite_turn_wait_suite_runs is {configured!r}, which is not a "
-            f"non-negative number of suite runs"
         ]
     return []
 
@@ -1359,16 +1205,14 @@ def set_history_dir(directory: Path | None) -> None:
     bound is void here: the counts are cleared until this run's own read
     establishes them, and a caller establishing none — a hand-built run
     directory outside any run — owes no end-of-run note. For the same reason no
-    stage's clock is running at the start of a run, and no wait for the suite
-    is held against one: a run in a process that ran another starts from
-    nothing.
+    stage's clock is running at the start of a run: a run in a process that
+    ran another starts from nothing.
     """
     global _history_dir
     _history_dir = directory
     set_history_past_bound({})
     set_duration_estimates({})
     _stage_clock_stopped()
-    reset_suite_wait()
 
 
 def set_history_past_bound(counts: dict[str, int], bound: object = None) -> None:
@@ -1403,18 +1247,19 @@ def set_history_past_bound(counts: dict[str, int], bound: object = None) -> None
 #
 # Time nests, and every estimate says how. The suite run a stage declares, the
 # revert check's whole-suite run and the suite census are part of the stage
-# whose clock is running when they start; the inspection before its stage, the
-# inspection after a completed story and the clean-clone check after a passing
-# verdict come on top of the stages; and waiting for a turn at the suite is in
-# no estimate at all, because a stage's recorded duration leaves it out. The
-# entry completing a stage carries the wait it left out beside its duration,
-# and only the whole-run total reads it, to rebuild the stage's span.
+# whose clock is running when they start; and the inspection before its stage,
+# the inspection after a completed story and the clean-clone check after a
+# passing verdict come on top of the stages. Nothing waits for another run's
+# suite, so no wait is left out of any stage's time. Stage records written
+# while runs of one repository took turns at the suite (from story-233's merge
+# until story-241's) left that wait out of their duration and carry it beside
+# it; only the whole-run total reads it, to rebuild such a stage's span, and no
+# run writes it now.
 #
-# The estimate is a report to a person and never a bound. No timeout reads it
-# but the suite-turn wait's bound, no check compares against it, and a step
-# that runs past it is a step, running. Where too few observations of the
-# right kind exist the step says exactly what it said before, so a fresh
-# target announces nothing invented.
+# The estimate is a report to a person and never a bound. No timeout reads it,
+# no check compares against it, and a step that runs past it is a step,
+# running. Where too few observations of the right kind exist the step says
+# exactly what it said before, so a fresh target announces nothing invented.
 #
 # The same records answer a second question, which a run says once at its
 # start: how long the whole story takes. Adding the per-step figures up gives
@@ -1424,7 +1269,8 @@ def set_history_past_bound(counts: dict[str, int], bound: object = None) -> None
 # workflow this run loaded, split by whether the story was sent back. A record
 # whose time lies within a stage record of the same story is already in that
 # stage's time and is not added again, a stage record spanning from its start
-# line — its duration with the suite wait it carries added back. That line is
+# line — its duration, with the suite wait added back where a record written
+# while runs took turns carries one. That line is
 # a report to a person on exactly the terms above: nothing routes, waits,
 # stops or compares on it.
 
@@ -1481,12 +1327,14 @@ NON_STAGE_OPERATIONS = frozenset({
     INSPECTION_OPERATION,
 })
 
-#: The field the entry that completes a stage carries the suite wait in — the
-#: seconds its duration_seconds leaves out — and the duration log's record of
-#: that completion carries beside its duration. The whole-run total adds it
-#: back to rebuild the stage's span from its start line, so a check that ran in
-#: the stage before the wait still lies within it. Absent where no wait was
-#: held, and on every record made before the field existed.
+#: The field a duration-log stage record carries a wait for the suite in — the
+#: seconds its duration_seconds leaves out. Only records written while runs of
+#: one repository took turns at the suite, from story-233's merge until
+#: story-241's, carry it; no run writes it now, because no run waits for
+#: another's suite. The whole-run total adds it back to rebuild such a stage's
+#: span from its start line, so a check that ran in the stage before the wait
+#: still lies within it. Absent on every record written before story-233 and
+#: after story-241, and on one whose stage waited for nothing.
 SUITE_WAIT_FIELD = "suite_wait_seconds"
 
 #: The two kinds of pass a stage is estimated by: its first completion in a
@@ -1698,7 +1546,8 @@ def history_duration_records(reading: "HistoryReading") -> list[object]:
     and then no estimate is established. A record made before estimates were
     told apart by pass keeps the measurement it was made under and is read as
     it is: a verifier record then included the inspection that preceded it,
-    and any stage record included any wait for its turn at the suite.
+    and a stage record made while runs of one repository took turns at the
+    suite, before that wait was recorded apart, included the wait.
     """
     log = duration_log_name(history_log_declarations())
     if log is None:
@@ -1749,10 +1598,6 @@ STAGE_ESTIMATE_GIVEN = ", which its start line estimated at {figure}"
 #: The words an estimate carries when no stage's clock is running, so its
 #: time comes on top of the stages' rather than inside any of them.
 ON_TOP_OF_STAGES = "on top of the stages' time"
-
-#: What a wait for a turn at the suite says about its time: it is left out of
-#: the running stage's recorded duration and out of every estimate.
-COUNTED_IN_NO_ESTIMATE = "this wait is counted in no estimate"
 
 #: The stage whose clock is running and the estimate its start line rendered,
 #: or None where no stage's clock is running. Set by the start line, cleared
@@ -1826,8 +1671,9 @@ class WholeStoryTotals:
     operation of that story's run added up, each minute once: a record whose
     time lies within a stage record of the same story is already in that
     stage's time and adds nothing, a stage record spanning from its start line
-    — its duration with the suite wait it carries added back, since the
-    duration leaves that wait out. The split is by how many records the story
+    — its duration, with the suite wait added back where a record written
+    while runs took turns carries one, since that duration leaves the wait
+    out. The split is by how many records the story
     holds for the workflow's first stage: one and it went straight through,
     more than one and it went round again. A story holding none of that
     stage's records is in neither group and in neither denominator, since
@@ -1902,9 +1748,11 @@ def _lies_within(when: float, took: float,
 def _suite_wait_of(record: object) -> float:
     """The suite wait a stage record carries, in seconds, or zero.
 
-    A wait that is absent, boolean, not a number or negative reads as zero, so
-    a record made before the field existed — whose duration still included any
-    wait — keeps the span of its duration.
+    Only a record written while runs took turns at the suite carries one. A
+    wait that is absent, boolean, not a number or negative reads as zero, so a
+    record made before the field existed — whose duration still included any
+    wait — and every record made since no run waits keep the span of their
+    duration.
     """
     if not isinstance(record, dict):
         return 0.0
@@ -1932,10 +1780,12 @@ def whole_story_totals(
 
     Each minute is counted once. A stage record spans from its start line to
     its timestamp: its timestamp less its duration and less the suite wait it
-    carries (`SUITE_WAIT_FIELD`), since the duration leaves the wait out and a
-    check that ran in the stage before the wait would otherwise fall outside
-    the span. A record carrying no wait — every record made before the field
-    existed, whose duration still included any wait — spans its duration. A
+    carries (`SUITE_WAIT_FIELD`). Only a record written while runs took turns
+    at the suite carries one, and its duration leaves the wait out, so a check
+    that ran in the stage before the wait would otherwise fall outside the
+    span. A record carrying no wait — every record made before the field
+    existed, whose duration still included any wait, and every record made
+    since no run waits — spans its duration. A
     record of the same story that is not a stage record and lies within such a
     span — `_lies_within`, allowing for whole-second timestamps — adds nothing,
     because its time is already in the stage's: the suite run a stage
@@ -1998,10 +1848,11 @@ def whole_story_run_time(
 ) -> str:
     """The line a starting run says about the story as a whole.
 
-    All four parts are needed and none stands alone: one number would be
+    All three parts are needed and none stands alone: one number would be
     wrong by a factor of two or three for whichever kind of run it did not
-    describe, and a bare figure would be read as clock time, which is badly
-    wrong exactly when the machine is busy and a run sits waiting its turn.
+    describe, and without the share a reader cannot tell which of the two to
+    expect. Nothing in a run waits for another run's suite, so the figures are
+    what the runs measured and the line carries no clause about waiting.
     The rate is rounded to the nearest five percent because the history behind
     it does not support a finer one, and the two figures to whole minutes.
     This is the one spelling of the form; it is not `estimated_run_time`,
@@ -2013,7 +1864,7 @@ def whole_story_run_time(
     unit = "minute" if straight_minutes == 1 else "minutes"
     return (
         f"Estimated: {straight_minutes} {unit}, or {sent_minutes} if it is "
-        f"sent back (about {share}% are). Excludes waiting for the machine."
+        f"sent back (about {share}% are)."
     )
 
 
@@ -2487,7 +2338,6 @@ def append_event(
     acted_on: int | None = None,
     abandoned: int | None = None,
     operation: str | None = None,
-    suite_wait_seconds: float | None = None,
     finding: str | None = None,
     question: str | None = None,
     answer: str | None = None,
@@ -2594,13 +2444,6 @@ def append_event(
         # under, so the two are one string. Absent on every entry that
         # completes nothing timed.
         "operation": operation,
-        # The seconds a stage waited for its turn at the suite, which its
-        # duration_seconds leaves out, on the entry that completes the stage —
-        # stage-completed, verification-passed or verification-failed — and
-        # only where a wait was held, so an uncontended run's entries are what
-        # they were. Read only by the whole-run total, which adds it back to
-        # rebuild the stage's span from its start line; nothing routes on it.
-        SUITE_WAIT_FIELD: suite_wait_seconds,
         # A decision a repair pass carries, recorded where that pass is routed:
         # the finding it was made for, by its location, and the decision's own
         # words, which the decision log keeps because nothing else outlives
@@ -5329,8 +5172,8 @@ def _announcement(message: str, cost: str, *, estimate: float | None = None) -> 
     The lines composed here are the suite runs the coordinator makes — the
     suite run a stage declares, the revert check's whole-suite run and the
     nomination selector it may make instead, and the clean-clone check — the
-    suite census, the inspection in both of its positions, the outbox sweep's
-    opening line, and the wait for a turn at the suite. Each passes a cost
+    suite census, the inspection in both of its positions, and the outbox
+    sweep's opening line. Each passes a cost
     clause, so each says what its wait is worth; a step added later carries
     the convention by calling this rather than by imitating a neighbour's
     f-string.
@@ -5354,9 +5197,6 @@ def _announcement(message: str, cost: str, *, estimate: float | None = None) -> 
     nothing, and no nesting words, because a stage's own time is what the
     others are part of or on top of; `_stage_started_line` renders it with
     the same estimate clause and records that the stage's clock is running.
-    The wait for a turn at the suite carries no estimate and says instead that
-    its time is counted in none, since a stage's recorded duration leaves it
-    out.
 
     An empty cost clause raises whether or not an estimate is given, on the
     fail-loudly standard: a line that says a step started and not what the wait
@@ -5388,12 +5228,11 @@ def _timing(operation: str, duration_seconds: float | None) -> dict:
     keys no observation.
     Splatted into `append_event` beside the entry's other fields. A stage's
     completion is not built here: `run_story` appends it directly, with
-    `operation` set to the stage's own name, `duration_seconds` set to its
-    elapsed time from its start line — after any pre-stage inspection — less
-    any time it spent waiting for its turn at the suite, so neither is in a
-    stage's estimate, and that wait carried beside the duration in
-    `SUITE_WAIT_FIELD`, so the whole-run total can rebuild the stage's span
-    from its start line.
+    `operation` set to the stage's own name and `duration_seconds` set to its
+    elapsed time from its start line — after any pre-stage inspection, so the
+    inspection is not in a stage's estimate. Nothing is subtracted from that
+    time and nothing is carried beside it: no run waits for another run's
+    suite, so a stage's recorded duration is the whole of its time.
     """
     if duration_seconds is None:
         return {}
@@ -5467,519 +5306,6 @@ def _suite_rerun_started(
     )
 
 
-# --------------------------------------------------------------------------
-# Suite runs take turns
-#
-# A story's time divides sharply. Its agent turns are network-bound and take
-# tens of minutes while using almost no local CPU; its whole-suite runs take
-# every core, because the configured test command carries the parallel flag.
-# Two runs at once overlap the agent time happily and collide only in the
-# suite time, and the collision is worse than arithmetic: load makes
-# timing-dependent tests fail or go inconclusive, a spurious failure costs a
-# retry, and the retry adds another suite run to the load.
-#
-# So the three whole-suite runs — the declared suite run, the clean-clone
-# check and the revert check's whole-suite fallthrough — take an exclusive
-# turn before running and release it after. The command is not touched: the
-# worker count stays as configured and the coordinator knows nothing about the
-# flag. What changes is that two coordinators of one repository queue for the
-# suite instead of sharing the machine.
-#
-# The lock is scoped to the repository rather than to the machine, and that is
-# a decision rather than a shortcut. A machine-wide lock deadlocks the moment
-# this harness is its own target: the suite running under the lock drives the
-# coordinator on constructed targets thousands of times, and each of those
-# would wait on the lock the outer run holds. The coordinator may not read the
-# environment, so nesting cannot be detected that way. The lock is keyed on
-# the primary working tree instead, which every worktree of a repository shares
-# and which `worktrees.worktree_root` already derives, and lives beside the
-# worktrees the harness already owns. Two runs of one repository serialise; a
-# run of another repository does not.
-#
-# The turn fails toward running, in three ways. It is a kernel file lock,
-# released when its holder dies, so a killed run never holds it. A lock file
-# that cannot be created or opened costs the turn and never the run. And a wait
-# that outlasts the configured bound does not stall: a suite hung in another
-# run would otherwise stall every run behind it and the harness puts no
-# timeout on the suite itself. What an expired wait does depends on the bound.
-# At zero the suite runs at once without a turn. At any other bound the waiter
-# takes the turn *from* the holder — a live process's flock cannot be taken,
-# so the takeover is a fresh file renamed over the lock path, which the hung
-# holder does not hold; the holder keeps its lock on an orphaned inode nobody
-# opens again. Every other waiter notices the turn change hands, says so,
-# reopens the path and starts its wait over, so behind a hung run the queue
-# drains one run per wait instead of all giving up within minutes of each
-# other and sharing the machine with the hung one. Every path that runs
-# without a turn, takes one over, or restarts its wait says so in events.log.
-#
-# The bound is a configured count of suite runs times what a suite run has
-# taken on this machine, or a fallback where too few have been measured — see
-# `suite_turn_wait_seconds`. It measures the current holder, not this run's
-# time in the queue: every run that takes the turn appends a stamp of its
-# tenure to the lock file, a waiter reads the stamp on every poll beside the
-# inode, and a stamp that differs from the one it last saw restarts its bound
-# — so a queue of healthy runs handing the turn on never expires anyone, and a
-# takeover fires only when one holder has held the turn for the whole bound.
-#
-# How long a run waited for its turn is in no estimate. It is a fact about
-# which other runs were in flight rather than about the work, so a stage's
-# recorded duration leaves it out: `suite_turn` adds each wait to the wait
-# held for the running stage, the stage clock subtracts it, and the entry
-# completing the stage carries it so the whole-run total can add it back to
-# the stage's span — and to nothing else.
-
-#: Seconds the running stage has spent waiting for its turn at the suite.
-#: Added to by `suite_turn` and nowhere else, read by the stage clock to leave
-#: the wait out of the stage's recorded duration and to carry it on the entry
-#: completing the stage, and reset at each stage's
-#: start line and at the start of each run, so the next stage, entry or run in
-#: the same process starts from nothing. Nothing routes on it.
-_suite_wait_seconds: float = 0.0
-
-
-def reset_suite_wait() -> None:
-    """Start the wait held against a stage from nothing."""
-    global _suite_wait_seconds
-    _suite_wait_seconds = 0.0
-
-
-def suite_wait_held() -> float:
-    """The seconds the running stage has waited for its turn at the suite."""
-    return _suite_wait_seconds
-
-
-def _add_suite_wait(seconds: float) -> None:
-    global _suite_wait_seconds
-    _suite_wait_seconds += max(0.0, seconds)
-
-
-def suite_lock_path(target_root: Path, config: dict) -> Path:
-    """Where the turn is taken for the repository `target_root` belongs to.
-
-    Derived through `worktrees.worktree_root` and nowhere else, so the lock
-    follows a configured `worktree_dir` and is otherwise beside the repository
-    rather than inside any one worktree of it — which is what makes it one lock
-    per repository rather than one per tree.
-    """
-    return worktrees.worktree_root(target_root, config) / SUITE_LOCK_NAME
-
-
-def _try_suite_lock(handle) -> bool:
-    """One non-blocking attempt at the lock: True when taken, False when held.
-
-    Any failure other than the lock being held propagates, so the caller can
-    tell a lock file it cannot use from a turn it has to wait for.
-    """
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
-    return True
-
-
-def _inode_held(handle) -> int:
-    """The inode of the file `handle` is open on."""
-    # `fstat` is imported by name rather than reached through `os`, for the
-    # reason `_kill_group` gives: this module names no environment reader.
-    from os import fstat
-
-    return fstat(handle.fileno()).st_ino
-
-
-def _inode_at(lock_path: Path) -> int:
-    """The inode at the lock path now. The path is only ever renamed over,
-    never unlinked, so it always resolves; a stat that fails is an `OSError`
-    the caller treats as the could-not-open path.
-    """
-    return lock_path.stat().st_ino
-
-
-def _stamp_suite_turn(handle) -> None:
-    """Mark this run's tenure on the lock file it holds: one appended line,
-    `<pid> <time>`, flushed before the caller's body runs.
-
-    The stamp is identity and nothing else. A waiter compares the file's last
-    line for equality with the last one it saw, so a line that differs is the
-    turn having changed hands — by a normal grant as much as by a takeover.
-    The pid is what makes two processes' stamps distinct and the time is what
-    makes one process's successive turns distinct; nothing signals the pid and
-    nothing compares the time against a clock, since a holder's clock is not a
-    waiter's. The file stays append-only, and one line per suite run is
-    negligible growth.
-    """
-    # `getpid` is imported by name rather than reached through `os`, for the
-    # reason `_inode_held` gives: this module names no environment reader.
-    from os import getpid
-
-    handle.write(f"{getpid()} {time.time()!r}\n")
-    handle.flush()
-
-
-def _stamp_at(lock_path: Path) -> str | None:
-    """The current stamp at the lock path — the file's last line — or None
-    where the file carries none: one left by a harness older than the stamp,
-    or by a holder that died between taking the lock and writing it. Read as
-    a whole line and returned for equality with the last one seen, and for
-    nothing else. A read that fails is an `OSError`, and one whose bytes are
-    not valid text a `UnicodeDecodeError`: the caller catches both and treats
-    either as the could-not-open path. Nothing the harness writes here can
-    reach that second state — another process or a filesystem can.
-    """
-    lines = lock_path.read_text(encoding="utf-8").splitlines()
-    return lines[-1] if lines else None
-
-
-def _suite_turn_changed_hands(lock_path: Path, waited_on: int,
-                              last_stamp: str | None) -> bool:
-    """Whether the turn at `lock_path` has changed hands since a waiter
-    recorded `waited_on` — the inode of the handle it is waiting on — and
-    `last_stamp`, the stamp at the path then, or its absence.
-
-    The one spelling of that question. A waiter asks it on every poll and
-    again after a takeover attempt that did not win, and the two asked it in
-    two places that had to keep agreeing: a different stamp is the turn having
-    moved, by a normal grant as much as by a takeover, and a different inode is
-    what tells a waiter the handle it holds is an orphan a taker renamed past.
-    Either differing is a change of hands, and the caller restarts its bound
-    against the new holder from that moment.
-
-    The stamp is compared for equality and read for nothing else, which is
-    `_stamp_at`'s own rule; a read that fails or cannot be decoded raises, and
-    the wait's own handler treats either as the could-not-open path.
-    """
-    return (_inode_at(lock_path) != waited_on
-            or _stamp_at(lock_path) != last_stamp)
-
-
-def _takeover_lock_path(lock_path: Path) -> Path:
-    """The second, momentary lock beside the suite lock, under which the turn
-    is swapped and a granted turn is confirmed.
-    """
-    return lock_path.with_name(SUITE_TAKEOVER_LOCK_NAME)
-
-
-def _confirm_suite_turn(lock_path: Path, handle) -> bool:
-    """Whether a flock just granted on `handle` is the turn: True when the
-    inode `handle` holds is still the one at `lock_path`, False when the path
-    has moved on to a fresh inode a taker renamed over it.
-
-    Asked under the takeover lock, taken blocking because a swap is momentary,
-    so the answer cannot be read in the middle of one: a taker mid-swap
-    finishes first and this reports the new inode, or this reports first and
-    the taker's own flock retry under the same lock then meets the grant. A
-    holder that let go inside the one poll between a taker's inode check and
-    its rename would otherwise leave this run granted the old inode while the
-    taker runs on the new one — the overlap the turn exists to prevent.
-    """
-    with open(_takeover_lock_path(lock_path), "a", encoding="utf-8") as takeover:
-        fcntl.flock(takeover, fcntl.LOCK_EX)
-        return _inode_at(lock_path) == _inode_held(handle)
-
-
-def _take_over_suite_turn(lock_path: Path, handle):
-    """Take the turn from a holder whose flock cannot be taken: a fresh file,
-    locked, renamed over `lock_path`. `handle` is the handle this run has
-    been waiting on. Returns the handle holding the turn — `handle` itself
-    where the holder let go in the meantime and its lock was granted, a fresh
-    handle where the turn was swapped — or None where another waiter took
-    over first.
-
-    The swap happens under a second, momentary lock at
-    `SUITE_TAKEOVER_LOCK_NAME` beside the suite lock, so two waiters expiring
-    in the same poll cannot each rename over the other: the one that takes the
-    takeover lock confirms the inode at the path is still the one it waited on
-    and swaps; the other finds the takeover lock held, or the inode already
-    changed, takes nothing over, and sees the new inode on its next poll. The
-    rename is what makes the swap atomic for anyone opening the path: a reader
-    finds either the old inode or the new one and never a half. The lock path
-    is never unlinked, and the file's existence still means nothing.
-
-    Before swapping, and still under the takeover lock, the flock on `handle`
-    is tried once more. A holder that finished in the window between this
-    run's last poll and now has released it, and taking the turn on that inode
-    is the ordinary grant; swapping over it would leave the next waiter to be
-    granted the old inode while this run ran on the new one, which is the
-    overlap the turn exists to prevent. Only a lock still refused here — the
-    holder still there — is taken over. The waiter's side of the same race is
-    `_confirm_suite_turn`.
-
-    Whichever way the turn is taken here, the holder's stamp is the last line
-    of the file at the lock path before this returns (`_stamp_suite_turn`):
-    written on `handle` where its retried flock is granted, and written into
-    the fresh file after it is locked and before it is renamed over the path,
-    so a swapped-in file is never seen stampless. A waiter polling the path
-    reads that stamp beside the inode, and a stamp that differs from the one
-    it last saw is what restarts its bound.
-
-    Any `OSError` other than the takeover lock being held propagates, so the
-    caller treats it as the could-not-open path; a temporary file left by such
-    a failure is removed on the way out.
-    """
-    waited_on = _inode_held(handle)
-    with open(_takeover_lock_path(lock_path), "a", encoding="utf-8") as takeover:
-        if not _try_suite_lock(takeover):
-            return None
-        if _inode_at(lock_path) != waited_on:
-            return None
-        if _try_suite_lock(handle):
-            _stamp_suite_turn(handle)
-            return handle
-        descriptor, fresh = tempfile.mkstemp(
-            dir=lock_path.parent, prefix=f"{SUITE_LOCK_NAME}.")
-        handle = open(descriptor, "a", encoding="utf-8")
-        try:
-            # A file nobody else has opened: the lock is granted, and it is
-            # the lock the handle keeps once the file is at the lock path.
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            _stamp_suite_turn(handle)
-            Path(fresh).replace(lock_path)
-        except BaseException:
-            handle.close()
-            Path(fresh).unlink(missing_ok=True)
-            raise
-        # Returning leaves the block, which closes the takeover handle and
-        # releases the takeover lock; the returned handle keeps the suite lock.
-        return handle
-
-
-@contextlib.contextmanager
-def suite_turn(
-    run_dir: Path,
-    target_root: Path,
-    config: dict,
-    stage_name: str,
-    artifact: str,
-    *,
-    sleep: Callable[[float], None] = time.sleep,
-    clock: Callable[[], float] = time.monotonic,
-):
-    """Hold the repository's turn at the whole suite for the body's duration.
-
-    The lock is tried without blocking first. Every route by which the turn
-    is taken — that first grant, a grant inside the bound, and both grants
-    inside `_take_over_suite_turn` — leaves this run's stamp as the last line
-    of the file at the path before the body runs (`_stamp_suite_turn`): one
-    line, the pid and the moment the turn was taken, read by waiters for
-    equality and for nothing else. When the lock is held, a
-    `suite-turn-waited` event announces the wait — through `_announcement`,
-    naming what the wait is worth and where its bound came from — the stamp
-    at the path (or its absence, which is a value of its own) is recorded
-    beside the inode of the handle being waited on and the clock, and the
-    path is then polled every `SUITE_TURN_POLL_SECONDS`. Each poll makes two
-    observations, in this order. First the inode at the path and the stamp
-    at the path are compared against the ones recorded: either differing is
-    the turn having changed hands — a different stamp on the same inode is a
-    holder that finished and a waiter ahead of this one granted the turn
-    normally, and a different inode is a takeover, which always comes with a
-    different stamp — at which point the handle is reopened on the path, the
-    stamp is recorded afresh, a second `suite-turn-waited` event announces
-    the restart, and the bound starts over from that moment. Then, with both
-    unchanged, the flock is tried: refused is the same holder still there,
-    granted is the holder finishing normally and the turn taken on the same
-    inode. The bound therefore measures how long the *current holder* has
-    held the turn, not how long this run has been queueing, so a deep queue
-    of healthy runs never expires anyone: a waiter expires only when one
-    holder has held the turn for the whole bound, which is what hung means.
-    A lock file carrying no stamp is measured from the first poll that sees
-    it, and no restart is written for it until a stamped holder replaces it.
-    The announcement is written before the wait and the suite's own
-    announcement after it, so the wait is readable off the events log as the
-    gap between the two lines; an uncontended turn writes nothing at all.
-
-    A bound that expires with the lock still held takes the turn from the
-    holder, through `_take_over_suite_turn`, and a note says the bound
-    expired, that this run took the turn, and that the previous holder was
-    left running. A takeover another waiter got to first takes nothing over
-    here: the next poll sees the new inode and stamp and restarts, so behind
-    a hung holder the queue drains one run per wait. A bound of zero takes
-    nothing over — it writes the wait and the expiry note and runs at once
-    without a turn, exactly as it did before takeovers existed.
-
-    A takeover and a normal release can meet, and the two sides of the race
-    are closed under the takeover lock. A holder that lets go in the window
-    between a taker's inode check and its rename would leave an ordinary
-    waiter granted the old inode while the taker renamed a fresh one over the
-    path, and both would run. So the taker retries the flock on the handle it
-    waited on under the takeover lock and, where it is granted, takes the turn
-    on that inode and swaps nothing (`_take_over_suite_turn`); and a waiter
-    whose ordinary flock is granted confirms, under the same lock, that the
-    inode it holds is still the one at the path (`_confirm_suite_turn`), and
-    where it is not, lets the orphan go, reopens the path and keeps waiting —
-    announcing the restart, since the turn did change hands. What the lock
-    serialises is the swap against the confirmation. Two windows are left,
-    and neither is closed here. The first: a lock refused by the hung holder
-    and one refused by a waiter granted and confirmed in the instant between
-    this run's expiry and its taking the takeover lock look the same to the
-    taker. The stamp is the mark a grant leaves on the file that closing it
-    would need, and it is deliberately not used for that here: the stamp is
-    read for equality on a poll and never under the takeover lock by a taker.
-    The second: the first, uncontended `_try_suite_lock` at the top of this
-    function is the one grant not confirmed under the takeover lock, so a
-    fresh entrant granted the old inode after the holder lets go — while a
-    taker already holds the takeover lock with its retry refused and has not
-    yet renamed the fresh file over the path — runs on the orphaned inode
-    beside the taker. Each is a fraction of a poll.
-
-    A lock file that cannot be created or opened, any stat or open that fails
-    mid-wait other than the lock being held, and a lock file whose bytes are
-    not valid text — which nothing the harness writes can produce, and another
-    process or a filesystem can — all run the body anyway and say why as a
-    note naming the path and the error. Nothing here refuses or stops a run.
-
-    How long this run waited is measured on the same `clock` the bound is
-    kept on, from the first refusal to the moment the wait ended — the turn
-    taken, the bound expiring into a run without a turn, or a failure mid-wait
-    — and is added to the wait held for the running stage, which the stage
-    clock leaves out of the stage's recorded duration and the entry
-    completing the stage carries beside that duration, for the whole-run
-    total to rebuild the stage's span; it is also what the context yields.
-    Each `suite-turn-waited` line says its time is counted in no estimate,
-    since no estimate includes it. An uncontended turn waits nothing and adds
-    nothing.
-
-    `sleep` and `clock` are parameters for the reason `run_story`'s `sleep`
-    is: a test observes the wait without taking it. The kind is a literal in
-    this one function body, for the reason `_suite_rerun_started` gives, and
-    the restart is the same kind written from the same call.
-    """
-    lock_path = suite_lock_path(target_root, config)
-    handle = None
-    refused_at: float | None = None
-    try:
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(lock_path, "a", encoding="utf-8")
-        taken = _try_suite_lock(handle)
-        if taken:
-            _stamp_suite_turn(handle)
-        else:
-            refused_at = clock()
-            bound = suite_turn_wait_seconds(config)
-            cost = suite_turn_wait_cost(config)
-            waited_on = _inode_held(handle)
-            last_stamp = _stamp_at(lock_path)
-            message = (
-                f"waiting for the repository's turn at the suite, which "
-                f"another run holds at {lock_path}; {COUNTED_IN_NO_ESTIMATE}"
-            )
-            announce = True
-            while not taken:
-                if announce:
-                    append_event(
-                        run_dir,
-                        _announcement(message, cost),
-                        kind="suite-turn-waited",
-                        stage=stage_name,
-                        artifacts=[artifact],
-                    )
-                    started = clock()
-                    announce = False
-                changed_hands = False
-                while clock() - started < bound:
-                    sleep(min(SUITE_TURN_POLL_SECONDS,
-                              max(0.0, bound - (clock() - started))))
-                    if _suite_turn_changed_hands(
-                            lock_path, waited_on, last_stamp):
-                        changed_hands = True
-                        break
-                    taken = _try_suite_lock(handle)
-                    if taken:
-                        # Granted — but on the inode still at the path? A
-                        # taker may have renamed a fresh file over it in the
-                        # same instant the holder let go, in which case this
-                        # run holds an orphan and the turn is the taker's:
-                        # let the orphan go and keep waiting on the path.
-                        if not _confirm_suite_turn(lock_path, handle):
-                            fcntl.flock(handle, fcntl.LOCK_UN)
-                            taken = False
-                            changed_hands = True
-                        else:
-                            _stamp_suite_turn(handle)
-                        break
-                if taken:
-                    break
-                if not changed_hands and bound > 0:
-                    # The bound expired on a holder that is still there. Take
-                    # the turn from it, unless another waiter got there first
-                    # -- then the next poll sees the new inode and restarts.
-                    # Either grant inside the takeover writes the stamp.
-                    handle_after = _take_over_suite_turn(lock_path, handle)
-                    if handle_after is handle:
-                        # The holder let go as this run went to take the
-                        # turn: it is taken on the same inode, exactly as a
-                        # grant inside the bound is, and nothing is swapped.
-                        taken = True
-                        break
-                    if handle_after is not None:
-                        handle.close()
-                        handle = handle_after
-                        taken = True
-                        append_event(
-                            run_dir,
-                            f"the turn at the suite was still held after "
-                            f"{bound / 60:g} minutes, so this run took the "
-                            f"turn and left the previous holder running; a "
-                            f"suite hung in another run must not stall this "
-                            f"one",
-                            stage=stage_name,
-                            artifacts=[artifact],
-                        )
-                        break
-                    sleep(SUITE_TURN_POLL_SECONDS)
-                    changed_hands = _suite_turn_changed_hands(
-                        lock_path, waited_on, last_stamp)
-                    if not changed_hands:
-                        # Still the inode and stamp this run waited on:
-                        # whoever holds the takeover lock has not swapped
-                        # yet. Try again rather than re-announce a wait that
-                        # has not ended.
-                        continue
-                if changed_hands:
-                    # The turn changed hands — by a normal grant or by a
-                    # takeover, told apart by nobody here: reopen the path,
-                    # record the stamp the new holder left, say so, and start
-                    # the bound over from this moment.
-                    handle.close()
-                    handle = open(lock_path, "a", encoding="utf-8")
-                    waited_on = _inode_held(handle)
-                    last_stamp = _stamp_at(lock_path)
-                    message = (
-                        f"the turn at the suite changed hands, so the wait "
-                        f"restarts: another run now holds the turn at "
-                        f"{lock_path} in place of the holder this run was "
-                        f"waiting on, and the bound is measured against it "
-                        f"from now; {COUNTED_IN_NO_ESTIMATE}"
-                    )
-                    announce = True
-                    continue
-                append_event(
-                    run_dir,
-                    f"the turn at the suite was still held after {bound / 60:g} "
-                    f"minutes, so the suite runs without one; a suite hung in "
-                    f"another run must not stall this one",
-                    stage=stage_name,
-                    artifacts=[artifact],
-                )
-                break
-    except (UnicodeDecodeError, OSError) as error:
-        append_event(
-            run_dir,
-            f"no turn at the suite was taken because the lock file "
-            f"{lock_path} could not be created or opened ({error}); the "
-            f"suite runs without one",
-            stage=stage_name,
-            artifacts=[artifact],
-        )
-    waited = 0.0 if refused_at is None else max(0.0, clock() - refused_at)
-    _add_suite_wait(waited)
-    try:
-        yield waited
-    finally:
-        if handle is not None:
-            # Closing releases the lock the kernel granted, if any; a handle
-            # that never took it releases nothing.
-            handle.close()
-
-
 def inspection_started(run_dir: Path, story_id: str, scope_files: int,
                        *, retrying: bool = False) -> None:
     """Announce an inspection invocation, before the invocation is made.
@@ -6007,9 +5333,8 @@ def inspection_started(run_dir: Path, story_id: str, scope_files: int,
     announcement rather than an announcement of its own, and deliberately: one
     kind is spelled in one function here, so a sibling announcer for the retry
     would be a second definition of one event, free to drift from this one in
-    message and in what it says the wait is worth. It is the shape
-    `suite_turn`'s own repeated announcement already takes — one call in one
-    body, with the message saying which occasion it is. The estimate and the
+    message and in what it says the wait is worth — one call in one body, with
+    the message saying which occasion it is. The estimate and the
     cost clause are the same either way, because a retry is another whole
     invocation rather than a remainder of the first: what the wait is worth is
     what it was worth a moment ago.
@@ -6186,45 +5511,44 @@ def clean_clone_check(
     is — a defaulted argument would let a later call site silence the
     announcement by omission.
 
-    The whole suite runs under the repository's turn, taken before the
-    announcement so a contended wait is announced ahead of the run and
-    released when the run returns.
+    The whole suite starts when the check reaches it, whether or not another
+    run of the same repository is running its own: suites share the machine's
+    cores.
     """
-    with suite_turn(run_dir, target_root, config, stage_name, artifact):
-        _suite_rerun_started(
-            run_dir,
-            stage_name,
-            artifact,
-            "in a fresh clone with the story committed, to check that it still "
-            "passes where the code ships",
-            operation=CLEAN_CLONE_OPERATION,
+    _suite_rerun_started(
+        run_dir,
+        stage_name,
+        artifact,
+        "in a fresh clone with the story committed, to check that it still "
+        "passes where the code ships",
+        operation=CLEAN_CLONE_OPERATION,
+    )
+    # Timed from here — after the announcement, around the work the
+    # announcement precedes — so the figure is the check's own.
+    started = time.monotonic()
+    scratch = Path(tempfile.mkdtemp(prefix="l5-clean-clone-"))
+    try:
+        result = run_clean_clone(
+            target_root,
+            config["test_command"],
+            config.get("verification_runner"),
+            scratch,
+            output_path=run_dir / suite_output_file(artifact),
+            # The configured test command as configured: the coordinator
+            # narrows it by nothing here.
+            scope=(),
         )
-        # Timed from here — after the turn and the announcement, around the
-        # work the announcement precedes — so the figure is the check's own.
-        started = time.monotonic()
-        scratch = Path(tempfile.mkdtemp(prefix="l5-clean-clone-"))
-        try:
-            result = run_clean_clone(
-                target_root,
-                config["test_command"],
-                config.get("verification_runner"),
-                scratch,
-                output_path=run_dir / suite_output_file(artifact),
-                # The configured test command as configured: the coordinator
-                # narrows it by nothing here.
-                scope=(),
+        # What was tested, read while the clone still exists: this check's
+        # record alone carries it, so a completed run can publish the pass
+        # for exactly these files and no other check's record changes.
+        if result.ran and result.clone_path:
+            result = _with_what_was_tested(
+                result, Path(result.clone_path), target_root, config
             )
-            # What was tested, read while the clone still exists: this check's
-            # record alone carries it, so a completed run can publish the pass
-            # for exactly these files and no other check's record changes.
-            if result.ran and result.clone_path:
-                result = _with_what_was_tested(
-                    result, Path(result.clone_path), target_root, config
-                )
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
-        if result.ran:
-            result = replace(result, duration_seconds=_measured(started))
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    if result.ran:
+        result = replace(result, duration_seconds=_measured(started))
     (run_dir / artifact).write_text(
         json.dumps(result.as_record(), indent=2) + "\n", encoding="utf-8"
     )
@@ -6471,57 +5795,55 @@ def suite_run_check(
     runner = argv[0]
     named = shlex.join(argv)
 
-    # The whole suite runs under the repository's turn, taken before the
-    # announcement so a contended wait is announced ahead of the run and
-    # released when the run returns.
-    with suite_turn(run_dir, target_root, config, stage_name, artifact):
-        _suite_rerun_started(
-            run_dir,
-            stage_name,
-            artifact,
-            "in the target's own working tree, because the stage that authors "
-            "the validation no longer runs it",
-            operation=SUITE_RUN_OPERATION,
+    # The whole suite starts here, whether or not another run of the same
+    # repository is running its own: suites share the machine's cores.
+    _suite_rerun_started(
+        run_dir,
+        stage_name,
+        artifact,
+        "in the target's own working tree, because the stage that authors "
+        "the validation no longer runs it",
+        operation=SUITE_RUN_OPERATION,
+    )
+    # Timed around the command alone — after the announcement — so the figure
+    # is the suite's own.
+    started = time.monotonic()
+    try:
+        result = subprocess.run(
+            argv,
+            cwd=target_root,
+            capture_output=True,
+            text=True,
         )
-        # Timed around the command alone — after the turn and the
-        # announcement — so the figure is the suite's own.
-        started = time.monotonic()
-        try:
-            result = subprocess.run(
-                argv,
-                cwd=target_root,
-                capture_output=True,
-                text=True,
-            )
-        except OSError as error:
-            decided = CleanCloneResult(
-                ran=False,
-                command=named,
-                runner=runner,
-                scope=(),
-                reason=f"the configured test command could not be run: {error}",
-            )
-            canonical_output = None
-        else:
-            output = result.stdout + result.stderr
-            # The whole output is written twice, beside each record that
-            # points at it, so following either record's own pointer reaches
-            # that record's run rather than the other pair's file.
-            canonical_output = _write_suite_output(
-                run_dir / suite_output_file(artifact), output
-            )
-            decided = CleanCloneResult(
-                ran=True,
-                command=named,
-                runner=runner,
-                scope=(),
-                exit_code=result.returncode,
-                output_tail=output[-CLEAN_CLONE_OUTPUT_TAIL:],
-                output_path=_write_suite_output(
-                    run_dir / suite_output_file(retained), output
-                ),
-                duration_seconds=_measured(started),
-            )
+    except OSError as error:
+        decided = CleanCloneResult(
+            ran=False,
+            command=named,
+            runner=runner,
+            scope=(),
+            reason=f"the configured test command could not be run: {error}",
+        )
+        canonical_output = None
+    else:
+        output = result.stdout + result.stderr
+        # The whole output is written twice, beside each record that points at
+        # it, so following either record's own pointer reaches that record's
+        # run rather than the other pair's file.
+        canonical_output = _write_suite_output(
+            run_dir / suite_output_file(artifact), output
+        )
+        decided = CleanCloneResult(
+            ran=True,
+            command=named,
+            runner=runner,
+            scope=(),
+            exit_code=result.returncode,
+            output_tail=output[-CLEAN_CLONE_OUTPUT_TAIL:],
+            output_path=_write_suite_output(
+                run_dir / suite_output_file(retained), output
+            ),
+            duration_seconds=_measured(started),
+        )
     # One record, written twice with each copy's output_path repointed at the
     # output file beside it, in the shape _archive_companion_output already uses
     # for an archived record. The returned result carries the retained pointer,
@@ -7537,52 +6859,48 @@ def revert_check(
             )
             return _record_revert_check(run_dir, artifact, decided)
 
-        # Only the whole-suite fallthrough takes the repository's turn: the
-        # selector runs above take seconds and run no suite. The turn is taken
-        # before the announcement, so a contended wait is announced ahead of
-        # the run, and released when the run returns.
-        with suite_turn(run_dir, target_root, config, stage_name, artifact):
-            _suite_rerun_started(
-                run_dir,
-                stage_name,
-                artifact,
-                f"with {', '.join(paths)} reverted, to decide whether those "
-                "edits were needed",
-                operation=REVERT_CHECK_OPERATION,
+        # The whole-suite fallthrough starts here, whether or not another run
+        # of the same repository is running its own suite.
+        _suite_rerun_started(
+            run_dir,
+            stage_name,
+            artifact,
+            f"with {', '.join(paths)} reverted, to decide whether those "
+            "edits were needed",
+            operation=REVERT_CHECK_OPERATION,
+        )
+        # Timed from here, so the figure is the whole-suite fallthrough's
+        # own: the nomination's selector runs above are not timed.
+        started = time.monotonic()
+        scratch = Path(tempfile.mkdtemp(prefix="l5-revert-check-"))
+        try:
+            result = run_clean_clone(
+                target_root,
+                command,
+                config.get("verification_runner"),
+                scratch,
+                revert=list(paths),
+                baseline=resolved,
+                output_path=run_dir / suite_output_file(artifact),
+                # The whole suite, narrowed by nothing. What was reverted is
+                # `paths`, which is a different fact and has its own field.
+                scope=(),
             )
-            # Timed from here, so the figure is the whole-suite fallthrough's
-            # own: the nomination's selector runs above are not timed.
-            started = time.monotonic()
-            scratch = Path(tempfile.mkdtemp(prefix="l5-revert-check-"))
-            try:
-                result = run_clean_clone(
-                    target_root,
-                    command,
-                    config.get("verification_runner"),
-                    scratch,
-                    revert=list(paths),
-                    baseline=resolved,
-                    output_path=run_dir / suite_output_file(artifact),
-                    # The whole suite, narrowed by nothing. What was reverted
-                    # is `paths`, which is a different fact and has its own
-                    # field.
-                    scope=(),
-                )
-            except (RuntimeError, OSError) as error:
-                result = CleanCloneResult(
-                    ran=False,
-                    command=command,
-                    runner=runner,
-                    scope=(),
-                    reason=(
-                        "the clone with the edits reverted could not be built: "
-                        f"{error}"
-                    ),
-                )
-            finally:
-                shutil.rmtree(scratch, ignore_errors=True)
-            if result.ran:
-                result = replace(result, duration_seconds=_measured(started))
+        except (RuntimeError, OSError) as error:
+            result = CleanCloneResult(
+                ran=False,
+                command=command,
+                runner=runner,
+                scope=(),
+                reason=(
+                    "the clone with the edits reverted could not be built: "
+                    f"{error}"
+                ),
+            )
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        if result.ran:
+            result = replace(result, duration_seconds=_measured(started))
 
     decided = RevertCheckResult(
         result=result,
@@ -12105,26 +11423,6 @@ def _refuse_bad_pause_wait(target_root: Path, problems: list[str]) -> int:
     )
 
 
-def _refuse_bad_suite_turn_wait(target_root: Path, problems: list[str]) -> int:
-    """Refuse a run whose configured suite-turn wait is not a count.
-
-    Thin, like `_refuse_bad_pause_wait` beside it and for its reason: the
-    configuration is wrong, not the story and not the tree, so the guidance
-    names the file to edit and what the key may hold.
-    """
-    return refuse(
-        f"{target_root / '.harness' / 'config.yaml'} configures a suite-turn "
-        f"wait that cannot be compared against a wait:",
-        problems,
-        "Set suite_turn_wait_suite_runs to a non-negative number of suite "
-        "runs, or remove it — removed, a run waits five suite runs' worth of "
-        "time, as measured on this machine, for another run of the same "
-        "repository to finish its suite, or sixty minutes where too few suite "
-        "runs have been measured here; zero takes the turn only when it is "
-        "free.",
-    )
-
-
 def _refuse_dirty_tree(target_root: Path, paths: list[str]) -> int:
     """Refuse a run whose target tree already holds work no stage produced.
 
@@ -12989,6 +12287,102 @@ def _decision_text(value) -> str:
     return said or "none recorded"
 
 
+#: The record the stage that writes the validation keeps of what it authored,
+#: read here by the fixed name every reader of it uses, and the optional list
+#: in it naming the existing tests a run removed with the criterion each meets
+#: and why. The three field names are the record's; the criteria themselves
+#: are the target's standards' and are held nowhere here.
+TEST_RESULTS_RECORD = "test-results.json"
+REMOVED_TESTS = "removed_tests"
+REMOVED_TEST = "test"
+REMOVED_CRITERION = "criterion"
+REMOVED_REASON = "reason"
+
+
+def removed_tests_recorded(run_dir: Path) -> tuple[list[dict], str]:
+    """The tests the record this run ends with lists as removed, and why the
+    list could not be read where it could not.
+
+    Answers an empty list and no problem where the record is absent, carries
+    no list or carries an empty one, which is every run whose story removed no
+    test. Answers a problem, and no entries, where the record is there and its
+    list cannot be read: a file that cannot be opened or decoded, a record
+    that is not an object, a list that is not a list, or an entry that is not
+    an object carrying the three texts. It raises on nothing, because it feeds
+    a report and nothing routes on it.
+    """
+    path = run_dir / TEST_RESULTS_RECORD
+    if not path.is_file():
+        return [], ""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return [], f"{TEST_RESULTS_RECORD} could not be read ({error})"
+    if not isinstance(record, dict):
+        return [], f"{TEST_RESULTS_RECORD} is not an object"
+    removed = record.get(REMOVED_TESTS)
+    if removed is None:
+        return [], ""
+    if not isinstance(removed, list):
+        return [], f"{REMOVED_TESTS} in {TEST_RESULTS_RECORD} is not a list"
+    for position, entry in enumerate(removed, start=1):
+        if not isinstance(entry, dict) or not all(
+                isinstance(entry.get(field), str)
+                for field in (REMOVED_TEST, REMOVED_CRITERION, REMOVED_REASON)):
+            return [], (f"entry {position} of {REMOVED_TESTS} in "
+                        f"{TEST_RESULTS_RECORD} does not carry the test, the "
+                        f"criterion and the reason as text")
+    return removed, ""
+
+
+def removed_tests_section(run_dir: Path) -> str:
+    """The completion report's account of the existing tests this run removed,
+    each with the criterion it meets and why, in the record's own words.
+
+    Present only where the record this run ends with lists a removal, so the
+    report of a run that removed no test is byte for byte what it was before
+    this section existed. A list that cannot be read is reported in a sentence
+    in the section's place, and anything else that goes wrong here is reported
+    the same way rather than raised: the completion report is a required
+    artifact of every completed run, and nothing added to it may stop it
+    being written. The criterion is rendered as the record states it and is
+    checked against nothing, because the criteria are the target's standards'
+    to state and are held nowhere in the harness.
+    """
+    try:
+        removed, problem = removed_tests_recorded(run_dir)
+        if problem:
+            return (
+                f"## Removed Tests\nThe list of tests this run removed could "
+                f"not be read: {problem}. Read {TEST_RESULTS_RECORD} in the "
+                f"run directory for what it holds.\n\n"
+            )
+        if not removed:
+            return ""
+        lines = [
+            "The existing tests this run removed because its story called for "
+            "removing them, each with the criterion it meets in the "
+            "repository's testing standards and why, as the record the run "
+            "ended with lists them:"
+        ]
+        for entry in removed:
+            # The record's own words with whitespace collapsed, read the way a
+            # decision's values are, so a newline in a reason cannot split one
+            # removal's item in two.
+            lines.append(
+                f"- {_decision_text(entry.get(REMOVED_TEST))}\n"
+                f"  - Criterion: {_decision_text(entry.get(REMOVED_CRITERION))}\n"
+                f"  - Why: {_decision_text(entry.get(REMOVED_REASON))}"
+            )
+        return "## Removed Tests\n" + "\n".join(lines) + "\n\n"
+    except Exception as error:  # noqa: BLE001 - a report never stops completion
+        return (
+            f"## Removed Tests\nThe list of tests this run removed could not "
+            f"be read: {error}. Read {TEST_RESULTS_RECORD} in the run "
+            f"directory for what it holds.\n\n"
+        )
+
+
 def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
               *, config: dict | None = None,
               harness_root: Path | None = None,
@@ -13033,6 +12427,12 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # git again, as it did before the run held anything.
     remote = git_remote.resolve(target_root, state.branch)
     branch_report = branch_section(remote, state.branch)
+    # The existing tests this run removed, each with the criterion it meets
+    # and why, beside the findings account: present only where the record the
+    # run ends with lists a removal, and a sentence where that list cannot be
+    # read, so it can neither change the report of a run that removed nothing
+    # nor stop the report being written.
+    removed_report = removed_tests_section(run_dir)
     report = (
         f"# {state.story_id} Completion Report\n\n"
         f"## Story\n{title}\n\n"
@@ -13044,10 +12444,11 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
         f"from what each stage invocation reported. cost.json records them "
         f"one by one.\n\n"
         f"## Evidence\n"
-        f"- test-results.json\n"
+        f"- {TEST_RESULTS_RECORD}\n"
         f"- verification/iteration-{state.verification_iterations}.json (passed)\n"
         f"- documentation-report.md\n\n"
         f"{_findings_account_section(account)}"
+        f"{removed_report}"
         f"{branch_report}"
         f"## Next Step\n{next_step}\n"
     )
@@ -13750,6 +13151,7 @@ def run_story(
     *,
     base: str | None = None,
     sleep=time.sleep,
+    clock=time.time,
 ) -> int:
     """Execute one story, from a fresh run or from where a run left off.
 
@@ -13765,6 +13167,16 @@ def run_story(
     `sleep` is how the run waits in place for capacity to come back, injected
     for the reason the agent runner is: a test observes the decision to wait
     without taking it. Every duration handed to it comes from configuration.
+
+    `clock` is the wall clock that decision reads the current time from — the
+    moment `pause_wait_seconds` compares a capacity reset time against — and
+    is injected beside `sleep` for the same reason. In a real run it is the
+    wall clock and nothing changes; in a test a fixed clock lets a reset be
+    set exactly so many seconds from the moment the decision reads, so which
+    side of the configured bound the reset falls on, and how long the run
+    waits, depend on nothing the machine does in between. Only where the
+    current time comes from is injected: `pause_wait_seconds` and what the run
+    does with its answer are unchanged.
 
     A run holds the git answers nothing it does can change, from git's first
     answer until it ends: `held_answers.for_the_run`, above, opens the holding
@@ -13793,13 +13205,6 @@ def run_story(
     wait_problems = pause_wait_problems(config)
     if wait_problems:
         return _refuse_bad_pause_wait(target_root, wait_problems)
-
-    # And for the other duration: the bound on waiting for the repository's
-    # turn at the suite, refused here on the same terms so a run never reaches
-    # its first suite run holding a bound it cannot compare against.
-    turn_problems = suite_turn_wait_problems(config)
-    if turn_problems:
-        return _refuse_bad_suite_turn_wait(target_root, turn_problems)
 
     # The story artifact and any existing run state are read before the
     # workflow, because both can name the workflow this run loads. Reading
@@ -14396,8 +13801,7 @@ def run_story(
         history_read.past_bound, config.get(HISTORY_RETENTION_KEY))
     # The per-operation estimates every announcement in this run reads, from
     # the one startup read above and never re-read: a report to a person that
-    # no timeout, bound, check or routing decision consults but the suite-turn
-    # wait's bound, which reads the suite-run estimate. Handed the loaded
+    # no timeout, bound, check or routing decision consults. Handed the loaded
     # workflow's stage names, so each stage holds one estimate over its first
     # completions in a story and one over its later ones.
     set_duration_estimates(
@@ -14725,9 +14129,9 @@ def run_story(
     # Stage timing: started where the stage-started event is appended — below
     # the stage's declared pre-stage inspection, so the inspection's time is on
     # top of the stage's rather than inside it — and read at whichever event
-    # ends the stage, less any time the stage spent waiting for its turn at the
-    # suite, so a completed or escalated stage carries a duration that leaves
-    # both out.
+    # ends the stage, so a completed or escalated stage carries a duration that
+    # leaves the inspection out. Nothing in a stage waits for another run's
+    # suite, so nothing else is left out of it.
     stage_started_at: float | None = None
 
     # What routed the attempt now running, for the stage receiving it to read.
@@ -14751,15 +14155,7 @@ def run_story(
     def elapsed() -> float | None:
         if stage_started_at is None:
             return None
-        return round(max(0.0, time.monotonic() - stage_started_at
-                         - suite_wait_held()), 3)
-
-    def waited() -> float | None:
-        # The wait `elapsed()` leaves out, carried on the entry that completes
-        # the stage so the whole-run total can rebuild the stage's span from
-        # its start line; None where no wait was held, so the field is omitted.
-        held = round(suite_wait_held(), 3)
-        return held if held > 0 else None
+        return round(time.monotonic() - stage_started_at, 3)
 
     # Whether the iteration about to begin is a stage re-running itself. Every
     # other way of entering a stage — advancing, a retry's reroute, the first
@@ -14847,10 +14243,8 @@ def run_story(
         # decided from the run's own history by the rule the history's records
         # are classified by, and no estimate where that cannot be read. The
         # line records that this stage's clock is running with that estimate,
-        # so an announcement inside the stage says its time is part of it, and
-        # the wait held against the stage starts from nothing.
+        # so an announcement inside the stage says its time is part of it.
         stage_started_at = time.monotonic()
-        reset_suite_wait()
         append_event(
             run_dir,
             _stage_started_line(name, duration_estimate(
@@ -15247,7 +14641,7 @@ def run_story(
             if result.login is not None:
                 return PAUSE_EXIT_CODE
             wait = pause_wait_seconds(
-                result.capacity.reset_at, time.time(), pause_wait_bound(config)
+                result.capacity.reset_at, clock(), pause_wait_bound(config)
             )
             if wait is None:
                 return PAUSE_EXIT_CODE
@@ -16208,7 +15602,6 @@ def run_story(
                     # stage-completed one, so its operation — its own name,
                     # as every stage's is — travels here for the duration log.
                     operation=name,
-                    suite_wait_seconds=waited(),
                     verifier_outcome=verdict["status"],
                 )
                 # This entry completes the verifier, so what is announced after
@@ -16825,7 +16218,6 @@ def run_story(
                     # As on the passing entry: the verifier's own name, so a
                     # failed verification is an observation of the stage too.
                     operation=name,
-                    suite_wait_seconds=waited(),
                     verifier_outcome=verdict.get("status"),
                     retry_decision="retry",
                     retry_reason=(
@@ -16881,7 +16273,6 @@ def run_story(
                 # A stage's operation is its own name, which is what the
                 # duration log records the stage's observation under.
                 operation=name,
-                suite_wait_seconds=waited(),
             )
             _stage_clock_stopped()
 

@@ -133,7 +133,32 @@ import story_coordinator
 import story_inspection
 from agent_runner import AgentResult
 from conftest import StageRef, workflow_stage
-from test_suite_turns import FakeClock
+
+
+class FakeClock:
+    """A clock read through `now` and a sleep that advances it, with a hook.
+
+    Nothing waits: each sleep asked for is recorded and added to the clock.
+    `on_advance` is called with the new time after each sleep, which is how a
+    test acts partway through a wait. Moved here from
+    `tests/test_suite_turns.py`, where the turn at the suite it was written to
+    observe has gone.
+    """
+
+    def __init__(self, on_advance=None):
+        self.now_at = 1000.0
+        self.slept: list[float] = []
+        self.on_advance = on_advance
+
+    def now(self) -> float:
+        return self.now_at
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now_at += seconds
+        if self.on_advance is not None:
+            self.on_advance(self.now_at)
+
 
 REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
 ORCHESTRATION = REPO_ROOT / "orchestration"

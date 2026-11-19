@@ -352,8 +352,16 @@ CLASSIFICATION = {
     # borrowed `the_kill_landed_before_the_child_could_write` -- which is how
     # this module reaches the helper without naming it.
     "test_brief_fetch.py": CARRIES_PRECONDITIONS,
-    # Reset times composed for a fake capacity stop, and the bound a pause is
-    # held to, compared against nothing the machine does.
+    # Reset times composed for a fake capacity stop, set against a fixed clock
+    # each run here is handed, so the distance from the pause decision to the
+    # reset is the offset exactly and nothing the machine does between setting
+    # one and deciding on it moves it across the bound or changes the wait.
+    # The real clock is read in two places, neither of which a verdict waits
+    # on: the stop fake reads it when a caller hands no clock, which is how
+    # the modules importing that fake build theirs, and one test hands a run
+    # no clock to show the default is the wall clock, asserting only that a
+    # reset set inside the bound is waited for no longer than its offset --
+    # which a slower machine makes shorter rather than longer.
     "test_capacity_pause.py": BOUNDS_ONLY_SLOWNESS,
     # The process-group kill case decides by the child's recorded pid polled
     # out of the process table and reads the marker once. A leader killed
@@ -363,6 +371,9 @@ CLASSIFICATION = {
     # `the_kill_landed_before_the_child_could_write`, judged against the sleep
     # this module declares.
     "test_command_transport.py": CARRIES_PRECONDITIONS,
+    # Its sync and query landing halves carry the precondition this kind
+    # names. Its pause wait proof reads no clock of its own: the run is handed
+    # a fixed clock and each reset is set against it.
     "test_config_keys_are_obeyed.py": CARRIES_PRECONDITIONS,
     # A timestamp arithmetic for history files written days in the past.
     "test_cross_run_history_retention.py": BOUNDS_ONLY_SLOWNESS,
@@ -397,10 +408,15 @@ CLASSIFICATION = {
     "test_plan_commit.py": CARRIES_PRECONDITIONS,
     "test_pty_drain.py": CARRIES_PRECONDITIONS,
     # Two coordinator runs in two processes, whose configured command records
-    # its own interval and holds until released: a run has to have started
-    # that command, and both have to have finished, before their intervals
-    # can be read. The bound the story adds is observed through an injected
-    # clock and never against a real one.
+    # its own interval and holds until it has seen another run's command
+    # running beside it: the first run has to have started that command, the
+    # second has to have finished the stage its own suite run follows, and
+    # both have to have finished, before anything can be read -- each a
+    # precondition reported through the helper. The command's own ceiling,
+    # and the test's wait on the held command ending, which outlasts it, only
+    # stop a hang: reaching either fails naming it, because a second run seen
+    # at its suite run whose command never starts beside the first is suites
+    # taking turns and not a busy machine.
     "test_suite_turns.py": CARRIES_PRECONDITIONS,
     "test_the_approval_is_observed.py": CARRIES_PRECONDITIONS,
     # A thread's event waited on under PRECONDITION_SECONDS: the first sync has
@@ -436,17 +452,16 @@ CLASSIFICATION = {
         ONLY_STOPS_A_HANG,
     "test_workflow_proposal.py": ONLY_STOPS_A_HANG,
     # The same limit on its runner, which only stops a hang, and one control
-    # that drives an offer blocked on a fifo nothing writes to and asserts the
-    # limit is reached. A program blocked for good reaches any limit, on a
-    # machine of any speed, so that control's TimeoutExpired asks nothing of
-    # the machine. Its last assertion does: that the plan was committed and
-    # pushed holds only if l5-plan got through everything ahead of the offer --
-    # base refresh, id reservation, worktree, session, commit and push --
-    # inside the limit that control sets. That is a dependence on the machine
-    # which this module does not report through the helper and which no kind
-    # in this table expresses. It is left for its own story, because story-230
-    # leaves the time limits of the modules the widened scan found as they are.
-    "test_plan_run_offer.py": ONLY_STOPS_A_HANG,
+    # that drives an offer blocked on a fifo nothing writes to. That control
+    # listens for what l5-plan prints on its way into the offer, through the
+    # shared helper that reports a child which never got there as
+    # inconclusive, so that l5-plan reached the offer -- past the base
+    # refresh, id reservation, worktree, session, commit and push -- is a
+    # precondition and not a window. The plan being committed and pushed is
+    # read only once that has been heard, and the control's limit is put on
+    # the blocked offer alone, which a program blocked for good reaches on a
+    # machine of any speed.
+    "test_plan_run_offer.py": CARRIES_PRECONDITIONS,
     # Each of these two modules has a case that drives the tracker script
     # directly, running it to the end under a limit that only stops a hang, as
     # the modules above do. Each module's queries are another matter: they go
@@ -467,13 +482,16 @@ CLASSIFICATION = {
 #: sleep. test_brief_fetch.py, the publish module and the push module borrow
 #: the last two, with the sleep they judge against, from test_filed_query.py;
 #: test_command_transport.py and the item module carry their own copies of
-#: both, each judged against the sleep and the bound that module declares. A
-#: module reaching the route this way names the helper rather than the module,
-#: and these are the only other spellings the rule below admits.
+#: both, each judged against the sleep and the bound that module declares;
+#: and one reading a child's output until it says it is at a point, which
+#: test_plan_run_offer.py borrows from test_plan_commit.py. A module reaching
+#: the route this way names the helper rather than the module, and these are
+#: the only other spellings the rule below admits.
 SHARED_ROUTES = ("wait_for_the_session_to_write",
                  "wait_for_the_planning_session_to_write",
                  "spawned_child_pid",
-                 "the_kill_landed_before_the_child_could_write")
+                 "the_kill_landed_before_the_child_could_write",
+                 "wait_for_the_pty_to_say")
 
 
 def enumeration_problems(found, classified) -> list[str]:

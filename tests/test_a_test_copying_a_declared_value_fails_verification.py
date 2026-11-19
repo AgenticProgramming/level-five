@@ -215,26 +215,35 @@ def a_path_in_the_tests_directory() -> str:
     return posixpath.join(conftest.repository_config()["tests_dir"], "a-test")
 
 
+def stages_free_to_change_a_test(stages: list[dict]) -> list[dict]:
+    """Among the stages that write the work — every stage but the one whose
+    verdict routes the retry — those the workflow's restrictions leave free to
+    change a test, in declared order. Read off the declared restrictions
+    through the coordinator's own derivation of them, so no stage is named.
+    `tests/test_which_tests_are_not_needed_is_the_standards_to_say.py` reads
+    the stages that write tests through this, so the two modules cannot
+    disagree about which those are."""
+    path = a_path_in_the_tests_directory()
+    judging = {route.declared_by
+               for route in context_assembler.retry_routes(stages)}
+    return [stage for stage in stages
+            if stage["name"] not in judging
+            and not any(restriction.governs_modifications
+                        and restriction.governs(path)
+                        for restriction
+                        in story_coordinator.restrictions_on(stage))]
+
+
 def stage_owning_the_tests(stages: list[dict]) -> tuple[str, bool]:
     """The stage a copy in the tests goes back to, and whether its work is
     validation alone.
 
-    Among the stages that write the work — every stage but the one whose
-    verdict routes the retry — those the workflow's restrictions leave free to
-    change a test; of those, the one confined to the tests directory where
-    the workflow declares one, and otherwise the single stage left, which then
-    changes the code and the tests alike. Read off the declared restrictions
-    through the coordinator's own derivation of them, so no stage is named.
+    Of the stages free to change a test, the one confined to the tests
+    directory where the workflow declares one, and otherwise the single stage
+    left, which then changes the code and the tests alike.
     """
     path = a_path_in_the_tests_directory()
-    judging = {route.declared_by
-               for route in context_assembler.retry_routes(stages)}
-    writers = [stage for stage in stages
-               if stage["name"] not in judging
-               and not any(restriction.governs_modifications
-                           and restriction.governs(path)
-                           for restriction
-                           in story_coordinator.restrictions_on(stage))]
+    writers = stages_free_to_change_a_test(stages)
     confined = [stage for stage in writers
                 if any(restriction.sense == story_coordinator.CONFINEMENT
                        and not restriction.governs(path)

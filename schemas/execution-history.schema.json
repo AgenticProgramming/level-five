@@ -31,7 +31,6 @@
           "suite-rerun-started",
           "suite-run-completed",
           "suite-census-completed",
-          "suite-turn-waited",
           "inspection-started",
           "outbox-sweep-started",
           "clean-clone-passed",
@@ -79,15 +78,11 @@
       },
       "duration_seconds": {
         "type": "number",
-        "description": "Elapsed seconds of the operation the entry completes: since the stage's start line, on the event that ends a stage — a line written after the stage's pre-stage inspection, so the inspection's time is not in it — less any time the stage spent waiting for its turn at the suite, which is counted in no estimate and which the entry completing the stage carries beside it in suite_wait_seconds; and since the check or the inspection began its work, on the entry that completes a timed check or the inspection, in whichever position the loaded workflow runs it. On a stage-completed entry it is the stage's own elapsed time measured that way and is what the stage's estimate is later read from; on a check's completion entry it is the check's, measured around the work its announcement precedes and not including any wait for the suite's turn. The escalated entry carries the stage's elapsed time, measured the same way, and no operation, because it completes no timed operation and is an observation of nothing; the self-routed, budget-stopped, capacity-paused and login-paused entries carry neither field; only an entry completing a timed operation carries both."
+        "description": "Elapsed seconds of the operation the entry completes: since the stage's start line, on the event that ends a stage — a line written after the stage's pre-stage inspection, so the inspection's time is not in it, and nothing is subtracted from it, since no run waits for another run's suite; and since the check or the inspection began its work, on the entry that completes a timed check or the inspection, in whichever position the loaded workflow runs it. On a stage-completed entry it is the stage's own elapsed time measured that way and is what the stage's estimate is later read from; on a check's completion entry it is the check's, measured around the work its announcement precedes. The escalated entry carries the stage's elapsed time, measured the same way, and no operation, because it completes no timed operation and is an observation of nothing; the self-routed, budget-stopped, capacity-paused and login-paused entries carry neither field; only an entry completing a timed operation carries both."
       },
       "operation": {
         "type": "string",
         "description": "The name of the timed operation the entry completes, beside its duration_seconds: a stage's own name for a stage (implementer, tester, documenter, verifier) and a fixed name for each check and the inspection (clean-clone, suite-run, revert-check, suite-census, inspection). It is what the cross-run duration log keys an estimate by, so the name an announcement reads an estimate under and the name a completion is recorded under are one string; it is also how a run tells, from its own history, whether a stage's next entry would be that stage's first completion in the story, which decides the kind of estimate its start line shows. Present only on an entry that completes a timed operation. The escalated entry alone carries the stage's elapsed time in duration_seconds without an operation, since it completes nothing an estimate is keyed by; the self-routed, budget-stopped, capacity-paused and login-paused entries carry neither field; and a revert check decided by its nomination selector alone, which runs no suite, completes with neither field."
-      },
-      "suite_wait_seconds": {
-        "type": "number",
-        "description": "The seconds the stage spent waiting for its turn at the suite, which its duration_seconds leaves out. Carried on stage-completed, verification-passed and verification-failed where a wait was held, and absent otherwise, so an uncontended run's entries are what they were. Nothing that routes reads it; only the whole-run total does, adding it back to the stage's duration to rebuild the stage's span from its start line, so a check that ran in the stage before the wait still lies within it."
       },
       "verifier_outcome": {
         "type": "string",
