@@ -4471,23 +4471,26 @@ def as_judged(finding, entry) -> dict:
     A copy, so the finding as the Inspector wrote it is left for the judgement
     log; the slug, category and paths are never touched, so the key the brief
     is filed under is the key it would have had without the restatement. A
-    finding whose workflow the harness supplied keeps the sentence saying so
-    after a restated body, so its body reads in the order the unrestated
-    brief's does: the words, the supplied-workflow sentence, the passage.
+    finding whose workflow the harness supplied carries the sentence saying so
+    after its body, restated or not and before the passage, so every such
+    brief reads in one order: the words, the supplied-workflow sentence, the
+    passage. The filing appends the sentence only where a body lacks it, so
+    placing it here is what keeps it ahead of the passage rather than after.
     """
     judged = dict(finding)
     restatement = _restated(entry)
     if restatement is not None:
-        said = restatement["body"].strip()
-        supplied = finding.get("workflow")
-        if inspection._supplied(finding) and isinstance(supplied, str):
-            said += "\n\n" + inspection.SUPPLIED_WORKFLOW_SENTENCE.format(
-                workflow=supplied)
-        judged["body"] = said
+        judged["body"] = restatement["body"].strip()
         if "title" in restatement:
             judged["title"] = restatement["title"].strip()
     body = judged.get("body")
     if isinstance(body, str):
+        supplied = finding.get("workflow")
+        if inspection._supplied(finding) and isinstance(supplied, str):
+            sentence = inspection.SUPPLIED_WORKFLOW_SENTENCE.format(
+                workflow=supplied)
+            if sentence not in body:
+                body = body.rstrip() + "\n\n" + sentence
         judged["body"] = body.rstrip() + "\n\n" + judgement_passage(entry)
     return judged
 
