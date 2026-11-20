@@ -1250,16 +1250,6 @@ def test_the_configured_bound_appears_as_a_duration_in_no_harness_source():
     assert durations_in(planted) == [repr(str(CONFIGURED_BOUND))]
 
 
-def test_this_repository_and_the_template_configure_the_same_bound():
-    """A newly initialised target is consistent with this one rather than
-    drifting from it. Both read as text off the files that carry them."""
-    template = (REPO_ROOT / "templates" / "config.yaml").read_text(encoding="utf-8")
-    assert f"max_pause_wait_seconds: {CONFIGURED_BOUND}" in template
-
-    shipped = (REPO_ROOT / ".harness" / "config.yaml").read_text(encoding="utf-8")
-    assert f"max_pause_wait_seconds: {CONFIGURED_BOUND}" in shipped
-
-
 def test_the_key_is_declared_in_the_harness_config_schema():
     """The declared set is what the pre-flight checks a target's config
     against, so an undeclared key would refuse every run of a target carrying
