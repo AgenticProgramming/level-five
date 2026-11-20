@@ -1187,12 +1187,16 @@ def test_the_module_reaches_the_queue_only_through_enqueue_and_hashes_nothing():
     the two states it sorted entries by are gone from here, which is what
     "neither reader reaches the two directories on its own" means at the
     source. Nothing here builds a transport or spawns a subprocess for the
-    queue. The controls are below.
+    queue. Since story-251 it also names the one wording of the
+    already-filed-by-this-harness outcome, which the outbox declares for both
+    routes that state it — a string, not a queue operation. The controls are
+    below.
     """
     source = (REPO_ROOT / "orchestration" / "inspection.py").read_text(
         encoding="utf-8")
     assert outbox_attributes(source) == {
         "identity_key", "enqueue", "queue_dir", "LocalIndex", "local_index",
+        "ALREADY_FILED_LOCALLY_WORDING",
     }
     assert "hashlib" not in source
     assert "sha256" not in source

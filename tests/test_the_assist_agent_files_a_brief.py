@@ -372,8 +372,10 @@ def test_the_filing_path_hashes_nothing_and_reaches_the_queue_one_way():
     could not be judged, and the reader that names the shape's file for it,
     so it refuses rather than filing over an entry it could not judge. Since
     story-242 it also names the failed state, read to say a brief was filed
-    over a terminal failure — evidence that decides nothing. The controls are
-    below.
+    over a terminal failure — evidence that decides nothing. Since story-251
+    it also names the one wording of the already-filed-by-this-harness
+    outcome, which the outbox declares for both routes that state it — a
+    string, not a queue operation. The controls are below.
     """
     filing_source = Path(brief_filing.__file__).read_text(encoding="utf-8")
     identity_source = Path(story_brief.__file__).read_text(encoding="utf-8")
@@ -381,6 +383,7 @@ def test_the_filing_path_hashes_nothing_and_reaches_the_queue_one_way():
     assert producer.outbox_attributes(filing_source) == {
         "identity_key", "enqueue", "queue_dir", "local_state",
         "LANDED", "PENDING", "UNJUDGED", "entry_shape_problem", "FAILED",
+        "ALREADY_FILED_LOCALLY_WORDING",
     }
     assert producer.outbox_attributes(identity_source) == set()
     for source in (filing_source, identity_source):
@@ -694,6 +697,96 @@ def test_the_three_already_filed_outcomes_are_distinguishable(tmp_path,
     assert len(set(said.values())) == len(said), said
     for outcome_name, text in said.items():
         assert outcome_name in text, (outcome_name, text)
+
+
+def test_a_brief_a_sweep_is_sending_is_reported_as_already_queued(
+        tmp_path, target, harness):
+    """An entry a sweep holds while it files it is still the pending entry it
+    was, so a second filing of the same brief is told it is already queued,
+    and no second copy is written into the queue beside the one being sent.
+    The control for that absence is the same brief filed into a target
+    holding nothing, where the same queue read reports the entry."""
+    answers = producer.answering_query(tmp_path)
+    first = filing(a_brief(), target, harness, command=answers)
+    queue = outbox.queue_dir(target)
+    claim = outbox.claim_entry(queue, first.key)
+    assert claim.held, claim
+    held = outbox.entry_path(outbox.in_flight_beside(queue), first.key)
+    claimed = held.read_bytes()
+
+    outcome = filing(a_brief(), target, harness, command=answers)
+
+    assert outcome.outcome == ALREADY_QUEUED, outcome
+    assert not outcome.filed
+    assert entries(target) == []
+    assert held.read_bytes() == claimed
+
+    fresh = producer.target_repository(tmp_path, name="holds-nothing-at-all")
+    control = filing(a_brief(), fresh, harness, command=answers)
+    assert control.outcome == FILED, control
+    assert [entry["key"] for entry in entries(fresh)] == [first.key]
+
+
+def place_names(target: Path, monkeypatch) -> dict[Path, str]:
+    """The name the harness gives each place it keeps its own record in when
+    it reports one: the receipt index, the queue and the in-flight directory
+    beneath it, each refused a listing in turn and read off the reason the
+    local index then gives, so no name is spelled here."""
+    queue = outbox.queue_dir(target)
+    places = (outbox.receipts_dir(target), queue, outbox.in_flight_beside(queue))
+    real = outbox.entry_files
+    names = {}
+    for place in places:
+        def refusing(directory, place=place):
+            if Path(directory) == place:
+                raise PermissionError("refused")
+            return real(directory)
+        with monkeypatch.context() as patched:
+            patched.setattr(outbox, "entry_files", refusing)
+            reason = outbox.local_index(target).reason
+        opening = reason.split(f" at {place}")[0]
+        assert opening != reason, (place, reason)
+        names[place] = opening.removeprefix("the ")
+    assert len(set(names.values())) == len(places), names
+    return names
+
+
+def places_named(text: str, names: dict[Path, str]) -> list[str]:
+    """Which of those places a text names, by the harness's names for them."""
+    return sorted(name for name in names.values() if name in text)
+
+
+def test_both_routes_say_already_filed_by_this_harness_in_the_one_wording(
+        tmp_path, target, harness, monkeypatch):
+    """The inspections' drop and hand filing's outcome state it in the one
+    wording the outbox declares, read from that declaration, and the wording
+    names none of the places the record is kept in. The control for that
+    absence is the same reading over what the inspections say of a pending
+    entry, which names the queue."""
+    wording = outbox.ALREADY_FILED_LOCALLY_WORDING
+    answers = producer.answering_query(tmp_path)
+    first = filing(a_brief(), target, harness, command=answers)
+    landed(target, first.key)
+    by_hand = filing(a_brief(), target, harness, command=answers)
+    assert by_hand.outcome == ALREADY_FILED_LOCALLY, by_hand
+    assert wording in by_hand.detail, by_hand.detail
+
+    finding = producer.brief(slug="the-one-this-harness-filed")
+    holding = producer.target_repository(tmp_path, name="holds-it-landed")
+    producer.planted(holding, finding, LANDED)
+    inspected = producer.inspecting(tmp_path, target=holding,
+                                    act=producer.writes(finding))
+    assert wording in inspected.detail(inspection.ALREADY_FILED_LOCALLY), \
+        inspected.report.dropped
+
+    names = place_names(target, monkeypatch)
+    assert places_named(wording, names) == [], wording
+    waiting = producer.target_repository(tmp_path, name="holds-it-pending")
+    producer.planted(waiting, finding, PENDING)
+    queued = producer.inspecting(tmp_path, target=waiting,
+                                 act=producer.writes(finding))
+    assert places_named(queued.detail(inspection.ALREADY_QUEUED), names), \
+        queued.report.dropped
 
 
 def report_text(outcome) -> str:

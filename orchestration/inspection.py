@@ -36,14 +36,23 @@ hashes nothing, derives no digest of its own, and reaches the queue only
 through `outbox.enqueue`.
 
 **Dedupe is two sources and neither waits on the other.** The filed query asks a
-tracker what is already filed against a scope's paths. The local outbox queue is
-read as an index of what *this harness* has already filed — free, with no
-network and no configuration, the same read `l5-status` already makes. Both are
-consulted on every inspection: the local index is not a fallback for a query
-that failed, and the query is not a fallback for an index that is empty. A
-fallback would make the answer depend on which source responded, and story-093
-went out of its way to make nothing known distinguishable from nothing filed
-precisely so a caller can say dedupe did not run. **`.harness/requests/` is
+tracker what is already filed against a scope's paths. The local outbox record
+is read as an index of what *this harness* has already filed — the receipt
+index, the queue and the entries a sweep holds while it files them — free, with
+no network and no configuration, the same read `l5-status` already makes. Both
+are consulted wherever this harness decides what becomes of a finding: each
+inspection, broad or narrow, before it files what it found — or, for the
+inspection a run makes ahead of its judging stage, which files nothing, before
+it routes what it found to the story or holds it for the run's completion —
+and the filing at a run's completion before it files what the run left, all
+through the one decision `already_filed` makes, at the moment each decides. A
+brief filed by hand makes
+the same check through `brief_filing`, asking one key at a time. The local
+index is not a fallback for a query that failed, and the query is not a
+fallback for an index that is empty. A fallback would make the answer depend
+on which source responded, and story-093 went out of its way to make nothing
+known distinguishable from nothing filed precisely so a caller can say dedupe
+did not run. **`.harness/requests/` is
 deliberately not a third source.** It holds the hand-written briefs a developer
 filed by editing a file, and a request file carries no slug, no category and no
 key, so there is nothing there to compare against the identity a brief is filed
@@ -68,7 +77,8 @@ asked about under its own key and its recorded names alone.
 
 **Which state a queue entry is in decides what it is evidence of.** A landed
 entry means the provider named what it holds, so it suppresses. A pending entry
-is in the queue and not yet on any tracker, so it is reported as already queued
+is in the queue, or held by a sweep that is filing it, and not yet on any
+tracker, so it is reported as already queued
 rather than already filed — treating it as filed would let the report claim it
 filed something new when nothing external has seen it. A failed entry is
 terminal and no later sync will file it, so it must not suppress: a failed entry
@@ -263,16 +273,19 @@ BROAD_FRAMING = (
 #: The filed query knew it: a tracker reported it against this scope's paths.
 ALREADY_FILED = "already filed"
 
-#: The local queue holds it landed: this harness filed it and a provider named
-#: what it holds. Distinct from the reason above so a reader is told which
+#: This harness's own record holds it landed: this harness filed it and a
+#: provider named what it holds. The detail is worded once, as
+#: `outbox.ALREADY_FILED_LOCALLY_WORDING`, which hand filing states too, and
+#: names no directory. Distinct from the reason above so a reader is told which
 #: source knew, and so a caller counting the ways an inspection dropped things
 #: can count the two separately.
 ALREADY_FILED_LOCALLY = "already filed by this harness"
 
-#: The local queue holds it pending: this harness has it written down and no
-#: tracker has seen it. Distinct from both reasons above because it is not the
-#: same evidence — nothing external holds it, so reporting it as filed would
-#: claim something that has not happened.
+#: This harness holds it pending, in the queue or held by a sweep that is
+#: filing it: this harness has it written down and no tracker has seen it.
+#: Distinct from both reasons above because it is not the same evidence —
+#: nothing external holds it, so reporting it as filed would claim something
+#: that has not happened.
 ALREADY_QUEUED = "already queued"
 
 MALFORMED = "malformed"
@@ -1578,11 +1591,10 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
         reason=answer.reason,
         excluded=answer.excluded,
     )
-    known = {item.key for item in answer.items}
-    # The two sources are a union: a finding either of them knows is dropped,
-    # and neither source's answer depends on the other having answered. `known`
-    # is kept separately so a drop can name which source knew it.
-    checked = known | index.landed
+    # The two sources are a union, decided by `already_filed`: a finding
+    # either of them knows is dropped, and neither source's answer depends on
+    # the other having answered.
+    known = frozenset(item.key for item in answer.items)
     # The list of kinds, read afresh for this scope, and the kinds this
     # scope's answer reported that it does not account for: a finding is
     # asked about under the names its kind is recorded as replacing and under
@@ -1684,33 +1696,10 @@ def inspect_scope(scope: Scope, target_root: Path, config: dict,
                 _severity(finding),
             ))
             continue
-        keys = identity_keys(finding, kinds, answer.items)
-        if keys & checked:
-            # The query first, then the local landed set. Both are in `checked`
-            # and either alone is enough to drop; what this decides is only
-            # which source the reader is told knew it.
-            if keys & known:
-                result.dropped.append(Drop(
-                    ALREADY_FILED,
-                    f"{named}: the filed query already reported it",
-                    _severity(finding),
-                ))
-            else:
-                result.dropped.append(Drop(
-                    ALREADY_FILED_LOCALLY,
-                    f"{named}: the local queue holds it landed",
-                    _severity(finding),
-                ))
-            continue
-        if keys & index.queued:
-            # Written down here and seen by no tracker, so it is not the same
-            # evidence a landed entry is: it is reported as already queued, and
-            # the report does not count it as newly filed.
-            result.dropped.append(Drop(
-                ALREADY_QUEUED,
-                f"{named}: the local queue holds it pending, not yet filed",
-                _severity(finding),
-            ))
+        drop = already_filed(identity_keys(finding, kinds, answer.items),
+                             known, index, named, _severity(finding))
+        if drop is not None:
+            result.dropped.append(drop)
             continue
         # A key the local queue holds *failed* reaches here deliberately and is
         # filed: see `local_index` for why a terminal entry must not suppress.
@@ -1750,6 +1739,47 @@ def identity_keys(finding: dict, kinds, items=()) -> frozenset:
         for one in story_brief.identities(
             finding, story_brief.other_names(finding, kinds, items))
     )
+
+
+def already_filed(keys, known, index: LocalIndex, named: str,
+                  severity: int | None = None) -> Drop | None:
+    """The drop for a finding already filed, or None where nothing holds it.
+
+    The one decision whether a finding is already filed, made wherever this
+    harness decides what becomes of a finding: an inspection, broad or narrow,
+    before it files what it found or routes it to the story, and the filing at
+    a run's completion before it files what the run left. `keys` is every key the finding may be filed under — `identity_keys`
+    gives them — `known` is the keys the tracker's answer reported, empty where
+    no answer was had, and `index` is the local record this harness keeps,
+    read once by the caller.
+
+    Asked in order, and the order decides only which source the reader is told
+    knew it: the tracker reported one of the keys (`ALREADY_FILED`); this
+    harness's record holds one landed (`ALREADY_FILED_LOCALLY`, worded as
+    `outbox.ALREADY_FILED_LOCALLY_WORDING`); this harness holds one pending,
+    in the queue or held by a sweep that is filing it (`ALREADY_QUEUED`).
+    Either source alone is enough to drop, and neither waits on the other.
+
+    A key held *failed* decides nothing here and the finding is not dropped:
+    a failed entry is terminal and no later sync will file it, so suppressing
+    on it would lose the finding permanently with no signal — see
+    `local_index`. An index that could not be read holds no keys, which costs
+    the local half of the check and nothing else.
+    """
+    if keys & known:
+        return Drop(ALREADY_FILED,
+                    f"{named}: the filed query already reported it", severity)
+    if keys & index.landed:
+        return Drop(ALREADY_FILED_LOCALLY,
+                    f"{named}: {outbox.ALREADY_FILED_LOCALLY_WORDING}", severity)
+    if keys & index.queued:
+        # Written down here and seen by no tracker, so it is not the same
+        # evidence a landed entry is: it is reported as already queued, and
+        # the report does not count it as newly filed.
+        return Drop(ALREADY_QUEUED,
+                    f"{named}: the local queue holds it pending, not yet filed",
+                    severity)
+    return None
 
 
 def alias_keys(finding: dict, kinds, items=()) -> tuple[str, ...]:

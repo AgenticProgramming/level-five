@@ -504,17 +504,20 @@ def history_established(target_root: Path):
 
 def filing_driven(tmp_path: Path, harness_root: Path, name: str, *,
                   refused=(), suggestions=(), findings=(SIBLING_FINDING,),
-                  before_filing=None, **config_keys) -> tuple[Path, Path]:
+                  earlier=(), before_filing=None,
+                  **config_keys) -> tuple[Path, Path]:
     """`file_at_completion` driven against a run directory whose final
     attempt's held artifact holds one area-less brief beside whatever
     suggestions and refusals the caller names. Returns the target and the run
     directory, named for the story so the record's segment is the story's.
 
     `findings` replaces that one brief for a caller filing others, or none;
-    `before_filing`, where given, is called with the target once the held
-    artifact is written and before the filing reads anything, so a caller can
-    put the target's queue in a state the filing then meets; `config_keys` is
-    whatever the target's configuration departs in."""
+    `earlier`, where given, is what an earlier entry of a resumed run held for
+    the run's completion, written where a resume leaves that entry's held
+    artifact; `before_filing`, where given, is called with the target once the
+    held artifacts are written and before the filing reads anything, so a
+    caller can put the target's queue in a state the filing then meets;
+    `config_keys` is whatever the target's configuration departs in."""
     target_root = build_pre_stage_target(tmp_path / name, **config_keys)
     run_dir = tmp_path / f"{name}-runs" / PRE_STAGE_STORY_ID
     run_dir.mkdir(parents=True)
@@ -524,6 +527,10 @@ def filing_driven(tmp_path: Path, harness_root: Path, name: str, *,
         area_suggestions=tuple(inspection.AreaSuggestion(**one)
                                for one in suggestions),
         refused_area_suggestions=tuple(refused))
+    if earlier:
+        story_inspection.write_held(
+            story_coordinator.entry_dir(run_dir, 1), FINDINGS_ARTIFACT, 1,
+            PRE_STAGE_STORY_ID, findings=list(earlier))
     if before_filing is not None:
         before_filing(target_root)
     with history_established(target_root):
