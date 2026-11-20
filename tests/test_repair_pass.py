@@ -552,7 +552,8 @@ def second_target(target_root: Path, tmp_path: Path) -> Path:
     """A copy of the target repository, so two coordinators can be compared:
     a run refuses to re-run a story in a target that has already run it."""
     other = tmp_path / "second-target"
-    shutil.copytree(target_root, other)
+    shutil.copytree(target_root, other,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return other
 
 

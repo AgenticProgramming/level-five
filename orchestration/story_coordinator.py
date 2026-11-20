@@ -5028,6 +5028,63 @@ class Restoration:
     removed: tuple[str, ...]
 
 
+def copy_with_current_access_time(
+    source: str | Path, destination: str | Path
+) -> Path:
+    """Copy a file keeping its content, permission bits and modification time,
+    and give the copy the moment of copying as its access time.
+
+    Why not `shutil.copy2`, which keeps the access time as well: the clean-clone
+    and revert checks build their clones in the temporary folder, and macOS
+    empties that folder once a day, deleting every file whose creation time
+    and last access time are both more than three days old. A copy keeping its
+    source's modification time has its creation time moved back to match on
+    APFS, and a copy keeping its source's access time as well looks abandoned
+    from the moment it is written whenever its source is more than three days
+    old -- a file in a checkout planned days ago, a resumed run, a stage
+    baseline captured on an earlier entry. The cleaner can then delete it from
+    a clone before the suite reads it. A current access time is what keeps the
+    copy; the modification time is kept because it is what an output's
+    freshness signature and any age read from the copy are taken from, so
+    those are what they would have been.
+
+    Two of the coordinator's copies go through this: the untracked files
+    `_build_clone` carries into a clone, and every file `restore_from_baseline`
+    puts back, whether into a clone or into the working tree. The copies into
+    a run's own directory keep `shutil.copy2`, because nothing cleans the
+    repository a run directory lives in. Where the suite copies a file into a
+    temporary directory and the copy's modification time matters, it reaches
+    for this one -- as `shutil.copytree`'s `copy_function`, or in place of
+    `shutil.copy2` -- rather than a second copy written beside it.
+
+    A `destination` that is a directory receives the copy under the source's
+    name, which is where `shutil.copy2` would put it, and the path written is
+    returned. A copy that cannot be made, or whose times cannot be set, raises
+    `OSError` naming both paths, rather than leaving behind a file that looks
+    unused or carries times its source did not have.
+    """
+    # `utime` is imported by name rather than reached through `os`, so this
+    # module still names no environment reader at all -- the same reason
+    # `_kill_group` imports what it needs by name. Setting a file's times
+    # reads no environment.
+    from os import utime
+
+    source, destination = Path(source), Path(destination)
+    if destination.is_dir():
+        destination = destination / source.name
+    try:
+        shutil.copyfile(source, destination)
+        shutil.copymode(source, destination)
+        modified = source.stat().st_mtime_ns
+        utime(destination, ns=(time.time_ns(), modified))
+    except OSError as error:
+        raise OSError(
+            f"Could not copy {source} to {destination} with a current access "
+            f"time: {error}"
+        ) from error
+    return destination
+
+
 def restore_from_baseline(
     baseline: Path, tree: Path, paths: list[str] | tuple[str, ...]
 ) -> Restoration:
@@ -5046,6 +5103,16 @@ def restore_from_baseline(
     whole of why reverting the working tree is safe — two copies of this rule
     could leave a tree the proof does not cover.
 
+    A restored file keeps the content, permission bits and modification time
+    the baseline holds and takes the moment of restoring as its access time,
+    through copy_with_current_access_time, for both callers. A baseline keeps
+    the times of its first capture, which on a re-entered stage, a resumed run
+    or a plan run days after it was made can be days old, and a clone built in
+    the temporary folder holding a file with both an old creation time and an
+    old access time can lose it to macOS's daily cleaner before the suite
+    reads it. The working tree takes the same copy so that it ends
+    holding what the clone the proof was taken on held.
+
     The baseline is asserted to exist by the caller: this reports nothing and
     decides nothing about a baseline that is not there.
     """
@@ -5054,7 +5121,7 @@ def restore_from_baseline(
         source, destination = baseline / rel, tree / rel
         if source.is_file():
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
+            copy_with_current_access_time(source, destination)
             restored.append(rel)
         else:
             if destination.is_file():
@@ -5134,6 +5201,15 @@ def _build_clone(
     files _complete's `git add -A` would commit. The target repository is only
     read: every write happens inside the clone.
 
+    The untracked files are copied through copy_with_current_access_time, so
+    each keeps its content, permission bits and modification time and takes
+    the moment of copying as its access time. The clone is built in the
+    temporary folder, which macOS empties daily of files whose creation time
+    and access time are both more than three days old, and a
+    copy keeping the access time of a file in a checkout that old would look
+    abandoned the moment it was written. Every other file reaches the clone by
+    git, which writes it now.
+
     `revert` names repository-relative paths to restore from `baseline`
     *inside the clone*, after the working tree has been applied and before the
     commit, so the clone holds every change the working tree carries except
@@ -5178,7 +5254,7 @@ def _build_clone(
             continue
         destination = clone / rel
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
+        copy_with_current_access_time(source, destination)
 
     if revert:
         if baseline is None or not baseline.is_dir():
