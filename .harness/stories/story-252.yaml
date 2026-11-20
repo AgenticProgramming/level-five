@@ -1,0 +1,324 @@
+story:
+  id: story-252
+  title: A decisions record is never left half-written, a run that meets one it cannot read says so and keeps it, and a write that fails is reported with its cause
+  description: |
+    After each check of a story's work, the run writes a decisions file. It
+    records what became of each problem the inspection found: fixed by a
+    repair, declined with a reason, or dropped as not worth filing. Later
+    checks in the same attempt update it. An attempt is the stretch of work
+    since the run last went back for a retry, and a repair or correction
+    pass stays inside it. When the run finishes, it reads the file to decide
+    what to file as new work and what the completion report says. Today the
+    file is written by emptying it and then refilling it, so a crash or a
+    full disk partway through can leave a file that exists but cannot be
+    read. The parts of the run that read it then disagree, and none of them
+    says so. The next check treats the file as missing and quietly writes a
+    fresh one over it, losing every earlier decision. The record of which
+    fixes were started refuses the file. The end-of-run filing reads nothing
+    from it, so a problem a check declined is never filed. And when the file
+    cannot be written at all, the report leaves out the system's reason, and
+    the permanent inspection log records the attempt as one in which nothing
+    was routed or fixed.
+
+    This story makes the decisions file impossible to leave half-written: it
+    is written to a temporary file, which is then renamed into place. The
+    outbox already writes its entries that way. The story moves that write
+    into one shared function rather than copying it, and the findings and
+    held files written beside the decisions file use it too. A check that
+    meets a decisions file it cannot read now says so on the terminal and in
+    events.log. It moves the unreadable file into the run's set-aside folder,
+    where it is kept but never read, and then records its own decisions as
+    the attempt's first check would. If the end-of-run filing meets such a
+    file, it says so too, and files that attempt's problems with a note
+    saying why. The worst outcome is then an extra brief to close, never a
+    lost one. A decisions file that cannot be written is reported with the
+    system's reason, as a plain note, so the permanent log gains no false
+    line saying nothing was routed. This folds in brief 482.
+
+    It leaves alone the paused resume's rule, which keeps an attempt's
+    records whenever the decisions file exists and never opens it. It also
+    leaves alone the rule that a check finding no decisions file at all is
+    the attempt's first. Both stay right, because the check the resume leads
+    to now deals with an unreadable file itself. What the decisions file
+    holds, and how the decisions in a readable one are worked out and read,
+    stay as they are. This story was planned from the brief filed under 481.
+
+    How it works today. write_accounting
+    (orchestration/story_inspection.py:2752) builds the decisions record,
+    which the code calls the accounting. It writes the record with
+    path.write_text (:2864), which empties the file before writing, inside a
+    guard that answers False on any exception and drops the exception. Its
+    callers raise an OSError naming the file and nothing more when it
+    answers False: the first split and the amendment in
+    _account_after_verdict (:3419, :3443), _record_started_fixes (:3582) and
+    _record_undone_repairs (:3682). write_findings (:1159) and write_held
+    (:1111) write the attempt's findings record and held record the same
+    truncating way, and swallow a failure by design. The outbox's
+    write_entry (orchestration/outbox.py:344) already writes through a
+    temporary file in the queue directory, with a suffix the queue is not
+    read by. It flushes, fsyncs and replaces the file into place, and on any
+    failure removes the temporary and raises the error.
+
+    _account_after_verdict reads the record with
+    `_read_record(path) if path.is_file() else None`, and takes the verdict
+    for the attempt's first when that answer is None (:3251-3253).
+    _read_record (:4282) answers None for a file that does not parse and for
+    one holding a JSON value that is not an object alike. So a record that
+    is present but unreadable makes the verdict the attempt's first, and the
+    first-split branch (:3412-3428) writes over it and says a first split
+    was made. _record_started_fixes (:3558) and _record_undone_repairs
+    (:3629) raise "cannot be read" for the same file, and their guards print
+    and note it. The filing at completion, the completion report and the
+    judgement log all read through _assemble (:4763). The readers they use
+    read the file as recording nothing: remainder_findings (:4358),
+    declined_grounds (:3027), _not_started (:2973), own_acted_on_keys
+    (:2983), _gather_drops (:3054), own_left_entries (:4554), and
+    _accounting_slugs (:2920), which calls json.loads itself rather than
+    reading through _read_record. So nothing the attempt's verdicts left is
+    filed. The guard in account_after_verdict (:3224-3232) prints a failure
+    and then writes it through _say under ACCOUNTING_EVENT
+    (inspection-accounted, :182), with routed and acted_on at zero.
+    schemas/cross-run-history.schema.json routes that kind to
+    inspection-log.jsonl, so a failed accounting is committed there as an
+    attempt that routed nothing and acted on nothing.
+    set_aside_interrupted_inspection (orchestration/story_coordinator.py:13130)
+    asks only whether the record's name is a file (:13204).
+
+    What changes. The outbox's write moves into a new module,
+    orchestration/atomic_write.py. It becomes the one implementation of
+    writing a JSON record so that a reader finds either the old record or
+    the new one and never part of either. write_entry calls it with the
+    queue's suffix and key order. write_accounting, write_findings and
+    write_held call it too. write_accounting raises what the write met,
+    naming the record and carrying the operating system's error, instead of
+    answering False. write_findings and write_held keep their guards. Every
+    reader of the decisions record in story_inspection.py reads it through
+    one reading, which tells an absent record apart from one that is present
+    and cannot be read.
+
+    A verdict that meets a present, unreadable record says so on stderr and
+    in events.log. It moves the file, unchanged, into the next set-aside
+    directory through the coordinator's own set-aside helpers: set_aside_dir
+    names the directory, the first unused number is taken, nothing reads it,
+    and nothing in it is deleted. The verdict is then the attempt's first,
+    by the rule a verdict that finds no record already follows. A move that
+    fails raises into the accounting's guard, so the record is never written
+    over.
+
+    The filing at completion reads an unreadable record as one that decided
+    nothing. remainder_findings answers every routed finding of that
+    attempt, and declined_grounds gives each of them a new ground, beside
+    NOT_STARTED_GROUND, saying that the record of what the verifications
+    decided could not be read. Nothing from that record counts as repaired,
+    dropped or abandoned. The line the run writes at completion counts those
+    findings apart from the ones a verdict left, and the filing at
+    completion says once, on stderr and in events.log, which records it
+    could not read.
+
+    The guard in account_after_verdict writes its failure line as a note
+    through _note, as record_started_fixes and record_undone_repairs already
+    do. So the line reaches events.log and the run's history but not the
+    cross-run inspection log. Brief 482 is folded in, because it concerns
+    the same write and the same guard. Its title: a failed write of the
+    decisions record is reported with its cause, and the inspection log does
+    not record it as an attempt that routed and acted on nothing.
+
+    What the change would break, question by question.
+
+    A second implementation. The write through a temporary file already
+    exists in the outbox, so it moves into one shared function rather than
+    being written again. The set-aside directory and its numbering already
+    exist in the coordinator, so the unreadable record is kept through them.
+    The decisions record is read two ways today, through _read_record and
+    through the json.loads inside _accounting_slugs, and those become one
+    reading. The new ground is a constant, built by _left_entry like every
+    other left entry. The search covered the machinery that validates the
+    system as well as the system itself: tests/, where the pause module
+    already plants unreadable and unwritable records,
+    tests/test_what_became_of_a_finding_is_true_on_every_path.py has a
+    damaged-record case, and the accounting's tests share story drivers and
+    fixtures. The new tests build on those rather than on new scaffolding.
+
+    Another path doing the same job. The findings record and the held record
+    are written beside the decisions record by the same truncating write, so
+    they change with it. The record of started fixes and the record of
+    undone repairs already report a failure as a note carrying the error, so
+    the accounting's guard changes to match them. The paused resume reads
+    only the record's name. It stays as it is, because the verdict it leads
+    to now deals with an unreadable record. The run's own state file, event
+    history, retry record and cost record are written the same truncating
+    way, in the coordinator. That is a different part of the system, so they
+    are left as a gap with a brief of their own. The planning record
+    (orchestration/plan_approval.py:699) is written the same way, but l5-run
+    already names it in its refusal when it cannot be read. Looked in: the
+    source directories the configuration names (orchestration/, scripts/,
+    prompts/, schemas/, workflows/, hooks/, templates/), plus
+    .harness/docs/ARCHITECTURE.md, README.md, plugin/ and tests/.
+
+    The second time through. A later verdict after a fresh split reads and
+    amends the record as any later verdict does. A record that becomes
+    unreadable again goes to the next unused set-aside directory, never over
+    the first one. A retry accounts under its own attempt's name. An
+    escalated resume carries the attempt's records into its entry by name
+    and leaves set-aside/ where it is. A paused resume keeps an unreadable
+    record, and the resumed verdict then meets it exactly as an unpaused one
+    would. The filing at completion reads an earlier entry's records the
+    same way. The filing, the report and the judgement log each read through
+    _assemble, but the note at completion is said once.
+
+    Whether the validation can fail. The test of the whole write injects its
+    fault at the point where the bytes are written. A truncating write
+    passes through that point too, so the test fails against a write that
+    empties the record first. Each unreadable-record case sits beside the
+    same run with the record readable. The failed-write case sits beside the
+    working run, whose committed inspection log carries the accounting
+    record with its true counts.
+
+    Absent, unwritable or unreadable values. A temporary file that cannot be
+    created or replaced raises with the operating system's error and leaves
+    the previous record as it was; the accounting's guard prints the error
+    and notes it. A set-aside move that fails is reported, and nothing is
+    written. An unreadable record is reported, whether a verdict meets it or
+    the filing at completion does. Where the attempt's findings record
+    cannot be read either, nothing of that attempt can be filed, and the
+    note at completion says so. The checking stage's own findings that an
+    unreadable record held are lost with it, and the note says that too. An
+    absent record still makes the verdict the attempt's first.
+
+    Written statements made untrue. In .harness/docs/ARCHITECTURE.md, "A
+    paused resume makes the interrupted inspection again" has a sentence
+    saying a present, unparseable record is read as no record at all and the
+    resumed verdict makes the attempt's first split over it, and it
+    describes set-aside/ as the paused resume's alone. "Once per attempt,
+    decided by a second file" says nothing of a record that is present and
+    unreadable. In "A run's account of what became of each finding holds on
+    every path", the paragraph "Since story-244 the verdict's own writes
+    fail the same way" says write_accounting answers whether it wrote, and
+    that the failure is recorded in events.log in the accounting event kind.
+    The module inventory lacks the new module, and its entry for outbox.py
+    does not mention the shared write. Among the docstrings, write_accounting
+    says it answers False; account_after_verdict says the failure is
+    recorded in the accounting's event kind; accounting_artifact_file covers
+    first and later verdicts only; remainder_findings and declined_grounds
+    say an absent or unreadable accounting leaves nothing; set_aside_dir in
+    orchestration/story_coordinator.py says the directory is the paused
+    resume's alone; and outbox.write_entry does not say it calls the shared
+    write. In tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py,
+    the docstring of the case that plants an unparseable record says
+    _account_after_verdict takes one it cannot parse for no record at all,
+    and the docstring of the unwritable-record case says the failure is
+    recorded among the run's accounting lines.
+
+    Left alone, each correct as it stands: README.md's paragraph on pausing;
+    the two verifier prompts and schemas/verification-result.schema.json,
+    which say a finding left unnamed keeps what was decided before; the two
+    history schemas, which describe what an accounting record holds; and
+    orchestration/plan_approval.py.
+  workflow: story-workflow
+
+tasks:
+  - Move the outbox's write through a temporary file into orchestration/atomic_write.py as the one implementation of it, and have write_entry, write_accounting, write_findings and write_held write through it.
+  - Make write_accounting raise what the write met, naming the record and carrying the operating system's error, and let that reach the guards around its callers.
+  - Read the decisions record through one reading in orchestration/story_inspection.py that tells an absent record apart from one that is present and cannot be read, and move every reader of it onto that reading.
+  - Have a verdict that meets an unreadable decisions record report it, keep it in the next set-aside directory, and then account as the attempt's first, writing nothing where the move fails.
+  - Have the filing at completion, the completion report and the judgement log read an unreadable decisions record as one that decided nothing, filing that attempt's routed findings with a ground saying why, and have the run say once which records it could not read.
+  - Write the accounting guard's failure line as a note carrying the error, so a failed accounting adds nothing to the cross-run inspection log.
+  - Write the tests the criteria name, adapt the cases in tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py that this change breaks, and correct the docstrings the description lists.
+  - Correct the statements in .harness/docs/ARCHITECTURE.md that the description lists.
+
+acceptance_criteria:
+  - The decisions record, the findings record and the held record are each written so that a write failing at any point before the new record is complete leaves the record that was there before exactly as it was, or no record where there was none. It also leaves no file beside it that any reader of the run directory reads. The outbox's entries keep the same guarantee, and every one of these writes goes through one implementation.
+  - A verdict may meet a decisions record that exists and cannot be read - text that does not parse, or a JSON value that is not a record. When it does, the run says so on stderr and in events.log. The message names the record, says the attempt's earlier decisions could not be read and are not carried forward, and names where the file was kept. The file is kept unchanged in the next unused set-aside directory, which nothing reads, and the verdict is accounted as the attempt's first. The same run with the record readable says nothing of the kind, keeps nothing aside and amends the record as before. Both runs end with the same routing, status and exit code.
+  - Where the unreadable decisions record cannot be moved aside, the run says so on stderr and in events.log and writes no decisions record, so the unreadable file stays exactly as it was.
+  - When the filing at completion meets a decisions record that exists and cannot be read, it files every routed finding of that attempt, each closing with a ground that says the record of what the verifications decided could not be read. None of those findings counts as repaired, dropped or abandoned, nor as left by a verdict in the line the run writes at completion. The completion report names each among the findings sent to the backlog, with that ground. The run says once, on stderr and in events.log, which record it could not read, and that whatever it recorded of the checking stage's own findings could not be read either. The same run with that record readable files only what its verdicts left.
+  - A decisions record that cannot be written is reported on stderr and in events.log with the error the operating system gave, naming the record. That holds whichever write failed - a verdict's split, a later verdict's amendment, the record of started fixes or the record of undone repairs. The report is not written as an accounting event, so the cross-run inspection log gains no record for that attempt saying nothing was routed or acted on. Routing, status and exit code are what they would have been had the write worked.
+  - A paused resume still keeps an attempt's records whenever its decisions record is a file, without opening it and whatever it says. A verdict that finds no decisions record is still the attempt's first.
+  - Every text the description lists as made untrue says what the code now does, and every text it lists as left alone still reads true.
+
+technical_plan:
+  implementation_steps:
+    - Move the body of outbox.write_entry into orchestration/atomic_write.py - a function that writes a JSON value to a path through a temporary file in the same directory, named so that no glob over that directory matches it. It flushes and fsyncs the temporary, replaces it into place, and on any failure removes the temporary and raises. write_entry calls it with the queue's own suffix and key order, so an entry is written byte for byte as before.
+    - Have write_accounting, write_findings and write_held write through it. write_accounting raises a failure that names the record and carries the error, and its callers drop their checks of an answer. write_findings and write_held keep their guards.
+    - Add one reading of the decisions record that answers absent, unreadable or a record, and use it in every reader in orchestration/story_inspection.py, _accounting_slugs included.
+    - In _account_after_verdict, handle a present, unreadable record - print and note it, then move it into the next set-aside directory through the coordinator's set-aside helpers, exposing whichever of them needs to be public. Then proceed as the attempt's first. A failed move raises into the guard.
+    - Have the guard in account_after_verdict write its failure line through _note.
+    - At completion, have remainder_findings and declined_grounds read an unreadable record as one that decided nothing, using a new ground constant beside NOT_STARTED_GROUND. _assemble carries the unreadable records it met and counts their findings apart for the completion line, and _file_at_completion says once, on stderr and in events.log, which records could not be read.
+    - Correct the docstrings the description lists.
+  likely_file_changes:
+    - file: orchestration/atomic_write.py
+      stage: implementer
+      reason: New - the one implementation of writing a JSON record through a temporary file replaced into place, moved out of the outbox.
+    - file: orchestration/outbox.py
+      stage: implementer
+      reason: write_entry writes through the shared function, entries byte for byte as before, and its docstring says so.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The three inspection records written through the shared function, write_accounting raising with the cause, one reading of the decisions record, the unreadable record at a verdict and at completion, the guard's note, the new ground, and the docstrings the description lists.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The set-aside helpers reachable from story_inspection with one naming and one numbering rule, and set_aside_dir's docstring.
+    - file: tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py
+      stage: tester
+      reason: New module holding the criteria on the whole write, the unreadable record at a verdict and at completion, the failed move and the failed write, each beside its control.
+    - file: tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py
+      stage: tester
+      reason: The unwritable-record case raises an error carrying a cause where it answered False, and reads the report as a note. The case planting an unparseable record still asserts that the resume kept the records and did not inspect again, now beside the verdict having kept the unreadable record aside. Both docstrings are corrected.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections the description lists as made untrue, and the module inventory.
+
+scope:
+  modify:
+    - orchestration/atomic_write.py
+    - orchestration/outbox.py
+    - orchestration/story_inspection.py
+    - orchestration/story_coordinator.py
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - prompts/story-verifier.md (its statement that a finding left unnamed on a returning verification keeps what was decided before stays the rule the verifier acts on; an unreadable decisions record is the coordinator's to report and nothing the verifier should do differs, so what it tells the verifier must not change)
+    - prompts/refactor-verifier.md (the same statement in the refactor workflow's verifier stays the rule that verifier acts on, and the passages it shares with prompts/story-verifier.md must stay as the parity tests hold them)
+    - schemas/verification-result.schema.json (its declined_findings description of how a later verdict is read stays true for every readable record, and the verdict's shape must not change)
+    - schemas/cross-run-history.schema.json (it describes what an accounting record in inspection-log.jsonl holds, the routed and acted-on counts of an accounting that was made, which stays true; it says nothing of a failed accounting, which now writes no record there)
+    - schemas/execution-history.schema.json (its routed and acted_on descriptions say what an accounting entry carries, which stays true; a failed accounting is now a note, which carries neither)
+    - README.md (its paragraph on pausing says a run paused after a verdict carries every decision through the pause, which stays true; a decisions record that cannot be read has lost its decisions whether or not the run paused, and that report is described in the architecture document)
+    - orchestration/plan_approval.py (it writes the planning record, which l5-run already names in its refusal when it cannot be read; that handling, in planning's part of the system, must not change)
+    - tests/test_inspection_findings_reach_the_story.py (it holds that the pre-stage inspection supplies evidence, never stops a run and gives the coordinator nothing to read back, and that a failure inside the accounting is said and leaves routing alone; this story keeps all of that and the guard's line keeps its words, so its assertions must pass as they stand)
+    - tests/test_what_became_of_a_finding_is_true_on_every_path.py (it holds that the record of started fixes, meeting an unreadable record, costs that record, leaves it as it was and says so; this story keeps that, so its assertions must pass as they stand)
+    - tests/test_outbox.py (it holds the queue's write, with the temporary removed and the error raised on failure, and the set of modules that may name the queue; this story keeps both, so its assertions must pass as they stand)
+    - tests/test_a_small_finding_is_repaired_or_dropped_never_filed.py (it holds that the decisions record carries every field it carried before; this story adds none, so its assertions must pass as they stand)
+
+verification_requirements:
+  - Confirm each criterion is held by a test that fails when the behaviour is wrong, and name the test. Confirm each new assertion of an absence carries a control showing the same check reporting what it exists to catch.
+  - Confirm by reading that the test holding the whole write injects its fault where the record's bytes are written, so that it would leave a half-written record under a write that empties the file first.
+  - Confirm by reading that write_entry, write_accounting, write_findings and write_held reach one implementation of the write; that every reader of the decisions record in orchestration/story_inspection.py reads it through one reading; that the kept record goes through the coordinator's set-aside naming and numbering; and that set_aside_interrupted_inspection still decides by the record's name alone.
+  - Confirm the adapted cases in tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py still fail where the resume sets the records aside or inspects again, and where a failed write goes unreported or changes the routing.
+  - Confirm by reading that each text the description lists as made untrue was corrected, and each it lists as left alone still reads true.
+  - Confirm the suite passes in a clean clone.
+
+constraints:
+  - Whether a paused resume keeps or sets aside an attempt's records is decided by where the run stands and by the records' names. The decisions record's presence is asked through story_inspection.accounting_artifact_file, and no record is opened to decide it.
+  - A verdict that finds no decisions record is the attempt's first, as today. A verdict that meets a readable one decides exactly as today.
+  - The decisions record gains no field, and nothing in a readable record is read differently.
+  - The accounting's entry points stay total - they return nothing, raise on no path, and change no routing, status or exit code. The failure line of account_after_verdict's guard keeps its words, carries the error, and is written as a note rather than as an accounting event.
+  - The set-aside directory is named only by set_aside_dir and numbered only by taking the first unused number. Nothing reads it, and nothing in it is deleted.
+  - write_findings and write_held still cost only their own record when it cannot be written - they print nothing and raise nothing.
+  - The outbox writes its entries exactly as before, with the same name, the same suffix on the temporary and the same key order.
+  - No module outside the set tests/test_outbox.py declares names the queue module, so neither orchestration/atomic_write.py nor orchestration/story_inspection.py mentions it.
+  - The pre-stage inspection gains no way to stop a run and no value the coordinator reads back. Its record is still read only to be rendered.
+  - state.json gains no field.
+  - No test pins a configurable value or a shipped vocabulary, and none bounds wall-clock time. Tests read stage names, artifact names and ordinals off the workflow they build.
+  - New test modules are named for the behaviour they validate.
+
+gaps_left:
+  - A run's own state file, event history, retry record and cost record are rewritten whole by emptying each file first, so a crash mid-write can leave one that the next l5-run cannot parse (it lies in a different part of the system, the coordinator's run records; carried by brief 491, filed during this planning under key 9336bcadf7ff43aa597f98e8e77c3530cb1543d383e9c7c801e90a6ed42ad845 and marked as blocked by 481)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-19 15:06:48
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-run
+
+brief_key: 481
+brief_label: #481
