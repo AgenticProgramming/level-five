@@ -312,18 +312,6 @@ def fresh_worktree(invoked_tree: Path) -> Path:
     return cut_worktree(invoked_tree, "fresh")
 
 
-def test_a_fresh_worktree_does_not_have_the_interpreters_at_all(
-    invoked_tree, fresh_worktree,
-):
-    """The premise every case below rests on, stated so a fixture that stopped
-    ignoring the interpreters reddens here rather than quietly making the
-    linking assertions pass for nothing."""
-    assert (invoked_tree / SUITE_INTERPRETER).is_file()
-    assert not (fresh_worktree / SUITE_ROOT).exists()
-    assert not (fresh_worktree / RUNNER_ROOT).exists()
-    assert started_from(invoked_tree, SUITE_INTERPRETER) == (True, 0)
-
-
 def test_only_those_two_configured_keys_name_a_root_to_link(invoked_tree,
                                                             fresh_worktree):
     """The claim above, driven through the coordinator's own reader.
@@ -602,17 +590,6 @@ def linked_run(probe_target, harness_root):
     return drive(probe_target, harness_root)
 
 
-def test_the_run_works_in_a_worktree_that_is_not_the_invoked_tree(
-    probe_target, linked_run,
-):
-    """The premise the whole section rests on. Without it every assertion below
-    would be about the invoked tree, where the interpreter was never missing."""
-    _, _, run_dir = linked_run
-    run_root = conftest.run_root_for(probe_target, STORY_ID)
-    assert run_root.resolve() != probe_target.resolve()
-    assert run_dir.resolve().is_relative_to(run_root.resolve())
-
-
 def test_the_coordinators_suite_run_ran_and_reports_an_exit_code(linked_run):
     """The story's first criterion: a run, with a status, rather than a report
     that the configured test command could not be run."""
@@ -864,20 +841,6 @@ def test_reverting_the_linking_leaves_the_run_unable_to_run_the_suite(
     assert record["ran"] is False
     assert record["reason"]
     assert not (run_root / SUITE_ROOT).exists()
-
-
-def test_the_mutant_differs_from_todays_coordinator_in_that_one_call(
-    coordinator_without_the_linking,
-):
-    """What makes the demonstration above a demonstration of *this* change: the
-    call is in today's source and is the only thing missing from the mutant."""
-    today = COORDINATOR_PATH.read_text(encoding="utf-8")
-    mutated = Path(coordinator_without_the_linking.__file__).read_text(
-        encoding="utf-8")
-
-    assert today.count(THE_LINKING) == 1
-    assert THE_LINKING not in mutated
-    assert "def link_configured_build_state" in mutated
 
 
 # --------------------------------------------------------------------------

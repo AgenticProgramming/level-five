@@ -1259,18 +1259,6 @@ def constructed_story(tmp_path: Path, *,
     return root
 
 
-def constructed_story_range(root: Path,
-                            validation_rel: str = CONSTRUCTED_VALIDATION_REL
-                            ) -> StoryRange:
-    """The commit range of the story `constructed_story` built, as it resolves.
-
-    One call rather than a `root / validation_rel` spelled at every site, and
-    the same resolution the live suite uses -- pointed at a repository the test
-    owns.
-    """
-    return story_commit_range(Path(root) / validation_rel, Path(root))
-
-
 def constructed_story_diff(root: Path, paths: Sequence[str], **kwargs) -> str:
     """`story_diff` for the story `constructed_story` built.
 
@@ -1324,105 +1312,6 @@ def _completion_message(story_id: str, title: str, *,
                                                        amended=amended)
 
 
-def escalating_story(tmp_path: Path, *,
-                     story_id: str = CONSTRUCTED_STORY_ID,
-                     title: str = CONSTRUCTED_STORY_TITLE,
-                     escalated_at: Sequence[str] = ("verifier",),
-                     resumed: bool = True,
-                     respected: Sequence[str] = (),
-                     violated: Sequence[str] = (),
-                     amended: bool = False,
-                     validation_rel: str = CONSTRUCTED_VALIDATION_REL,
-                     name: str = "escalating-story") -> Path:
-    """A repository in which one story escalated with its file already written.
-
-    The shape `constructed_story` cannot build: commit 1 is the pre-story
-    state, then one commit per entry of `escalated_at` carrying that stage's
-    escalation subject -- the *first* of which adds the validation file, which
-    is what makes the oldest add an escalation -- and then, when `resumed`, the
-    commit that completed the story, carrying the completion subject and body
-    marker and making the change the story exists for.
-
-    So the story's own work is split across the escalations and the completion,
-    and a range that ends at the first escalation sees only the part that
-    preceded it. `violated` is touched by the completion commit alone, which is
-    what lets an assertion show which end of the range it was bounded at.
-
-    With `resumed` false there is no completion commit at all: a story that
-    escalated and has not resumed.
-
-    With `amended` the resumed run found nothing to commit and stood on its own
-    escalation commit, so the completion message *amends* the last escalation
-    instead of being added after it: the branch tip then carries the completion
-    subject and marker over the tree the escalation committed, and the story
-    has one commit fewer than the `amended`-false shape. That is what
-    `_complete` leaves behind since story-065, and the two shapes side by side
-    are what an assertion about either end of a range is told apart by.
-    """
-    root = Path(tmp_path) / name
-    root.mkdir(parents=True)
-    _run_git(root, "init", "-q")
-    for guarded in (*respected, *violated):
-        subject, _ = _sample_under(guarded)
-        _write(root, subject, "the pre-story content\n")
-    _write(root, "unrelated.txt", "something the story may touch\n")
-    _commit(root, "pre-story")
-
-    for index, stage in enumerate(escalated_at):
-        if index == 0:
-            _write(root, validation_rel, CONSTRUCTED_VALIDATION_SOURCE)
-        else:
-            _write(root, validation_rel,
-                   CONSTRUCTED_VALIDATION_SOURCE
-                   + f"\n# what attempt {index + 1} had written\n")
-        _commit(root, _escalation_message(story_id, stage))
-
-    if resumed and amended:
-        if violated:
-            raise ValueError("an amended completion commits nothing of its "
-                             "own, so it cannot be the commit that touches a "
-                             "violated path")
-        _amend(root, _completion_message(story_id, title, amended=True))
-    elif resumed:
-        _write(root, "unrelated.txt", "the story's own legitimate change\n")
-        for guarded in violated:
-            subject, _ = _sample_under(guarded)
-            _write(root, subject, "rewritten after the story resumed\n")
-        _commit(root, _completion_message(story_id, title))
-    return root
-
-
-def deleted_and_restored(root: Path, *,
-                         validation_rel: str = CONSTRUCTED_VALIDATION_REL
-                         ) -> Path:
-    """Two more commits on a constructed story: the file removed, then put back.
-
-    The hazard the oldest-add rule was written against. The restoring commit
-    *adds* the path a second time, so a resolution taking the newest add would
-    bound the range at it and see nothing the story did.
-    """
-    root = Path(root)
-    (root / validation_rel).unlink()
-    _commit(root, "remove the module while deciding what to do with it")
-    _write(root, validation_rel, CONSTRUCTED_VALIDATION_SOURCE)
-    _commit(root, "restore the module")
-    return root
-
-
-def modified_later(root: Path, *,
-                   validation_rel: str = CONSTRUCTED_VALIDATION_REL,
-                   message: str = "hotfix: repair the module in place") -> Path:
-    """One more commit on a constructed story, modifying the validation file.
-
-    The other hazard: a planning or hotfix commit touches the file without
-    adding it, so it is not a candidate for either end of the range.
-    """
-    _write(Path(root), validation_rel,
-           CONSTRUCTED_VALIDATION_SOURCE + "\n# repaired in place\n")
-    _commit(Path(root), message)
-    return Path(root)
-
-
 def build_history(root: Path, commits: Sequence[dict]) -> list[str]:
     """A repository built commit by commit, returning each commit's sha.
 
@@ -1452,18 +1341,6 @@ def build_history(root: Path, commits: Sequence[dict]) -> list[str]:
             (root / relative).unlink()
         shas.append(_commit(root, entry.get("message", f"commit {index + 1}")))
     return shas
-
-
-def squash_onto(root: Path, base: str, message: str = "squashed") -> str:
-    """Every commit since `base`, replayed as one commit on top of it.
-
-    The shape a squash merge leaves behind, which is the shape that makes a
-    pinned sha unreachable: the individual commits are gone from the branch and
-    the tree they produced is carried by a single new one.
-    """
-    root = Path(root)
-    _run_git(root, "reset", "-q", "--soft", base)
-    return _commit(root, message)
 
 
 #: The trunk a constructed story branch is cut from and merged back into.

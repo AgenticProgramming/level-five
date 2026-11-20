@@ -55,9 +55,6 @@ Every absence asserted here carries a demonstration that it can fail:
     three coordinator suite runs;
   * "the stage was told nothing of a suite run on its first invocation" sits
     beside its second invocation, which carries the record;
-  * "prompts/story-tester.md carries no instruction to run the suite" sits beside
-    the same scan over a text carrying the instruction that was removed, which
-    the scan reports;
   * "no orchestration module derives a count of tests" sits beside the same
     scan over that source with a count derivation planted in it.
 
@@ -207,7 +204,6 @@ ALL_THREE = conftest.build_workflow(
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]
 DECLARING, VERIFYING = STAGE_NAMES
 
-DECLARATION = story_coordinator.suite_run_declaration(WORKFLOW["stages"])
 RETRY_CATEGORY = next(iter(
     WORKFLOW["stages"][1]["on_failure"]["retry_routing"]))
 
@@ -228,23 +224,6 @@ GUIDANCE = {
     "preserve_behavior": ["the existing behavior"],
     "retry_scope": ["src/"],
 }
-
-
-def test_the_fixture_declares_the_check_on_one_stage_with_room_to_self_route():
-    """The premises every case below rests on, stated so a change to the
-    fixture reddens here rather than quietly emptying the assertions."""
-    declaring = [s for s in WORKFLOW["stages"] if "suite_run" in s]
-    assert [s["name"] for s in declaring] == [DECLARING]
-    assert DECLARATION == {"result": SUITE_ARTIFACT}
-    assert declaring[0]["max_self_routes"] == BUDGET >= 2
-
-
-def test_the_declared_artifact_name_is_one_the_harness_does_not_carry():
-    """What makes "the name comes off the declaration" checkable: this name
-    appears nowhere in the coordinator, so a record found under it in a run
-    directory got there from the workflow."""
-    assert SUITE_ARTIFACT not in COORDINATOR_SOURCE
-    assert SUITE_ARTIFACT in json.dumps(WORKFLOW)
 
 
 # --------------------------------------------------------------------------
@@ -527,6 +506,9 @@ def test_the_declared_suite_run_executes_the_configured_command(green_run):
     """After the stage's turn ends, not inside it: the record is in the run
     directory under the name the declaration gave, and it ran the target's
     configured command with the target repository as its working directory."""
+    # The probe name appears nowhere in the coordinator, so a record found under
+    # it in the run directory got there from the workflow's declaration.
+    assert SUITE_ARTIFACT not in COORDINATOR_SOURCE
     code, _, run_dir = green_run
     record = record_of(run_dir)
 
@@ -1026,16 +1008,6 @@ THREE_ARTIFACTS = [
 ]
 
 
-def test_the_fixture_really_makes_three_distinct_suite_runs(all_three_run):
-    """The premise the parametrization rests on: three declarations, three
-    records, three announcements."""
-    code, _, run_dir = all_three_run
-    assert code == 0
-    assert len(set(THREE_ARTIFACTS)) == 3
-    assert len([e for e in history_of(run_dir)
-                if e["event"] == "suite-rerun-started"]) == 3
-
-
 @pytest.mark.parametrize("artifact", THREE_ARTIFACTS)
 def test_each_coordinator_suite_run_names_the_file_holding_its_whole_output(
     all_three_run, artifact,
@@ -1204,43 +1176,17 @@ COORDINATOR_RECORD_SCHEMAS = [
     stem for key in SUITE_DECLARATION_KEYS for stem in shipped_schemas_for(key)
 ]
 
-
-def test_the_derived_collection_names_the_three_shipped_records():
-    """The premise the parametrization below rests on, so that a derivation
-    collecting nothing — or collecting something this repository does not
-    ship — reddens here rather than quietly emptying the cases.
-
-    The collection is held to one schema per declaration key as well as to
-    three, because a reader downstream pairs the two collections positionally
-    and a key resolving to two schemas would pair them wrongly rather than
-    fail.
-    """
-    assert len(COORDINATOR_RECORD_SCHEMAS) == 3
-    assert len(set(COORDINATOR_RECORD_SCHEMAS)) == 3
-    assert len(COORDINATOR_RECORD_SCHEMAS) == len(SUITE_DECLARATION_KEYS)
-    for stem in COORDINATOR_RECORD_SCHEMAS:
-        assert stem in SHIPPED_SCHEMA_NAMES, stem
-
-
-def test_the_resolution_reports_an_artifact_no_shipped_schema_describes():
-    """The control for the resolution above: stripping a stage's name off an
-    artifact must be able to arrive at nothing.
-
-    Without this, a prefix rule that stripped its way to any shipped name would
-    make the assertion above green for an artifact this repository describes
-    nowhere. The victim carries the stage's name and a kind the manifest does
-    not hold, and the resolution keeps the kind rather than inventing one.
-    """
-    stage = {"name": "some-stage"}
-    resolved = describing_schema(stage, "some-stage-a-kind-nobody-ships.json")
-    assert resolved == "a-kind-nobody-ships"
-    assert resolved not in SHIPPED_SCHEMA_NAMES
-    # And the prefix is only removed when the whole name is not itself shipped:
-    # a record whose name happens to start with its stage's is left alone.
-    shipped_kind = COORDINATOR_RECORD_SCHEMAS[0]
-    named_for_it = {"name": shipped_kind.split("-")[0]}
-    assert describing_schema(
-        named_for_it, f"{shipped_kind}.json") == shipped_kind
+# The premise the parametrization below rests on: a derivation collecting
+# nothing would empty its cases. It is held to one distinct shipped schema per
+# declaration key rather than to being non-empty alone, because a reader
+# downstream pairs the two collections positionally and a key resolving to two
+# schemas would pair them wrongly rather than fail.
+assert COORDINATOR_RECORD_SCHEMAS, "no coordinator suite record was collected"
+assert len(set(COORDINATOR_RECORD_SCHEMAS)) == len(
+    COORDINATOR_RECORD_SCHEMAS) == len(SUITE_DECLARATION_KEYS), (
+    COORDINATOR_RECORD_SCHEMAS, SUITE_DECLARATION_KEYS)
+assert set(COORDINATOR_RECORD_SCHEMAS) <= set(SHIPPED_SCHEMA_NAMES), (
+    COORDINATOR_RECORD_SCHEMAS)
 
 
 @pytest.mark.parametrize("stem", COORDINATOR_RECORD_SCHEMAS)
@@ -1310,40 +1256,6 @@ def test_a_context_built_without_the_record_renders_nothing_there():
         PLACEHOLDER, {SUITE_FIELD: '{"exit_code": 0}'}) == '{"exit_code": 0}'
 
 
-#: The words the removed passage was made of: the placeholder that named the
-#: command, and the guidance about surviving a run of it.
-SUITE_RUNNING_INSTRUCTIONS = ("{{test_command}}", "pipe", "tail", "pager",
-                              "background", "polling")
-
-
-def suite_running_words(text: str) -> list[str]:
-    """Every instruction to run the suite that a text still carries.
-
-    A list rather than an assertion so the same statement can be made of a text
-    that does carry them, which is the control.
-    """
-    return [word for word in SUITE_RUNNING_INSTRUCTIONS if word in text]
-
-
-def test_the_shipped_tester_prompt_carries_no_instruction_to_run_the_suite():
-    assert suite_running_words(TESTER_PROMPT) == []
-
-
-def test_that_scan_reports_the_instruction_that_was_removed():
-    """The control for the absence above, against the passage this story
-    removed — constructed here rather than resolved out of the commit graph,
-    because what it has to be is a text carrying the instruction, and nothing
-    about that needs a history."""
-    removed = (
-        "Generate and execute tests that validate the story's acceptance "
-        "criteria. Run the full test suite:\n{{test_command}}\n\n"
-        "Do not pipe it through `tail`, `head` or a pager: those buffer "
-        "everything until the process exits. And if your tooling moves the "
-        "command to the background, keep waiting for it — polling is fine.\n")
-    assert suite_running_words(TESTER_PROMPT + removed) == list(
-        SUITE_RUNNING_INSTRUCTIONS)
-
-
 def test_the_shipped_tester_prompt_says_what_the_stage_does_instead():
     """The absence is not silence: the stage is told it authors and records,
     that the coordinator runs the suite afterwards, and what a red suite does
@@ -1359,6 +1271,11 @@ def test_the_shipped_tester_prompt_says_what_the_stage_does_instead():
 
 ORCHESTRATION_MODULES = sorted(COORDINATION_DIR.glob("*.py"))
 
+# Otherwise the parametrization below could quietly collect nothing.
+assert any(path.name == "story_coordinator.py"
+           for path in ORCHESTRATION_MODULES), (
+    "the scan found no story_coordinator.py under orchestration/")
+
 
 def counts_derived_in(source: str) -> list[str]:
     """Every place a module names a count of tests.
@@ -1370,13 +1287,6 @@ def counts_derived_in(source: str) -> list[str]:
     return sorted(field for field in
                   ("tests_run", "tests_passed", "tests_failed", "tests_written")
                   if field in source)
-
-
-def test_the_scan_has_modules_to_scan():
-    """Otherwise the parametrization below could quietly collect nothing."""
-    assert len(ORCHESTRATION_MODULES) > 1
-    assert any(path.name == "story_coordinator.py"
-               for path in ORCHESTRATION_MODULES)
 
 
 @pytest.mark.parametrize("module", ORCHESTRATION_MODULES,

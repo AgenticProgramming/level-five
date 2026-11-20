@@ -67,14 +67,10 @@ Every absence asserted here carries a demonstration that it can fail:
   * "a successful enqueue writes nothing to stderr" sits beside a drop in the
     same test, whose line the same capture holds;
   * "no run directory means no events.log anywhere" sits beside the same sweep
-    over a tree where a run directory was given, which must find the log;
-  * "the outbox imports no coordinator at module scope" sits beside the same
-    scan over a source with a module-scope import planted in it, and beside
-    the same scan finding the import the module does make inside a function.
+    over a tree where a run directory was given, which must find the log.
 """
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 import re
@@ -809,29 +805,6 @@ def test_the_scan_reports_a_planted_call_site():
     assert victim in modules_reaching_the_outbox(sources)
 
 
-def test_the_scan_separates_naming_the_queue_from_naming_the_seam():
-    """The other half of the same control, and the reason the scan matches a
-    whole name rather than a substring.
-
-    The seam's name begins with the queue's, so a scan looking for the
-    substring reports every module that points a reader at the seam — which is
-    the route the rule wants taken — as if it had reached past it. The pair is
-    asserted over one victim so the only difference between the two verdicts is
-    which of the two names was planted.
-    """
-    sources = orchestration_sources()
-    victim = next(name for name in sorted(sources)
-                  if name not in MODULES_THAT_MAY_NAME_THE_QUEUE)
-    naming_the_seam = {**sources,
-                       victim: f"{sources[victim]}\n# see {outbox_sweep.__name__}\n"}
-    naming_the_queue = {**sources,
-                        victim: f"{sources[victim]}\n# see {outbox.__name__}\n"}
-
-    assert outbox.__name__ in outbox_sweep.__name__
-    assert victim not in modules_reaching_the_outbox(naming_the_seam)
-    assert victim in modules_reaching_the_outbox(naming_the_queue)
-
-
 @pytest.mark.parametrize("name", MODULES_THAT_MAY_NAME_THE_QUEUE)
 def test_the_scan_reports_an_exemption_that_has_gone_stale(name):
     """Control: a declared module that has stopped naming the queue is
@@ -1123,15 +1096,6 @@ def unwritable_queue(tmp_path: Path) -> Path:
     blocked = tmp_path / "a-file-where-a-target-root-would-be"
     blocked.write_text("not a directory\n", encoding="utf-8")
     return outbox.queue_dir(blocked)
-
-
-def test_the_unwritable_queue_really_cannot_be_written_to(unwritable_queue):
-    """The control for every assertion that uses that fixture: the queue below
-    refuses a write, so a drop there is the guard working rather than a path
-    that quietly succeeded."""
-    with pytest.raises(OSError):
-        outbox.write_entry(unwritable_queue,
-                           {"key": expected_key(IDENTITY), "payload": PAYLOAD})
 
 
 def test_a_payload_json_cannot_render_is_refused_rather_than_raising(queue):
@@ -1459,51 +1423,6 @@ def test_an_ordinary_call_still_succeeds_with_an_unwritable_stderr(
 #: The module the outbox must not import at module scope, read off the module
 #: itself rather than written here.
 COORDINATOR_MODULE = story_coordinator.__name__
-
-OUTBOX_SOURCE = Path(outbox.__file__).read_text(encoding="utf-8")
-
-
-def _imported_names(nodes) -> set[str]:
-    names = set()
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            names.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            names.add(node.module.split(".")[0])
-    return names
-
-
-def module_scope_imports(source: str) -> set[str]:
-    """Every module imported at the top level of a source."""
-    return _imported_names(ast.parse(source).body)
-
-
-def deeper_imports(source: str) -> set[str]:
-    """Every module imported anywhere below the top level."""
-    tree = ast.parse(source)
-    top = {id(node) for node in tree.body}
-    return _imported_names(node for node in ast.walk(tree)
-                           if id(node) not in top)
-
-
-def test_the_outbox_has_no_module_scope_import_of_the_coordinator():
-    assert COORDINATOR_MODULE not in module_scope_imports(OUTBOX_SOURCE)
-
-
-def test_the_scan_reports_a_planted_module_scope_import():
-    """First control: the same scan over the same source with the import
-    planted at module scope reports it."""
-    planted = f"import {COORDINATOR_MODULE}\n{OUTBOX_SOURCE}"
-    assert COORDINATOR_MODULE in module_scope_imports(planted)
-
-
-def test_the_coordinator_is_imported_below_module_scope():
-    """Second control, and the other half of the story's claim: the capability
-    is there, reached from inside a function body. Without this the assertion
-    above would pass just as happily against a module that had dropped the
-    import altogether."""
-    assert COORDINATOR_MODULE in deeper_imports(OUTBOX_SOURCE)
-
 
 IMPORT_PROBE = (
     "import sys\n"

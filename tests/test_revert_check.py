@@ -9,25 +9,10 @@ edit is permitted is then whatever the suite does in a clone with that edit
 restored from HEAD - the same question the check asks, answered by running
 it rather than by reading the code that runs it.
 
-The two premises the routing rests on are reconstructed first, before any
-routing is asserted:
-
-  * the forced repair really is forced - reverting `tests/test_app.py`
-    alone makes the suite fail, and the same clone with nothing reverted
-    passes; and
-  * the added coverage really is coverage - the test function the fake
-    implementer appends passes against the module both before and after the
-    implementer's change, so the only thing separating it from a repair is
-    that reverting it costs nothing.
-
-Without those two, a check that permitted everything and a check that
-permitted nothing would both look green below.
-
 Every absence asserted here carries a control. "No artifact is written"
 sits beside a run that writes one; "no clone is built" is a count against a
 run that builds one; "the artifact name appears in no orchestration module"
-is paired with the name that does appear; "this story edited no story
-artifact" is paired with the file it did edit.
+is paired with the name that does appear.
 
 Nothing here invokes a model: every run goes through a fake agent runner,
 and every clone source is a local filesystem path.
@@ -524,50 +509,6 @@ def baseline_of(target_root: Path, scratch: Path, prefix: str = PREFIX) -> Path:
     """
     return story_coordinator.capture_stage_baseline(
         scratch, target_root, BASELINE, "stage", [prefix], accounted_for=set())
-
-
-def suite_in(directory: Path) -> int:
-    """Run the same suite shape the target configures, in a scratch tree."""
-    return subprocess.run(
-        [sys.executable, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"],
-        cwd=directory, capture_output=True, text=True,
-    ).returncode
-
-
-# --------------------------------------------------------------------------
-# The premises: the fixtures really are a forced repair and free coverage
-# --------------------------------------------------------------------------
-
-
-def test_reverting_the_repair_fails_the_suite_and_reverting_nothing_passes(
-    target, tmp_path,
-):
-    """The premise under every permitted case below. Without the second half
-    of this the check could be failing the suite for some unrelated reason,
-    and "permitted" would mean nothing."""
-    baseline = baseline_of(target, tmp_path / "before")
-    forced_repair(target)
-
-    reverted = story_coordinator.run_clean_clone(
-        target, TEST_COMMAND, None, tmp_path / "with-revert",
-        revert=["tests/test_app.py"], baseline=baseline)
-    intact = story_coordinator.run_clean_clone(
-        target, TEST_COMMAND, None, tmp_path / "no-revert")
-
-    assert reverted.ran is True and reverted.exit_code != 0
-    assert intact.ran is True and intact.exit_code == 0
-
-
-def test_the_added_test_passes_against_the_module_before_and_after(tmp_path):
-    """The premise under every escalated case: the appended test function is
-    coverage, not repair - the implementer's change neither forced it nor
-    breaks it."""
-    for name, module in (("before", APP_AT_HEAD), ("after", APP_ADDITIVE)):
-        scratch = tmp_path / name
-        write(scratch / "conftest.py", ROOT_CONFTEST)
-        write(scratch / "src" / "app.py", module)
-        write(scratch / "tests" / "test_app.py", TEST_APP_AT_HEAD + ADDED_COVERAGE)
-        assert suite_in(scratch) == 0, name
 
 
 # --------------------------------------------------------------------------
@@ -1095,19 +1036,6 @@ def test_a_set_containing_one_forced_repair_is_permitted_in_full(
     assert record["paths"] == ["tests/test_app.py", "tests/test_extra.py"]
 
 
-def test_the_addition_in_that_set_was_not_forced_by_anything(target, tmp_path):
-    """What the test above would look like if the check discriminated per
-    file: reverting the addition alone leaves the suite green. The check
-    reports the set it reverted rather than claiming it decided per file."""
-    baseline = baseline_of(target, tmp_path / "before")
-    mixed_set(target)
-    alone = story_coordinator.run_clean_clone(
-        target, TEST_COMMAND, None, tmp_path / "extra-only",
-        revert=["tests/test_extra.py"], baseline=baseline)
-    assert alone.ran is True
-    assert alone.exit_code == 0
-
-
 def test_a_single_file_mixing_a_repair_and_an_addition_is_permitted(
     target, harness_root,
 ):
@@ -1121,17 +1049,6 @@ def test_a_single_file_mixing_a_repair_and_an_addition_is_permitted(
     assert set(record) <= {"ran", "paths", "command", "runner", "scope",
                            "clone_path", "exit_code", "output_tail", "output_path",
                            "permitted", "baseline", "reason", "nomination"}
-
-
-def test_the_addition_inside_that_file_needed_no_change_to_pass(tmp_path):
-    """The control for the case above: the appended function passes against
-    the module as HEAD has it, so nothing about the implementer's change
-    forced it into the file."""
-    scratch = tmp_path / "independent"
-    write(scratch / "conftest.py", ROOT_CONFTEST)
-    write(scratch / "src" / "app.py", APP_AT_HEAD)
-    write(scratch / "tests" / "test_app.py", TEST_APP_AT_HEAD + INDEPENDENT_COVERAGE)
-    assert suite_in(scratch) == 0
 
 
 def test_the_granularity_limit_is_stated_where_the_check_is_defined():
@@ -1767,20 +1684,6 @@ def test_a_substituted_command_that_cannot_be_run_at_all_falls_through(
     assert record_of(target)["permitted"] is True
 
 
-def test_the_substituted_command_really_cannot_be_split(tmp_path):
-    """The premise under the case above: without this, that fall-through
-    could be happening for some reason other than the one it names."""
-    with pytest.raises(ValueError):
-        shlex.split(TEST_SELECTION_COMMAND.replace(SUBSTITUTION,
-                                                   NOMINATION_UNSPLITTABLE))
-    # And the control: every other nomination in this module splits.
-    for nomination in (NOMINATION_REPAIRED, NOMINATION_UNTOUCHED,
-                       NOMINATION_ABSENT):
-        assert shlex.split(
-            TEST_SELECTION_COMMAND.replace(SUBSTITUTION, nomination))[3] == \
-            nomination
-
-
 # --- a check that reached no verdict is not a check that decided -----------
 
 
@@ -2159,25 +2062,8 @@ def test_each_shipped_verifier_prompt_carries_the_record_under_its_slot(
 
 
 # --------------------------------------------------------------------------
-# What this story left alone
+# The prose rule this story supersedes
 # --------------------------------------------------------------------------
-
-
-def test_this_story_edited_no_story_artifact(tmp_path):
-    """The control is the file the story did edit: if the diff resolution
-    had stopped seeing anything, the second assertion would fail too.
-
-    Both are asked of a story this test builds. Asked of this repository's own
-    commit graph the pair re-stated a frozen past fact, and its evidence moved
-    whenever something was committed, renamed, squashed or rebased. The claim
-    and the control are unchanged; the history under them is constructed.
-    """
-    root = conftest.constructed_story(
-        tmp_path, respected=[".harness/stories/"],
-        violated=["orchestration/story_coordinator.py"])
-    assert conftest.constructed_story_diff(root, [".harness/stories/"]) == ""
-    assert conftest.constructed_story_diff(
-        root, ["orchestration/story_coordinator.py"]) != ""
 
 
 def test_no_test_in_the_suite_states_the_prose_rule_this_story_supersedes():

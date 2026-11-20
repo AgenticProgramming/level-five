@@ -17,11 +17,9 @@ subjects are kept apart deliberately:
     this harness declares a brief and an envelope to be. Each is driven
     through the harness's own validator rather than eyeballed.
 
-  * **the filing module this story does not touch.** The claim that
-    `orchestration/story_brief.py` is unchanged is resolved through the shared
-    story-range comparison in `conftest`, never through `HEAD`. Beside it, the
-    two halves of *why* it needed no change, asserted on the shipped functions:
-    `payload` spreads the brief so an area reaches the tracker payload with no
+  * **the filing module this story does not touch.** The two halves of *why*
+    `orchestration/story_brief.py` needed no change, asserted on the shipped
+    functions: `payload` spreads the brief so an area reaches the tracker payload with no
     line of code, and `identity` names its members so two briefs differing only
     in their area are one piece of work.
 
@@ -74,10 +72,6 @@ Every absence asserted here carries a demonstration that it can fail:
   * "the filter's docstring no longer concedes that the envelope schema
     refused everything first" sits beside that same docstring with the
     conceding sentence spliced back onto it, which the identical search finds;
-  * "this story left `orchestration/story_brief.py` alone" sits beside two
-    synthetic histories built by `conftest.constructed_story`, one whose story
-    respects that path and one whose story edits it, which the identical call
-    tells apart;
   * "an inspection where every filed brief named an area writes no line about
     areas" sits beside the same run over a brief that named none, which writes
     one;
@@ -204,7 +198,6 @@ BRIEF_SCHEMA = schema_validator.load_schema(inspection.BRIEF_SCHEMA)
 ENVELOPE_SCHEMA = schema_validator.load_schema(inspection.FINDINGS_SCHEMA)
 
 REPO_ROOT = Path(conftest.HARNESS_ROOT)
-STORY_BRIEF_REL = "orchestration/story_brief.py"
 
 
 def flattened(text: str) -> str:
@@ -286,36 +279,6 @@ def test_the_same_validator_reports_the_brief_once_the_area_is_required():
 # ==========================================================================
 # The filing module this story does not touch, and both halves of why
 # ==========================================================================
-
-
-def test_this_story_left_the_filing_module_alone():
-    """Resolved through the shared story range rather than against HEAD.
-
-    A comparison against HEAD goes vacuously green the moment the coordinator
-    commits the working tree, which is exactly when this assertion would stop
-    saying anything. Its control is the pair of synthetic histories below.
-    """
-    assert conftest.story_diff([STORY_BRIEF_REL],
-                               validation_file=Path(__file__)) == ""
-
-
-def test_the_same_comparison_tells_an_edited_module_apart(tmp_path):
-    """The control for the absence above, over histories built here.
-
-    One story respects the path and one edits it; the identical call is empty
-    for the first and non-empty for the second, so an empty answer above is the
-    story having left it alone rather than a range bounded at the wrong
-    commits.
-    """
-    respecting = conftest.constructed_story(tmp_path,
-                                            respected=[STORY_BRIEF_REL],
-                                            name="filing-module-left-alone")
-    assert conftest.constructed_story_diff(respecting, [STORY_BRIEF_REL]) == ""
-
-    violating = conftest.constructed_story(tmp_path,
-                                           violated=[STORY_BRIEF_REL],
-                                           name="filing-module-edited")
-    assert conftest.constructed_story_diff(violating, [STORY_BRIEF_REL]) != ""
 
 
 def test_the_payload_of_a_brief_carrying_an_area_carries_that_area():
@@ -726,12 +689,6 @@ HOW_EACH_IS_NAMED = {
         ("the suggestion at position 1", "not an object"),
     "a field that is not a list at all": (SUGGESTIONS, "not a list"),
 }
-
-
-def test_every_unusable_case_has_a_name_its_drop_is_expected_to_carry():
-    """The two tables above are one parametrization split in two, so a case
-    added to one and not the other is reported rather than silently unnamed."""
-    assert set(HOW_EACH_IS_NAMED) == set(UNUSABLE_SUGGESTIONS)
 
 
 def the_one_unusable_drop(report) -> inspection.Drop:

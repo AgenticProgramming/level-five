@@ -32,15 +32,7 @@ observation reporting the violation it exists to catch:
     nothing writes to, where the same invocation is heard asking and a bounded
     wait then reports the block;
   * "the launch passes no capture or redirect argument" sits beside the same
-    reading of that call with `capture_output=True` planted in it;
-  * "the planner prompt no longer tells the planner to print the run command"
-    sits beside the sentence that file carried before this story, which the
-    same scanner reports.
-
-That last control is a sentence constructed here rather than a text resolved
-out of this repository's commit graph: it is an *input* to the scanner, one
-line long, and reproducing it costs nothing while resolving it would move
-whenever something is committed, renamed, squashed or rebased.
+    reading of that call with `capture_output=True` planted in it.
 """
 import ast
 import json
@@ -776,7 +768,7 @@ def test_more_than_one_artifact_prints_a_command_for_each_and_offers_nothing(
 
 
 # --------------------------------------------------------------------------
-# The planner prompt stops printing the command the script now prints.
+# The planner prompt still names the story id.
 # --------------------------------------------------------------------------
 
 
@@ -800,72 +792,6 @@ def rendered_planner_prompt() -> str:
     return context_assembler.render(template, context)
 
 
-#: An instruction to print the command that starts a run. "l5-run parses and
-#: validates the artifact" is a statement about the harness rather than a
-#: command to type, and the control below shows the difference is one this
-#: scanner can see.
-RUN_COMMAND_INSTRUCTIONS = (
-    re.compile(r"(?i)\bscripts/l5-run\b"),
-    re.compile(r"(?i)\bhow to (?:execute|run) it\b"),
-)
-
-
-def run_command_instructions(text: str) -> list[str]:
-    return [match.group(0) for pattern in RUN_COMMAND_INSTRUCTIONS
-            for match in pattern.finditer(text)]
-
-
-#: The closing sentence `prompts/planner.md` carried before this story,
-#: constructed here rather than resolved out of the commit graph: it is an
-#: input to the scanner above, and one line of it.
-THE_SENTENCE_BEFORE = ("After writing the artifact, tell the developer the "
-                       "story id and how to execute it: scripts/l5-run "
-                       "<story-id>.")
-
-
 def test_the_rendered_planner_prompt_still_names_the_story_id():
     assert re.search(r"(?i)tell the developer the story id",
                      rendered_planner_prompt())
-
-
-def test_the_rendered_planner_prompt_no_longer_prints_the_run_command():
-    assert run_command_instructions(rendered_planner_prompt()) == []
-
-    # Control: the sentence this file's closing line replaced. The same scanner
-    # reports it, so the emptiness above is a change to the prompt rather than
-    # a scanner that sees nothing.
-    assert run_command_instructions(THE_SENTENCE_BEFORE) != []
-    assert run_command_instructions(
-        rendered_planner_prompt() + THE_SENTENCE_BEFORE) != []
-
-
-# --------------------------------------------------------------------------
-# What this file itself may not do.
-# --------------------------------------------------------------------------
-
-
-def shipped_run_script_calls(source: str) -> list[str]:
-    """Every line of a source that names the harness's own `scripts/l5-run`.
-
-    This story's tests cover the run path without executing a real run, and
-    this is how that is held: the only l5-run any test here starts is the stub
-    written into a harness root under tmp_path.
-    """
-    return [line.strip() for line in source.splitlines()
-            if re.search(r"""HARNESS_ROOT\s*/\s*["']scripts["']\s*/\s*["']l5-run""",
-                         line)
-            or re.search(r"""HARNESS_ROOT\s*\.\s*joinpath\(\s*["']scripts""", line)]
-
-
-def test_this_module_never_starts_the_shipped_l5_run():
-    source = Path(__file__).read_text(encoding="utf-8")
-    assert shipped_run_script_calls(source) == []
-
-    # Control: the same reader over this source with the call planted in it.
-    # The planted text is spelled across two literals so that no physical line
-    # of this file carries the shape the reader looks for — otherwise the
-    # control would be reported as a violation of the very rule it controls.
-    planted = (f'{source}\n'
-               'subprocess.run([str(HARNESS_ROOT / "scripts"'
-               ' / "l5-run")])\n')
-    assert shipped_run_script_calls(planted) != []

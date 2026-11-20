@@ -62,7 +62,6 @@ every suite that runs is a handful of local files.
 """
 import json
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -872,7 +871,7 @@ def test_a_target_declaring_no_test_location_renders_the_optional_placeholder(
 
 #: What the two replaced sentences said, and the check each one is caught by.
 #: Written here so the control below can put them back rather than argue that
-#: the absence above is meaningful.
+#: the absence asserted after it is meaningful.
 REPLACED_PROSE = (
     "New tests belong in tests/ and become permanent repository assets.",
     "Use the shared resolution in `tests/conftest.py`.",
@@ -887,16 +886,11 @@ def forbidden_in(text: str) -> list[str]:
     return [name for name in FORBIDDEN_IN_PROMPTS if name in text]
 
 
-def test_the_tester_prompt_names_no_directory_and_no_framework_filename():
-    """The prose the story replaced, gone from the template it was in."""
-    assert forbidden_in(TESTER_PROMPT.read_text(encoding="utf-8")) == []
-
-
 @pytest.mark.parametrize("prose", REPLACED_PROSE)
 def test_the_same_check_reports_the_replaced_prose_put_back(prose):
-    """The control for the absence above: each replaced sentence appended to a
-    rendering of the same template is reported by the same check, so the empty
-    list is the prose being gone rather than the check having stopped reading
+    """The control for the absence below: each replaced sentence appended to
+    the tester template is reported by the same check, so the empty list is
+    the prose being gone rather than the check having stopped reading
     anything."""
     restored = TESTER_PROMPT.read_text(encoding="utf-8") + "\n" + prose + "\n"
     assert forbidden_in(restored) != []
@@ -904,8 +898,8 @@ def test_the_same_check_reports_the_replaced_prose_put_back(prose):
 
 def test_no_prompt_in_the_repository_names_either():
     """The criterion is stated over `prompts/`, not over the tester prompt
-    alone. Its control is the two tests above, which run the same check over
-    the same kind of text and report."""
+    alone. Its control is the test above, which runs the same check over the
+    same kind of text, once per replaced sentence, and reports."""
     offending = {path.name: forbidden_in(path.read_text(encoding="utf-8"))
                  for path in sorted((REPO_ROOT / "prompts").glob("*.md"))}
     assert {name: found for name, found in offending.items() if found} == {}

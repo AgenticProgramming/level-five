@@ -151,35 +151,28 @@ def turn_ending_sentence(renderings: Renderings, template: str) -> str:
     here, which is the point: the other renderings are compared against what
     this one says, so four prompts cannot drift into four statements of one
     rule without the comparison reporting it.
+
+    What it extracts is refused unless it is a whole sentence: an extraction
+    that came back with a fragment, an empty string or a run of the surrounding
+    prose would make every comparison against it pass or fail for a reason that
+    has nothing to do with the prompts agreeing. The rendering is flattened
+    before the cut, so whole words are what a sentence found here is made of.
     """
     prose = renderings.prose(template)
     anchor = f"{renderings.run_dir}."
     assert anchor in prose, "the rendering does not name the run directory"
     tail = prose[prose.index(anchor) + len(anchor):]
-    return tail[:tail.index(":") + 1].strip()
+    extracted = tail[:tail.index(":") + 1].strip()
+    assert extracted.endswith(":"), extracted
+    assert len(extracted.split()) > 10, extracted
+    assert "{{" not in extracted and "}}" not in extracted, extracted
+    assert str(renderings.run_dir) not in extracted, extracted
+    return extracted
 
 
 @pytest.fixture
 def sentence(renderings) -> str:
     return turn_ending_sentence(renderings, SENTENCE_SOURCE_TEMPLATE)
-
-
-def test_the_sentence_taken_out_of_a_rendering_is_a_sentence(
-    renderings, sentence,
-):
-    """The extraction, checked before anything is compared against it.
-
-    An extraction that had silently come back with a fragment, an empty string
-    or a run of the surrounding prose would make every comparison below pass or
-    fail for a reason that has nothing to do with the four prompts agreeing.
-    """
-    assert sentence.endswith(":")
-    assert 80 < len(sentence) < 400, sentence
-    assert "{{" not in sentence and "}}" not in sentence
-    assert str(renderings.run_dir) not in sentence
-    # Whole words rather than a clause chopped at a column: the rendering is
-    # flattened before the cut, so a sentence found here is a sentence.
-    assert len(sentence.split()) > 10
 
 
 def carries_the_sentence(prose: str, sentence: str) -> bool:

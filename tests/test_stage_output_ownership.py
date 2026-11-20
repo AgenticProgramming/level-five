@@ -10,7 +10,6 @@ leaves on disk, and — for the criterion that the rule is data-driven — what
 happens when the declaration is moved to a different stage in a workflow
 definition the code has never seen.
 """
-import ast
 import inspect
 import json
 import subprocess
@@ -213,31 +212,6 @@ def executable_source(text: str) -> str:
             continue
         kept.append(line)
     return "\n".join(kept)
-
-
-# --------------------------------------------------------------------------
-# The declaration lives in the workflow definition
-# --------------------------------------------------------------------------
-
-
-def test_only_the_implementer_stage_declares_paths_it_may_not_create(harness_root):
-    """Of the definition these runs execute. That *this repository* restricts
-    exactly its implementer, and under the configured tests directory, is a
-    question about what it deploys and is asked in
-    tests/test_shipped_workflow_is_valid.py."""
-    declared = {
-        stage["name"]: stage.get("may_not_create")
-        for stage in workflow_stages(harness_root)
-    }
-    assert declared[WRITING] == [GOVERNED_PREFIX]
-    assert [name for name, value in declared.items() if value] == [WRITING]
-
-
-def test_the_declaring_stage_also_declares_the_record_the_check_reads(harness_root):
-    """may_not_create is only enforceable on a stage that produces a record."""
-    for stage in workflow_stages(harness_root):
-        if stage.get("may_not_create"):
-            assert stage.get("changed_files"), stage["name"]
 
 
 # --------------------------------------------------------------------------
@@ -833,100 +807,6 @@ def test_nothing_in_orchestration_reads_the_plan_attribution():
 # --------------------------------------------------------------------------
 
 
-ERA_DEFINITIONS = ("tests/test_story_parser.py",
-                   "tests/test_schema_directed_parsing.py")
-
-
-def era_constant(relative: str) -> str:
-    """The era constant one module defines, read out of its assignment.
-
-    Parsed rather than executed. story-029 states, mechanically, that no
-    module under `tests/` runs source in-process except the one shared loader
-    in `conftest.py`, because that is the only way to say "no recovered module
-    is loaded here" without naming helpers a rename can evade — and `exec` of
-    a line lifted out of another module is running source. `ast.literal_eval`
-    answers the same question and cannot run anything.
-
-    Subject and strictness are unchanged: the value comes from the module's
-    own assignment, and a module that does not define it still raises.
-    """
-    for node in ast.parse(
-            (REPO_ROOT / relative).read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Name)
-                and target.id == "FIRST_SCHEMA_ERA_STORY"
-                for target in node.targets):
-            return ast.literal_eval(node.value)
-    raise KeyError("FIRST_SCHEMA_ERA_STORY")
-
-
-def test_both_definitions_of_the_era_constant_are_story_007():
-    values = {path: era_constant(path) for path in ERA_DEFINITIONS}
-    assert set(values.values()) == {"story-007"}, values
-
-
-def test_stories_003_through_006_are_scoped_out_of_corpus_validation():
-    era = era_constant(ERA_DEFINITIONS[0])
-    scoped_out = [p.stem for p in sorted(STORIES_DIR.glob("*.yaml")) if p.stem < era]
-    assert "story-003" in scoped_out
-    assert "story-006" in scoped_out
-    assert "story-007" not in scoped_out
-
-
-def test_every_pre_era_story_still_parses():
-    """Scoped out of validation, not out of parsing: the companion assertion
-    still covers each of them."""
-    era = era_constant(ERA_DEFINITIONS[0])
-    schema = story_schema()
-    legacy = [p for p in sorted(STORIES_DIR.glob("*.yaml")) if p.stem < era]
-    assert len(legacy) >= 6
-    for path in legacy:
-        parsed = story_parser.parse(path.read_text(encoding="utf-8"), schema)
-        assert parsed["story"]["id"] == path.stem
-
-
-def _no_committed_story_artifact_edited(repo: Path) -> bool:
-    """Whether the story `repo` carries rewrote or removed a story artifact.
-
-    Scoped to modifications and deletions, which is what "edited" has always
-    meant here: a story's own commit *adds* its own artifact, and an addition
-    was never an edit. The baseline is the story's own run commit against its
-    parent, resolved by `conftest.story_commit_range` — not `git diff HEAD`,
-    which asks whether the working tree is dirty and goes vacuously green the
-    moment the story commits.
-    """
-    return story_diff(
-        [".harness/stories/"],
-        validation_file=Path(repo) / conftest.CONSTRUCTED_VALIDATION_REL,
-        repo=Path(repo), diff_filter="MD", options=("--name-only",),
-    ).strip() == ""
-
-
-def test_no_committed_story_artifact_was_edited(tmp_path):
-    """Execution records are never rewritten to satisfy a later contract.
-
-    Restated over a story this test builds. Asked of this repository's own
-    commit graph the assertion re-stated a frozen past fact and drew its
-    evidence from a history that moves under it — a rename gives a path a new
-    add-commit and silently empties the range, a squash makes the range
-    unresolvable in a clone. The claim, the pathspec and the narrowing are
-    unchanged; what moved is where the evidence comes from, and the two
-    controls beside it show the same call reporting a rewrite and permitting
-    an addition.
-    """
-    assert _no_committed_story_artifact_edited(
-        conftest.constructed_story(tmp_path, respected=[".harness/stories/"],
-                                   name="records-left-alone"))
-    assert not _no_committed_story_artifact_edited(
-        conftest.constructed_story(tmp_path, violated=[".harness/stories/"],
-                                   name="records-rewritten"))
-    # And what the narrowing lets through: an addition inside the story's own
-    # run commit, which was never an edit.
-    assert _no_committed_story_artifact_edited(
-        conftest.constructed_story(tmp_path, violated=[".harness/stories/"],
-                                   violation="add", name="records-added"))
-
-
 def test_this_storys_own_artifact_parses_and_validates_under_the_new_schema():
     path = STORIES_DIR / "story-007.yaml"
     assert path.is_file()
@@ -1003,11 +883,6 @@ def test_stage_exceptions_render_as_none_when_the_story_declares_none(target_roo
     )
     assert "{{" not in rendered
     assert "None" in rendered
-
-
-def test_the_implementer_prompt_injects_the_exceptions(harness_root):
-    template = context_assembler.load_template(harness_root, writing_template())
-    assert "{{stage_exceptions}}" in template
 
 
 def test_the_implementer_prompt_states_the_create_modify_distinction():

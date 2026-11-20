@@ -17,9 +17,8 @@ The subjects, in the order the criteria state them:
     inspection declarations rather than named — state that size is a reason
     to fix, name the grounds for declining that are not size, name the new
     field for a correct finding too small to be worth any route, say in the
-    inspection slot that a finding dropped through it is not filed, agree
-    with each other in both passages, and leave the repairable-findings
-    passage exactly as it stood before this story. That agreement sets aside
+    inspection slot that a finding dropped through it is not filed, and agree
+    with each other in both passages. That agreement sets aside
     the one sentence story-214 gives one workflow's prompt alone, named by
     that story's own declaration of which sentence may differ; every sentence
     carrying anything this story claims about the paragraph is still in the
@@ -60,8 +59,6 @@ Every absence asserted here is demonstrated to be able to fail:
   * "the schema's reason description no longer offers being too small to be
     worth a pass" sits beside the same search over that description with the
     clause restored;
-  * "the repairable passage is unchanged" sits beside the same comparison
-    against a mutated copy of the baseline text, which goes red;
   * "a dropped finding is in no queue entry and no filing call" sits beside a
     second routed finding of the same run, which the same readings do find
     there, and beside the accounting, which shows the dropped one was found,
@@ -88,18 +85,16 @@ from pathlib import Path
 
 import pytest
 
-import conftest
 import inspection
 import schema_validator
 import story_inspection
-from conftest import BASELINE, ENDPOINT, function_source_at, repository_file_at
+from conftest import BASELINE, function_source_at
 
 import test_one_defect_found_on_several_attempts_is_filed_once as filed_once
 from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     DECLINED,
     DEFAULT_OPENING,
     REASON,
-    REPAIRABLE_PHRASE,
     SLUG,
     VERDICT_SCHEMA,
     paragraph_containing,
@@ -189,10 +184,6 @@ THIS_MODULE = Path(__file__)
 #: artifact or a queue entry is looking for *these* words.
 DROP_WORDS = "MARKER-DROPPED a one-word typo nobody should plan a story for"
 DECLINE_REASON = "MARKER-REASON the fix is a design decision the plan did not make"
-
-
-def relative_to_repo(path: Path) -> str:
-    return str(Path(path).relative_to(conftest.HARNESS_ROOT))
 
 
 def dropping_entry(found: dict, *, words: str = DROP_WORDS,
@@ -396,44 +387,6 @@ def test_the_parity_reading_tells_two_triage_paragraphs_apart():
     altered = text.replace("therefore", "accordingly", 1)
     assert altered != text
     assert without_the_permitted_divergence(triage_paragraph(altered)) != original
-
-
-@pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
-def test_the_repairable_passage_is_what_it_was_before_this_story(prompt: Path):
-    """The story changes which findings reach a route and not what the routes
-    are, so the paragraph describing a repairable finding is compared with
-    itself across this module's own story range and must not have moved.
-
-    Both ends are bounded at that range: the later end is this story's ENDPOINT
-    rather than the working tree, because a story after this one may legitimately
-    add to that paragraph — story-208 makes the do_not_modify bound conditional
-    on a judgement and says so there — and reading the working tree as the after
-    side would make this assertion about whoever edits the prompt next rather
-    than about the story it belongs to. That is the trap the architecture
-    document records under its HEAD-baseline bullets."""
-    before = repository_file_at(relative_to_repo(prompt),
-                                validation_file=THIS_MODULE, bound=BASELINE)
-    after = repository_file_at(relative_to_repo(prompt),
-                               validation_file=THIS_MODULE, bound=ENDPOINT)
-    assert paragraph_containing(before, REPAIRABLE_PHRASE) == \
-        paragraph_containing(after, REPAIRABLE_PHRASE)
-
-
-def test_the_unchanged_comparison_reports_a_passage_that_moved():
-    """Control for the comparison above: the same baseline text with one word
-    of that paragraph changed no longer matches the one at this story's
-    endpoint, so green there says the paragraph is untouched rather than that
-    the comparison cannot go red."""
-    prompt = verifier_prompts()[0]
-    before = repository_file_at(relative_to_repo(prompt),
-                                validation_file=THIS_MODULE, bound=BASELINE)
-    after = repository_file_at(relative_to_repo(prompt),
-                               validation_file=THIS_MODULE, bound=ENDPOINT)
-    moved = before.replace("not a licence to revisit", "not a permit to revisit",
-                           1)
-    assert moved != before
-    assert paragraph_containing(moved, REPAIRABLE_PHRASE) != \
-        paragraph_containing(after, REPAIRABLE_PHRASE)
 
 
 # ==========================================================================

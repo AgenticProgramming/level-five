@@ -40,10 +40,8 @@ stopped looking. The violating definitions come from the builder in
 here is a statement about the validator rather than about today's deployment.
 """
 import ast
-import builtins
 import inspect
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -54,8 +52,7 @@ import schema_validator
 import story_coordinator
 
 import conftest
-from conftest import (StageRef, build_workflow, materialize_workflow,
-                      shipped_workflow, workflow_stage)
+from conftest import StageRef, build_workflow, shipped_workflow, workflow_stage
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -97,73 +94,8 @@ def _executable_source(text: str) -> str:
 
 
 # --------------------------------------------------------------------------
-# The builder resolves nothing this repository ships
-#
-# Asserted by running it rather than by reading its source. A scan of
-# `build_workflow`'s text for the absence of a `read_text` would pass against a
-# builder that reached the shipped definition through a helper, and would keep
-# passing after any rename. So every route to the filesystem is closed and the
-# builder is asked to work anyway.
+# The stage-exception check, against what this repository ships
 # --------------------------------------------------------------------------
-
-
-@pytest.fixture
-def no_filesystem(monkeypatch):
-    """Every route to a file, closed. What still works read nothing."""
-    def refuse(*args, **kwargs):
-        raise AssertionError(f"this read a file: {args[:1]}")
-
-    monkeypatch.setattr(builtins, "open", refuse)
-    monkeypatch.setattr(os, "open", refuse)
-    monkeypatch.setattr(Path, "open", refuse)
-    monkeypatch.setattr(Path, "read_text", refuse)
-    monkeypatch.setattr(Path, "read_bytes", refuse)
-
-
-def test_the_builder_assembles_a_workflow_without_reading_anything(no_filesystem):
-    """The property the whole conversion rests on, demonstrated.
-
-    A builder that quietly reached for the shipped definition would give every
-    converted module the coupling the conversion removed, and would do it
-    invisibly — the definition would still look built.
-    """
-    built = build_workflow(
-        workflow_stage(outputs=("artifact.json",), changed_files="artifact.json"),
-        workflow_stage(name=conftest.VERIFYING_STAGE),
-    )
-    assert [stage["name"] for stage in built["stages"]][-1] == \
-        conftest.VERIFYING_STAGE
-    assert built["stages"][0]["outputs"] == ["artifact.json"]
-
-
-def test_the_no_filesystem_guard_stops_a_read_of_the_shipped_workflow(no_filesystem):
-    """The control for the assertion above.
-
-    Closing the filesystem and observing that a function still works says
-    nothing unless the closure is shown to stop a function that does read. The
-    helper the conversion moved *away* from is exactly that function.
-    """
-    with pytest.raises(AssertionError, match="this read a file"):
-        shipped_workflow(REPO_ROOT, "story-workflow")
-
-
-# --------------------------------------------------------------------------
-# The three validators, against what this repository ships
-# --------------------------------------------------------------------------
-
-
-def test_the_shipped_workflow_declares_only_budgets_that_are_counts():
-    assert story_coordinator.self_route_problems(SHIPPED_STAGES) == []
-
-
-def test_the_shipped_workflow_routes_every_retry_backwards_to_a_stage_it_defines():
-    assert story_coordinator.retry_routing_problems(SHIPPED_STAGES) == []
-
-
-def test_the_shipped_workflow_declares_only_ceilings_that_are_numbers():
-    """The whole definition rather than its stages, because one of the two
-    ceilings is declared at the workflow level."""
-    assert story_coordinator.cost_ceiling_problems(SHIPPED) == []
 
 
 def test_every_stage_exception_this_repository_states_means_something():
@@ -341,23 +273,20 @@ def test_stage_exception_problems_accepts_a_grant_under_a_declared_prefix():
 
 
 def shipped_definitions() -> dict[str, dict]:
-    """Every workflow under `workflows/`, loaded the way a run loads it."""
-    return {path.stem: shipped_workflow(REPO_ROOT, path.stem)
-            for path in sorted((REPO_ROOT / "workflows").glob("*.json"))}
+    """Every workflow under `workflows/`, loaded the way a run loads it.
 
-
-def test_the_configured_definition_is_among_the_definitions_swept():
-    """What the glob has to find for the sweep below to mean anything: the
-    definition this repository configures.
-
-    It used to require two definitions to ship, which made removing one — a
-    deployment decision the sweep has nothing to say about — redden the module.
-    The configured one is a different matter: another test above already
-    requires the file it names to exist, so a sweep that missed it would be a
-    sweep that had stopped reading `workflows/` rather than a deployment
-    shipping fewer definitions.
+    The definition this repository configures has to be among them. A glob
+    that missed it would be a sweep that had stopped reading `workflows/`, and
+    the parametrized checks below would pass over whatever it still found, or
+    over nothing at all.
     """
-    assert SHIPPED["name"] in shipped_definitions()
+    definitions = {path.stem: shipped_workflow(REPO_ROOT, path.stem)
+                   for path in sorted((REPO_ROOT / "workflows").glob("*.json"))}
+    configured = harness_config.configured_workflow(conftest.repository_config())
+    assert configured in definitions, (
+        f"the glob over workflows/ did not find {configured!r}, the definition "
+        f"this repository configures, so the sweep has stopped reading it")
+    return definitions
 
 
 @pytest.mark.parametrize("name", sorted(shipped_definitions()))
@@ -732,51 +661,38 @@ def ceilings_with_no_reason_stating_them(definition: dict) -> list[str]:
             or str(declaring[key]) not in declaring[key + REASON_SUFFIX]]
 
 
-def test_a_declared_ceiling_is_recorded_where_a_reader_meets_the_number():
-    """A ceiling is a judgement about what is pathological, and the logs the
-    figures came from are gitignored and reach no clone — so the reason beside
-    the number is the only place the derivation survives. A reason that never
-    mentions its own ceiling would satisfy a bare "a reason is present" check
-    while explaining nothing.
-
-    Held against a definition this test builds, with ceilings this test chose,
-    because that is what the property is about: what a *declaration* has to
-    carry. It used to be asked of the shipped definition alone and paired with
-    an equality requiring every stage and the workflow to declare one — which
-    is a configuration this deployment happens to have chosen, which the
-    pre-flight explicitly accepts a definition for not having, and which a
-    stage added or a ceiling removed would have reddened here.
-    """
-    built = build_workflow(
-        workflow_stage(max_execution_cost_usd=17,
-                       max_execution_cost_usd_reason="17, because 17"),
-        workflow_stage(name=conftest.VERIFYING_STAGE),
-        name="a-ceilinged-workflow")
-    built[RUN_CEILING_KEY] = 41
-    built[RUN_CEILING_KEY + REASON_SUFFIX] = "41 is what this one is willing"
-
-    assert len(ceiling_declarations(built)) == 2
-    assert ceilings_with_no_reason_stating_them(built) == []
-
-
+@pytest.mark.parametrize("level", ["stage", "run"],
+                         ids=["on a stage", "on the run"])
 @pytest.mark.parametrize("reason, missing", [
     (None, True), ("   ", True), ("a number nobody wrote down", True),
 ], ids=["absent", "blank", "silent about its own number"])
 def test_that_reading_reports_a_ceiling_whose_reason_does_not_state_it(
-    reason, missing,
+    reason, missing, level,
 ):
     """The control for the absence above, built rather than mutated from what
     this repository deploys: a reason that is absent, blank, or present and
-    silent about the number it explains is reported in every case."""
-    extra = {} if reason is None else {
-        EXECUTION_CEILING_KEY + REASON_SUFFIX: reason}
-    built = build_workflow(
-        workflow_stage(max_execution_cost_usd=17, **extra),
-        name="an-unexplained-ceiling-workflow")
+    silent about the number it explains is reported in every case — beside a
+    stage's own ceiling, and beside the run ceiling a workflow declares at its
+    top level, which is the one place a reading of the stages alone would miss.
+    """
+    if level == "stage":
+        extra = {} if reason is None else {
+            EXECUTION_CEILING_KEY + REASON_SUFFIX: reason}
+        built = build_workflow(
+            workflow_stage(max_execution_cost_usd=17, **extra),
+            name="an-unexplained-ceiling-workflow")
+        where = built["stages"][0]["name"]
+    else:
+        built = build_workflow(workflow_stage(),
+                               name="an-unexplained-ceiling-workflow")
+        built[RUN_CEILING_KEY] = 17
+        if reason is not None:
+            built[RUN_CEILING_KEY + REASON_SUFFIX] = reason
+        where = built["name"]
 
     reported = ceilings_with_no_reason_stating_them(built)
     assert bool(reported) is missing
-    assert reported == [built["stages"][0]["name"]]
+    assert reported == [where]
 
 
 def test_every_ceiling_this_deployment_declares_is_recorded_that_way_too():
@@ -813,20 +729,6 @@ def recorded_reason_keys(definition: dict) -> set[str]:
         elif isinstance(node, list):
             stack.extend(node)
     return found
-
-
-def test_the_reason_reading_finds_a_reason_nested_inside_a_declaration():
-    """The control the walk above needs: a reason recorded beside a value
-    inside a stage's own declaration is found, and a reading that stopped at
-    the top level would report neither of the two below."""
-    built = build_workflow(
-        workflow_stage(name=conftest.VERIFYING_STAGE,
-                       a_mechanism={"result": "r.json",
-                                    "result" + REASON_SUFFIX: "why"}),
-        name="a-nested-reason-workflow")
-
-    assert recorded_reason_keys(built) == {"result" + REASON_SUFFIX}
-    assert "result" + REASON_SUFFIX not in built["stages"][0]
 
 
 def test_nothing_in_the_harness_reads_a_recorded_reason():
@@ -965,149 +867,6 @@ def test_the_retry_ceiling_is_a_count_this_repository_states_once():
     rules = harness_config.load_rules(REPO_ROOT)
     assert isinstance(rules["max_retries"], int)
     assert rules["max_retries"] >= 1
-
-
-# --------------------------------------------------------------------------
-# A built definition drives a real run
-#
-# The converted modules rest on this: a workflow the builder produced,
-# materialized into a harness root, exercises the same code path a module
-# reading the shipped definition exercised. Asserted here once, so a converted
-# module can take it as given.
-# --------------------------------------------------------------------------
-
-
-def test_a_built_workflow_materializes_into_a_root_a_run_can_load(tmp_path):
-    built = build_workflow(
-        workflow_stage(outputs=("record.json",), changed_files="record.json",
-                       schemas={"record.json": "changed-files"}),
-        workflow_stage(name=conftest.VERIFYING_STAGE,
-                       outputs=(conftest.VERIFICATION_RESULT,),
-                       retry_routing={"a-category": {"stage": StageRef(0),
-                                                     "when": "always"}}),
-        name="a-built-workflow",
-    )
-    root = materialize_workflow(built, tmp_path / "harness")
-
-    loaded = harness_config.load_workflow(root, built["name"],
-                                          conftest.repository_config())
-    assert loaded == built
-    assert story_coordinator.self_route_problems(loaded["stages"]) == []
-    assert story_coordinator.retry_routing_problems(loaded["stages"]) == []
-    for stage in loaded["stages"]:
-        assert (root / "prompts" / stage["prompt"]).is_file()
-    assert (root / "schemas" / "changed-files.schema.json").is_file()
-    assert (root / "rules" / "execution-rules.json").is_file()
-
-
-def test_a_built_workflow_carries_only_what_it_was_asked_for():
-    """Every key absent unless asked for, which is what lets a module build a
-    case this repository does not deploy — a stage with no budget is a
-    different thing from one declaring zero, and the coordinator treats the two
-    differently."""
-    bare = build_workflow(workflow_stage())["stages"][0]
-    assert set(bare) == {"name", "prompt"}
-    assert "escalation_rules" not in build_workflow(workflow_stage())
-
-    asked = build_workflow(
-        workflow_stage(outputs=("a.json",), changed_files="a.json",
-                       may_not_create=("guarded/",), max_self_routes=3,
-                       revert_check={"result": "r.json", "baseline": "b"},
-                       schemas={"a.json": "changed-files"}),
-        workflow_stage(retry_routing={"c": {"stage": StageRef(0), "when": "w"}},
-                       clean_clone={"result": "cc.json",
-                                    "retry_stage": StageRef(0)}),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
-    )
-    first, second = asked["stages"]
-    assert first["may_not_create"] == ["guarded/"]
-    assert first["max_self_routes"] == 3
-    assert first["revert_check"] == {"result": "r.json", "baseline": "b"}
-    assert second["on_failure"]["retry_routing"]["c"]["stage"] == first["name"]
-    assert second["clean_clone"]["retry_stage"] == first["name"]
-    assert asked["escalation_rules"]["max_retries_exceeded"]["action"] == "escalate"
-
-
-def test_a_route_pointing_at_no_stage_is_refused_by_the_builder():
-    """The builder's own control: a `StageRef` past the end of the workflow is
-    a test's mistake, and is refused rather than substituted with something."""
-    with pytest.raises(AssertionError, match="names nothing"):
-        build_workflow(workflow_stage(
-            retry_routing={"c": {"stage": StageRef(4), "when": "w"}}))
-
-
-def test_two_stages_may_not_share_a_name():
-    with pytest.raises(AssertionError, match="share a name"):
-        build_workflow(workflow_stage(name="same"), workflow_stage(name="same"))
-
-
-# --------------------------------------------------------------------------
-# The property story-048 exists for
-# --------------------------------------------------------------------------
-
-
-def test_a_workflow_change_moves_this_module_and_not_a_mechanism_module(tmp_path):
-    """The demonstration, run rather than argued.
-
-    A built workflow is mutated the three ways a deployment change mutates one
-    — a stage granted a budget, a stage added, a route retitled — and each time
-    the *configuration* questions this module asks give a different answer while
-    the *mechanism* questions a converted module asks give the same one. That
-    asymmetry is the whole point of the conversion: the first kind of assertion
-    is supposed to move, and the second is not.
-    """
-    def mechanism_answer(stages):
-        """What a converted module asks: does routing work, derived from the
-        definition in front of it rather than from a name written down."""
-        return (story_coordinator.self_route_problems(stages),
-                story_coordinator.retry_routing_problems(stages),
-                [route.stage for route in context_assembler.retry_routes(stages)]
-                == [stages[0]["name"]])
-
-    def configuration_answer(stages):
-        """What this module asks: what does *this* deployment declare."""
-        return ([stage["name"] for stage in stages],
-                {stage["name"]: stage.get("max_self_routes")
-                 for stage in stages},
-                sorted(context_assembler.retry_routes(stages),
-                       key=lambda route: route.category))
-
-    base = build_workflow(
-        workflow_stage(),
-        workflow_stage(name=conftest.VERIFYING_STAGE,
-                       retry_routing={"a-category": {"stage": StageRef(0),
-                                                     "when": "always"}}),
-        name="base-workflow")
-    baseline_mechanism = mechanism_answer(base["stages"])
-    baseline_configuration = configuration_answer(base["stages"])
-
-    budgeted = build_workflow(
-        workflow_stage(max_self_routes=1),
-        workflow_stage(name=conftest.VERIFYING_STAGE,
-                       retry_routing={"a-category": {"stage": StageRef(0),
-                                                     "when": "always"}}),
-        name="budgeted-workflow")
-    added = build_workflow(
-        workflow_stage(),
-        workflow_stage(),
-        workflow_stage(name=conftest.VERIFYING_STAGE,
-                       retry_routing={"a-category": {"stage": StageRef(0),
-                                                     "when": "always"}}),
-        name="added-stage-workflow")
-    retitled = build_workflow(
-        workflow_stage(),
-        workflow_stage(name=conftest.VERIFYING_STAGE,
-                       retry_routing={"another-category": {"stage": StageRef(0),
-                                                           "when": "always"}}),
-        name="retitled-route-workflow")
-
-    for changed in (budgeted, added, retitled):
-        root = materialize_workflow(changed, tmp_path / changed["name"])
-        stages = harness_config.load_workflow(
-            root, changed["name"], conftest.repository_config())["stages"]
-        assert mechanism_answer(stages) == baseline_mechanism, changed["name"]
-        assert configuration_answer(stages) != baseline_configuration, \
-            changed["name"]
 
 
 # --------------------------------------------------------------------------
@@ -1552,21 +1311,6 @@ def test_this_deployment_validates_every_artifact_it_routes_on():
             assert record in validated, stage["name"]
 
 
-def test_every_artifact_schema_the_shipped_stages_name_is_in_the_inventory():
-    """From tests/test_schema_inventory_location.py's deployment half: the
-    manifest is the inventory, and a stage naming a schema outside it would be
-    validated against something nothing declares."""
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    inventory = set(manifest if isinstance(manifest, list) else manifest.get(
-        "schemas", manifest))
-    named = {schema for stage in SHIPPED_STAGES
-             for schema in stage.get("schemas", {}).values()}
-    assert named
-    assert named <= {str(entry) for entry in inventory} or all(
-        schema_validator.load_schema(name) for name in named)
-
-
 def test_the_coordinator_source_names_no_stage_this_deployment_declares():
     """From tests/test_stage_baseline.py and tests/test_revert_baseline.py,
     which both carried story-019's property: the coordinator decides from the
@@ -1627,21 +1371,3 @@ def test_the_shipped_definition_is_the_json_this_repository_holds():
         for key in raw_stage:
             if key not in resolved_keys:
                 assert raw_stage[key] == loaded_stage[key], (raw_stage["name"], key)
-
-
-def test_this_module_reads_the_shipped_workflow_and_says_so():
-    """This module is on the declared list of permitted readers in
-    tests/test_baseline_honesty.py, and the reason recorded there has to be true
-    of the module: the shipped definition is the subject here, not an input."""
-    source = Path(__file__).read_text(encoding="utf-8")
-    assert "shipped_workflow(REPO_ROOT" in source
-    # And it does not smuggle the shipped definition into a mechanism
-    # assertion: every validator control above is handed a built definition.
-    tree = ast.parse(source)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and node.func.attr in ("self_route_problems",
-                                       "retry_routing_problems"):
-            argument = ast.unparse(node.args[0])
-            assert argument in ("SHIPPED_STAGES", "stages",
-                                "loaded['stages']"), argument

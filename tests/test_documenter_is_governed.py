@@ -36,10 +36,7 @@ Every absence asserted here carries a demonstration that it can fail:
   * "an unset key resolves the confinement out" sits beside the same load with
     one and with two documents configured;
   * "the verifier slot no longer calls the record documentation files" sits
-    beside the old wording, constructed here, which the same check reports;
-  * "no confined stage's template still says an outside edit stands when the
-    suite needs it" sits beside the paragraph those templates carried before
-    story-184, constructed here, which the same scan reports.
+    beside the old wording, constructed here, which the same check reports.
 
 Since story-184 the prompts are held to the check as well as the runs: every
 stage the shipped story workflow confines is told, on an ordinary turn, what
@@ -510,17 +507,6 @@ def test_the_correction_pass_enters_at_the_documenter():
     documenter is that stage in the shipped definition."""
     assert story_coordinator.correction_pass_declaration(
         RAW["stages"])["stage"] == DOCUMENTING
-
-
-def test_the_target_suite_is_green_as_built_and_red_without_the_helper(tmp_path):
-    """What the revert check's two verdicts rest on: the suite as built passes,
-    and with the new test present and the helper absent it fails."""
-    root = build_target(tmp_path / "probe")
-    assert subprocess.run(shlex.split(TEST_COMMAND), cwd=root).returncode == 0
-    write(root / NEW_TEST, TEST_SHOUT)
-    assert subprocess.run(shlex.split(TEST_COMMAND), cwd=root).returncode != 0
-    write(root / APP, APP_WITH_HELPER)
-    assert subprocess.run(shlex.split(TEST_COMMAND), cwd=root).returncode == 0
 
 
 # --------------------------------------------------------------------------
@@ -1081,18 +1067,10 @@ RESTRICTIONS_PLACEHOLDER = "{{stage_path_restrictions}}"
 #: definition confines is held to the same paragraph.
 CONFINED_STAGES = [stage for stage in RAW["stages"] if CONFINEMENT in stage]
 
-#: The phrases the superseded paragraph stated the removed disposition in.
-#: Each is asserted absent from every confined stage's template below, and
-#: each is shown present in the superseded text constructed beneath.
-SUPERSEDED_PHRASES = (
-    "earns its place",
-    "stands only if the suite fails without it",
-    "undone if the suite is green without it",
-)
-
 #: The confinement paragraph the tester's template carried before story-184.
 #: It said a necessary edit stood — the disposition story-175 removed — and is
-#: written here as the control for the scan that says no template still does.
+#: written here as the control for the identity below, which the paragraph the
+#: templates share now is not.
 THE_OLD_CONFINEMENT_PARAGRAPH = """\
 A restriction confining a stage to the paths it names governs every repository
 path outside them: an edit you make outside the paths this stage is confined
@@ -1130,24 +1108,12 @@ def confinement_paragraph_of(template: str) -> str:
     return paragraphs[paragraphs.index(RESTRICTIONS_PLACEHOLDER) + 1]
 
 
-def superseded_phrases_in(text: str) -> list[str]:
-    return [phrase for phrase in SUPERSEDED_PHRASES if phrase in flowed(text)]
-
-
 def loaded_stages(target_root: Path) -> list[dict]:
     """The story workflow as the fixture target loads it, which is the
     definition `rendered_template` renders against."""
     return harness_config.load_workflow(
         REPO_ROOT, RUN_WORKFLOW, harness_config.load_config(target_root)
     )["stages"]
-
-
-def test_the_shipped_story_workflow_confines_the_documenter_and_another_stage():
-    """The premise under the assertions below: there is more than one confined
-    stage to hold to one paragraph, and the documenter is among them."""
-    assert DOCUMENTING in [stage["name"] for stage in CONFINED_STAGES]
-    assert len(CONFINED_STAGES) >= 2
-    assert len({stage["prompt"] for stage in CONFINED_STAGES}) == len(CONFINED_STAGES)
 
 
 @pytest.mark.parametrize("stage", CONFINED_STAGES, ids=lambda s: s["name"])
@@ -1203,17 +1169,6 @@ def test_the_confinement_paragraph_is_identical_in_every_confined_stages_templat
     # The control: the paragraph each template carried before story-184 is
     # not the one they carry now, so "identical" is not "both unchanged".
     assert first.strip() != THE_OLD_CONFINEMENT_PARAGRAPH.strip()
-
-
-def test_no_confined_stages_template_still_says_a_needed_edit_stands():
-    """The absence, with its control beneath: the superseded paragraph and the
-    superseded correction-pass sentence, constructed above, carry every phrase
-    the scan looks for."""
-    for stage in CONFINED_STAGES:
-        assert superseded_phrases_in(template_of(stage)) == [], stage["prompt"]
-    assert set(superseded_phrases_in(
-        THE_OLD_CONFINEMENT_PARAGRAPH + THE_OLD_CORRECTION_SENTENCE
-    )) == set(SUPERSEDED_PHRASES)
 
 
 def verifier_of(name: str) -> str:

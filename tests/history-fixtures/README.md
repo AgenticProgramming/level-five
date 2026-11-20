@@ -30,11 +30,10 @@ it is diffable, and a story that changes the regression set changes it visibly.
 `baseline` is the parent of the commit that added that story's validation file,
 and `endpoint` is that commit itself — exactly the two bounds
 `conftest.story_commit_range` resolves. A few names predate that shape:
-`test_story_0NN_validation.py.txt` are the four pre-repair sources story-015's
-module feeds back through its own scanner, `story-013-tree.json` carries the
-name and content digest of every file in `schemas/` and `tests/` at both ends of
-story-013's range, and `prompts-*.at-this-storys-baseline.md.txt` belong to the
-module whose own story is the newest.
+`story-013-tree.json` carries the name and content digest of every file in
+`schemas/` and `tests/` at both ends of story-013's range, and
+`prompts-*.at-this-storys-baseline.md.txt` belong to the module whose own story
+is the newest.
 
 ## Reading one
 

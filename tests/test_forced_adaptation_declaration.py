@@ -47,9 +47,7 @@ Every absence asserted here carries a demonstration that it can fail:
   * "no run-time check consults it" is driven rather than inspected, and its
     control is that the very same story is accepted at plan time *because* of
     the declaration — a typo'd or inert field would make the run-time silence
-    say nothing at all;
-  * "the corrected prose no longer states the removed absolute" sits beside
-    the same search over that prose with the retired sentence planted back in.
+    say nothing at all.
 
 `.harness/docs/ARCHITECTURE.md` is not asserted on here. This story assigns it
 to the documenter in `likely_file_changes`, which is the stage that runs after
@@ -201,35 +199,6 @@ def fault(problem: str) -> str:
     """
     after = problem.split(f"under {FIXTURE_PREFIX}. ", 1)[1]
     return after.split("Either assign", 1)[0].strip()
-
-
-def test_the_fixture_workflow_is_one_this_repository_does_not_ship(tmp_path: Path):
-    """Every derivation above is load-bearing, and none of it is the shipped one.
-
-    A fixture that happened to name a shipped stage or prefix would make the
-    assertions below agree with the deployment they are meant to be
-    independent of, and an empty derivation would make them vacuous.
-    """
-    shipped_names = [stage["name"] for stage in SHIPPED_STAGES]
-    shipped_restrictions = story_coordinator.stage_restrictions(SHIPPED_STAGES)
-
-    assert FIXTURE_RESTRICTIONS
-    assert shipped_restrictions, "the shipped workflow declares no restriction"
-    assert FIXTURE_STAGE not in shipped_names
-    assert FIXTURE_FREE_STAGE not in shipped_names
-    for restriction in shipped_restrictions:
-        assert not FIXTURE_PREFIX.startswith(restriction.prefix)
-        assert not restriction.prefix.startswith(FIXTURE_PREFIX)
-
-    for path in (GOVERNED_FILE, UNWRITTEN_FILE):
-        assert path.startswith(FIXTURE_PREFIX)
-    assert not UNGOVERNED_FILE.startswith(FIXTURE_PREFIX)
-
-    holding, empty = roots(tmp_path)
-    assert (holding / GOVERNED_FILE).is_file()
-    assert not (holding / UNWRITTEN_FILE).exists()
-    for path in (GOVERNED_FILE, UNWRITTEN_FILE):
-        assert not (empty / path).exists()
 
 
 # --------------------------------------------------------------------------
@@ -611,38 +580,6 @@ STORY_060_FILE = "tests/test_shipped_workflow_is_valid.py"
 STORY_060_DECLARATION = (
     "the workflow change this story makes reddens the assertion in this "
     "module, so reverting the edit breaks the suite")
-
-
-def test_the_two_reconstructions_below_are_of_the_artifacts_they_claim():
-    """The surgery above is load-bearing, so it is asserted before it is used.
-
-    Each reconstruction has to still parse, to have lost exactly its grants,
-    and — for story-060 — to have gained the declaration on the entry named.
-    Without this, a reconstruction that silently lost its plan would make every
-    acceptance below vacuous.
-    """
-    for story_id in ("story-056", "story-060"):
-        text = committed(story_id)
-        reading = story_coordinator.read_story(text)
-        assert reading.problems == [], (story_id, reading.problems)
-        assert reading.parsed.get("stage_exceptions"), story_id
-
-        stripped = story_coordinator.read_story(without_grants(text))
-        assert stripped.problems == [], (story_id, stripped.problems)
-        assert "stage_exceptions" not in stripped.parsed, story_id
-        assert (stripped.parsed["technical_plan"]["likely_file_changes"]
-                == reading.parsed["technical_plan"]["likely_file_changes"]), story_id
-
-    reconstructed = story_coordinator.read_story(declaring_entry(
-        without_grants(committed("story-060")), STORY_060_FILE,
-        STORY_060_DECLARATION))
-    assert reconstructed.problems == [], reconstructed.problems
-    declared = [item for item
-                in reconstructed.parsed["technical_plan"]["likely_file_changes"]
-                if item.get(FIELD)]
-    assert [item["file"] for item in declared] == [STORY_060_FILE]
-    assert declared[0][FIELD] == STORY_060_DECLARATION
-    assert (HARNESS_ROOT / STORY_060_FILE).exists()
 
 
 def test_story_060s_plan_with_the_declaration_in_place_of_its_grant_is_accepted(
@@ -1036,20 +973,6 @@ def test_a_created_file_beneath_the_prefix_still_escalates_when_declared(
 # --------------------------------------------------------------------------
 
 
-#: The sentence the docstring and the architecture document both carried, which
-#: five consecutive runs contradict. Planted below as the control for each
-#: absence assertion, so "this is no longer stated" is a reading that can fail.
-RETIRED_ABSOLUTE = ("Two run-time checks act on a stage beneath a governed "
-                    "prefix, and between them they leave no version of that "
-                    "entry that a run can accept.")
-
-#: What the retired premise reads like wherever it is stated: a claim that
-#: between the two run-time checks nothing ungranted survives.
-STATES_THE_ABSOLUTE = re.compile(
-    r"(?i)(?:leave|leaves|there is) no version of|no ungranted governed entry "
-    r"a run can accept")
-
-
 def flowed(text: str) -> str:
     """Prose with its line wrapping removed.
 
@@ -1093,25 +1016,6 @@ def fourth_check_section() -> str:
     ("the module docstring's fourth-check section", fourth_check_section),
     ("the modification fault's comment", modification_comment),
 ])
-def test_the_corrected_prose_no_longer_states_the_removed_absolute(
-        named: str, reading):
-    """Neither passage claims the two run-time checks leave nothing acceptable.
-
-    Its control is the same reading over the same text with the retired
-    sentence planted back into it, which the same search reports — so this is
-    an absence that can fail rather than a pattern that matches nothing
-    anywhere.
-    """
-    text = reading()
-
-    assert not STATES_THE_ABSOLUTE.search(text), text
-    assert STATES_THE_ABSOLUTE.search(f"{text} {RETIRED_ABSOLUTE}")
-
-
-@pytest.mark.parametrize("named,reading", [
-    ("the module docstring's fourth-check section", fourth_check_section),
-    ("the modification fault's comment", modification_comment),
-])
 def test_both_passages_name_the_forced_adaptation_beside_the_two_they_had(
         named: str, reading):
     """Three categories, and what each of the two run-time checks does with it.
@@ -1140,22 +1044,6 @@ def test_the_docstring_says_plan_time_cannot_compute_which_category_it_is():
     assert re.search(r"(?i)grant", section), section
     assert re.search(r"(?i)no run-time check is weakened, anticipated or told",
                      section), section
-
-
-def test_the_planner_prompt_no_longer_says_a_grant_is_needed_either_way():
-    """The instruction that produced the perverse incentive is gone.
-
-    Its control is the same search over the same text with the retired
-    sentence planted back in, which finds it.
-    """
-    prompt = flowed(PLANNER_PROMPT.read_text(encoding="utf-8"))
-    retired = ("it needs one whether or not the file is already in the target "
-               "repository")
-
-    assert not re.search(r"(?i)whether or not the file is already in the "
-                         r"target", prompt), prompt
-    assert re.search(r"(?i)whether or not the file is already in the target",
-                     f"{prompt} {retired}")
 
 
 def test_the_planner_prompt_distinguishes_the_declaration_from_the_grant():

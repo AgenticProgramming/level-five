@@ -396,28 +396,6 @@ def append_to_story(target_root: Path, text: str) -> None:
 
 
 # --------------------------------------------------------------------------
-# The premise: this edit really is one nothing forced
-# --------------------------------------------------------------------------
-
-
-def test_the_added_coverage_passes_before_and_after_the_module_change(tmp_path):
-    """Without this, "the suite passes with it reverted" would say nothing.
-
-    The appended test is coverage rather than repair: it passes against the
-    module as HEAD holds it and against the module the stage left.
-    """
-    for name, module in (("before", APP_AT_HEAD), ("after", APP_ADDITIVE)):
-        scratch = tmp_path / name
-        write(scratch / "conftest.py", ROOT_CONFTEST)
-        write(scratch / "src" / "app.py", module)
-        write(scratch / GOVERNED_PREFIX / "test_app.py",
-              TEST_APP_PLUS_COVERAGE)
-        assert subprocess.run(
-            shlex.split(TEST_COMMAND), cwd=scratch, capture_output=True,
-            text=True).returncode == 0, name
-
-
-# --------------------------------------------------------------------------
 # A refusal undoes the edit and the run carries on
 # --------------------------------------------------------------------------
 

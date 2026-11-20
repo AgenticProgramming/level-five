@@ -164,10 +164,19 @@ DECLARED_ENTRY = CORRECTION[ENTRY_KEY]
 DIVERTED_CATEGORIES = [category for category in ROUTES
                        if ROUTES[category]["stage"] != DECLARED_ENTRY]
 
+# The premise every entry assertion rests on: a pass entering at the verifier
+# would be no re-entry at all, and with fewer than two categories routed
+# elsewhere "enters at the declared stage" could not be told from "enters where
+# its category routes".
+assert DECLARED_ENTRY in STAGE_NAMES and DECLARED_ENTRY != VERIFYING, (
+    f"the correction pass enters at {DECLARED_ENTRY!r}, which is not a "
+    "non-verifying stage of this fixture")
+assert len(DIVERTED_CATEGORIES) > 1, (
+    f"only {DIVERTED_CATEGORIES} route somewhere other than the declared entry")
+
 #: A category the fixture deliberately does not declare, which is the whole of
-#: what makes it undeclared. Asserted rather than assumed, so a definition that
-#: grew this route would fail here rather than turning the escalation cases
-#: into routing cases nobody noticed.
+#: what makes it undeclared. A definition that grew this route would turn the
+#: escalation cases into routing cases, and they assert an escalation.
 UNDECLARED_CATEGORY = "a-category-this-workflow-does-not-declare"
 
 MAX_RETRIES = json.loads(
@@ -464,42 +473,6 @@ def retry_run(target_root, harness_root):
 def uncorrected_run(target_root, harness_root):
     """A passing verdict carrying no findings, under the declaring workflow."""
     return drive(target_root, harness_root, [PASS])
-
-
-# --------------------------------------------------------------------------
-# The fixture is what it claims to be
-# --------------------------------------------------------------------------
-
-
-def test_the_undeclared_category_really_is_undeclared():
-    """The premise the escalation cases rest on. If the fixture declared this
-    category they would be testing routing rather than refusal."""
-    assert UNDECLARED_CATEGORY not in ROUTES
-    assert set(ROUTES) == {BEHAVIOUR_CATEGORY, CHECKS_CATEGORY, RECORD_CATEGORY}
-
-
-def test_the_declared_entry_is_a_stage_the_fixture_defines():
-    """The premise every entry assertion rests on: the declaration names one of
-    the workflow's own stages, and it names one that is not the verifier — a
-    pass that re-entered there would run nothing before judging itself."""
-    assert DECLARED_ENTRY in STAGE_NAMES
-    assert DECLARED_ENTRY != VERIFYING
-
-
-def test_declared_categories_route_somewhere_other_than_the_declared_entry():
-    """The premise "declared rather than derived" rests on. If every category
-    routed where the declaration points, a run entering at the declared stage
-    would be indistinguishable from one entering at the category's route, and
-    the cases below would prove nothing.
-
-    More than one, so the claim is not carried by a single category, and each
-    named because a fixture that grew a route to the declared entry should fail
-    here rather than turn those cases silently vacuous.
-    """
-    assert len(DIVERTED_CATEGORIES) >= 2
-    for category in DIVERTED_CATEGORIES:
-        assert destination_of(category) != DECLARED_ENTRY, category
-    assert set(FINDING_FOR) == set(ROUTES)
 
 
 # --------------------------------------------------------------------------

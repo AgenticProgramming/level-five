@@ -67,16 +67,6 @@ REJECTING = ["no\n", "n\n", "later\n", "yep\n", "y n\n", "nope\n"]
 PLANNING_QUESTION = plan_approval.question(plan_mandate.RECORDED_BY)
 
 
-def test_the_answers_this_module_uses_are_what_they_claim_to_be():
-    """An empty answer that carried something, or a rejection spelled as an
-    approval, would let every case below pass for the wrong reason."""
-    assert all(empty.strip() == "" for empty in EMPTIES)
-    assert all(spelling.strip().lower() in plan_mandate.APPROVALS
-               for spelling in APPROVING)
-    assert all(reply.strip() and reply.strip().lower() not in plan_mandate.APPROVALS
-               for reply in REJECTING)
-
-
 # --------------------------------------------------------------------------
 # The reading
 # --------------------------------------------------------------------------

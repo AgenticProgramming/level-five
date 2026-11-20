@@ -119,18 +119,9 @@ assert REJECTS.strip().lower() not in plan_mandate.APPROVALS
 #: a read that returns nothing, which is the end of input.
 END_OF_INPUT = "\x04"
 
-#: A stage no workflow this repository ships defines; see the module docstring
-#: and the test below that holds it to that.
+#: A stage no workflow this repository ships defines; see the module docstring.
+#: The runs that expect it in their refusal fail if a workflow ever defines it.
 UNDEFINED_STAGE = "xyzzy-not-a-stage"
-
-
-def test_the_stage_that_stops_each_run_is_one_no_shipped_workflow_defines():
-    """Every case that stops a run this way depends on this."""
-    names = harness_config.workflow_names(HARNESS_ROOT)
-    assert PLANNED_WORKFLOW in names
-    for name in names:
-        stages = conftest.shipped_workflow(HARNESS_ROOT, name)["stages"]
-        assert UNDEFINED_STAGE not in [stage["name"] for stage in stages], name
 
 
 # --------------------------------------------------------------------------
@@ -402,21 +393,26 @@ SESSION_DESCRIPTION = "    A stand-in story written by the stub session.\n"
 
 
 def screened(story_id: str) -> str:
+    """The session's artifact with the longer opening and the gaps written in.
+
+    Refuses an opening the screen would show whole, and an artifact missing any
+    paragraph or gap: the absence of the later paragraphs from the screen would
+    pass on an artifact that never had them.
+    """
     text = artifact(story_id)
     assert SESSION_DESCRIPTION in text
     opening = "\n".join(f"    {paragraph}\n" for paragraph in PARAGRAPHS)
     gaps = "".join(f"  - {gap}\n" for gap in GAPS)
-    return text.replace(SESSION_DESCRIPTION, opening) \
+    written = text.replace(SESSION_DESCRIPTION, opening) \
         + f"\n{story_coordinator.GAPS_LEFT}:\n{gaps}"
-
-
-def test_the_screened_artifact_carries_more_opening_than_is_shown():
-    """The absence of the later paragraphs below would pass on an artifact
-    that never had them."""
-    text = screened("story-001")
-    assert UNSHOWN
+    assert UNSHOWN, (
+        "the shipped opening bound shows every paragraph this module writes, so "
+        "no case can observe a paragraph the screen leaves out")
     for paragraph in PARAGRAPHS + GAPS:
-        assert paragraph in text
+        assert paragraph in written, (
+            f"the screened artifact lost {paragraph!r}, so its absence from the "
+            "screen would say nothing about the screen")
+    return written
 
 
 TREES = ("the main checkout", "the planning worktree")

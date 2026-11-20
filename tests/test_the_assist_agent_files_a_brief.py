@@ -1151,14 +1151,6 @@ def test_bare_path_answers_what_it_answered_before(path, expected):
     assert inspection.bare_path(path) == expected
 
 
-def test_the_key_over_each_of_those_is_the_key_it_was():
-    """The reading that matters downstream: the same entry, not merely the same
-    mapping."""
-    for written, expected in COMPARED_OVER:
-        assert outbox.identity_key(inspection.identity(written)) \
-            == outbox.identity_key(identity_before(written, expected))
-
-
 def test_the_same_comparison_reports_an_identity_that_changed(tmp_path):
     """The control for the equalities above.
 

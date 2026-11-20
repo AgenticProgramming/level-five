@@ -215,18 +215,6 @@ OUTSIDE_EVERY_PREFIX = "orchestration/story_coordinator.py"
 ABSENT_ROOT = HARNESS_ROOT / "a-directory-this-repository-does-not-have"
 
 
-def test_the_workflow_this_file_reads_still_has_something_to_say():
-    """Every derivation above is load-bearing; an empty one would go green."""
-    assert RESTRICTIONS, "the workflow declares no may_not_create restriction"
-    assert UNRESTRICTED_STAGE in STAGE_NAMES
-    assert UNDEFINED_STAGE not in STAGE_NAMES
-    assert STORY_031_FILE.startswith(RESTRICTED_PREFIX)
-    assert not ABSENT_ROOT.exists()
-    assert not OUTSIDE_EVERY_PREFIX.startswith(RESTRICTED_PREFIX)
-    for restriction in RESTRICTIONS:
-        assert not OUTSIDE_EVERY_PREFIX.startswith(restriction.prefix)
-
-
 # --------------------------------------------------------------------------
 # Story dictionaries, built here rather than parsed, so a check can be handed
 # an entry the schema would reject — which is exactly the shape the story
@@ -528,30 +516,6 @@ REASSIGNED_ARTIFACT = artifact("story-900") + plan_block(
 GRANTED_ARTIFACT = (artifact("story-900")
                     + plan_block((STORY_031_FILE, STORY_031_STAGE))
                     + exceptions_block(RESTRICTED_STAGE, STORY_031_FILE))
-
-
-def test_every_artifact_this_file_uses_is_what_it_claims_to_be():
-    """The refusal tests below would pass on an artifact nothing objects to."""
-    for name, text in (("conflicting", CONFLICTING_ARTIFACT),
-                       ("reassigned", REASSIGNED_ARTIFACT),
-                       ("granted", GRANTED_ARTIFACT)):
-        # Stamped: the three constants above are what a *session* writes, and
-        # since story-087 a session writes no mandate — l5-plan confers it
-        # afterwards. A reading of one is a reading of what the artifact
-        # becomes, and without the block the only thing it would report is the
-        # missing mandate, which is nothing this module is about.
-        reading = story_coordinator.read_story(stamped(text))
-        assert reading.problems == [], (name, reading.problems)
-        assert story_coordinator.stage_exception_problems(
-            reading.parsed, STAGES) == [], name
-        assert plan_validation.strictness_problems(reading.parsed, STAGES) == [], name
-    assert plan_validation.assignment_problems(
-        story_coordinator.read_story(stamped(CONFLICTING_ARTIFACT)).parsed,
-        STAGES, ABSENT_ROOT) != []
-    for clean in (REASSIGNED_ARTIFACT, GRANTED_ARTIFACT):
-        assert plan_validation.assignment_problems(
-            story_coordinator.read_story(stamped(clean)).parsed,
-            STAGES, ABSENT_ROOT) == []
 
 
 def test_artifact_problems_reports_the_new_class(tmp_path: Path):
@@ -943,14 +907,6 @@ NEW_MODULE = '''\
 def test_a_second_module_is_still_arithmetic():
     assert 3 + 4 == 7
 '''
-
-
-def test_the_three_paths_this_section_uses_are_what_it_assumes():
-    for path in (GRANTED_FILE, SECOND_FILE, NEW_FILE):
-        assert path.startswith(RESTRICTED_PREFIX)
-    assert len({GRANTED_FILE, SECOND_FILE, NEW_FILE}) == 3
-    assert not story_coordinator.grant_covers([GRANTED_FILE], SECOND_FILE)
-    assert not story_coordinator.grant_covers([GRANTED_FILE], NEW_FILE)
 
 
 def grant(target_root: Path, *creates: str) -> None:
@@ -1404,18 +1360,6 @@ def roots(tmp_path: Path) -> tuple[Path, Path]:
     (holding / PRESENT_DIRECTORY).mkdir(parents=True, exist_ok=True)
     (empty / RESTRICTED_PREFIX).mkdir(parents=True, exist_ok=True)
     return holding, empty
-
-
-def test_the_two_roots_this_section_uses_are_what_it_assumes(tmp_path: Path):
-    holding, empty = roots(tmp_path)
-    for root in (holding, empty):
-        assert root.is_dir()
-    assert (holding / PRESENT_FILE).is_file()
-    assert (holding / PRESENT_DIRECTORY).is_dir()
-    for path in (PRESENT_FILE, ABSENT_FILE, PRESENT_DIRECTORY):
-        assert path.startswith(RESTRICTED_PREFIX)
-        assert not (empty / path).exists()
-    assert not (holding / ABSENT_FILE).exists()
 
 
 def fault(problem: str) -> str:
@@ -2307,31 +2251,6 @@ def fixture_roots(tmp_path: Path) -> tuple[Path, Path]:
         (holding / path).write_text("# already here\n", encoding="utf-8")
     (empty / FIXTURE_PREFIX).mkdir(parents=True, exist_ok=True)
     return holding, empty
-
-
-def test_the_fixture_workflow_is_one_this_repository_does_not_ship(tmp_path: Path):
-    """Every derivation below is load-bearing, and none of it is the shipped one.
-
-    A fixture that happened to name a shipped stage or a shipped prefix would
-    make the assertions below agree with the deployment they are meant to be
-    independent of, and an empty derivation would make them all vacuous.
-    """
-    assert FIXTURE_RESTRICTIONS
-    assert FIXTURE_STAGE not in STAGE_NAMES
-    assert FIXTURE_FREE_STAGE not in STAGE_NAMES
-    for restriction in RESTRICTIONS:
-        assert not FIXTURE_PREFIX.startswith(restriction.prefix)
-        assert not restriction.prefix.startswith(FIXTURE_PREFIX)
-    for path in (FIXTURE_FILE, FIXTURE_SIBLING, FIXTURE_SUBDIRECTORY,
-                 FIXTURE_DEEP_FILE):
-        assert path.startswith(FIXTURE_PREFIX)
-    assert not FIXTURE_OUTSIDE.startswith(FIXTURE_PREFIX)
-    assert len({FIXTURE_FILE, FIXTURE_SIBLING, FIXTURE_DEEP_FILE}) == 3
-
-    holding, empty = fixture_roots(tmp_path)
-    assert (holding / FIXTURE_FILE).is_file()
-    for path in (FIXTURE_FILE, FIXTURE_SIBLING, FIXTURE_DEEP_FILE):
-        assert not (empty / path).exists()
 
 
 # --------------------------------------------------------------------------

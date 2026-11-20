@@ -106,6 +106,12 @@ CAUSE = story_coordinator.INCOMPLETE_CHANGED_FILES
 #: name off the declaration rather than out of the coordinator.
 RECORD = "touched-files-probe.json"
 OTHER_RECORD = "other-touched-files-probe.json"
+assert RECORD not in COORDINATOR_SOURCE, (
+    f"{RECORD!r} occurs in the coordinator, so an omission reported against it "
+    f"need not have taken its name off the declaration")
+assert OTHER_RECORD not in COORDINATOR_SOURCE, (
+    f"{OTHER_RECORD!r} occurs in the coordinator, so an omission reported "
+    f"against it need not have taken its name off the declaration")
 
 #: Where the revert check's own record goes, likewise the fixture's name.
 REVERT_ARTIFACT = "revert-probe-result.json"
@@ -195,51 +201,6 @@ FAILED = {
                          "required_behavior": "the sample behavior exists"}],
     "unverified": [], "retry_recommended": True, "retry_target": RETRY_CATEGORY,
 }
-
-
-def test_the_definitions_this_module_builds_have_something_to_say():
-    """Every derivation above, stated so a change to the builder reddens here
-    rather than quietly emptying the cases below.
-
-    What this module needs is one stage that declares a record and a
-    bookkeeping budget, a second that declares a record and no bookkeeping
-    budget, a third that declares no record at all, and a verifier whose retry
-    route reaches the first — so that "held to it", "not held to it" and "held
-    to it under the other budget" are all reachable in one run.
-    """
-    stages = {stage["name"]: stage for stage in WORKFLOW["stages"]}
-    assert stages[SPLIT]["changed_files"] == RECORD
-    assert stages[UNSPLIT]["changed_files"] == OTHER_RECORD
-    assert "changed_files" not in stages[UNCHECKED]
-    assert "changed_files" not in stages[VERIFYING]
-
-    assert stages[SPLIT][story_coordinator.BOOKKEEPING_SELF_ROUTE_BUDGET_KEY] \
-        == BOOKKEEPING_BUDGET >= 2
-    assert story_coordinator.BOOKKEEPING_SELF_ROUTE_BUDGET_KEY \
-        not in stages[UNSPLIT]
-    assert stages[UNSPLIT][story_coordinator.SELF_ROUTE_BUDGET_KEY] \
-        == UNSPLIT_BUDGET
-    assert WORKFLOW["stages"][-1]["on_failure"]["retry_routing"][
-        RETRY_CATEGORY]["stage"] == SPLIT
-
-    # The governed variant differs from it in exactly the two declarations the
-    # three later checks read.
-    governed = GOVERNING["stages"][0]
-    assert governed["may_not_create"] == [GOVERNED_PREFIX]
-    assert governed["revert_check"]["result"] == REVERT_ARTIFACT
-    assert {k: v for k, v in governed.items()
-            if k not in ("may_not_create", "revert_check")} \
-        == WORKFLOW["stages"][0]
-
-
-def test_the_record_names_this_module_declares_are_names_the_harness_lacks():
-    """What makes "the check reads the record name off the declaration"
-    checkable: neither name appears in the coordinator, so an omission reported
-    against one of them was reported against a name the workflow supplied."""
-    assert RECORD not in COORDINATOR_SOURCE
-    assert OTHER_RECORD not in COORDINATOR_SOURCE
-    assert RECORD in json.dumps(WORKFLOW)
-    assert OTHER_RECORD in json.dumps(WORKFLOW)
 
 
 # --------------------------------------------------------------------------

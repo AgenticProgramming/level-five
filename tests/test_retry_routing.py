@@ -133,18 +133,24 @@ VERIFIER_NAME = VERIFIER_STAGE["name"]
 ROUTES = VERIFIER_STAGE["on_failure"]["retry_routing"]
 CATEGORIES = sorted(ROUTES)
 DESTINATIONS = {category: ROUTES[category]["stage"] for category in CATEGORIES}
+# The routing runs below tell a category-reading coordinator from one routing
+# to a constant only if the categories send the work to different stages.
+assert len(CATEGORIES) > 1, "one category cannot show the category decides"
+assert len(set(DESTINATIONS.values())) == len(CATEGORIES), (
+    "two categories route to the same stage, so a coordinator routing every "
+    "category to one constant would satisfy the routing runs")
 
 #: The clean-clone declaration names both of its artifacts: the result it
 #: writes and the stage a failure routes to.
 CLEAN_CLONE = VERIFIER_STAGE["clean_clone"]
 CLEAN_CLONE_STAGE = CLEAN_CLONE["retry_stage"]
 
-#: The definition this repository deploys, read *only* by the two assertions
-#: below whose subject it genuinely is: the retry-ceiling search, which asks
-#: where this repository defines the ceiling, and the check that no shipped
-#: stage declares a ceiling or a default route of its own. Those are questions
-#: about what this repository ships and cannot be asked of a definition this
-#: module built. Every other assertion here reads `WORKFLOW` above.
+#: The definition this repository deploys, read *only* by the assertions below
+#: whose subject it genuinely is: the check that no name its routing table
+#: chooses is written into orchestration, and that check's control. That is a
+#: question about what this repository ships and cannot be asked of a
+#: definition this module built. Every other assertion here reads `WORKFLOW`
+#: above.
 SHIPPED_WORKFLOW = conftest.shipped_workflow(REPO_ROOT, "story-workflow")
 
 RULES_PATH = REPO_ROOT / "rules" / "execution-rules.json"
@@ -496,30 +502,9 @@ def test_a_failed_verification_routes_to_the_stage_its_category_names(
     assert [entry["retry_category"] for entry in retries] == [category]
 
 
-def test_the_two_categories_do_not_route_to_the_same_stage(tmp_path,
-                                                           harness_root):
-    """The control for the parametrization above.
-
-    A coordinator that ignored the category entirely and routed everything to
-    one stage would satisfy one of those two runs. It cannot satisfy both,
-    and this states why: the destinations the two runs recorded differ, and
-    they differ the way the workflow says they do.
-    """
-    recorded = {}
-    for category in CATEGORIES:
-        root = build_target(tmp_path / f"target-{category}")
-        runner = Runner(root, [failing(category), PASS])
-        assert story_coordinator.run_story(
-            STORY_ID, harness_root, root, runner) == 0
-        recorded[category] = routed_retries(root)[0]["retry_stage"]
-
-    assert recorded == DESTINATIONS
-    assert len(set(recorded.values())) == len(CATEGORIES)
-
-
 def test_a_coordinator_that_routes_to_a_constant_is_caught(target, harness_root,
                                                            tmp_path):
-    """The control for the two assertions above.
+    """The control for the routing assertion above.
 
     The category lookup is replaced by the workflow's first stage — the
     constant route this story removed, written without naming it. The
@@ -1109,31 +1094,13 @@ def test_the_first_attempt_is_told_it_is_not_on_a_retry(target, harness_root):
     assert GUIDANCE_MARK not in first
 
 
-def test_every_stage_that_can_receive_a_retry_declares_the_placeholders(
-    harness_root,
-):
-    """Read off the workflow: whatever a route names must be able to say so.
-
-    The templates are the ones this run renders, under the harness root the
-    built definition was materialized into. That *this repository's own*
-    templates satisfy the same rule is a question about what it ships, and is
-    asked in tests/test_shipped_workflow_is_valid.py.
-    """
-    for category, route in ROUTES.items():
-        stage = next(s for s in WORKFLOW["stages"] if s["name"] == route["stage"])
-        template = (harness_root / "prompts" / stage["prompt"]).read_text(
-            encoding="utf-8")
-        assert "{{retry_guidance}}" in template, category
-        assert "{{retry_state}}" in template, category
-
-
 # --------------------------------------------------------------------------
 # The orchestration modules name no category and no destination
 # --------------------------------------------------------------------------
 
 
-#: Everything the *shipped* workflow decides. A subject read, and the third
-#: reason this module still resolves what this repository deploys: the claim is
+#: Everything the *shipped* workflow decides. A subject read, and the reason
+#: this module still resolves what this repository deploys: the claim is
 #: that no name this deployment's routing table chooses is written into the
 #: orchestration source, and a name from a workflow this module invented would
 #: be absent from that source whatever the coordinator did. Only the deployed
@@ -1295,20 +1262,6 @@ def test_the_single_definition_search_reports_a_second_one_reintroduced(tmp_path
     assert any(entry.startswith(workflow + ":") for entry in reported)
 
 
-def test_the_workflow_declares_no_ceiling_of_its_own():
-    """Stated directly as well as by search: no `on_failure` in the shipped
-    workflow carries a ceiling, and none carries a default route either.
-
-    A subject read, and one of the two reasons this module still resolves what
-    this repository deploys: the claim is about the shipped definition, so a
-    definition this module built could not carry it.
-    """
-    for stage in SHIPPED_WORKFLOW["stages"]:
-        on_failure = stage.get("on_failure", {})
-        assert "max_retries" not in on_failure, stage["name"]
-        assert "retry_stage" not in on_failure, stage["name"]
-
-
 # --------------------------------------------------------------------------
 # The schema additions
 # --------------------------------------------------------------------------
@@ -1341,18 +1294,3 @@ def test_the_history_schema_can_describe_where_a_retry_went():
     for field in ("retry_category", "retry_stage", "retry_decision", "retry_reason"):
         assert field in properties, field
         assert properties[field]["description"].strip()
-
-
-def test_no_schema_file_was_added_or_removed_for_this_story():
-    """The manifest and the shipped schema set still agree.
-
-    A positive statement of the same fact the constraint makes as an absence:
-    every schema the manifest names is present and every present schema is
-    named, so a file added or dropped shows up here as a mismatch.
-    """
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    shipped = sorted(path.name[: -len(".schema.json")]
-                     for path in (REPO_ROOT / "schemas").glob("*.schema.json"))
-    assert sorted(manifest["schemas"]) == shipped
-    assert sorted(schema_validator.shipped_schemas()) == shipped

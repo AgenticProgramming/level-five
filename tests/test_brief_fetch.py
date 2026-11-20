@@ -115,7 +115,6 @@ import pytest
 import conftest
 from test_filed_query import (  # noqa: F401 - shared fixtures and idioms
     ASKED,
-    CHILD_SLEEP_SECONDS,
     KILL_BOUND_SECONDS,
     KILL_CEILING_SECONDS,
     LONGER_THAN_ANY_BOUND,
@@ -209,16 +208,6 @@ def harness(tmp_path) -> Path:
     for name in (PLANNED_UNDER, ALSO_DEFINED):
         conftest.materialize_workflow(built_workflow(name), root)
     return root
-
-
-def test_the_built_root_holds_what_this_module_says_it_holds(harness):
-    """The derivation every refusal assertion below rests on: the root defines
-    two names and not the third, so "refused for a workflow with no
-    definition" is a fact about this root rather than about a name that
-    happens to be missing everywhere."""
-    assert set(harness_config.workflow_names(harness)) == {
-        PLANNED_UNDER, ALSO_DEFINED}
-    assert UNDEFINED_WORKFLOW not in harness_config.workflow_names(harness)
 
 
 # --------------------------------------------------------------------------

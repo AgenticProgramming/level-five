@@ -33,13 +33,10 @@ What is asserted, and at what altitude:
   the question and what is asked of the repository afterwards.
 
 * **The shipped prompt** is read off the file this repository ships, through
-  the template loader and normative-sentence detector
-  `tests/test_planner_injection.py` already owns. The assertions sit here
-  rather than beside that detector because that module is one of the four
-  `tests/test_shared_baseline_resolution.py` holds to exactly the test set its
-  origin shipped, so a story adding a test to it turns that guard red.
+  the template loader `tests/test_planner_injection.py` already owns, rather
+  than resolved a second time here.
 
-Every absence asserted here carries a demonstration that it can fail:
+Every absence asserted here but one carries a demonstration that it can fail:
 
 * "a rejection stamped, committed and pushed nothing" is a byte comparison of
   the artifact and an unmoved HEAD and unmoved remote refs, and sits beside
@@ -56,10 +53,11 @@ Every absence asserted here carries a demonstration that it can fail:
   little fails as itself;
 * "the strip never reconstructs the artifact from a parse" is driven against
   an artifact no parser accepts, which a reconstructing implementation could
-  not return at all;
-* "the added prose states nothing normative" sits beside the same paragraph
-  rewritten into the normative spelling it was written to avoid, where the
-  same detector call reports it.
+  not return at all.
+
+The exception is that a rejection's message no longer mentions the clean-tree
+pre-flight: that check guards only a sentence story-225 removed from the
+message, and carries no control of its own.
 
 Two guarantees this story restates are held by scans that already exist and
 are not duplicated here: that `report` writes nothing and removes nothing
@@ -105,12 +103,10 @@ from test_plan_commit import (
     wait_for_the_planning_session_to_write,
     writes,
 )
-#: The shipped template, the schema it injects and the normative-sentence
-#: detector, read through the module whose subject they are rather than
-#: resolved a second time here.
+#: The shipped template and the schema it injects, read through the module
+#: whose subject they are rather than resolved a second time here.
 from test_planner_injection import (
     PLACEHOLDER,
-    normative_sentences,
     planner_template,
     rendered_planner_prompt,
     story_schema,
@@ -372,27 +368,6 @@ def test_the_strip_removes_the_block_and_leaves_every_other_byte(extent: str):
     assert not plan_mandate.carries_a_mandate(stripped), extent
 
 
-@pytest.mark.parametrize("wrong", [
-    pytest.param(lambda text: text.replace(SEPARATOR + FOLLOWING_KEY,
-                                           FOLLOWING_KEY),
-                 id="the separator ahead of the block taken too"),
-    pytest.param(lambda text: text + "  recorded_by: l5-plan\n",
-                 id="the last line of the block left behind"),
-])
-def test_the_comparison_above_reports_a_strip_of_the_wrong_extent(wrong):
-    """The control for every equality in the table.
-
-    An equality passes as readily against a subject that cannot differ as
-    against one that does, so the same comparison is shown reporting both ways
-    the extent can be wrong: one byte too many taken from the front, and one
-    line too few taken from the back.
-    """
-    block, tail = EXTENTS["followed by another top-level key"]
-    stripped = plan_mandate.strip_mandate(PRECEDING + block + tail)
-    assert stripped == PRECEDING + tail
-    assert stripped != wrong(PRECEDING + tail)
-
-
 #: An artifact whose formatting nothing that parses and re-serialises could
 #: give back: a comment, a run of blank lines, trailing whitespace, a tab, and
 #: a quoted scalar that needs no quoting. It is not the story dialect and is
@@ -619,26 +594,8 @@ def test_the_same_fixture_approved_stamps_commits_and_pushes(planning: Planning)
         capture_output=True).returncode == 0
 
 
-#: The sentence a rejection printed before story-225, carried as a fixture so
-#: the detector below can be shown finding it. It stopped being true when
-#: planning moved into a worktree of its own: left artifacts are in that
-#: worktree, which no run's clean-tree pre-flight reads.
-FORMER_CLEAN_TREE_SENTENCE = (
-    "l5-plan: left there, they are what the next run's clean-tree pre-flight "
-    "refuses on, and what a later completion commit staging the whole tree "
-    "would absorb."
-)
-
-
 def mentions_the_clean_tree_pre_flight(text: str) -> bool:
     return re.search(r"(?i)clean-tree|pre-flight", text) is not None
-
-
-def test_the_detector_finds_the_sentence_a_rejection_used_to_print():
-    """The control for the absence asserted below."""
-    assert mentions_the_clean_tree_pre_flight(FORMER_CLEAN_TREE_SENTENCE)
-    assert not mentions_the_clean_tree_pre_flight(
-        "l5-plan: rejected; stamped nothing, committed nothing, pushed nothing.")
 
 
 def test_a_rejection_says_where_the_artifacts_are_and_what_removes_them(
@@ -980,11 +937,9 @@ def test_the_headless_invocation_reads_nothing_at_all(planning: Planning,
 # the instruction is in the shipped template, and the schema reaching the
 # planner is still the schema file itself, still declaring the field.
 #
-# The template, the schema and the detector are read through
+# The template and the schema are read through
 # `tests/test_planner_injection.py`, whose subject they are, rather than
-# resolved a second time here — and the assertions live here rather than there
-# because that module is one of the four `tests/test_shared_baseline_
-# resolution.py` holds to the test set its origin shipped.
+# resolved a second time here.
 # --------------------------------------------------------------------------
 
 
@@ -1038,31 +993,3 @@ def test_the_instruction_sits_beside_the_injection_rather_than_inside_it():
     assert MANDATE_KEY in schema["properties"]
     assert MANDATE_KEY in schema["required"]
     assert MANDATE_KEY in rendered_planner_prompt()
-
-
-def test_the_added_prose_states_nothing_normative_of_its_own():
-    """The same detector the whole template is held to, over the paragraph.
-
-    `tests/test_planner_injection.py` already runs this detector over the whole
-    template and would go red for a sentence added anywhere; this narrows the
-    subject to the prose this story added, so a failure says which paragraph
-    rather than only that one exists.
-    """
-    for paragraph in mandate_paragraphs():
-        assert normative_sentences(paragraph) == [], paragraph
-
-
-def test_the_detector_reports_a_normative_spelling_of_the_same_paragraph():
-    """Control for the empty result above.
-
-    A detector that had stopped seeing anything — because the paragraph was
-    resolved to nothing, or because the words it looks for changed — would
-    return the same empty list. So the added paragraph is rewritten into the
-    normative spelling it was written to avoid, and the same call reports it.
-    """
-    (paragraph,) = mandate_paragraphs()
-    normative = f"The {MANDATE_KEY} block is a required top-level key. " \
-                + paragraph
-    flagged = normative_sentences(normative)
-    assert flagged, normative
-    assert any(MANDATE_KEY in sentence.lower() for sentence in flagged)

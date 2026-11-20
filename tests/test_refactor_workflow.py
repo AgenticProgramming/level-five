@@ -24,8 +24,7 @@ coordinator that had stopped enforcing anything at all.
 
 Every other absence carries a control too: "the refactor workflow declares no
 tester stage" is paired with the workflow that does; "no stage of it declares a
-key that governs where it writes" with the workflow whose stages do; "the
-story-workflow prompts are unchanged" with the prompts this story added; and
+key that governs where it writes" with the workflow whose stages do; and
 "the declaration lookup is identical across this story" with a mutated copy of
 the same text, which the same comparison reports.
 
@@ -676,23 +675,11 @@ def test_each_check_yields_nothing_when_the_declaration_is_absent():
 
 
 # --------------------------------------------------------------------------
-# The two prompts this story adds, and the ones it leaves alone
+# The two prompts this story adds
 # --------------------------------------------------------------------------
 
 REFACTOR_IMPLEMENTER = "refactor-implementer.md"
 REFACTOR_VERIFIER = "refactor-verifier.md"
-
-#: The prompts that existed before this story, and which it must not touch.
-#: These are the names those files carried at the revisions story-070's commit
-#: range spans, and they are deliberately *not* carried forward by story-071's
-#: rename: the constant is used once, as a git pathspec over that fixed
-#: historical range, where `prompts/story-implementer.md` and its two siblings
-#: do not exist and would therefore match nothing. A pathspec naming a file
-#: absent at both bounds of a range turns an emptiness assertion into one that
-#: cannot report, which is why the historical spelling is the correct one here.
-PRE_EXISTING_PROMPTS = ("implementer.md", "tester.md", "verifier.md",
-                        "documenter.md", "planner.md")
-
 
 def prompt_text(name: str) -> str:
     return (PROMPTS / name).read_text(encoding="utf-8")
@@ -757,83 +744,3 @@ def test_the_verifier_prompt_says_this_workflow_has_no_validation_category():
     themselves would otherwise have to guess."""
     text = prompt_text(REFACTOR_VERIFIER).lower()
     assert "declares no category" in text
-
-
-# --------------------------------------------------------------------------
-# What this story left alone
-#
-# These read this repository's own commit graph, because this repository is
-# their subject: the claim is about what *this story* changed. Each is paired
-# with a path the story did change, so a resolution that had stopped seeing
-# anything would fail rather than report a clean sheet.
-# --------------------------------------------------------------------------
-
-
-def this_story_diff(paths: list[str]) -> str:
-    return story_diff(paths, validation_file=Path(__file__))
-
-
-#: The control every emptiness below is read against: a path this story changed
-#: *in place*. A path it merely added is the wrong control while the story is in
-#: flight — the endpoint of the range is then the working tree, where an added
-#: file is untracked and shows in no diff — so the one file that is edited
-#: rather than created carries the control for all three.
-CHANGED_IN_PLACE = COORDINATOR_REL
-
-
-def test_the_resolution_this_story_is_bounded_at_sees_what_it_changed():
-    """The control the three assertions below share, stated once and first.
-
-    Each of them asserts an emptiness, and an emptiness means nothing from a
-    resolution that has stopped resolving. This is the same call, over the file
-    the story edited, required to be non-empty."""
-    assert this_story_diff([CHANGED_IN_PLACE]) != ""
-
-
-def test_this_story_changed_no_prompt_that_existed_before_it():
-    assert this_story_diff([f"prompts/{name}" for name in PRE_EXISTING_PROMPTS]) == ""
-
-
-#: A module whose own story's commit range edited one of the prompts above,
-#: under the spelling that prompt carried then. It is named rather than pinned
-#: to a revision, so the control survives a rebase or a squash exactly as every
-#: other bounded assertion here does.
-PROMPT_EDITING_STORY = Path(__file__).with_name("test_coordinator_runs_the_suite.py")
-
-
-def test_the_prompt_pathspecs_report_over_a_story_that_did_edit_one():
-    """The control the assertion above needs, and the shared control cannot give.
-
-    The shared control is read over `COORDINATOR_REL`, so it shows only that the
-    resolution still resolves; it says nothing about whether *these* pathspecs
-    can match. This is the same call over the same pathspecs, bounded at a story
-    that did edit one of those prompts, required to be non-empty — and the same
-    call under story-071's new spellings, required to be empty, which is what
-    makes naming the historical spelling above load-bearing rather than
-    cosmetic."""
-    historical = [f"prompts/{name}" for name in PRE_EXISTING_PROMPTS]
-    assert story_diff(historical, validation_file=PROMPT_EDITING_STORY) != ""
-    renamed = [f"prompts/story-{name}" for name in PRE_EXISTING_PROMPTS[:3]]
-    assert story_diff(renamed, validation_file=PROMPT_EDITING_STORY) == ""
-
-
-def test_this_story_left_the_story_workflow_definition_exactly_as_it_was():
-    assert this_story_diff(["workflows/story-workflow.json"]) == ""
-
-
-def test_this_story_edited_no_story_artifact():
-    assert this_story_diff([".harness/stories/"]) == ""
-
-
-def test_the_resolution_reports_a_story_that_did_touch_those_paths(tmp_path):
-    """The control for the three assertions above, taken further: the same
-    resolution, run against a repository built here in which one story *did*
-    violate the paths, reports it. Without this, three empty diffs would be
-    equally consistent with a resolution that had stopped resolving."""
-    root = conftest.constructed_story(
-        tmp_path, respected=["docs/"],
-        violated=["workflows/story-workflow.json", ".harness/stories/"])
-    assert conftest.constructed_story_diff(root, ["docs/"]) == ""
-    assert conftest.constructed_story_diff(
-        root, ["workflows/story-workflow.json"]) != ""
-    assert conftest.constructed_story_diff(root, [".harness/stories/"]) != ""

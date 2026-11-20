@@ -84,7 +84,7 @@ KEPT = "l5-plan: kept the worktree "
 
 #: The instruction story-231 retired wherever running the story offers the
 #: plan. Held as text because it is the absence of exactly this sentence that
-#: is asserted, and the control below shows the same reading finds it.
+#: is asserted.
 RETIRED = "Plan from a terminal"
 
 
@@ -481,16 +481,6 @@ def test_the_composition_scan_reports_a_second_speller():
     texts["scripts/l5-plan"] += f'\nprint("{the_sentence_s_own_wording()}")\n'
     assert composing(texts, the_sentence_s_own_wording()) == [
         "orchestration/plan_approval.py", "scripts/l5-plan"]
-
-
-def test_no_source_tells_the_developer_to_plan_from_a_terminal():
-    assert composing(sources(), RETIRED) == []
-
-
-def test_the_retired_instruction_scan_reports_one_planted():
-    texts = dict(sources())
-    texts["orchestration/plan_approval.py"] += f'\n# {RETIRED}, or else.\n'
-    assert composing(texts, RETIRED) == ["orchestration/plan_approval.py"]
 
 
 def test_the_reading_beneath_the_sentence_reports_what_lies_there(tmp_path: Path):

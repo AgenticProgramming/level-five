@@ -219,6 +219,21 @@ INVENTED_NAMES = [kind[NAME] for kind in INVENTED_KINDS]
 INVENTED_DEFECTS = [kind[NAME] for kind in INVENTED_KINDS if kind[DEFECT]]
 INVENTED_OTHERS = [kind[NAME] for kind in INVENTED_KINDS if not kind[DEFECT]]
 
+# What every reader assertion here, and in the modules importing this
+# vocabulary, rests on: a shipped kind among the invented ones would let a
+# reader keeping its own list pass, a sorted list would let a reader that sorts
+# pass, and a list without both defects and non-defects would let a reader
+# that ignores the marker pass.
+assert not set(INVENTED_NAMES) & set(SHIPPED_NAMES), (
+    "an invented kind is one this repository ships, so a shipped kind accepted "
+    "under the invented vocabulary could be a reader that never read it")
+assert INVENTED_NAMES != sorted(INVENTED_NAMES), (
+    "the invented kinds are in sorted order, so a reader that sorts them would "
+    "look like one keeping the vocabulary's order")
+assert INVENTED_DEFECTS and INVENTED_OTHERS, (
+    "the invented kinds lack a defect or a non-defect, so a reader ignoring the "
+    "defect marker could not be told apart from one reading it")
+
 
 def vocabulary_path(root: Path) -> Path:
     return root / "schemas" / f"{VOCABULARY}{SUFFIX}"
@@ -249,18 +264,6 @@ def harness_declaring(tmp_path: Path, kinds=INVENTED_KINDS, *,
 @pytest.fixture
 def invented_root(tmp_path) -> Path:
     return harness_declaring(tmp_path)
-
-
-def test_the_built_root_declares_the_invented_kinds_and_none_shipped(
-        invented_root):
-    """What every reader assertion below rests on: the root's vocabulary is
-    this module's, and holds none of the kinds this repository ships, so a
-    shipped kind accepted there is a reader that did not read it."""
-    loaded = schema_validator.load_vocabulary(VOCABULARY, invented_root)
-    assert [kind[NAME] for kind in loaded] == INVENTED_NAMES
-    assert not set(INVENTED_NAMES) & set(SHIPPED_NAMES)
-    assert INVENTED_NAMES != sorted(INVENTED_NAMES)
-    assert INVENTED_DEFECTS and INVENTED_OTHERS
 
 
 # ==========================================================================

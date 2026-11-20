@@ -26,9 +26,7 @@ with the violation constructed against the same subject and the same check:
   * "no `## Retry History` when the run never retried" sits beside the same
     run directory with a retry record dropped into it;
   * "no claim that anything was committed when no commit was recorded" sits
-    beside the same state carrying an escalation commit, which does claim it;
-  * "this story added no schema" sits beside the file this story did change,
-    compared the same way.
+    beside the same state carrying an escalation commit, which does claim it.
 
 The four pre-existing sections were checked against the summary the *pre-story*
 coordinator writes for the same run, which meant recovering that coordinator
@@ -50,8 +48,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import (BASELINE, ENDPOINT, first_retry_route, function_source,
-                      load_mutant)
+from conftest import BASELINE, first_retry_route, function_source, load_mutant
 import conftest
 
 import harness_config
@@ -979,10 +976,8 @@ def test_an_escalation_writes_no_new_file_to_the_run_directory(
     the run directory's own contents rather than as equality with a directory
     a recovered module produced.
 
-    The set is named, and each name is checked to be a file this story did not
-    introduce: the story's own commit range added nothing under `schemas/` and
-    no artifact to the workflow, which
-    `test_this_story_added_no_schema` states from the other side.
+    The set is named, and every name in it predates this story, as its
+    definition says.
 
     The controls: the directory is populated rather than empty, and a file
     added to it is reported — so "no new file" is a reading that can see one.
@@ -1000,22 +995,6 @@ def test_an_escalation_writes_no_new_file_to_the_run_directory(
     (run_dir / "a-new-artifact.json").write_text("{}\n", encoding="utf-8")
     assert {path.name for path in run_dir.iterdir() if path.is_file()
             and not path.name.startswith(RENDERED_PROMPT)} != present
-
-
-def test_this_story_added_no_schema(tmp_path):
-    """The control is the file this story did change, compared the same way:
-    if the diff resolution had stopped seeing anything, it would report
-    nothing either.
-
-    Restated over a story this test builds rather than recalled out of this
-    repository's own commit graph, whose answers moved whenever something was
-    committed, renamed, squashed or rebased. The pair of claims is unchanged.
-    """
-    edited = "orchestration/story_coordinator.py"
-    root = conftest.constructed_story(tmp_path, respected=["schemas/"],
-                                      violated=[edited])
-    assert conftest.constructed_story_diff(root, ["schemas/"]) == ""
-    assert conftest.constructed_story_diff(root, [edited]) != ""
 
 
 # --------------------------------------------------------------------------

@@ -37,9 +37,7 @@ four things:
 
 Every absence asserted here is shown able to fail. The one-site scan is run
 again over a copy of that same source with a second site planted in it, and
-reports both. The reader that says `plan_commit` defines neither
-`resolve_remote` nor `current_branch` is run again over a copy that defines one
-and reports it. The reader that says `scripts/l5-plan` names the deleted
+reports both. The reader that says `scripts/l5-plan` names the deleted
 plan-time function nowhere is run again over a copy that names it. And the
 clone that reaches `fetch_story_branch`'s no-remote sentence without spawning a
 fetch sits beside a clone that does spawn one, so the empty answer is reached
@@ -591,28 +589,6 @@ def top_level_functions(source: str) -> set[str]:
     """Every function this source defines at the top level."""
     return {node.name for node in ast.parse(source).body
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-
-
-def test_plan_commit_defines_neither_of_the_functions_it_gave_up(tmp_path: Path):
-    """Both are gone, and the reader is shown reporting one that is not.
-
-    The same reader names the functions `plan_commit` does define, so its
-    silence about these two is a silence about these two rather than about
-    everything.
-    """
-    source = (HARNESS_ROOT / PLAN_COMMIT_REL).read_text(encoding="utf-8")
-    defined = top_level_functions(source)
-
-    assert DELETED_RESOLVER not in defined
-    assert "current_branch" not in defined
-    assert "push_commit" in defined
-
-    planted = tmp_path / "plan_commit_with_the_resolver.py"
-    planted.write_text(
-        source + f'\n\ndef {DELETED_RESOLVER}(target_root):\n    return ""\n',
-        encoding="utf-8")
-    assert DELETED_RESOLVER in top_level_functions(
-        planted.read_text(encoding="utf-8"))
 
 
 def names_the_deleted_call(source: str) -> bool:

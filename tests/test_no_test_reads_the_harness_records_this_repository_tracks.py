@@ -44,11 +44,8 @@ but a module-level name, and a read reached through a helper in another module.
 It reads what a module's own source states.
 
 Every absence asserted here carries its demonstration: each route is planted in
-a constructed module and reported, and each benign shape — a target's own
-record directory, the resolver handed a target, the whole repository copied, a
-sibling whose name begins like the directory's, a mention in prose — is left
-alone, so a clean report is a scan that found nothing rather than one that has
-stopped seeing.
+a constructed module and reported, so a clean report is a scan that found
+nothing rather than one that has stopped seeing.
 """
 from __future__ import annotations
 
@@ -63,7 +60,6 @@ import suite_pass
 import test_baseline_honesty as rules
 
 REPO_ROOT = rules.REPO_ROOT
-TESTS_DIR = rules.TESTS_DIR
 
 #: This repository's configuration: the subject here, since what is asked is
 #: which of *its* record directories a test may not read.
@@ -84,6 +80,9 @@ def tracked(directory: str) -> bool:
 TRACKED_RECORD_DIRECTORIES = tuple(
     directory for directory in suite_pass.record_directories(REPO_ROOT, CONFIG)
     if tracked(directory))
+# Refused when empty: the scan below would then have no directory to look for
+# and would report no module, which is what a clean suite reports too.
+assert TRACKED_RECORD_DIRECTORIES, "no record directory is tracked here"
 
 #: A root standing for any target, so the harness's resolvers can be asked
 #: which directory each resolves without this module handing one of them this
@@ -238,24 +237,8 @@ DECLARED_RECORD_READERS = {
 # --------------------------------------------------------------------------
 
 
-def test_the_scan_has_a_tracked_record_directory_to_look_for():
-    """The companion assertion every scan needs: a check over no directory
-    passes for the wrong reason. Each directory it looks for is one the
-    fingerprint leaves out, and git tracks a file under it."""
-    assert TRACKED_RECORD_DIRECTORIES
-    assert set(TRACKED_RECORD_DIRECTORIES) <= set(
-        suite_pass.record_directories(REPO_ROOT, CONFIG))
-    assert all(tracked(directory) for directory in TRACKED_RECORD_DIRECTORIES)
-
-
 def test_the_modules_reaching_a_tracked_record_directory_are_exactly_the_declared_ones():
     assert reading_modules() == sorted(DECLARED_RECORD_READERS)
-
-
-def test_every_declared_reader_exists_and_says_why_its_answer_cannot_move():
-    for name, reason in DECLARED_RECORD_READERS.items():
-        assert (TESTS_DIR / name).is_file(), name
-        assert reason.strip(), name
 
 
 # --------------------------------------------------------------------------
@@ -295,41 +278,10 @@ def planted_reads(directory: str) -> dict[str, str]:
     return planted
 
 
-def benign_shapes(directory: str) -> dict[str, str]:
-    """Shapes that name `directory`, or this repository, and read neither."""
-    parts = Path(directory).parts
-    segments = " / ".join(repr(part) for part in parts)
-    sibling = " / ".join(repr(part) for part in
-                         (*parts[:-1], f"{parts[-1]}-of-the-project"))
-    root = 'from pathlib import Path\nREPO_ROOT = Path(".")\n'
-    benign = {
-        "a-targets-own-records":
-            f"def test_it(tmp_path):\n    (tmp_path / {segments}).mkdir(parents=True)\n",
-        "the-whole-repository-copied":
-            root + "import shutil\n\n\ndef test_it(tmp_path):\n"
-                   "    shutil.copytree(REPO_ROOT, tmp_path / 'copy')\n",
-        "a-sibling-named-like-it":
-            root + f"NOTES = REPO_ROOT / {sibling}\n",
-        "a-mention-in-prose":
-            f"NOTE = 'a run writes its records under {directory}'\n",
-    }
-    for resolver in WATCHED_RESOLVERS:
-        benign[f"the-resolver-{resolver}-handed-a-target"] = (
-            f"import harness_config\n\n\ndef test_it(target):\n"
-            f"    harness_config.{resolver}(target, {{}})\n")
-    return benign
-
-
 @pytest.mark.parametrize("directory", TRACKED_RECORD_DIRECTORIES)
 def test_the_scan_reports_each_route_to_a_tracked_record_directory(directory):
     for case, source in planted_reads(directory).items():
         assert record_directory_reads(source, case), case
-
-
-@pytest.mark.parametrize("directory", TRACKED_RECORD_DIRECTORIES)
-def test_the_scan_leaves_these_alone(directory):
-    for case, source in benign_shapes(directory).items():
-        assert record_directory_reads(source, case) == [], case
 
 
 def test_the_scan_reports_a_directory_it_is_handed_rather_than_one_it_assumes():

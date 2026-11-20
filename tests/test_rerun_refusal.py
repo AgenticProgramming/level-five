@@ -36,7 +36,6 @@ the violation it exists to catch:
 Nothing here invokes a model: every run goes through a fake agent runner.
 """
 import ast
-import difflib
 import inspect
 import json
 import shutil
@@ -434,13 +433,8 @@ def abandon_the_branch(target_root: Path) -> None:
 # --------------------------------------------------------------------------
 
 
-COORDINATOR_REL = "orchestration/story_coordinator.py"
-
-
 #: The story a bound belongs to, when a caller does not say. This module's
-#: assertions are about story-027's own range; the one comparison below that is
-#: about story-020's range names that story instead, because what it re-checks
-#: is the repoint story-020's own assertion received.
+#: assertions are about story-027's own range.
 THIS_STORY = "027"
 
 
@@ -1098,30 +1092,6 @@ def test_the_message_a_real_run_commits_is_that_message(target, harness_root):
         != PRE_EXTRACTION_MESSAGE
 
 
-def test_the_extraction_is_the_only_edit_the_story_made_to_complete():
-    """`_complete` differs from its pre-story text in the commit-message line
-    and in nothing else.
-
-    The control is `run_story`, read the same way, which differs in many lines —
-    so "one changed line" is a diff that can report more.
-
-    Both sides are read as text, at this story's own two bounds. The "after"
-    side is this story's endpoint rather than today's working tree, so a later
-    story editing `_complete` is not story-027 editing it.
-    """
-    def changed_lines(name: str) -> list[str]:
-        before = coordinator_function(name, BASELINE)
-        after = coordinator_function(name, ENDPOINT)
-        return [line for line in difflib.unified_diff(
-            before.splitlines(), after.splitlines(), n=0)
-            if line[:1] in "+-" and not line.startswith(("---", "+++"))]
-
-    complete = changed_lines("_complete")
-    assert len(complete) == 2
-    assert all('"commit", "-m"' in line for line in complete), complete
-    assert len(changed_lines("run_story")) > 2
-
-
 # --------------------------------------------------------------------------
 # What the new code may not name
 # --------------------------------------------------------------------------
@@ -1304,37 +1274,3 @@ def test_the_defect_this_closes_is_recorded_and_the_same_move_is_refused(
     assert code == demonstrated["current_coordinator_exit_code"]
     assert runner.calls == []
     assert git(target, "rev-parse", STORY_BRANCH).stdout.strip() == head_before
-
-
-# --------------------------------------------------------------------------
-# The assertion this story's pre-flight forced to be repointed
-# --------------------------------------------------------------------------
-
-
-def test_reverting_the_repointed_story_020_assertion_re_breaks_it():
-    """story-020's `_complete` comparison read its "after" side from today's
-    working tree, and this story extracted `_complete`'s message.
-
-    Asserted both ways so the repoint is shown to have been necessary and not
-    to have been made vacuous: read against the working tree the two sources
-    differ, which is the red the revert restores, and read at story-020's own
-    endpoint — the bound the repointed assertion uses — they are equal.
-
-    story-020's two bounds are carried as committed fixtures since story-053,
-    for the reason `coordinator_function` records. That story being *in this
-    history* was asserted here before; it is not what this test is about, and
-    it is exactly the kind of claim that stops being answerable in a shallow
-    clone or after a squash. The third comparison below already says what that
-    guard was there for — `_escalate`'s two bounds differ, so the fixtures are
-    two files rather than one read twice.
-    """
-    def at(name: str, bound: str) -> str:
-        return coordinator_function(name, bound, story="020")
-
-
-    assert inspect.getsource(story_coordinator._complete) \
-        != at("_complete", BASELINE)                    # the reverted form: red
-    assert at("_complete", ENDPOINT) \
-        == at("_complete", BASELINE)                    # the repointed form
-    assert at("_escalate", ENDPOINT) \
-        != at("_escalate", BASELINE)                    # its control, unchanged

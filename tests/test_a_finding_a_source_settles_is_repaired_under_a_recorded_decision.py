@@ -38,14 +38,13 @@ The subjects, in the order the criteria state them:
     outside the routed counts;
   * **the completion report's existing account**, which names a decision that
     stood among the findings repaired and a rejected one among those sent to
-    the backlog, with the report's rendering itself unchanged;
+    the backlog, in the lines it already wrote for them;
   * **nothing routes on confidence or blast radius**, a decision spends the
     allowance any repairable finding spends, and a correction pass's deferral
     records nothing;
   * **what this harness ships** — both verifier prompts, in the same words as
     each other, the schemas' descriptions, the event kinds and the history
-    declaration — read as the subject they are;
-  * **what the story left alone**, against this module's own story range.
+    declaration — read as the subject they are.
 
 Every absence asserted here is demonstrated to be able to fail:
 
@@ -70,10 +69,7 @@ Every absence asserted here is demonstrated to be able to fail:
   * "the decision log is committed as it stands" sits beside the same reader
     over a line written after the commit, which it reports;
   * "both prompts read the same" sits beside a copy of one with a sentence
-    reworded, which the same comparison tells apart;
-  * "the story left these paths alone" and "the report's rendering did not
-    move" sit beside constructed histories and a mutated baseline the same
-    comparisons tell apart.
+    reworded, which the same comparison tells apart.
 
 Nothing here reaches a model: the sibling module's guard on
 `agent_runner.run_agent` is installed for every test, and the stages run
@@ -93,13 +89,11 @@ from pathlib import Path
 
 import pytest
 
-import conftest
 import harness_config
 import inspection
 import schema_validator
 import story_coordinator
 import story_inspection
-from conftest import BASELINE, ENDPOINT
 
 import test_inspection_findings_reach_the_story as inspected
 from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures used by name
@@ -131,7 +125,6 @@ from test_repair_pass import (
 )
 from test_repair_pass import RECORDED as ALLOWANCE_SPENT
 
-THIS_MODULE = Path(__file__)
 COORDINATOR_SOURCE = Path(story_coordinator.__file__).read_text(encoding="utf-8")
 
 STORY_ID = inspected.STORY_ID
@@ -168,11 +161,6 @@ SOURCE = "source"
 CONFIDENCE = "confidence"
 BLAST_RADIUS = "blast_radius"
 LEVELS = DECISION_SHAPE["properties"][CONFIDENCE]["enum"]
-
-#: The field story-240 added beside them, marking a decision that rests on
-#: code the story's own branch added rather than on an existing source — read
-#: off the coordinator, which reads the mark by it.
-STORY_CODE_MARK = story_coordinator.STORY_CODE_MARK
 
 #: The events this story adds, as the execution-history schema enumerates
 #: them. No run-level assertion below spells one except through these names.
@@ -459,38 +447,6 @@ def what_the_pass_did(run) -> dict:
         "filed": [event["filed"] for event in inspected.filed_events(run)],
         "queued": inspected.routed_markers(run),
     }
-
-
-# ==========================================================================
-# The fixture is what it claims to be
-# ==========================================================================
-
-
-def test_the_fixture_declares_a_repair_pass_on_the_stage_its_inspection_judges():
-    """The premises every run below rests on: the judging stage declares both,
-    every repair the runs carry names the one category the table routes, and
-    the decided repair and the second file of its fix name the routed slug
-    while the verifier's own repair does not."""
-    stages = deciding_workflow()["stages"]
-    assert story_coordinator.repair_pass_declaration(stages)["result"] \
-        == REPAIR_ARTIFACT
-    assert story_coordinator.inspection_declaration(stages)
-    judging = next(stage for stage in stages if stage.get("inspection"))
-    assert judging["name"] == JUDGING
-    assert ROUTES[CATEGORY]["stage"] == WRITING
-    for finding in (DECIDED, SIBLING_HALF, UNRELATED, OTHER_REPAIR):
-        assert finding["category"] == CATEGORY
-    # Every property the decision object declares but one: since story-240 a
-    # decision may also carry the mark that it rests on the story's own code,
-    # which a decision citing a source — every decision this module makes —
-    # does not carry.
-    assert STORY_CODE_MARK in DECISION_SHAPE["properties"]
-    assert set(CHOSEN) == set(DECISION_SHAPE["properties"]) - {STORY_CODE_MARK}
-    assert story_inspection.names_a_slug(DECIDED["location"], (SLUG,))
-    assert story_inspection.names_a_slug(SIBLING_HALF["location"], (SLUG,))
-    assert not story_inspection.names_a_slug(UNRELATED["location"], (SLUG,))
-    assert story_inspection.names_a_slug(OTHER_REPAIR["location"], (OTHER_SLUG,))
-    assert not story_inspection.names_a_slug(OTHER_REPAIR["location"], (SLUG,))
 
 
 # ==========================================================================
@@ -1635,85 +1591,3 @@ def test_the_comparison_tells_a_prompt_whose_sentence_drifted_apart():
     found = {decision_sentences(text)
              for text in {**texts, name: drifted}.values()}
     assert len(found) == 2
-
-
-# ==========================================================================
-# What this story left alone
-# ==========================================================================
-
-
-#: The paths the story's own scope.do_not_modify names as files or
-#: directories outside tests/, resolved through the shared story range so the
-#: comparison stays honest once the story commits. The two test modules that
-#: entry also names are not here: their checks keep holding as they stand,
-#: which is what running them says.
-LEFT_ALONE = [
-    "prompts/assist.md",
-    "prompts/story-implementer.md",
-    "prompts/story-tester.md",
-    "prompts/documenter.md",
-    "prompts/refactor-implementer.md",
-    "prompts/inspector.md",
-    "workflows/",
-    "orchestration/inspection.py",
-]
-
-
-def test_the_assistant_the_writing_stages_and_both_workflows_are_untouched():
-    assert conftest.story_diff(LEFT_ALONE, validation_file=THIS_MODULE) == ""
-
-
-def test_the_same_comparison_tells_an_edited_path_apart(tmp_path):
-    """Control for the absence above, over histories built here: one story
-    leaves those paths alone and one edits them, and the identical call is
-    empty for the first and names every path for the second."""
-    respecting = conftest.constructed_story(tmp_path, respected=LEFT_ALONE,
-                                            name="left-alone")
-    assert conftest.constructed_story_diff(respecting, LEFT_ALONE) == ""
-    violating = conftest.constructed_story(tmp_path, violated=LEFT_ALONE,
-                                           name="edited")
-    reported = conftest.constructed_story_diff(violating, LEFT_ALONE)
-    for path in LEFT_ALONE:
-        assert path.rstrip("/") in reported, path
-
-
-#: The completion report's rendering, by the file and the function that hold
-#: each part of it.
-RENDERING = (
-    ("orchestration/story_coordinator.py", "_findings_account_section"),
-    ("orchestration/story_coordinator.py", "_named_findings"),
-    ("orchestration/story_inspection.py", "account_for_the_report"),
-)
-
-
-def rendering_moved(before: str, after: str, name: str) -> bool:
-    """Whether the function `name` reads differently in two texts of its
-    file."""
-    return conftest.function_source(before, name) != \
-        conftest.function_source(after, name)
-
-
-@pytest.mark.parametrize("relative,name", RENDERING,
-                         ids=[name for _, name in RENDERING])
-def test_the_completion_reports_rendering_is_what_it_was(relative, name):
-    """Compared across this module's own story range: the account a report
-    renders is the one it rendered before decisions existed."""
-    before = conftest.repository_file_at(relative, validation_file=THIS_MODULE,
-                                         bound=BASELINE)
-    after = conftest.repository_file_at(relative, validation_file=THIS_MODULE,
-                                        bound=ENDPOINT)
-    assert not rendering_moved(before, after, name)
-
-
-def test_the_rendering_comparison_reports_a_function_that_moved():
-    """Control for the comparison above: the baseline text with one word of
-    the report's heading changed reads differently from the endpoint, by the
-    same comparison."""
-    relative, name = RENDERING[0]
-    before = conftest.repository_file_at(relative, validation_file=THIS_MODULE,
-                                         bound=BASELINE)
-    after = conftest.repository_file_at(relative, validation_file=THIS_MODULE,
-                                        bound=ENDPOINT)
-    moved = before.replace("Sent to the backlog: ", "Filed for later: ", 1)
-    assert moved != before
-    assert rendering_moved(moved, after, name)

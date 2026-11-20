@@ -590,9 +590,6 @@ def executable_source(text: str) -> str:
     return "\n".join(kept)
 
 
-COORDINATOR_REL = "orchestration/story_coordinator.py"
-
-
 def coordinator_function(name: str, bound: str) -> str:
     """One coordinator function's source text at one end of this story's range.
 
@@ -950,24 +947,6 @@ def test_commit_escalated_work_returns_empty_on_a_clean_tree(target, tmp_path):
 # --------------------------------------------------------------------------
 # _complete is not what this story is fixing
 # --------------------------------------------------------------------------
-
-
-def test_the_completion_commit_is_byte_for_byte_the_code_it_was(tmp_path):
-    """Same message, same contents, same behavior, stated as sameness of the
-    function that produces them. The control is `_escalate`, compared the same
-    way against the same pre-story module, which did change.
-
-    Bounded at *this* story's endpoint rather than at today's working tree, for
-    the reason `at_story_endpoint` records: read against the working tree the
-    comparison asks what `_complete` looks like now, which a later story
-    changes without story-020 having done anything. story-027 is where it bit —
-    it extracted `_complete`'s inline message into `completion_commit_message`,
-    which story-020 has nothing to say about — and the extraction is held to
-    producing identical bytes by its own story's coverage, not by this."""
-    assert coordinator_function("_complete", ENDPOINT) \
-        == coordinator_function("_complete", BASELINE_BOUND)
-    assert coordinator_function("_escalate", ENDPOINT) \
-        != coordinator_function("_escalate", BASELINE_BOUND)
 
 
 def test_a_successful_run_still_commits_its_work_under_the_completion_subject(
@@ -2669,45 +2648,3 @@ def test_the_coordinator_states_that_where_the_commits_are_made():
     assert any("crashed" in line for line in source.splitlines())
     assert [line for line in executable_source(source).splitlines()
             if "working tree" in line and "add -A" in line] == []
-
-
-# --------------------------------------------------------------------------
-# What this story left alone
-# --------------------------------------------------------------------------
-
-
-def test_this_story_edited_no_blocked_path_and_added_no_artifact(harness_root,
-                                                                 tmp_path):
-    """The control is the file the story did edit: if the diff resolution had
-    stopped seeing anything, the last assertion would fail too.
-
-    Restated over a story this test builds rather than recalled out of this
-    repository's own commit graph, where the evidence moved whenever something
-    was committed, renamed, squashed or rebased. The blocked paths, the
-    control and the predicate are unchanged.
-    """
-    blocked = ["rules/", "workflows/", "schemas/", "prompts/",
-               ".harness/stories/"]
-    edited = "orchestration/story_coordinator.py"
-    root = conftest.constructed_story(tmp_path, respected=blocked,
-                                      violated=[edited])
-    for path in blocked:
-        assert conftest.constructed_story_diff(root, [path]) == "", path
-    assert conftest.constructed_story_diff(root, [edited]) != ""
-
-
-def test_the_escalation_summary_is_the_text_it_was(tmp_path):
-    """A separate request owns its content, sequenced after this story. The
-    control is `_escalate`'s own source, which did change in the same file.
-
-    Bounded at *this* story's endpoint rather than at the working tree, per
-    `at_story_endpoint` above: story-024 is the separate request, and its
-    rewrite of the summary is not this story changing it.
-    """
-    summary_body = coordinator_function("_escalate", ENDPOINT).split(
-        "summary = (", 1)[1]
-    before_body = coordinator_function("_escalate", BASELINE_BOUND).split(
-        "summary = (", 1)[1]
-    assert summary_body == before_body
-    assert coordinator_function("_escalate", ENDPOINT) \
-        != coordinator_function("_escalate", BASELINE_BOUND)

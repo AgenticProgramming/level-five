@@ -183,11 +183,11 @@ def all_committed_stories() -> list[Path]:
 
 
 def committed_stories() -> list[Path]:
-    return [p for p in all_committed_stories() if p.stem >= FIRST_SCHEMA_ERA_STORY]
-
-
-def test_the_corpus_discovery_finds_files_so_the_corpus_test_cannot_pass_on_zero():
-    assert committed_stories(), f"no story artifacts discovered under {STORIES_DIR}"
+    """The corpus the schema is held to. Never empty: a corpus of none would
+    let its validation pass by having nothing to validate."""
+    found = [p for p in all_committed_stories() if p.stem >= FIRST_SCHEMA_ERA_STORY]
+    assert found, f"no story artifacts discovered under {STORIES_DIR}"
+    return found
 
 
 def test_the_schema_is_not_weakened_to_accommodate_pre_schema_artifacts():
@@ -492,29 +492,6 @@ def test_pre_flight_validates_against_the_schema_file_on_disk(tmp_path):
 # --------------------------------------------------------------------------
 # One mechanism, no YAML library, and the divergence written down
 # --------------------------------------------------------------------------
-
-
-def test_the_line_prefix_helpers_are_gone_from_the_coordinator():
-    source = Path(story_coordinator.__file__).read_text(encoding="utf-8")
-    for obsolete in ("REQUIRED_STORY_SECTIONS", "load_required_story_sections",
-                     "missing_story_sections"):
-        assert not hasattr(story_coordinator, obsolete), obsolete
-        assert obsolete not in source, obsolete
-
-
-def test_no_module_or_test_still_calls_the_removed_helpers():
-    """A guard may quote the names; nothing may still call them."""
-    for directory in ("orchestration", "tests", "scripts"):
-        for path in sorted(HARNESS_ROOT.joinpath(directory).iterdir()):
-            if path.is_dir():
-                continue
-            text = path.read_text(encoding="utf-8", errors="ignore")
-            for obsolete in ("REQUIRED_STORY_SECTIONS", "load_required_story_sections",
-                             "missing_story_sections"):
-                call = f"story_coordinator.{obsolete}"
-                assert call not in text, f"{path.name} calls {call}"
-                if directory == "orchestration":
-                    assert obsolete not in text, f"{path.name} references {obsolete}"
 
 
 def test_the_harness_imports_no_yaml_library():

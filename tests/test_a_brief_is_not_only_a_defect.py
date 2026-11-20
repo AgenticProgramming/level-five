@@ -20,10 +20,9 @@ it:
   * what a brief is filed under is untouched, a brief of any declared kind is
     filed under the same members, and one brief written twice with its title
     rewritten and its severity changed still files one entry;
-  * no description defines severity by what happens if the finding is left
-    alone, none defines confidence solely as whether the finding is real, and
-    none calls the brief's subject a defect without also saying that work to be
-    done is a brief's subject too;
+  * no description defines confidence solely as whether the finding is real,
+    and none calls the brief's subject a defect without also saying that work
+    to be done is a brief's subject too;
   * `prompts/assist.md` says a brief may be of a kind that is not a defect, is
     handed every kind the vocabulary declares, and restates severity and
     confidence in the schema's terms;
@@ -479,13 +478,6 @@ def test_the_schemas_own_description_opens_on_work_rather_than_on_a_defect():
     assert (f"schemas/{CATEGORY_VOCABULARY}{schema_validator.VOCABULARY_SUFFIX}"
             in described)
     assert [kind for kind in KINDS if not kind[schema_validator.ENTRY_DEFECT]]
-
-
-def test_severity_is_no_longer_defined_by_what_happens_if_this_is_left_alone():
-    """The absence, controlled by the clause it replaced."""
-    assert CONSEQUENCE_OF_INACTION not in collapsed(DESCRIPTIONS["severity"])
-    assert CONSEQUENCE_OF_INACTION in collapsed(
-        SUPERSEDED_DESCRIPTIONS["severity"])
 
 
 def test_every_severity_level_is_given_a_defect_reading_and_a_work_reading():

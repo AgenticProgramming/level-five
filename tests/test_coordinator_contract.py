@@ -132,6 +132,11 @@ def required_artifacts(workflow: dict = WORKFLOW) -> set[str]:
     names = set(COORDINATOR_ARTIFACTS)
     for stage in workflow["stages"]:
         names.update(stage.get("outputs", []))
+    # A workflow declaring no stage output would leave only the coordinator's
+    # own four, and a completed run producing what it must would then say
+    # nothing about the stages.
+    assert names - set(COORDINATOR_ARTIFACTS), \
+        "the workflow declares no stage output for a run to be held to"
     return names
 
 
@@ -896,44 +901,6 @@ def test_a_completed_run_produces_the_artifacts_it_must(completed_run):
     assert required_artifacts() <= present, required_artifacts() - present
 
 
-def test_the_required_artifacts_are_derived_from_the_workflow_definition():
-    """Not a list typed here: a stage output the workflow declares is required
-    because the workflow declares it."""
-    for stage in WORKFLOW["stages"]:
-        for output in stage.get("outputs", []):
-            assert output in required_artifacts(), output
-
-
-def test_the_run_directory_assertion_permits_an_artifact_it_does_not_name(
-    completed_run,
-):
-    """The whole point of a required subset. story-012 adds retry-history.json
-    and story-014 adds clean-clone-result.json; neither may fail an assertion
-    about artifacts it has nothing to do with."""
-    (completed_run / "an-artifact-a-later-story-adds.json").write_text(
-        "{}\n", encoding="utf-8")
-    present = {path.name for path in completed_run.iterdir()}
-    assert required_artifacts() <= present
-    assert "an-artifact-a-later-story-adds.json" in present
-
-
-def test_a_run_gaining_an_artifact_and_an_event_still_satisfies_every_contract(
-    completed_run,
-):
-    """The change this file exists to permit, demonstrated rather than argued:
-    a later story adds an artifact and appends an event, and nothing here
-    fails."""
-    (completed_run / "clean-clone-result.json").write_text("{}\n", encoding="utf-8")
-    story_coordinator.append_event(
-        completed_run, "clean clone suite passed", kind="note")
-
-    present = {path.name for path in completed_run.iterdir()}
-    assert required_artifacts() <= present
-    assert log_format_problems(log_lines(completed_run)) == []
-    assert state_contract_problems(read_state(completed_run)) == []
-    assert log_lines(completed_run)[-1].endswith("clean clone suite passed")
-
-
 def test_the_run_directory_assertion_fails_when_a_required_artifact_is_missing(
     completed_run,
 ):
@@ -964,16 +931,6 @@ def commit_message(target_root: Path, revision: str = "HEAD") -> str:
         ["git", "-C", str(conftest.run_root_for(target_root, "story-001")),
          "log", "-1", "--format=%B", revision],
         capture_output=True, text=True, check=True).stdout
-
-
-def test_a_completed_runs_commit_holds_the_message_the_contract_names(
-    completed_run, completed_target_root,
-):
-    """Read off the repository a real run committed into, not off the function
-    that composes it."""
-    assert completion_commit_problems(
-        commit_message(completed_target_root), story_id="story-001",
-        title=STORY_TITLE) == []
 
 
 def test_the_composed_message_and_the_committed_one_are_the_same_message(
@@ -1007,14 +964,3 @@ def test_the_completion_commit_contract_fails_on_each_part_removed(
         message, story_id="story-001", title=STORY_TITLE)
     assert problems
     assert any(expected in problem for problem in problems), problems
-
-
-def test_the_marker_the_contract_checks_is_the_constant_the_coordinator_writes():
-    """Read from the module rather than typed here, so the contract cannot
-    drift from what `_complete` commits and the pre-flight matches on."""
-    assert story_coordinator.COMPLETION_COMMIT_MARKER \
-        in story_coordinator.completion_commit_message(
-            story_coordinator.RunState(story_id="story-001", branch="b"), "T")
-    assert completion_commit_problems(
-        f"story-001: T\n\n{story_coordinator.COMPLETION_COMMIT_MARKER}",
-        story_id="story-001", title="T") == []

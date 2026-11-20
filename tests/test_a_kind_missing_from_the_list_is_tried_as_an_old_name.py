@@ -34,8 +34,7 @@ inward:
 The list the broad inspection and hand filing read is the fixture's, built by
 `tests/test_the_kinds_a_brief_is_filed_under_are_stated_once.py`, recording
 nothing. The post-story and end-of-run fixtures read their roots' linked
-schemas, and the coined kind is asserted unaccounted for there before anything
-rests on it. Every key is derived through `outbox.identity_key` over
+schemas. Every key is derived through `outbox.identity_key` over
 `story_brief.identity`; the item keys a tracker reports are the opaque names a
 tracker gives, which is what the reference script reports.
 
@@ -187,15 +186,6 @@ def reported_item(brief: dict, *, key: str | None = None,
 
 def a_brief_on_the_list(**overrides) -> dict:
     return a_finding(**{FIELD: ON_THE_LIST, **overrides})
-
-
-def test_the_coined_kind_is_one_the_fixture_list_does_not_account_for(
-        listing_root):
-    """What every recognition below rests on."""
-    accounted = schema_validator.accounted_names(VOCABULARY, listing_root)
-    assert GONE not in accounted
-    assert ON_THE_LIST in accounted
-    assert key_under(a_brief_on_the_list()) != key_of(a_brief_on_the_list())
 
 
 # ==========================================================================

@@ -280,12 +280,12 @@ def all_committed_stories() -> list[Path]:
 
 
 def committed_stories() -> list[Path]:
-    return [p for p in all_committed_stories() if p.stem >= FIRST_SCHEMA_ERA_STORY]
-
-
-def test_the_stories_directory_is_present_and_not_empty():
-    """Guards the corpus test below against silently discovering nothing."""
-    assert committed_stories(), f"no story artifacts found under {STORIES_DIR}"
+    """The committed artifacts of the schema era, refused if there are none:
+    the corpus validation loops over them and passes on an empty list."""
+    stories = [p for p in all_committed_stories()
+               if p.stem >= FIRST_SCHEMA_ERA_STORY]
+    assert stories, f"no committed story artifact under {STORIES_DIR}"
+    return stories
 
 
 def test_stories_predating_the_schema_still_parse():

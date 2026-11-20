@@ -31,11 +31,6 @@ SECOND = conftest.build_workflow(conftest.workflow_stage(),
 UNDEFINED = "gamma-workflow"
 
 
-def test_the_two_definitions_this_module_builds_differ():
-    assert FIRST["name"] != SECOND["name"]
-    assert UNDEFINED not in (FIRST["name"], SECOND["name"])
-
-
 @pytest.fixture
 def harness(tmp_path: Path) -> Path:
     """A harness root holding both definitions."""

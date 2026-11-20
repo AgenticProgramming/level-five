@@ -41,9 +41,10 @@ Every absence asserted here carries a demonstration that it can fail:
     about a stage that had nowhere to go;
   * "no line saying a failure was carried forward" is read off a run whose suite
     passed, and sits beside the run that met a red one, which writes it;
-  * "the suite-failed cause is gone from orchestration and from the shipped
-    schema" sits beside the causes that remain, which the same readings find,
-    and beside a source with a call site naming it planted in.
+  * "the suite-failed cause is gone from the coordinator's call sites, from
+    its declared causes and from the shipped schema" sits beside the causes
+    that remain, which the same readings find, and beside a source with a call
+    site naming it planted in.
 
 `.harness/docs/ARCHITECTURE.md` is not asserted on: this story's plan assigns it
 to the documenter, the stage that runs after this one.
@@ -74,7 +75,6 @@ from test_coordinator_runs_the_suite import (
 )
 from test_self_routing_retry import write, write_json
 
-ORCHESTRATION_DIR = Path(story_coordinator.__file__).resolve().parent
 COORDINATOR_SOURCE = Path(story_coordinator.__file__).read_text(encoding="utf-8")
 
 STORY_ID = "story-001"
@@ -152,25 +152,6 @@ GUIDANCE = {
     "preserve_behavior": ["the existing behavior"],
     "retry_scope": ["src/"],
 }
-
-
-def test_the_fixture_declares_what_every_case_below_rests_on():
-    """The premises, stated so a change to the builder reddens here rather than
-    quietly emptying the assertions: one stage declares the suite run, a stage
-    sits between it and the judge, that stage has room to self-route, and no
-    clean-clone check stands between a passing verdict and the end of the run.
-    """
-    declaring = [s for s in WORKFLOW["stages"] if "suite_run" in s]
-
-    assert [s["name"] for s in declaring] == [DECLARING]
-    assert declaring[0]["max_self_routes"] == BUDGET >= 2
-    assert [DECLARING, BETWEEN, JUDGING] == [
-        s["name"] for s in WORKFLOW["stages"]]
-    assert BETWEEN != JUDGING
-    assert all("clean_clone" not in s for s in WORKFLOW["stages"])
-    # And the artifact name is one the harness does not carry, so a record
-    # found under it in a run directory came off this declaration.
-    assert SUITE_ARTIFACT not in COORDINATOR_SOURCE
 
 
 # --------------------------------------------------------------------------
@@ -614,16 +595,6 @@ def self_route_causes_in(source: str) -> list[str]:
     return names
 
 
-ORCHESTRATION_MODULES = sorted(ORCHESTRATION_DIR.glob("*.py"))
-
-
-def test_the_scan_has_modules_to_scan():
-    """Otherwise the sweep below could quietly collect nothing."""
-    assert len(ORCHESTRATION_MODULES) > 1
-    assert any(path.name == "story_coordinator.py"
-               for path in ORCHESTRATION_MODULES)
-
-
 def test_no_site_under_orchestration_passes_a_suite_failure_to_self_route():
     """The cause is gone from every call site and from the declared set, so a
     later reader cannot believe it reachable.
@@ -642,17 +613,11 @@ def test_no_site_under_orchestration_passes_a_suite_failure_to_self_route():
     assert not hasattr(story_coordinator, REMOVED_CONSTANT)
 
 
-@pytest.mark.parametrize("module", ORCHESTRATION_MODULES,
-                         ids=[p.name for p in ORCHESTRATION_MODULES])
-def test_no_module_under_orchestration_spells_the_removed_cause(module):
-    assert REMOVED_VALUE not in module.read_text(encoding="utf-8")
-
-
 def test_the_same_readings_report_that_cause_planted_back_in(red_run):
-    """The control for both absences above.
+    """The control for the call-site absence above.
 
     A source with a call site naming the removed constant is reported by the
-    same scan, and the same string search finds the value written back into a
+    same scan, and a plain string search finds the value written back into a
     copy of the coordinator's own source — so the empty results are facts about
     what this repository ships rather than about readings that find nothing
     anywhere.

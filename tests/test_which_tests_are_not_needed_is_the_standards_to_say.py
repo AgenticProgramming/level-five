@@ -165,16 +165,22 @@ TELLS_APART_CLAIMS = (
     "stops checking a behaviour the change keeps",
 )
 
-#: The criteria for a test that is not needed.
+#: The criteria for a test that is not needed, one row per criterion, each row
+#: the claims that criterion makes; and every claim of them, in order.
 CRITERIA = "A test is not needed when"
-CRITERIA_CLAIMS = (
-    "only guards wording a past story already removed",
-    "unless that wording is a rule an agent tends to drift back toward",
-    "another test asserts the same behaviour at the same point and fails in "
-    "every case this one does",
-    "when it can no longer fail",
-    "when it tests the behaviour of a test helper",
+EACH_CRITERION = (
+    ("only guards wording a past story already removed",
+     "unless that wording is a rule an agent tends to drift back toward"),
+    ("another test asserts the same behaviour at the same point and fails in "
+     "every case this one does",),
+    ("when it can no longer fail",),
+    ("when it tests the behaviour of a test helper",),
+    ("when it tests another test",
+     "reading its source, running it, or checking what it asserts, names or "
+     "holds"),
 )
+CRITERIA_CLAIMS = tuple(claim for criterion in EACH_CRITERION
+                        for claim in criterion)
 #: What the same bullet says of a removal, and of a story removing wording.
 REMOVED_ONLY_BY = "removed only by a story planned and approved to remove it"
 REMOVAL_CLAIMS = (
@@ -234,8 +240,10 @@ def test_the_standard_states_when_a_test_is_not_needed(standard):
     needed when it only guards wording a past story already removed — unless
     that wording is a rule an agent tends to drift back toward — when another
     test asserts the same behaviour at the same point and fails in every case
-    this one does, when it can no longer fail, or when it tests the behaviour
-    of a test helper. Said in one sentence of one bullet."""
+    this one does, when it can no longer fail, when it tests the behaviour of
+    a test helper, or, since story-249, when it tests another test, reading
+    its source, running it, or checking what it asserts, names or holds. Said
+    in one sentence of one bullet."""
     said = sentence_carrying(bullet_carrying(standard.text, CRITERIA), CRITERIA)
     assert said.startswith(CRITERIA), said
     assert unsaid(said, CRITERIA_CLAIMS) == [], said
@@ -406,26 +414,23 @@ def criteria_items(standard: str) -> list[str]:
     """The criteria the standard states, each in its own words: the sentence
     stating them, after its opening, split where it separates one from the
     next. Read from the definition so what a text must not restate is not
-    written here a second time."""
+    written here a second time.
+
+    One item per criterion: each piece carries the claims of exactly one row
+    of `EACH_CRITERION`, and each row's claims land in exactly one piece. A
+    reading that merged two criteria into one item, split one across two, or
+    yielded an item carrying no claim raises here, rather than handing the
+    restatement checks pieces that no longer stand for one criterion each."""
     said = sentence_carrying(bullet_carrying(standard, CRITERIA), CRITERIA)
     listed = said[len(CRITERIA):].strip().rstrip(".")
-    return [re.sub(r"^(?:or\s+)?when\s+", "", one.strip())
-            for one in listed.split(";")]
-
-
-def test_the_criteria_read_from_the_standard_are_each_of_its_criteria():
-    """The premise of every restatement check below: the reading yields each
-    criterion the standard states as an item of its own — every claim the
-    criteria sentence makes lands in an item, and every item carries one — so
-    a text carrying any one of them is reported."""
-    items = criteria_items(repository_testing_standard())
-    carrying = set()
-    for claim in CRITERIA_CLAIMS:
-        bare = re.sub(r"^when\s+", "", claim)
-        found = {index for index, item in enumerate(items) if bare in item}
-        assert found, (claim, items)
-        carrying |= found
-    assert carrying == set(range(len(items))), items
+    pieces = [one.strip() for one in listed.split(";")]
+    carried = [[row for row, criterion in enumerate(EACH_CRITERION)
+                if all(claim in piece for claim in criterion)]
+               for piece in pieces]
+    assert sorted(rows for found in carried for rows in found) == \
+        list(range(len(EACH_CRITERION))) and all(
+            len(found) == 1 for found in carried), (pieces, carried)
+    return [re.sub(r"^(?:or\s+)?when\s+", "", piece) for piece in pieces]
 
 
 # ==========================================================================
@@ -482,23 +487,20 @@ VALIDATING = [name for name in WORKFLOWS if shipped()[name].judged.validating]
 CODE_OWNING = [name for name in WORKFLOWS
                if not shipped()[name].judged.validating]
 
+# The prompt assertions below cover every kind of stage that writes or judges
+# tests only if what they are parametrized over holds it: each shipped
+# workflow's stage judging its run and stage owning its tests, the Inspector,
+# and at least one workflow leaving its tests to a stage confined to them and
+# one leaving them to the stage changing the code.
+assert VALIDATING and CODE_OWNING, (VALIDATING, CODE_OWNING)
+assert all(one.judged.prompt in PROMPTS and one.owner["prompt"] in PROMPTS
+           for one in shipped().values()), PROMPTS
+assert inspection.INSPECTOR_PROMPT in PROMPTS, PROMPTS
+
 
 @functools.cache
 def template(prompt: str) -> str:
     return context_assembler.load_template(REPO_ROOT, prompt)
-
-
-def test_the_prompts_read_here_cover_every_kind_of_stage_that_writes_or_judges():
-    """The premise of the prompt assertions below: every shipped workflow
-    contributes the stage judging its run and the stage owning its tests, at
-    least one workflow leaves its tests to a stage confined to them and at
-    least one to the stage changing the code, and the Inspector's prompt is
-    among those read."""
-    for one in shipped().values():
-        assert one.judged.prompt in PROMPTS
-        assert one.owner["prompt"] in PROMPTS
-    assert VALIDATING and CODE_OWNING
-    assert inspection.INSPECTOR_PROMPT in PROMPTS
 
 
 #: What finds the pointer in a prompt: the one sentence saying what makes a

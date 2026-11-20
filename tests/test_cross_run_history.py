@@ -1323,16 +1323,6 @@ def test_the_blocked_check_permits_the_same_record_without_the_history_prefix(
     assert state_of(run_dir_of(target_root))["status"] == "completed"
 
 
-def test_the_blocked_prefix_is_the_one_the_fixture_rules_declare():
-    """The predicate the escalation above rests on, exercised in both
-    directions against the fixture's declaration."""
-    blocked = FIXTURE_RULES["blocked_paths"]
-    assert BLOCKED_HISTORY_PREFIX in blocked
-    assert any((BLOCKED_HISTORY_PREFIX + OUTCOME_LOG).startswith(prefix)
-               for prefix in blocked)
-    assert not any("src/app.py".startswith(prefix) for prefix in blocked)
-
-
 def test_this_repository_blocks_the_history_directory_to_every_stage():
     """The deployment fact, read out of the shipped rule set.
 

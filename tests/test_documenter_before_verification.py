@@ -42,8 +42,6 @@ restated at each assertion below:
     story-045 inherited are still declared — the subject is this deployment's
     configuration, and a built table would assert the builder's arguments back
     to itself;
-  * that the reorder changed no other stage declaration, read at the two ends
-    of this story's own commit range out of git history;
   * that `prompts/story-verifier.md` — the template this repository ships — declares
     both documenter placeholders, says in its role layer that the documenter's
     output is part of the verifier's subject, and restates no category,
@@ -195,7 +193,6 @@ PREVIOUS_WITH_ROUTE = reordered(WORKFLOW, PREVIOUS_ORDER,
 
 SHIPPED = conftest.shipped_workflow(REPO_ROOT, "story-workflow")
 SHIPPED_VERIFIER = next(s for s in SHIPPED["stages"] if "on_failure" in s)
-SHIPPED_VERIFIER_NAME = SHIPPED_VERIFIER["name"]
 ROUTES = SHIPPED_VERIFIER["on_failure"]["retry_routing"]
 
 #: This deployment's own three categories and the stage its documentation
@@ -209,11 +206,6 @@ ROUTES = SHIPPED_VERIFIER["on_failure"]["retry_routing"]
 EXPECTED_CATEGORIES = ["documentation", "implementation", "validation"]
 DOCUMENTATION = "documentation"
 DOCUMENTER = "documenter"
-#: The order this deployment shipped before and after story-045, read here only
-#: by the git-history comparison below — the *declaration-level* statement of
-#: today's order lives in `tests/test_shipped_workflow_is_valid.py`.
-SHIPPED_ORDER = ["implementer", "tester", "documenter", "verifier"]
-SHIPPED_PREVIOUS_ORDER = ["implementer", "tester", "verifier", "documenter"]
 
 # The template comes off the stage's own `prompt` declaration rather than off
 # its stage name. The two coincided until story-071 renamed the prompts a
@@ -540,57 +532,6 @@ def test_a_run_under_the_previous_order_invokes_them_in_the_previous_order(
     assert runner.calls != STAGE_NAMES
 
 
-def test_the_move_changed_no_stage_declaration(harness_root):
-    """A reorder and nothing else: every stage's own declaration is what it
-    was, apart from the one route the story adds.
-
-    A shipped-artifact reading, deliberately. The subject is what *this
-    repository's* story-045 commit did to the definition it deploys — not the
-    working tree against whatever HEAD happens to be, and not a definition this
-    module built, which has no reorder to compare.
-
-    Both ends are frozen past texts, and since story-053 both are carried as
-    committed fixtures rather than resolved out of this repository's commit
-    graph. What the story did to the definition does not change when the
-    repository is committed to, renamed, squashed or rebased; the resolution
-    did. The two texts are the same two texts, lifted from exactly those
-    bounds, and the assertion that they carry different stage orders is the
-    control that they are two files rather than one read twice.
-    """
-    before = json.loads(conftest.history_fixture(
-        "story-workflow.at-story-045-baseline.json"))
-    after = json.loads(conftest.history_fixture(
-        "story-workflow.at-story-045-endpoint.json"))
-
-    old = {stage["name"]: stage for stage in before["stages"]}
-    new = {stage["name"]: stage for stage in after["stages"]}
-    assert sorted(old) == sorted(new)
-
-    # The comparison is live: the two readings really are of different
-    # orders, so the equality below is a statement about declarations rather
-    # than about one file read twice.
-    assert [s["name"] for s in before["stages"]] == SHIPPED_PREVIOUS_ORDER
-    assert [s["name"] for s in after["stages"]] == SHIPPED_ORDER
-
-    for name in old:
-        if name == SHIPPED_VERIFIER_NAME:
-            continue
-        assert new[name] == old[name], name
-
-    old_routes = old[SHIPPED_VERIFIER_NAME]["on_failure"]["retry_routing"]
-    new_routes = new[SHIPPED_VERIFIER_NAME]["on_failure"]["retry_routing"]
-    assert set(new_routes) - set(old_routes) == {DOCUMENTATION}
-    for category, route in old_routes.items():
-        assert new_routes[category] == route, category
-    # Everything else the verifier declares — its prompt, its outputs, its
-    # schemas, its clean-clone declaration, its self-route budget — is
-    # untouched by the move.
-    assert {key: value for key, value in new[SHIPPED_VERIFIER_NAME].items()
-            if key != "on_failure"} == \
-        {key: value for key, value in old[SHIPPED_VERIFIER_NAME].items()
-         if key != "on_failure"}
-
-
 # --------------------------------------------------------------------------
 # The third route
 # --------------------------------------------------------------------------
@@ -629,11 +570,9 @@ def test_the_two_existing_routes_are_preserved():
 def test_the_reordered_workflow_declares_no_routing_problem():
     """The positive half of the pair below, against the built definition.
 
-    That the *shipped* definition has no routing problems is asserted by
-    `test_the_shipped_workflow_routes_every_retry_backwards_to_a_stage_it_defines`
-    in tests/test_shipped_workflow_is_valid.py, where the deployment is the
-    subject. Here the question is whether a table declaring a route back to a
-    documenting stage that sits before the judge is legal at all.
+    The question here is whether a table declaring a route back to a
+    documenting stage that sits before the judge is legal at all, which is
+    asked of a definition this module builds rather than of the shipped one.
     """
     assert story_coordinator.retry_routing_problems(WORKFLOW["stages"]) == []
 

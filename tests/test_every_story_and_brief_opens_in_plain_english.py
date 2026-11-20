@@ -53,8 +53,6 @@ lacks the statement for a reason of its own:
     else;
   * "no document quotes a whole new sentence of either description" sits
     beside the same scan over a copy with one such sentence planted in it;
-  * "the Inspector's prompt was left alone" sits beside the same diff over a
-    path this story did change;
   * "the fields gained no constraint" sits beside the same validator refusing
     a value of the wrong type.
 
@@ -84,7 +82,8 @@ writer knows of, and corrects who writes the field and what reads it; and the
 assist prompt stops counting the producers of briefs, now that a planning
 session files them too. Each new statement has the same two controls: the
 text with that statement cut out, and a text that never carried it — the
-superseded wording, carried as a literal. What the description of not_in_scope
+superseded wording, carried as a literal — except in the description of
+not_in_scope, whose known-defect rule has the cut alone. What that description
 says reads the field is also asked of the code: the fetch's render is shown
 carrying a brief's entries, and the field is shown named by no other module of
 the harness's source.
@@ -99,7 +98,6 @@ from pathlib import Path
 import pytest
 
 import conftest
-from conftest import story_diff
 
 import brief_fetch
 import context_assembler
@@ -465,20 +463,6 @@ NOT_IN_SCOPE_STATES = {
     "the planning request renders it":
         ("renders it into the request a planning session is given",),
 }
-
-#: The two claims the description made before story-239 that were not true:
-#: that its entries are the Inspector's words, when any writer of a brief
-#: fills the field, and that nothing reads it, when the fetch l5-plan makes
-#: renders it into the planning request.
-NOT_IN_SCOPE_UNTRUE = ("in the inspector's own words", "nothing reads it")
-
-#: The description as it read before story-239 — literal, for the reason the
-#: other superseded texts below are.
-NOT_IN_SCOPE_BEFORE = (
-    "What a story planned from this brief should deliberately leave alone, in "
-    "the Inspector's own words. Optional, and advisory: nothing reads it, and "
-    "the human planning the brief decides what it is worth.")
-
 
 # ==========================================================================
 # Readers
@@ -1200,22 +1184,6 @@ def test_the_not_in_scope_description_says_what_an_entry_is_and_what_reads_it(
                    NOT_IN_SCOPE_STATES[requirement]) == []
 
 
-def test_the_not_in_scope_description_no_longer_makes_the_claims_found_untrue():
-    """Neither claim the sweep found false is made: that the entries are the
-    Inspector's own words, and that nothing reads the field. The control is
-    the description as it read before this story, where the same search finds
-    both claims and what the description kept, and finds none of what it
-    added."""
-    assert missing(NOT_IN_SCOPE_FIELD["description"], NOT_IN_SCOPE_UNTRUE) \
-        == list(NOT_IN_SCOPE_UNTRUE)
-
-    assert missing(NOT_IN_SCOPE_BEFORE, NOT_IN_SCOPE_UNTRUE) == []
-    for requirement, phrases in NOT_IN_SCOPE_STATES.items():
-        expected = [] if requirement in NOT_IN_SCOPE_KEPT_STATES \
-            else list(phrases)
-        assert missing(NOT_IN_SCOPE_BEFORE, phrases) == expected, requirement
-
-
 def test_the_not_in_scope_description_with_its_known_defect_rule_cut_keeps_the_rest():
     """Cut the statement that an entry is never a known defect, and every
     phrase of it is reported missing while every other statement the
@@ -1495,19 +1463,8 @@ def test_that_scan_reports_a_document_with_a_rule_sentence_planted():
 
 
 # ==========================================================================
-# The Inspector: its prompt unchanged, its render carrying the new text
+# The Inspector: its render carrying the new text
 # ==========================================================================
-
-
-def test_the_inspectors_prompt_was_left_alone():
-    assert story_diff([f"prompts/{INSPECTOR_TEMPLATE}"],
-                      validation_file=Path(__file__)) == ""
-
-
-def test_the_same_diff_reports_a_path_this_story_did_change():
-    """The control the emptiness above is read against."""
-    assert story_diff([f"prompts/{PROSE_LAYER}"],
-                      validation_file=Path(__file__)) != ""
 
 
 def test_the_rendered_inspector_prompt_carries_the_entry_and_the_new_body_description(

@@ -205,24 +205,6 @@ CHILD_SLEEP_SECONDS = 8
 PATIENCE_SECONDS = 20.0
 
 
-def test_the_bounds_the_process_group_tests_rest_on_are_ordered():
-    """The ordering the separately declared bounds above have to keep.
-
-    The process-group pair is decided by where the kill lands between the two
-    sleeps, and nothing else states that arrangement: the child's sleep has to
-    outlast the spawn bound or a child that finished would be indistinguishable
-    from one that was killed, and the leader's has to outlast both or the
-    command would finish rather than be killed. Written here so that retuning
-    one of them reddens this rather than quietly turning the kill case into
-    one that fails for another reason.
-    """
-    assert KILL_BOUND_SECONDS < SPAWN_BOUND_SECONDS
-    assert SPAWN_BOUND_SECONDS < CHILD_SLEEP_SECONDS < LONGER_THAN_ANY_BOUND
-    # And the control waits for a marker the child writes after that sleep,
-    # so its patience has to outlast the sleep it is waiting through.
-    assert CHILD_SLEEP_SECONDS < PATIENCE_SECONDS
-
-
 # --------------------------------------------------------------------------
 # The fixture commands, each a file this module wrote
 # --------------------------------------------------------------------------
@@ -371,27 +353,6 @@ def one_publish(questions: Path) -> dict:
     published = publishes_asked(questions)
     assert len(published) == 1, questions_asked(questions)
     return published[0]
-
-
-def test_the_publish_reading_leaves_out_a_status_move_and_keeps_a_publish(
-        tmp_path):
-    """The control for every "published nothing" read through it: the same
-    command asked a status-only question and then a publish, where the reading
-    keeps exactly the publish and the whole listing holds both."""
-    questions = tmp_path / "both-kinds"
-    command = recording(tmp_path / "fake", questions)
-    assert publish(command, tmp_path, document=None,
-                   status=item_update.IN_PROGRESS).published
-    assert publishes_asked(questions) != []
-    status_only = item_update.publish(ITEM_KEY, "story-418", None,
-                                      {COMMAND_KEY: str(command)}, tmp_path,
-                                      item_update.IN_PROGRESS)
-    assert status_only.published, status_only.reason
-
-    assert len(questions_asked(questions)) == 2
-    (kept,) = publishes_asked(questions)
-    assert kept["document"]["story_id"] == STORY
-    assert kept["document"]["document"] == ARTIFACT
 
 
 # ==========================================================================
@@ -798,7 +759,14 @@ def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None
     the whole call, including whatever it did before launching the command,
     which can only make the report more frequent and never lets a late kill
     be read as one that landed in time.
+
+    What it decides by rests on the bounds' order, which is checked before it
+    decides: the call is killed at the spawn bound before the child's sleep
+    could end, and the leader is still sleeping when the bound kills it.
     """
+    assert SPAWN_BOUND_SECONDS < CHILD_SLEEP_SECONDS < LONGER_THAN_ANY_BOUND, (
+        "the spawn bound, the child's sleep and the leader's sleep are out of "
+        "order, so a marker's absence no longer says the kill landed in time")
     if came_back_after >= CHILD_SLEEP_SECONDS:
         machine_load.inconclusive(
             f"the call came back {came_back_after:.1f}s after it was made, not "
@@ -1613,13 +1581,6 @@ def failing_targets(tmp_path: Path) -> dict[str, Session]:
             command=str(sleeps_forever(tmp_path / "sleeping")),
             **{TIMEOUT_KEY: str(KILL_BOUND_SECONDS)}),
     }
-
-
-def test_the_ways_a_publish_can_fail_are_the_ways_a_target_is_built_for(
-        tmp_path):
-    """Without this, a way removed from the builder would stop being driven and
-    nothing would say so."""
-    assert sorted(failing_targets(tmp_path)) == sorted(FAILING_WAYS)
 
 
 @pytest.mark.parametrize("way", FAILING_WAYS)

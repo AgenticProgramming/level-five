@@ -269,34 +269,6 @@ def fixture(tmp_path: Path) -> Fixture:
     )
 
 
-def test_the_workflow_these_runs_are_driven_against_still_has_a_subject(fixture):
-    """Every derivation above, stated so a fixture change reddens here first.
-
-    A module whose subject is "a self-route the verifier takes on its own
-    declared budget" is worth nothing if the verifier declares no budget, and
-    the runs below would then quietly assert an escalation rather than a
-    self-route. The ceiling has to be above one too, or "the budget was
-    genuinely available" cannot be shown at all.
-
-    Asked of the definition these runs are actually driven against — the probe
-    this module builds — rather than of the one this repository deploys. That
-    is the whole of story-048's point: the deployment is free to grant or
-    withdraw a budget without moving this module, and the declaration this
-    module *depends* on is stated where it is depended on.
-    """
-    verifier = verifier_stage_of(fixture.workflow)
-
-    assert verifier.get("max_self_routes", 0) >= 1, (
-        "the verifier declares no self-route budget, so the defective-guidance "
-        "finding has nothing to spend and this module has no subject")
-    assert story_coordinator.conditional_artifacts(verifier), (
-        "the verifier declares no conditional artifact, so there is no "
-        "guidance for a verdict to be in force for")
-    assert fixture.ceiling >= 2, (
-        "the retry ceiling leaves no room to show a self-route left budget "
-        "unspent after a legitimate retry")
-
-
 # --------------------------------------------------------------------------
 # The fake runner
 #

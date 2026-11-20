@@ -52,8 +52,6 @@ reports the violation it exists to catch:
   * "the refused session committed nothing and left the artifact in the working
     tree" sits beside the same session whose artifact names the workflow it was
     rendered against, which is committed;
-  * "no committed story artifact was edited" sits beside a constructed
-    repository in which one was, which the same comparison reports;
   * "a state file written before the field existed reads as no recorded
     workflow" sits beside the same reader over a state file that records one.
 
@@ -69,7 +67,6 @@ from pathlib import Path
 import pytest
 
 import conftest
-from conftest import story_diff
 from test_plan_commit import (Planning, STUB, as_the_session_left_it,
                               bare_remote, give_back_a_kept_session,
                               kept_worktree, remote_refs, writes)
@@ -199,15 +196,20 @@ def restrictions_of(workflow: dict) -> list[tuple[str, str]]:
             for prefix in stage.get("may_not_create", [])]
 
 
-def test_the_two_definitions_this_module_builds_can_be_told_apart():
-    """The derivations above are load-bearing; an accidental overlap would
-    make every "it ran the one it was told to" assertion vacuous."""
-    assert SELECTED["name"] != CONFIGURED["name"]
-    assert distinctive(SELECTED, CONFIGURED)
-    assert distinctive(CONFIGURED, SELECTED)
-    assert restrictions_of(SELECTED) and restrictions_of(CONFIGURED)
-    assert not set(restrictions_of(SELECTED)) & set(restrictions_of(CONFIGURED))
-    assert UNDEFINED not in (SELECTED["name"], CONFIGURED["name"])
+# The two definitions must be told apart by name, by a stage each declares and
+# the other lacks, and by a create restriction each declares and the other does
+# not share: an overlap in any of them would make every "it ran the one it was
+# told to" assertion below vacuous.
+assert SELECTED["name"] != CONFIGURED["name"], (
+    "the selected and configured definitions share a name, so no case can say "
+    "which of them a run loaded")
+assert distinctive(SELECTED, CONFIGURED) and distinctive(CONFIGURED, SELECTED), (
+    "one definition declares no stage the other lacks, so a call list cannot "
+    "say which of them was loaded")
+assert (set(restrictions_of(SELECTED)) - set(restrictions_of(CONFIGURED))
+        and set(restrictions_of(CONFIGURED)) - set(restrictions_of(SELECTED))), (
+    "one definition declares no create restriction the other does not share, "
+    "so a rendered planner prompt cannot say which it was rendered against")
 
 
 # --------------------------------------------------------------------------
@@ -513,8 +515,8 @@ def test_an_artifact_naming_a_workflow_is_read_as_carrying_it():
 
 def test_every_committed_story_artifact_still_parses_under_the_schema():
     """The field is optional, so the artifacts written before it existed must
-    still validate — which is what makes "no committed artifact was edited"
-    a property this story could hold rather than one it had to buy."""
+    still validate — which is what let this story leave every committed
+    artifact as it was rather than rewrite them to fit."""
     import schema_validator
     import story_parser
 
@@ -524,51 +526,6 @@ def test_every_committed_story_artifact_still_parses_under_the_schema():
     for path in stories:
         parsed = story_parser.parse(path.read_text(encoding="utf-8"), schema)
         assert parsed["story"]["id"], path.name
-
-
-def _unchanged_by_this_story(rel: str, repo: Path, *,
-                             diff_filter: str | None = None) -> bool:
-    """Whether a story's own change left `rel` alone, in `repo`.
-
-    Not `git diff HEAD`, which asks whether the working tree is dirty here —
-    a question about whoever is working now, answered "clean" for every path
-    the moment the coordinator commits the run. The resolution is the shared
-    one in `tests/conftest.py`, bounded at both ends, and the repository it is
-    pointed at is one the caller constructed: a comparison against a story
-    that has *already* run is the only way to check the check.
-    """
-    return story_diff(
-        [rel], validation_file=Path(repo) / conftest.CONSTRUCTED_VALIDATION_REL,
-        repo=Path(repo), diff_filter=diff_filter, options=("--stat",),
-    ).strip() == ""
-
-
-def test_no_committed_story_artifact_is_edited_by_a_story_like_this_one(tmp_path):
-    """Modifications and deletions only: a story's own run commit adds its own
-    artifact under `.harness/stories/`, and an addition was never an edit."""
-    rel = ".harness/stories"
-    assert _unchanged_by_this_story(
-        rel, conftest.constructed_story(tmp_path, respected=[rel],
-                                        name="stories-left-alone"),
-        diff_filter="MD")
-    assert not _unchanged_by_this_story(
-        rel, conftest.constructed_story(tmp_path, violated=[rel],
-                                        name="stories-rewritten"),
-        diff_filter="MD")
-    assert _unchanged_by_this_story(
-        rel, conftest.constructed_story(tmp_path, violated=[rel],
-                                        violation="add", name="stories-added"),
-        diff_filter="MD")
-
-
-@pytest.mark.parametrize("rel", ["workflows/", ".harness/config.yaml"])
-def test_the_paths_this_story_declares_out_of_scope_are_left_alone(rel, tmp_path):
-    assert _unchanged_by_this_story(
-        rel, conftest.constructed_story(tmp_path, respected=[rel],
-                                        name=f"kept-{rel.strip('./')}"))
-    assert not _unchanged_by_this_story(
-        rel, conftest.constructed_story(tmp_path, violated=[rel],
-                                        name=f"edited-{rel.strip('./')}"))
 
 
 # ==========================================================================

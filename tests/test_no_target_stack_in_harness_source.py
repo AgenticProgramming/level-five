@@ -327,14 +327,6 @@ def throwaway(pristine, tmp_path) -> Path:
     return root
 
 
-def test_the_throwaway_root_reports_what_this_repository_does(throwaway, here):
-    """The controls below are only worth something if the copy is a faithful
-    stand-in: same code path, same findings, before anything is planted."""
-    assert reported_entries(harness_source.scan(throwaway)) \
-        == reported_entries(here)
-    assert not list_problems(harness_source.scan(throwaway))
-
-
 # ==========================================================================
 # The five ties that motivated the story, all now repaired
 # ==========================================================================

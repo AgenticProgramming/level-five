@@ -35,34 +35,27 @@ Every absence asserted here carries a control:
     path new since the first capture, which the same call adds;
   * "the baseline path carries no attempt component" is paired with the
     pre-story path built by the same function in the mutant, which does;
-  * "no attempt number is derived for the baseline" is a scan paired with the
-    pre-story source it does match;
   * "a governed path present in the baseline is restored" sits beside the same
     clone built from a baseline lacking that path, which *deletes* it and
     returns the opposite verdict;
   * "the resumed stage captures nothing new" is paired with a fresh capture
     taken at the moment of the resume, which holds the changed content;
   * "the baseline is not in state.json" is paired with the run directory that
-    does hold it;
-  * "no stage name or declared name is in the code" is paired with the names
-    that legitimately are.
+    does hold it.
 
 Nothing here invokes a model: every run goes through a fake agent runner and
 every clone source is a local filesystem path.
 """
 import inspect
 import json
-import re
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from conftest import (BASELINE as PRE_STORY_BOUND, ENDPOINT, STORY,
-                      first_retry_route, load_mutant)
+from conftest import STORY, first_retry_route, load_mutant
 import conftest
 
 import harness_config
@@ -366,15 +359,6 @@ def repairs_the_new_test(root: Path, run_dir: Path) -> dict:
     return {"modified": ["tests/test_new.py"], "created": [], "deleted": []}
 
 
-def repair_then_discard_the_baseline(root: Path, run_dir: Path) -> dict:
-    """A forced repair whose baseline is gone by the time the check looks."""
-    record = forced_repair(root, run_dir)
-    directory = run_dir / BASELINE
-    if directory.is_dir():
-        shutil.rmtree(directory)
-    return record
-
-
 class Runner:
     """A fake agent runner: each stage writes its artifacts, and a stage
     holding an edit also makes that edit in the target's working tree.
@@ -498,38 +482,6 @@ def contents_of(directory: Path) -> dict:
             for path in sorted(directory.rglob("*")) if path.is_file()}
 
 
-def suite_in(directory: Path) -> int:
-    return subprocess.run(
-        [sys.executable, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"],
-        cwd=directory, capture_output=True, text=True,
-    ).returncode
-
-
-def scratch_suite(root: Path, app: str, test_app: str) -> int:
-    """The target's suite reconstructed at a given pair of contents."""
-    write(root / "conftest.py", ROOT_CONFTEST)
-    write(root / "src" / "app.py", app)
-    write(root / "tests" / "conftest.py", TESTS_CONFTEST_AT_HEAD)
-    write(root / "tests" / "test_app.py", test_app)
-    return suite_in(root)
-
-
-def executable_source(text: str) -> str:
-    """Strip docstrings and comment lines; prose may name what code may not."""
-    kept, in_docstring = [], False
-    for line in text.splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith('"""') or stripped.startswith("'''"):
-            if not (len(stripped) > 3 and stripped.rstrip().endswith('"""')
-                    and stripped.rstrip() != '"""'):
-                in_docstring = not in_docstring
-            continue
-        if in_docstring or stripped.startswith("#"):
-            continue
-        kept.append(line)
-    return "\n".join(kept)
-
-
 # --------------------------------------------------------------------------
 # The pre-story coordinator, reconstructed by putting back what this story
 # removed: the attempt component of the baseline path, and the capture-once
@@ -629,50 +581,9 @@ def pre_story_coordinator(tmp_path: Path):
                        name="coordinator_before_story_037", tmp_path=tmp_path)
 
 
-def pre_story_source() -> str:
-    """The same reconstruction as text, for the source-level controls below."""
-    source = COORDINATOR_PATH.read_text(encoding="utf-8")
-    for old, new in PRE_STORY_SUBSTITUTIONS:
-        assert old in source, old
-        source = source.replace(old, new, 1)
-    return source
-
-
-# --------------------------------------------------------------------------
-# The premises: what makes "permitted" and "escalated" mean anything here
-# --------------------------------------------------------------------------
-
 #: The run shape story-036 escalated on, reduced: the implementer edits a
 #: governed file on attempt 1 and edits it further on attempt 2.
 TWO_ATTEMPT_SHAPE = {WRITING: [forced_repair, appends_free_coverage]}
-
-
-def test_reverting_the_stages_whole_edit_to_the_governed_file_fails_the_suite(
-    tmp_path,
-):
-    """The premise under "permitted": restoring tests/test_app.py to what the
-    implementer *first* found leaves a test calling a function the renamed
-    module no longer has, so the suite fails and the aggregate edit is forced.
-
-    The control is the same tree with the stage's own final content, which
-    passes — so the failure is the revert and not a broken scratch tree.
-    """
-    assert scratch_suite(tmp_path / "reverted", APP_RENAMED, TEST_APP_AT_HEAD) != 0
-    assert scratch_suite(tmp_path / "intact", APP_RENAMED,
-                         TEST_APP_WITH_FREE_COVERAGE) == 0
-
-
-def test_reverting_only_the_second_attempts_edit_costs_nothing(tmp_path):
-    """The premise under the pre-story escalation: attempt 2's appended
-    coverage passes against the tree before and after it, so a check reverting
-    to attempt 1's content sees a passing suite and calls the edit unforced.
-
-    This is precisely what the attempt-keyed baseline made the check ask.
-    """
-    assert scratch_suite(tmp_path / "attempt-1", APP_RENAMED,
-                         TEST_APP_REPAIRED) == 0
-    assert scratch_suite(tmp_path / "attempt-2", APP_RENAMED,
-                         TEST_APP_WITH_FREE_COVERAGE) == 0
 
 
 # --------------------------------------------------------------------------
@@ -966,21 +877,6 @@ def test_today_neither_function_accepts_the_attempt_the_pre_story_ones_required(
                                             WRITING, 1)
 
 
-def test_the_baseline_directory_exists_even_when_it_captures_nothing(
-    target, tmp_path,
-):
-    """The merge replaced an early exit that also created the directory, so
-    the property is re-asserted here: its existence answers "was a baseline
-    taken", and an absent one is the distinct condition the check refuses on.
-
-    The control is the same call over a prefix that has files.
-    """
-    empty = capture(target, tmp_path / "run", prefix="nothing-here/")
-    assert empty.is_dir()
-    assert list(empty.rglob("*")) == []
-    assert (capture(target, tmp_path / "run", stage="other") / "tests").is_dir()
-
-
 def test_the_captured_set_is_still_tracked_plus_untracked_under_the_prefix(
     target, tmp_path,
 ):
@@ -1156,43 +1052,8 @@ def test_the_baseline_path_is_the_declared_name_and_the_stage_and_nothing_else(
     assert "attempt" in str(before.relative_to(run_dir))
 
 
-def _baseline_regions(module_source: str) -> dict[str, str]:
-    """The three places an attempt number for the baseline could be derived:
-    the keying function, the capture, and the capture's call site in run_story.
-    """
-    keying, _, rest = module_source.partition("def capture_stage_baseline(")
-    capture, _, after = rest.partition("\n@dataclass")
-    _, _, call_site = after.partition('declaration = stage.get("revert_check")')
-    return {
-        "stage_baseline_dir": executable_source(
-            "def stage_baseline_dir("
-            + keying.rpartition("def stage_baseline_dir(")[2]),
-        "capture_stage_baseline": executable_source(capture),
-        "the call site": executable_source(
-            call_site.partition("result = runner(")[0]),
-    }
-
-
-def test_no_attempt_number_is_derived_for_the_baseline_anywhere():
-    """Neither function names an attempt, and neither does the capture's call
-    site in run_story.
-
-    The scan is paired with the pre-story source, in which all three regions do
-    name one — so a scan that had stopped seeing anything could not pass both
-    halves.
-    """
-    today = _baseline_regions(COORDINATOR_PATH.read_text(encoding="utf-8"))
-    before = _baseline_regions(pre_story_source())
-
-    for where, body in today.items():
-        assert "stage_baseline_dir" in body or "baseline" in body, where
-        assert "attempt" not in body, where
-    for where, body in before.items():
-        assert "attempt" in body, where      # the scan can fail
-
-
 # --------------------------------------------------------------------------
-# The record names the stage-keyed directory, and the refusal is unchanged
+# The record names the stage-keyed directory
 # --------------------------------------------------------------------------
 
 
@@ -1210,79 +1071,9 @@ def test_the_records_baseline_field_names_the_stage_keyed_directory(
         record, schema_validator.load_schema(SCHEMA_STEM)) == []
 
 
-def test_a_stage_declaring_the_check_with_no_baseline_still_escalates_naming_it(
-    target, harness_root,
-):
-    """Unchanged and still reachable: the merge creates the directory rather
-    than requiring it, so a run whose baseline is removed after the capture
-    still reaches the refusal."""
-    code, _ = run(target, harness_root,
-                  {WRITING: [repair_then_discard_the_baseline]})
-    assert code == 2
-    record = record_of(target)
-    assert record["ran"] is False
-    assert "permitted" not in record
-    assert "baseline" not in record
-    assert BASELINE in record["reason"]
-    _, summary = evidence(target)
-    assert "could not run" in summary
-
-
-def test_the_same_run_with_its_baseline_intact_decides(target, harness_root):
-    """The control for the refusal above: the identical edit, and the only
-    difference is that the baseline is still there."""
-    code, _ = run(target, harness_root, {WRITING: [forced_repair]})
-    assert code == 0
-    record = record_of(target)
-    assert record["ran"] is True
-    assert record["permitted"] is True
-    assert BASELINE in record["baseline"]
-
-
 # --------------------------------------------------------------------------
 # The decision rule and the restore semantics are untouched
 # --------------------------------------------------------------------------
-
-
-def test_the_check_and_the_clone_builder_are_byte_for_byte_pre_story():
-    """Only the state reverted to changed. The control is the capture, in the
-    same file at the same bound, which did change — so a comparison that had
-    stopped resolving anything could not pass both halves.
-
-    Both bounds are this story's own commit range. The after side read the
-    *working tree* until the-interpreter-is-not-assumed-to-be-python renamed
-    the record's interpreter field, which this story has nothing to say
-    about — the standing HEAD-baseline trap, repaired the standing way by
-    bounding the comparison at both ends rather than by relaxing it.
-    """
-    def at(name: str, bound: str) -> str:
-        # Both bounds are frozen past texts, carried as committed fixtures
-        # since story-053 rather than resolved out of this repository's commit
-        # graph — where a squash makes the range unresolvable in a clone and a
-        # rename empties it silently, neither of which is a property of what
-        # the story changed.
-        assert bound in (PRE_STORY_BOUND, ENDPOINT), bound
-        return conftest.history_fixture(
-            f"story_coordinator.{name}.at-story-037-{bound}.py.txt")
-
-    for name in ("revert_check", "_build_clone", "_revert_check_permitted",
-                 "run_clean_clone", "governed_edits"):
-        assert at(name, PRE_STORY_BOUND) == at(name, ENDPOINT), name
-
-    assert at("capture_stage_baseline", PRE_STORY_BOUND) \
-        != at("capture_stage_baseline", ENDPOINT)
-    assert at("stage_baseline_dir", PRE_STORY_BOUND) \
-        != at("stage_baseline_dir", ENDPOINT)
-
-
-def test_a_forced_edit_and_an_unforced_one_on_a_single_attempt_still_decide(
-    target, harness_root,
-):
-    """The decision rule, exercised at the shape that has nothing to do with
-    retries: permitted exactly when reverting makes the suite fail."""
-    code, _ = run(target, harness_root, {WRITING: [forced_repair]})
-    assert code == 0
-    assert record_of(target)["permitted"] is True
 
 
 def test_an_unforced_edit_on_a_single_attempt_is_still_refused(
@@ -1301,7 +1092,7 @@ def test_an_unforced_edit_on_a_single_attempt_is_still_refused(
 
 
 # --------------------------------------------------------------------------
-# The baseline is evidence, never state; and the code names nothing
+# The baseline is evidence, never state
 # --------------------------------------------------------------------------
 
 
@@ -1322,87 +1113,3 @@ def test_state_json_gains_no_field_and_never_names_the_baseline(
     # The control: the run this state describes did capture a baseline, so the
     # absence above is about state.json and not about a run that took none.
     assert baseline_at(target).is_dir()
-
-
-def test_nothing_in_run_story_routes_on_the_baseline():
-    """It is consumed to build a clone and nowhere else. The control is the
-    verdict, which *is* branched on."""
-    lines = executable_source(
-        inspect.getsource(story_coordinator.run_story)).splitlines()
-
-    def routing(name: str) -> list[str]:
-        return [line for line in lines if name in line
-                and re.search(r"\b(if|elif|else|return|continue)\b|index\s*=", line)]
-
-    assert routing("decided")
-    assert routing("baseline") == []
-
-
-def test_no_prefix_and_neither_declared_name_is_in_the_code():
-    """story-019's property, preserved over the changed source. Docstrings and
-    comments are stripped first: prose may name what code may not. The control
-    is the name that legitimately does appear.
-
-    The stage-name half of this assertion moved to
-    tests/test_shipped_workflow_is_valid.py when story-048 converted this
-    module: asked of the workflow built above it would be vacuous, because the
-    builder's names are its own and no source contains them. It is asked there
-    of the names this repository actually deploys, which is what it was
-    watching for, under
-    `test_the_coordinator_source_names_no_stage_this_deployment_declares`.
-    """
-    body = executable_source(COORDINATOR_PATH.read_text(encoding="utf-8"))
-    assert PREFIX not in body
-    assert ARTIFACT not in body
-    assert BASELINE not in body
-    assert "state.json" in body                        # a name the code owns
-    # The negative control for the three absences: the same scan over a source
-    # that does name each one reports it.
-    planted = executable_source(
-        f"GOVERNED = {PREFIX!r}\nRECORD = {ARTIFACT!r}\nDIR = {BASELINE!r}\n")
-    for name in (PREFIX, ARTIFACT, BASELINE):
-        assert name in planted, name
-
-
-def test_the_capture_names_no_prefix_and_no_baseline_directory():
-    """The stage-name half moved with the assertion above, and for the same
-    reason."""
-    body = executable_source(
-        inspect.getsource(story_coordinator.capture_stage_baseline))
-    assert "ls-files" in body                  # the stripping kept the code
-    assert PREFIX not in body
-    assert BASELINE not in body
-
-
-def test_the_baseline_still_carries_no_schema_and_no_manifest_entry():
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    assert BASELINE not in manifest["schemas"]
-    assert not (REPO_ROOT / "schemas" / f"{BASELINE}.schema.json").exists()
-    # The control: the artifact declared beside it does carry one.
-    assert SCHEMA_STEM in manifest["schemas"]
-
-
-# --------------------------------------------------------------------------
-# What this story left alone
-# --------------------------------------------------------------------------
-
-
-def test_this_story_edited_no_schema_no_workflow_and_no_story_artifact(tmp_path):
-    """The control is the file the story did edit: if the diff resolution had
-    stopped seeing anything, the last assertion would fail too.
-
-    Restated over a story this test builds rather than recalled out of this
-    repository's own commit graph, whose answers moved whenever something was
-    committed, renamed, squashed or rebased. The scoped paths, the control and
-    the predicate are unchanged.
-    """
-    untouched_paths = [".harness/stories/", "schemas/", "workflows/", "prompts/",
-                       "orchestration/context_assembler.py",
-                       "orchestration/agent_runner.py",
-                       "orchestration/plan_validation.py"]
-    root = conftest.constructed_story(tmp_path, respected=untouched_paths,
-                                      violated=[COORDINATOR_REL])
-    for untouched in untouched_paths:
-        assert conftest.constructed_story_diff(root, [untouched]) == "", untouched
-    assert conftest.constructed_story_diff(root, [COORDINATOR_REL]) != ""

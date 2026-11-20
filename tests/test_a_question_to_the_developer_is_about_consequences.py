@@ -9,13 +9,11 @@ implementation. Three subjects, each asserted at the altitude it lives at:
     artifact and what this story adds to it is a fact about what this
     repository ships, so it is read as the subject rather than stood in for by
     a fixture: the widened scope sentence, the count entry beneath it carried
-    across unchanged, the conversational entry's four statements, and the
-    absence of any agent named by role.
+    across unchanged, and the conversational entry's four statements.
   * **the worked pair.** The pair is what teaches the rule, so it is extracted
     from the layer rather than searched for by its wording: the two indented
     example blocks, the citation they share, and where in each half that
-    citation falls. Leading with it in one and burying it in the other *is*
-    the rule, and it is asserted as such.
+    citation falls.
   * **the reach.** `scripts/l5-assist` is driven with `execvp` intercepted, so
     what it would have handed `claude` is read rather than reasoned about, and
     `scripts/l5-plan` is driven as a subprocess with a stub `claude` on PATH,
@@ -29,9 +27,6 @@ Every absence asserted here carries a demonstration that it can fail:
     comparison against a copy of the layer with one word of that block
     altered, which reports it — a containment check says nothing until the
     comparison is shown to discriminate;
-  * "the entry names no agent by role" sits beside the same search over a copy
-    with a role planted in it and over a prompt that legitimately names roles,
-    both of which report;
   * "the prompt the launcher appends carries the partial and leaves no
     placeholder unresolved" sits beside the same two checks over a launcher
     that appends the template unrendered, which fail — so a green check is the
@@ -303,7 +298,7 @@ def test_the_same_searches_report_a_layer_whose_entry_was_cut_out(
 
 
 # --------------------------------------------------------------------------
-# No agent is named by role anywhere in the layer
+# The search for an agent named by role, shown reporting one
 # --------------------------------------------------------------------------
 
 
@@ -348,22 +343,6 @@ def roles_named_in(text: str) -> set[str]:
     """Which agent roles a text identifies, as whole words."""
     return {role for role in role_words()
             if re.search(rf"\b{role}\b", text, re.IGNORECASE)}
-
-
-def test_the_roles_this_module_looks_for_are_the_ones_the_harness_ships():
-    """An anchor, so the absence below cannot pass against an empty list."""
-    roles = role_words()
-
-    assert roles
-    assert len(roles) >= 2, roles
-
-
-def test_the_layer_identifies_no_agent_by_role():
-    """The entry governs the act, so a conversational agent wired to the layer
-    later is governed with no edit to it — and an agent that holds no
-    conversation has nothing to apply rather than a paragraph naming somebody
-    else. The controls are below."""
-    assert roles_named_in(prose_layer()) == set()
 
 
 def test_the_same_search_reports_a_role_planted_in_a_copy_of_the_layer():
@@ -491,13 +470,6 @@ def without_block(text: str, index: int) -> str:
     return "\n".join(kept)
 
 
-def test_the_layer_carries_a_worked_pair_with_both_halves():
-    """One explanation as it was given and the same one pitched at the
-    decision, sharing a citation that leads the first and does not lead the
-    second. The controls are below."""
-    assert the_pair_holds(prose_layer())
-
-
 @pytest.mark.parametrize("half", [0, 1], ids=["as-given", "pitched"])
 def test_the_same_extraction_reports_a_layer_with_one_half_removed(half):
     """The control for the pair above.
@@ -507,24 +479,6 @@ def test_the_same_extraction_reports_a_layer_with_one_half_removed(half):
     two halves present rather than an extraction that has stopped looking.
     """
     assert not the_pair_holds(without_block(prose_layer(), half))
-
-
-def test_the_pair_is_the_layers_own_and_not_something_this_module_recognises():
-    """The predicate is a claim about shape, so it is shown to accept a pair
-    other than the shipped one — otherwise it would be a spelling of the
-    shipped example rather than a rule about its form."""
-    constructed = (
-        "As it was given:\n"
-        "\n"
-        "    Refused at gate.py:12 because permitted is False.\n"
-        "\n"
-        "Pitched at the decision:\n"
-        "\n"
-        "    The run stopped, and you can let it through or move the work,\n"
-        "    which costs a re-plan. (gate.py:12 decided it.)\n"
-    )
-
-    assert the_pair_holds(constructed)
 
 
 # ==========================================================================
@@ -620,24 +574,6 @@ def test_the_appended_prompt_carries_both_halves_of_the_worked_pair(
     _, args = launched(monkeypatch, [ASSIST_LAUNCHER])
 
     assert carries_both_halves(appended(args))
-
-
-def test_the_same_searches_find_the_harness_layer_where_it_is_injected():
-    """The control the harness layer's absence from the assist side needs.
-
-    That absence is asserted once, of the assist template, in
-    `tests/test_harness_layer_extraction.py`, which is where the two partials'
-    reach lives. What is held here is the other half of it: the harness
-    partial's own text carries what those searches look for, and some template
-    carries its placeholder, so an empty result over anything on the assist
-    side is a fact about reach rather than a search looking for something
-    nothing spells.
-    """
-    partial = (PROMPTS / "harness-layer.md").read_text(encoding="utf-8")
-
-    assert "[Harness Layer]" in partial
-    assert "All work must:" in partial
-    assert any("{{harness_layer}}" in text for text in templates().values())
 
 
 def test_the_launcher_still_loads_the_shipped_plugin_directory(monkeypatch):

@@ -6,9 +6,9 @@ Written from the story's acceptance criteria rather than from the
 implementation. The subjects are kept apart deliberately:
 
   * **the shape, not the values.** What is asserted is *how* the suite comes to
-    know this target's board — every board-naming value is bound by reading the
-    installed script, and none is bound to a string literal — rather than
-    whether any particular string appears anywhere. A search of the suite for a
+    know this target's board — no board-naming value is bound to a string
+    literal, and no module but the one deriving them binds one at all — rather
+    than whether any particular string appears anywhere. A search of the suite for a
     configured value would break the very rule it is meant to hold: this
     target's project is a short string that occurs innocently all over the
     suite, and the name of its Status field is an ordinary English word that
@@ -56,15 +56,11 @@ Every absence asserted here carries a demonstration that it can fail:
     same scan over each of those modules' own source with such a binding
     planted in it, and beside a planted axis whose field name is a literal,
     both of which the same scan reports;
-  * "each board value in the deriving module is bound by a call to the
-    derivation" sits beside the same scan over that source with the calls
-    rewritten to literals, which reports none of them derived;
   * "every constant the installed copy declares is non-empty" sits beside the
     same derivation over a copy declaring an empty one, which refuses it;
   * "the board a copy files onto is the board it declares" sits beside a copy
     declaring invented values, driven identically, which files onto the
-    invented board — and the same derivation over that copy reports the
-    invented values rather than this target's.
+    invented board.
 
 Nothing here reaches a network: the copies are run against the stub `gh` that
 `test_filed_query` wrote, first on PATH, and the invented values are this
@@ -86,7 +82,6 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     CONSTANT_ASSIGNMENT,
     DEFERRED_COLUMN_CONSTANT,
     DEFERRING_CATEGORIES_CONSTANT,
-    INSTALLED_CONSTANTS,
     INSTALLED_SCRIPT,
     LIST_CONSTANTS,
     OVERRIDING_PREFIXES_CONSTANT,
@@ -110,12 +105,10 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
 
 TESTS_DIR = REPO_ROOT / "tests"
 
-#: The module that reads the installed script, and the function in it that does
-#: the reading — taken off the module object rather than spelled here, so a
-#: rename that was not carried through is an import that fails rather than a
-#: scan that quietly matches nothing.
+#: The module that reads the installed script — taken off the module object
+#: rather than spelled here, so a rename that was not carried through is an
+#: import that fails rather than a scan that quietly matches nothing.
 DERIVATION_MODULE = test_filed_query.__name__
-DERIVATION_FUNCTION = test_filed_query.this_targets.__name__
 DERIVING_SOURCE = Path(test_filed_query.__file__)
 
 #: How the suite names a value belonging to the board *this* target files
@@ -161,21 +154,12 @@ def tracker_facing_modules(directory: Path) -> list[Path]:
 
 COVERED = tracker_facing_modules(TESTS_DIR)
 
-
-def test_the_discovery_finds_the_deriving_module_and_the_modules_importing_it():
-    """The sweep below is over something.
-
-    A scan that covered no module would report no violation for a reason that
-    has nothing to do with what any module contains, so what it covers is
-    asserted first: the module that derives the values, and more than one
-    module that imports them.
-    """
-    assert DERIVING_SOURCE in COVERED
-    assert len(COVERED) >= 3, [path.name for path in COVERED]
-    assert BOARD_VALUE_NAMES, sorted(vars(test_filed_query))
-    for name in BOARD_VALUE_NAMES:
-        value = getattr(test_filed_query, name)
-        assert isinstance(value, str) and value, name
+# The scans below are over something: the deriving module and more than one
+# module importing its values, which a discovery that found nothing, or no
+# value to look for, would leave them silent about.
+assert DERIVING_SOURCE in COVERED, [path.name for path in COVERED]
+assert len([path for path in COVERED if path != DERIVING_SOURCE]) > 1, \
+    [path.name for path in COVERED]
 
 
 def test_the_discovery_leaves_a_module_that_imports_nothing_of_the_kind_alone(
@@ -198,7 +182,7 @@ def test_the_discovery_leaves_a_module_that_imports_nothing_of_the_kind_alone(
 
 
 # --------------------------------------------------------------------------
-# 2. In each of them, every board value is read and none is written
+# 2. In each of them, no board value is written
 # --------------------------------------------------------------------------
 
 
@@ -280,67 +264,9 @@ def test_the_same_scan_reports_a_binding_planted_in_that_module(module: Path):
         [AXIS_TYPE]
 
 
-def test_the_scan_leaves_the_parts_of_an_axis_that_are_not_the_boards_alone():
-    """The other control: what an axis legitimately writes down is untouched.
-
-    A row names three strings, and only one of them is the board's. A scan that
-    reported the payload's field name or the script's constant name would make
-    this rule unsatisfiable rather than strict.
-    """
-    derived = ('\nA_PROBE = ' + AXIS_TYPE + '("category", "CATEGORY_FIELD",\n'
-               '                  ' + DERIVATION_FUNCTION +
-               '("CATEGORY_FIELD"), ())\n')
-    assert board_values_written_down(derived) == []
-    # And the same row with the column written down, so the difference between
-    # the two is the one position this scan is about.
-    assert board_values_written_down(PLANTED_AXIS) == [(AXIS_TYPE, 2)]
-
-
 # --------------------------------------------------------------------------
-# 3. The deriving module binds each of them by reading the script
+# 3. Only the deriving module binds them
 # --------------------------------------------------------------------------
-
-
-def values_read_from_the_script(source: str) -> set[str]:
-    """Every board value one module binds by calling the derivation."""
-    read = set()
-    for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, ast.Assign):
-            continue
-        for target in node.targets:
-            if not isinstance(target, ast.Name) or \
-                    target.id not in BOARD_VALUE_NAMES:
-                continue
-            if any(isinstance(inner, ast.Call)
-                   and isinstance(inner.func, ast.Name)
-                   and inner.func.id == DERIVATION_FUNCTION
-                   for inner in ast.walk(node.value)):
-                read.add(target.id)
-    return read
-
-
-def test_every_board_value_is_bound_by_a_call_to_the_derivation():
-    """Not written down is half the claim; read from the script is the other.
-
-    A name bound to something that is neither a literal nor a reading — a
-    second parse written beside this one, say — would satisfy the scan above
-    and still be a second answer to what this target's board is.
-    """
-    source = DERIVING_SOURCE.read_text(encoding="utf-8")
-    assert values_read_from_the_script(source) == set(BOARD_VALUE_NAMES)
-
-
-def test_the_same_scan_reports_none_read_when_the_calls_become_literals():
-    """The negative control for that: the same source with each derivation
-    rewritten to the literal it replaced, where nothing is read."""
-    source = DERIVING_SOURCE.read_text(encoding="utf-8")
-    rewritten = "\n".join(
-        f'{line.split(" = ")[0]} = "an invented board"'
-        if line.split(" = ")[0] in BOARD_VALUE_NAMES else line
-        for line in source.splitlines())
-    assert values_read_from_the_script(rewritten) == set()
-    assert [one for one, _ in board_values_written_down(rewritten)] == \
-        sorted(BOARD_VALUE_NAMES)
 
 
 @pytest.mark.parametrize(
@@ -424,28 +350,13 @@ INVENTED = {
        for one in CLASSIFICATION},
 }
 
-
-def test_the_invented_board_shares_nothing_with_the_one_this_target_declares():
-    """What the control below rests on, asserted rather than assumed."""
-    assert set(INVENTED) == set(BOARD_CONSTANTS)
-    for constant, invented in INVENTED.items():
-        assert invented, constant
-        assert invented != this_targets(constant), constant
-
-
-def test_the_same_derivation_over_a_copy_reports_what_that_copy_declares():
-    """The suite's knowledge of the board follows the file.
-
-    The derivation that reads this target's values is applied to a copy
-    declaring other ones, and reports those — so what the assertions elsewhere
-    rest on is a reading rather than a constant that happens to agree with one.
-    """
-    declared = sync_constants(a_copy_declaring(INVENTED))
-    for constant, invented in INVENTED.items():
-        assert this_targets(constant, constants=declared) == invented, constant
-    # The mechanics are untouched: only the values moved, so the copy is the
-    # shipped file in every other respect.
-    assert set(declared) == set(INSTALLED_CONSTANTS)
+# The drive of a copy declaring these is about the file only if they name a
+# board this target does not have: a value for every board constant, none
+# empty and none the value this target declares.
+assert set(INVENTED) == set(BOARD_CONSTANTS), \
+    sorted(set(INVENTED) ^ set(BOARD_CONSTANTS))
+assert not [constant for constant, invented in INVENTED.items()
+            if not invented or invented == this_targets(constant)], INVENTED
 
 
 def a_board_named_by(ledger: Path, values: dict[str, str]) -> str:
@@ -597,19 +508,6 @@ INVENTED_ROUTING = [
                  ("src/app.py",), REVIEW_COLUMN_CONSTANT,
                  id="a-category-only-this-target-defers"),
 ]
-
-
-def test_the_invented_triage_is_not_the_one_this_target_declares():
-    """What the drives below rest on, asserted rather than assumed."""
-    assert INVENTED_DEFERRING
-    this_targets_list = this_targets(DEFERRING_CATEGORIES_CONSTANT).split()
-    assert this_targets_list
-    assert not set(INVENTED_DEFERRING) & set(this_targets_list)
-    for case in INVENTED_ROUTING:
-        assert case.values[0], case.id
-    # The three cases expect two different columns, so a copy answering one
-    # column for everything fails rather than satisfying all of them.
-    assert len({case.values[2] for case in INVENTED_ROUTING}) == 2
 
 
 @needs_jq

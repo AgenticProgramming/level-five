@@ -118,16 +118,9 @@ HARNESS_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
 BOUND = story_coordinator.PRINTED_TITLE_MAX_LENGTH
 
 #: The single character a cut title ends in. Spelled here because it is what
-#: the criterion asks for — one character, not three dots — and the assertion
-#: below states both halves of that.
+#: the criterion asks for — one character, not three dots — and every
+#: expectation of a cut title below ends in it.
 ELLIPSIS = "…"
-
-
-def test_the_bound_is_a_documented_module_constant_and_the_ellipsis_is_one_character():
-    """Load-bearing for every expectation this module composes from them."""
-    assert isinstance(BOUND, int) and BOUND > 0
-    assert len(ELLIPSIS) == 1
-    assert ELLIPSIS != "..."
 
 
 # ==========================================================================
@@ -260,15 +253,6 @@ BOUNDED_TITLE = LONG_TITLE[:BOUND] + ELLIPSIS
 #: A title written across two lines, and what a message that names it carries.
 WRAPPED_TITLE = "Zarquon the planned story\nwrapped across two lines"
 UNWRAPPED_TITLE = "Zarquon the planned story wrapped across two lines"
-
-
-def test_the_titles_this_module_plans_with_are_what_it_expects_printed():
-    """Load-bearing: the long title must exceed the bound and the wrapped one
-    must actually carry a newline, or the two cases below assert nothing."""
-    assert len(LONG_TITLE) > BOUND
-    assert "\n" in WRAPPED_TITLE
-    assert "\n" not in BOUNDED_TITLE and len(BOUNDED_TITLE) == BOUND + 1
-    assert title_line(WRAPPED_TITLE).startswith("|\n")
 
 
 @pytest.fixture
@@ -469,13 +453,6 @@ def test_the_bounded_lines_carry_a_short_title_as_written(planning: Planning):
 UNTITLED = "".join(line for line in titled(TITLE).splitlines(keepends=True)
                    if not line.startswith("  title:"))
 UNPARSEABLE = titled(TITLE) + "\n\tan indented line no parser accepts: ][\n"
-
-
-def test_the_two_faulty_artifacts_this_module_writes_are_faulty():
-    """Load-bearing: the case below says nothing if these parse and validate."""
-    assert "title:" not in UNTITLED
-    assert story_coordinator.read_story(UNTITLED).problems
-    assert story_coordinator.read_story(UNPARSEABLE).parsed is None
 
 
 @pytest.mark.parametrize("body, fault", [

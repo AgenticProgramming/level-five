@@ -85,7 +85,6 @@ from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     paragraph_containing,
     paragraphs,
     sentences,
-    verifier_prompts,
 )
 from test_a_small_finding_is_repaired_or_dropped_never_filed import (
     sentence_carrying,
@@ -286,6 +285,17 @@ def shipped_judging() -> dict[str, Judged]:
 
 WORKFLOWS = harness_config.workflow_names(REPO_ROOT)
 
+# The premise every test parametrized over WORKFLOWS rests on, checked here
+# because an empty parametrization never calls `shipped_judging`: there is a
+# shipped workflow to read, and each one's judging prompt is a text of its own
+# rather than one prompt read twice.
+assert WORKFLOWS, "this repository ships no workflow, so no prompt is read"
+assert set(shipped_judging()) == set(WORKFLOWS), shipped_judging()
+assert len({judged.prompt for judged in shipped_judging().values()}) \
+    == len(WORKFLOWS), {name: judged.prompt
+                        for name, judged in shipped_judging().items()}
+assert all(judged.text.strip() for judged in shipped_judging().values())
+
 
 def category_owning_the_tests(judged: Judged) -> str:
     """The category whose route enters at the stage owning the tests."""
@@ -308,15 +318,6 @@ STATEMENT = "for a value copied from where it is declared"
 def copy_statement(text: str) -> str:
     """The one paragraph of a verifier prompt stating the rule on copies."""
     return paragraph_containing(text, STATEMENT)
-
-
-def test_the_prompts_read_here_are_the_shipped_verifier_prompts():
-    """The premise every prompt assertion below rests on: the prompt read for
-    each workflow, found through the stage that declares its retry routes, is
-    one of the verifier prompts the suite's shared reader finds, and every one
-    of those is read."""
-    assert {judged.prompt for judged in shipped_judging().values()} == {
-        prompt.name for prompt in verifier_prompts()}
 
 
 # ==========================================================================

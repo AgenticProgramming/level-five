@@ -177,7 +177,6 @@ SHIPPED_FILE = schema_validator.vocabulary_file(
     schema_validator.BRIEF_CATEGORIES_VOCABULARY, REPO_ROOT)
 SHIPPED_DOCUMENT = json.loads(SHIPPED_FILE.read_text(encoding="utf-8"))
 SHIPPED_KINDS = tuple(SHIPPED_DOCUMENT[ENTRIES])
-SHIPPED_NAMES = [kind[NAME] for kind in SHIPPED_KINDS]
 
 #: The harness kind this module's list leaves out: the first one marked a
 #: defect, so it is told by the Inspector's rendering as well as by the one
@@ -238,19 +237,6 @@ CASES = pytest.mark.parametrize("case", sorted(MALFORMED))
 #: filing, fetching and l5-run below.
 REPRESENTATIVE = pytest.mark.parametrize(
     "case", ["missing", "not JSON", "no kind marked as a defect"])
-
-
-def test_the_repositorys_list_differs_from_the_harnesss_in_both_directions():
-    """What every reader assertion below rests on: the repository's list
-    declares a kind the harness does not and leaves out one it does, both
-    are defects, and it loads — so a reader taking the wrong list is caught
-    whichever way it errs."""
-    assert ADDED[NAME] not in SHIPPED_NAMES
-    assert LEFT_OUT[NAME] in SHIPPED_NAMES
-    assert LEFT_OUT[NAME] not in REPOSITORY_NAMES
-    assert ADDED[NAME] in REPOSITORY_NAMES
-    assert ADDED[DEFECT] and LEFT_OUT[DEFECT]
-    assert set(SHIPPED_NAMES) - {LEFT_OUT[NAME]} <= set(REPOSITORY_NAMES)
 
 
 # --------------------------------------------------------------------------
