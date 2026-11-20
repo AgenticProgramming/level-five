@@ -700,8 +700,8 @@ def a_turn_of(target: Path, workflow: dict, name: str, document: dict) -> Path:
         story_coordinator.artifact_signatures(run_dir, watched))
     record = run_dir / name
     record.write_text(json.dumps(document), encoding="utf-8")
-    later = record.stat().st_mtime_ns + 1_000_000_000
-    os.utime(record, ns=(later, later))
+    conftest.set_modification_time(
+        record, ns=record.stat().st_mtime_ns + 1_000_000_000)
     return run_dir
 
 
