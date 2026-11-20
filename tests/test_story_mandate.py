@@ -1344,33 +1344,17 @@ def mandate_problems(path: Path) -> list[str]:
     return [problem for problem in full if problem not in relaxed]
 
 
-def test_the_mandate_era_corpus_set_has_filled():
-    """The inversion of what this asserted when the era was declared.
-
-    story-087 wrote its own artifact with the l5-plan that predates the
-    stamping it adds, so no committed artifact fell inside the era and this
-    asserted the set empty — saying outright that an empty set proves nothing
-    and that what held the requirement was the constructed pair below. The
-    first artifact stamped by the process story-087 landed has since been
-    committed, so the set has filled, and asserting it non-empty is the
-    stronger statement: it is what stops the test after this one iterating over
-    nothing and staying green whatever the requirement says. The constructed
-    pair below is kept, because it is still what shows the same validation
-    accepting a block and refusing its absence.
-    """
-    era = [path.stem for path in committed_artifacts()
-           if path.stem >= MANDATE_ERA_STORY]
-    assert era != []
-    assert MANDATE_ERA_STORY <= max(path.stem for path in committed_artifacts())
-
-
 def test_every_artifact_of_the_mandate_era_carries_a_mandate():
     """The requirement, over the artifacts it applies to.
 
     Written when the set was empty, because the boundary it reads is a
     constant one story moves and this is what makes moving it enough. The set
-    has since filled, and the test above is what says so.
+    has since filled, and it is refused here if it is ever empty again, since
+    the loop below passes on an empty set.
     """
+    assert [path for path in committed_artifacts()
+            if path.stem >= MANDATE_ERA_STORY], (
+        f"no committed artifact falls in the mandate era from {MANDATE_ERA_STORY}")
     for path in committed_artifacts():
         if path.stem >= MANDATE_ERA_STORY:
             assert mandate_problems(path) == [], path.name
@@ -1408,6 +1392,10 @@ def test_no_pre_era_artifact_drops_out_of_validation_for_any_other_reason():
     assert set(story_schema()["required"]) - set(relaxed["required"]) == {"mandate"}
     assert relaxed["properties"] == story_schema()["properties"]
 
+    # The loop below passes on an empty range, so the range is refused empty.
+    assert [path for path in committed_artifacts()
+            if FIRST_SCHEMA_ERA_STORY <= path.stem < MANDATE_ERA_STORY], (
+        "no committed artifact falls before the mandate era")
     failures = []
     for path in committed_artifacts():
         if not (FIRST_SCHEMA_ERA_STORY <= path.stem < MANDATE_ERA_STORY):

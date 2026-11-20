@@ -75,7 +75,6 @@ import test_the_assist_agent_files_a_brief as filing
 
 REPO_ROOT = Path(inspection.__file__).resolve().parents[1]
 PROMPTS = REPO_ROOT / "prompts"
-SCHEMAS = REPO_ROOT / "schemas"
 
 collapsed = contract.collapsed
 
@@ -802,18 +801,3 @@ def test_the_scales_say_nothing_about_how_a_title_is_pitched(field):
     assert missing_from_the_rule(described), field
     planted = described + " " + collapsed(TITLE_DESCRIPTION)
     assert missing_from_the_rule(planted) == []
-
-
-def test_the_shipped_documents_are_the_ones_these_assertions_read():
-    """The subject named once, so a reader can see that nothing above was
-    decided against a document this module wrote for itself."""
-    assert (SCHEMAS / f"{inspection.BRIEF_SCHEMA}.schema.json").is_file()
-    assert (PROMPTS / inspection.INSPECTOR_PROMPT).is_file()
-    assert (PROMPTS / "assist.md").is_file()
-    assert filing.SKILL_PATH.is_file()
-    assert set(SHIPPED) == {
-        f"schemas/{inspection.BRIEF_SCHEMA}.schema.json",
-        f"prompts/{inspection.INSPECTOR_PROMPT}",
-        "prompts/assist.md",
-        SKILL_REL,
-    }

@@ -40,7 +40,6 @@ by an older module.
 import ast
 import inspect
 import json
-import shutil
 import subprocess
 import textwrap
 from dataclasses import dataclass
@@ -54,7 +53,6 @@ from conftest import first_retry_route
 import conftest
 from agent_runner import AgentResult
 
-REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
 #: The workflow these runs execute, assembled by the builder in
 #: `tests/conftest.py` rather than resolved out of what this repository
 #: deploys. story-048 made the change: the subject here is *whether a required
@@ -641,16 +639,6 @@ def test_a_byte_identical_rewrite_is_not_flagged(identical_rewrite):
     code, _, target_root = identical_rewrite
     assert code == 0
     assert state_of(target_root)["status"] == "completed"
-
-
-def test_the_rewrite_really_was_byte_identical(identical_rewrite, stale_retry):
-    """Otherwise the test above would be about some other write. The content
-    the rewriting run left is the content the skipping run left, so the two
-    runs differ only in whether those bytes were written again."""
-    _, _, rewritten = identical_rewrite
-    _, _, skipped = stale_retry
-    assert (run_dir_of(rewritten) / STALE_ARTIFACT).read_bytes() == (
-        run_dir_of(skipped) / STALE_ARTIFACT).read_bytes()
 
 
 def test_an_identical_rewrite_moves_the_modification_time_and_not_the_size(

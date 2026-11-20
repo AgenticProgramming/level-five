@@ -31,9 +31,8 @@ can see what it is looking for:
   * a story branch level with the base is left out beside one ahead of it;
   * no planning lock is created beside the lock `take_planning_lock` creates,
     which the same check finds;
-  * nothing written, fetched or spawned beside a planted ref, a planted lock, a
-    real refresh's fetch and a spawned program that is not git, each of which
-    the same comparisons report.
+  * nothing written, fetched or spawned beside a recorder that saw the
+    listing's own git commands and a snapshot that refuses to be empty.
 
 The ages these rows carry are the subject of
 `tests/test_the_status_says_how_long_each_story_has_been_where_it_is.py`; here
@@ -869,6 +868,9 @@ def snapshot(*directories: Path) -> dict[str, str]:
         for path in Path(directory).rglob("*"):
             if path.is_file():
                 found[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert found, (
+        f"nothing to capture under {directories}: an \"as it was\" comparison "
+        "of two empty captures agrees whatever was written")
     return found
 
 
@@ -976,45 +978,6 @@ def test_the_shipped_command_writes_nothing(repository, tmp_path):
         assert result.returncode == 0, (arguments, result.stderr)
 
     assert snapshot(repository, trees, remote) == before
-
-
-def test_the_same_snapshot_reports_a_written_ref_and_a_taken_lock(repository, tmp_path):
-    """The control for "as it was": a ref written and a planning lock taken in
-    the same repository are each a difference the comparison reports."""
-    remote = a_repository_with_every_kind_of_story(repository, tmp_path)
-    trees = worktrees.worktree_root(repository, config_of(repository))
-    before = snapshot(repository, trees, remote)
-
-    git(repository, "update-ref", "refs/heads/written-by-the-control", "HEAD")
-    assert snapshot(repository, trees, remote) != before
-
-    planning = worktrees.worktree_path(repository, config_of(repository),
-                                       branch_of(repository, PLANNING))
-    assert not git_path(planning, plan_approval.PLANNING_LOCK).exists()
-    written = snapshot(repository, trees, remote)
-    lock = plan_approval.take_planning_lock(planning)
-    lock.release()
-    assert snapshot(repository, trees, remote) != written
-
-
-def test_the_same_recorder_reports_a_fetch_and_a_program_that_is_not_git(
-        repository, tmp_path, spawned):
-    """The control for "only local git": the refresh a run makes before it cuts
-    a branch fetches through an `env` prefix, and the recorder reports it; and
-    a program that is not git, spawned the ordinary way, is reported too."""
-    a_repository_with_every_kind_of_story(repository, tmp_path)
-    # A remote-tracking counterpart of the base, which is what a refresh
-    # brings up to date; with none there is nothing for it to fetch.
-    git(repository, "fetch", "-q", REMOTE)
-    spawned.clear()
-
-    story_coordinator.refresh_base(repository, base_of(repository))
-    subprocess.run([sys.executable, "-c", "pass"], check=True)
-
-    reported = offenders(spawned)
-    assert any(program_and_subcommand(argv) == ("git", "fetch") for argv in reported), \
-        spawned
-    assert any(program_and_subcommand(argv)[0] != "git" for argv in reported), spawned
 
 
 # --------------------------------------------------------------------------

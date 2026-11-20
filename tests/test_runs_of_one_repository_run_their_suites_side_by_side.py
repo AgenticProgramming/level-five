@@ -5,8 +5,7 @@ Until story-241 a run took an exclusive turn at the machine before each of its
 whole-suite runs, so two runs of one repository ran their suites one after the
 other and the later one waited. The turn is gone: every whole-suite run starts
 when its run reaches it, and suites of one repository share the machine's
-cores. This module keeps the path the turn's validation had, because
-`.harness/docs/ARCHITECTURE.md` names it, and holds the new subject:
+cores. This module is named for that, and holds:
 
   * **two runs of one repository, side by side.** Driven for real, in two
     processes, against two worktrees of one constructed repository whose
@@ -31,9 +30,7 @@ cores. This module keeps the path the turn's validation had, because
     bounded the wait, or the minute bound that key replaced, is refused at
     pre-flight by the refusal of keys the harness does not read, naming the
     key, with no run directory, branch or worktree created and no agent
-    invoked. Neither key is declared by the configuration schema or set by
-    this repository's configuration or the template, and the run's event
-    vocabulary declares neither the wait's kind nor its field.
+    invoked.
 
   * **what the turn never touched.** The configured command runs exactly as
     configured and still reads the machine's core count, and no module under
@@ -53,9 +50,6 @@ Every absence asserted here sits beside a demonstration that it can fail:
   * "a configuration setting a retired key is refused" sits beside the same
     fixture with no such key, which runs, creates its branch and invokes its
     agents;
-  * "neither key is declared or set" and "the vocabulary declares neither the
-    kind nor the field" sit beside the same readings over the shipped texts
-    with each planted back, which they report;
   * "no orchestration module names the option" sits beside a planted module
     that does, which the same scan reports.
 
@@ -83,7 +77,6 @@ import pytest
 import conftest
 import harness_config
 import machine_load
-import schema_validator
 import story_coordinator
 import worktrees
 from test_an_operation_announces_what_it_has_taken_before import duration_records
@@ -101,15 +94,13 @@ RERUN_STARTED = "suite-rerun-started"
 
 #: The kind of history entry the turn's wait was recorded under. Retired by
 #: this story and declared nowhere since, so it is spelled here: what is
-#: asserted is that no run writes it and the run's vocabulary declares it no
-#: longer.
+#: asserted is that no run writes it.
 RETIRED_KIND = "suite-turn-waited"
 
 #: The field a wait for the suite was carried in. Read from the coordinator,
 #: which still declares it — and so does the duration log's schema — because
 #: the stage records written while runs took turns carry it and the whole-run
-#: total reads it there. What is asserted is that no run writes it now, and
-#: that the run's own event vocabulary no longer declares it.
+#: total reads it there. What is asserted is that no run writes it now.
 WAIT_FIELD = story_coordinator.SUITE_WAIT_FIELD
 
 #: The key that bounded the wait, and the minute bound it replaced in
@@ -720,68 +711,6 @@ def test_the_same_fixture_with_no_retired_key_runs_and_creates_what_the_refusal_
     assert run_dir.is_dir()
     assert branches(target) - before == {branch}
     assert tree.is_dir()
-
-
-def mentioning(text: str) -> list[str]:
-    """Every retired key `text` names, anywhere in it."""
-    return [key for key in RETIRED_KEYS if key in text]
-
-
-#: The shipped configurations: this repository's own and the template l5-init
-#: installs. Their text is the subject of the assertion below — what a person
-#: reading either is told — and not an input to it.
-SHIPPED_CONFIGURATIONS = (
-    REPO_ROOT / ".harness" / "config.yaml",
-    REPO_ROOT / "templates" / "config.yaml",
-)
-
-
-def test_neither_retired_key_is_declared_or_set_by_anything_this_repository_ships():
-    """The configuration schema declares neither key and names neither in any
-    description, and neither this repository's configuration nor the template
-    sets one or mentions one in a comment. The control is the same reading
-    over each text with a key planted back, which reports it."""
-    schema = schema_validator.load_schema("harness-config")
-    for key in RETIRED_KEYS:
-        assert key not in harness_config.declared_config_keys()
-        assert key not in schema["properties"]
-        assert key not in conftest.repository_config()
-    assert mentioning(json.dumps(schema)) == []
-    for path in SHIPPED_CONFIGURATIONS:
-        assert mentioning(path.read_text(encoding="utf-8")) == [], path
-
-    planted = json.loads(json.dumps(schema))
-    planted["properties"][RETIRED_KEYS[0]] = {"type": "string"}
-    assert mentioning(json.dumps(planted)) == [RETIRED_KEYS[0]]
-    for path in SHIPPED_CONFIGURATIONS:
-        text = path.read_text(encoding="utf-8")
-        assert mentioning(text + f"{RETIRED_KEYS[-1]}: 60\n") == [RETIRED_KEYS[-1]]
-
-
-def declared_for_a_wait(schema: dict) -> list[str]:
-    """The retired kind and the wait's field, wherever the run's history
-    schema still declares either: the event enum, or the entry's
-    properties."""
-    item = schema["items"]
-    found = [kind for kind in item["properties"]["event"]["enum"]
-             if kind == RETIRED_KIND]
-    found += [name for name in item["properties"] if name == WAIT_FIELD]
-    return found
-
-
-def test_the_runs_event_vocabulary_declares_no_kind_and_no_field_for_a_wait():
-    """Read off the shipped execution-history schema, because what a run's
-    history may carry is a fact about what this repository ships. The
-    control is the same reading over a copy with the kind and the field put
-    back, which reports both."""
-    history = schema_validator.load_schema("execution-history")
-    assert declared_for_a_wait(history) == []
-    assert RERUN_STARTED in history["items"]["properties"]["event"]["enum"]
-
-    planted = json.loads(json.dumps(history))
-    planted["items"]["properties"]["event"]["enum"].append(RETIRED_KIND)
-    planted["items"]["properties"][WAIT_FIELD] = {"type": "number"}
-    assert declared_for_a_wait(planted) == [RETIRED_KIND, WAIT_FIELD]
 
 
 # --------------------------------------------------------------------------

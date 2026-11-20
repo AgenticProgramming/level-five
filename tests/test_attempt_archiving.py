@@ -8,7 +8,6 @@ the loaded workflow rather than written into orchestration code.
 """
 import ast
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -515,45 +514,6 @@ def test_archive_attempt_creates_nothing_it_was_not_asked_for(tmp_path: Path):
 # --------------------------------------------------------------------------
 # What this story leaves alone
 # --------------------------------------------------------------------------
-
-
-def _unchanged_by_this_story(rel: str, repo: Path) -> bool:
-    """Whether a story's own change left `rel` alone, in `repo`.
-
-    Not `git diff HEAD`. That asks whether the working tree is dirty here,
-    which is a question about whoever is working right now: it goes vacuously
-    green the moment anything is committed, and red for every later story that
-    legitimately edits one of these paths. Bound the comparison at both ends
-    instead — the story's own run commit against its parent.
-
-    Since story-015 the resolution lives once in `tests/conftest.py` rather
-    than being restated here, and since story-053 the history it is pointed at
-    is one the caller built. The predicate is unchanged; what moved is that
-    the story is constructed rather than recalled out of this repository's own
-    commit graph, where the evidence moved whenever something was committed,
-    renamed, squashed or rebased.
-    """
-    return conftest.constructed_story_diff(repo, [rel]).strip() == ""
-
-
-def test_context_assembler_is_unchanged(tmp_path):
-    rel = "orchestration/context_assembler.py"
-    assert _unchanged_by_this_story(
-        rel, conftest.constructed_story(tmp_path, respected=[rel],
-                                        name="assembler-left-alone"))
-    assert not _unchanged_by_this_story(
-        rel, conftest.constructed_story(tmp_path, violated=[rel],
-                                        name="assembler-edited"))
-
-
-@pytest.mark.parametrize("rel", ["workflows/", "schemas/", "rules/", "prompts/"])
-def test_the_definitions_this_story_reads_are_unchanged(rel, tmp_path):
-    assert _unchanged_by_this_story(
-        rel, conftest.constructed_story(tmp_path, respected=[rel],
-                                        name="definitions-left-alone"))
-    assert not _unchanged_by_this_story(
-        rel, conftest.constructed_story(tmp_path, violated=[rel],
-                                        name="definitions-edited"))
 
 
 def test_no_reader_was_pointed_at_the_archive():

@@ -136,18 +136,6 @@ EXECUTED = runnable_workflow("executed-workflow", "drafting", "checking")
 OTHER = runnable_workflow("bystander-workflow", "composing", "auditing")
 
 
-def stages_of(workflow: dict) -> list[str]:
-    return [stage["name"] for stage in workflow["stages"]]
-
-
-def test_the_two_definitions_this_module_builds_can_be_told_apart():
-    """Load-bearing for every "it named this one and not that one" below."""
-    assert EXECUTED["name"] != OTHER["name"]
-    assert EXECUTED["name"] not in OTHER["name"]
-    assert OTHER["name"] not in EXECUTED["name"]
-    assert set(stages_of(EXECUTED)) != set(stages_of(OTHER))
-
-
 # --------------------------------------------------------------------------
 # A target, a harness root and a fake runner
 # --------------------------------------------------------------------------

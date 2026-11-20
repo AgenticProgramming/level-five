@@ -1,8 +1,7 @@
 """The suite run in a clean clone, and the clone it is run in.
 
 Two stories share that subject and this module validates both, which is why
-it declares two origins in `conftest.STORY_ORIGINS` and every story-range
-call below names the one it means:
+it declares two origins in `conftest.STORY_ORIGINS`:
 
 - story-014: the suite run in a clean clone before the story commits.
 - story-033: that clone is built over git's normal transport.
@@ -52,9 +51,8 @@ from conftest import first_retry_route, load_mutant
 import conftest
 
 #: The two stories this module validates, as `conftest.STORY_ORIGINS`
-#: declares them. They are the module's recorded lineage; since story-053 the
-#: scope assertions below are restated over a story each test builds, so
-#: nothing here resolves a range out of this repository's own commit graph.
+#: declares them. They are the module's recorded lineage; nothing here
+#: resolves a range out of this repository's own commit graph.
 STORY_014 = "tests/test_story_014_validation.py"
 STORY_033 = "tests/test_story_033_validation.py"
 
@@ -70,9 +68,9 @@ COORDINATOR_SOURCE = COORDINATOR_PATH.read_text(encoding="utf-8")
 #: declaration is what the check turns on, and a built workflow states it as
 #: exactly as a deployed one does.
 #:
-#: Three assertions further down keep the shipped harness root, because their
-#: subject really is what this repository ships: that its implementer template
-#: carries the placeholder, and that every template it ships renders without a
+#: The assertions further down whose subject really is what this repository
+#: ships keep the shipped harness root: that its implementer template carries
+#: the placeholder, and that every template it ships renders without a
 #: leftover. They take `shipped_harness_root` rather than `harness_root`.
 WORKFLOW = conftest.build_workflow(
     conftest.workflow_stage(
@@ -123,8 +121,8 @@ def harness_root(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def shipped_harness_root() -> Path:
-    """This repository, for the three assertions whose subject is what it
-    ships rather than what a run happens to be driven by."""
+    """This repository, for the assertions whose subject is what it ships
+    rather than what a run happens to be driven by."""
     return REPO_ROOT
 #: Since story-028 the clean-clone declaration names both artifacts of the
 #: check — the result it writes and the stage a failure routes to — so the
@@ -376,20 +374,9 @@ def clean_clone(target_root: Path, destination: Path, command: str,
 
 
 # --------------------------------------------------------------------------
-# The fixture really is the gap: green in the tree, red once committed
+# The fixture really is the gap: red once committed, and told apart from the
+# corrected baseline
 # --------------------------------------------------------------------------
-
-
-def test_the_reconstructed_bug_passes_in_the_working_tree(story_target):
-    """The premise every routing test below rests on. If this command failed
-    in the working tree the verifier would already have caught it and the
-    check would be proving nothing."""
-    dirty_target(story_target)
-    result = subprocess.run(
-        ["sh", "-c", f"if git show HEAD:src/app.py | grep -q {MARKER}; then exit 1; fi"],
-        cwd=story_target, capture_output=True, text=True,
-    )
-    assert result.returncode == 0
 
 
 def test_the_reconstructed_bug_fails_once_the_story_is_committed(
@@ -864,45 +851,6 @@ def test_the_narrowed_assertion_ignores_a_scratch_directory_it_did_not_make(
     assert Path(result.clone_path).parent != foreign_scratch_directory
     no_scratch_directory_is_left_behind(result)
     assert foreign_scratch_directory.exists()
-
-
-def test_the_snapshot_this_replaced_reports_a_foreign_directory(story_target):
-    """The demonstration that the narrowing was not cosmetic.
-
-    The assertion story-079 removed compared a listing of the shared temp root
-    taken before the call against one taken after, and reported any new
-    `l5-clean-clone-*` name as a leak by this check. That comparison is
-    reconstructed here — the reconstruction, not the shipped code — over a call
-    that leaks nothing, with a foreign directory appearing between the two
-    listings, exactly as another worker's would. It reports the foreign
-    directory. The narrowed assertion, run on the same call in the same moment,
-    does not.
-
-    The foreign directory is made here rather than by the fixture above because
-    it has to arrive *after* the first listing; the fixture's directory is
-    already there when a test body starts.
-    """
-    temp_root = Path(tempfile.gettempdir())
-    before = set(temp_root.glob("l5-clean-clone-*"))
-    dirty_target(story_target)
-    run_dir = run_dir_of(story_target)
-    run_dir.mkdir(parents=True, exist_ok=True)
-    foreign = Path(tempfile.mkdtemp(prefix="l5-clean-clone-"))
-
-    try:
-        result = story_coordinator.clean_clone_check(
-            run_dir, story_target, {"test_command": "sh -c 'exit 1'"}, ARTIFACT,
-            stage_name=VERIFIER_STAGE["name"])
-
-        appeared = set(temp_root.glob("l5-clean-clone-*")) - before
-        # The old assertion was `appeared == set()`; it would have failed on a
-        # directory this call neither created nor owns.
-        assert foreign in appeared
-        # And the narrowed one passes on the same call, on the same machine, in
-        # the same moment.
-        no_scratch_directory_is_left_behind(result)
-    finally:
-        shutil.rmtree(foreign, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------
@@ -1582,18 +1530,6 @@ def test_the_placeholder_exists_in_the_prompt_and_in_the_context(
     assert "x" in context["clean_clone_result"]
 
 
-def test_the_placeholder_renders_when_the_check_has_not_run(
-    story_target, shipped_harness_root,
-):
-    """Same subject: the shipped template, rendered."""
-    harness_root = shipped_harness_root
-    run_dir = run_dir_of(story_target)
-    run_dir.mkdir(parents=True, exist_ok=True)
-    context = build_context_for(story_target, harness_root, run_dir)
-    template = context_assembler.load_template(harness_root, "story-implementer.md")
-    assert "{{" not in context_assembler.render(template, context)
-
-
 def test_every_prompt_still_renders_with_no_leftover_placeholder(
     story_target, shipped_harness_root,
 ):
@@ -1757,27 +1693,6 @@ def test_the_narrowed_assertion_fails_when_the_scratch_is_left_behind(
         shutil.rmtree(Path(result.clone_path).parent, ignore_errors=True)
 
 
-# --------------------------------------------------------------------------
-# The schema inventories
-# --------------------------------------------------------------------------
-
-
-def test_the_new_schema_ships_and_both_inventories_still_assert_equality():
-    """Adding a schema file necessarily fails both set-equality assertions.
-    They were updated rather than relaxed to a subset."""
-    assert (REPO_ROOT / "schemas" / "clean-clone-result.schema.json").is_file()
-    # story-013 moved the declaration out of the two test files and into
-    # schemas/manifest.json. The forcing property is unchanged — the new
-    # schema still had to be declared — only the one place it is declared
-    # moved. The two files remain where the equality is asserted.
-    assert "clean-clone-result" in schema_validator.shipped_schemas(REPO_ROOT)
-    for rel in ("tests/test_schema_validator.py", "tests/test_artifact_schemas.py"):
-        source = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        assert "shipped_schemas()" in source, rel
-        assert "issubset" not in source, rel
-        assert ">=" not in source.split("SHIPPED")[1][:400], rel
-
-
 # ==========================================================================
 # story-033: the clone underneath both checks is built over the normal
 # transport
@@ -1855,10 +1770,6 @@ OLD_COMMAND = (f'"{TRANSPORT}"', '"--no-hardlinks"')
 #: The name of the entry planted under the source's object store. The file CI
 #: could not copy, by name, so the fixture says what it stands in for.
 LOCK = "multi-pack-index.lock"
-
-#: story-033's change lands in one file; every absence assertion about what
-#: that story did *not* touch is controlled against the diff to this one.
-CHANGED_BY_STORY_033 = "orchestration/story_coordinator.py"
 
 TRANSPORT_MARKER = "STORY_033_MARKER"
 
@@ -2009,25 +1920,15 @@ def test_the_same_source_fails_under_the_previous_command(
     assert "Could not clone" in str(failure.value)
     assert not (tmp_path / "clone" / "src" / "app.py").exists()
 
-
-def test_the_previous_command_clones_the_same_repository_without_that_entry(
-    unclonable_source, tmp_path,
-):
-    """The second control: the mutant module is not simply broken.
-
-    The same source, the same mutant, the planted entry removed — and the old
-    command builds the clone. So what fails above is the entry under
-    `.git/objects`, which is the thing story-033 is about.
-    """
+    # And the failure is the planted entry's, not a mutant that is simply
+    # broken: with the entry removed, the same old command clones the same
+    # source.
     entry = unclonable_source / ".git" / "objects" / "pack" / LOCK
     if not entry.is_symlink():
         os.chmod(entry, 0o600)
     entry.unlink()
-    old = old_command_coordinator(tmp_path)
-
-    old._build_clone(unclonable_source, tmp_path / "clone")
-
-    assert (tmp_path / "clone" / "src" / "app.py").is_file()
+    old._build_clone(unclonable_source, tmp_path / "clone-without-the-entry")
+    assert (tmp_path / "clone-without-the-entry" / "src" / "app.py").is_file()
 
 
 # --------------------------------------------------------------------------
@@ -2280,93 +2181,3 @@ def test_the_clone_keeps_the_source_history_rather_than_shallowing_it(
     # The clone holds one more: the working tree, committed by the builder.
     assert git(clone, "rev-list", "--count", "HEAD").strip() \
         == str(int(source_commits) + 1)
-
-
-# --------------------------------------------------------------------------
-# What story-033 did not touch
-# --------------------------------------------------------------------------
-
-
-def story_033_diff(root: Path, *paths: str) -> str:
-    """A story's own diff to `paths`, bounded at both ends of its range.
-
-    Asked of a repository the caller built. It used to be asked of this
-    repository's own commit graph, where it re-stated a frozen past fact and
-    took the answer from a history that moves: a rename gives a path a new
-    add-commit and empties every assertion bounded by that path's range, and a
-    squash makes the range unresolvable in a clone. The predicate is unchanged
-    — empty means the story left those paths alone — and each caller below
-    constructs a story in which it is shown both holding and reporting.
-    """
-    return conftest.constructed_story_diff(root, list(paths))
-
-
-def test_no_file_under_github_is_changed_by_story_033(tmp_path):
-    """The CI retry and the fail-fast setting are a backstop for the next
-    unknown, not story-033's fix, and a story that leaves them alone shows an
-    empty diff over its own range."""
-    respecting = conftest.constructed_story(tmp_path, respected=[".github/"],
-                                            name="github-left-alone")
-    assert story_033_diff(respecting, ".github/") == ""
-
-
-def test_the_same_comparison_reports_the_file_story_033_did_change(tmp_path):
-    """The control: the resolution is bounded at the story's own range and is
-    looking at that story. Without it the emptiness above would hold just as
-    well for a comparison of a commit with itself."""
-    violating = conftest.constructed_story(tmp_path,
-                                           violated=[CHANGED_BY_STORY_033],
-                                           name="coordinator-changed")
-    assert CHANGED_BY_STORY_033 in story_033_diff(violating,
-                                                  CHANGED_BY_STORY_033)
-    assert "rewritten inside the story's own run commit" in story_033_diff(
-        violating, CHANGED_BY_STORY_033)
-
-
-def test_the_three_named_ci_tests_are_not_modified_by_story_033(tmp_path):
-    """They pass unmodified because they are unmodified: the module holding
-    all three is untouched by the story's range, and the suite this stage
-    ran includes it.
-
-    Spelled at the name the module had inside that range. story-038 renamed
-    it to the one this file now carries, and a path is asked for at a
-    revision under the name it has there — which is exactly the shape that
-    made reading this repository's own graph for it unsafe, and is here a
-    property of a repository the test builds.
-    """
-    validation = conftest.constructed_story(
-        tmp_path, respected=["tests/test_story_014_validation.py"],
-        name="ci-tests-left-alone")
-    assert story_033_diff(validation, "tests/test_story_014_validation.py") == ""
-    edited = conftest.constructed_story(
-        tmp_path, violated=["tests/test_story_014_validation.py"],
-        name="ci-tests-edited")
-    assert story_033_diff(edited, "tests/test_story_014_validation.py") != ""
-
-
-def commits_saying(phrase: str) -> list[str]:
-    """The subjects of commits whose message carries `phrase`.
-
-    A search rather than a pinned revision: the point is that the record
-    still says what it said, which survives a rebase, and a pinned SHA would
-    not.
-    """
-    found = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "log", "--format=%s", f"--grep={phrase}"],
-        capture_output=True, text=True, check=True).stdout
-    return [line for line in found.splitlines() if line.strip()]
-
-
-def test_the_commits_describing_the_cause_as_unestablished_still_say_so():
-    """story-033 supersedes them in the record instead of rewriting them."""
-    subjects = commits_saying("cause is not established")
-
-    assert len(subjects) >= 2, subjects
-    assert "CI: retry only the failed tests once, and only in CI" in subjects
-    assert "CI: let every Python version finish when one fails" in subjects
-
-
-def test_the_same_search_finds_nothing_when_the_phrase_is_not_there():
-    """The control: the search reads the history rather than reporting
-    whatever it is asked for."""
-    assert commits_saying("this phrase is in no commit message") == []

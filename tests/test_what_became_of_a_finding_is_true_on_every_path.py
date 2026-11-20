@@ -54,8 +54,7 @@ its report says. The subjects:
     costing that record and nothing else;
   * **what the verifier is told**, in both shipped verifier prompts in the same
     words and in the verdict schema, read as the subject they are, with the
-    Inspector's slug rule pointed to rather than restated;
-  * **what this story left alone**, across this module's own story range.
+    Inspector's slug rule pointed to rather than restated.
 
 Every absence asserted here sits beside the run, the record or the text that
 shows the same reading can see the thing it says is absent:
@@ -77,11 +76,8 @@ shows the same reading can see the thing it says is absent:
     the artifact;
   * "a call site reads nothing it answers" beside planted call sites the same
     scan reports;
-  * "no shipped text states the superseded rule" and "no verifier text restates
-    the Inspector's slug rule" beside the same readings reporting the sentence
-    planted back into a shipped text, and the rule's own statement;
-  * "the story left these paths alone" beside constructed histories the same
-    comparison tells apart.
+  * "no verifier text restates the Inspector's slug rule" beside the same
+    reading over the rule's own statement, which finds every clause.
 
 Nothing here reaches a model: the sibling module's guard on
 `agent_runner.run_agent` is installed for every test, and every stage runs
@@ -102,7 +98,6 @@ from pathlib import Path
 import pytest
 
 import agent_runner
-import conftest
 import schema_validator
 import story_coordinator
 import story_inspection
@@ -126,8 +121,6 @@ from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures 
     filings,
     no_model,
 )
-
-THIS_MODULE = Path(__file__)
 
 STORY_ID = inspected.STORY_ID
 ARTIFACT = inspected.FINDINGS_ARTIFACT
@@ -1564,80 +1557,3 @@ def test_no_verifier_text_restates_the_inspectors_slug_rule():
             "properties", "slug")) == [], field
     assert restated(fixed.shipped_texts()["prompts/inspector.md"]) == \
         list(RULE_BEYOND_ITS_CORE)
-
-
-#: Sentences the shipped texts said before this story and none may say now:
-#: that a routed finding no entry names is filed whatever later verifications
-#: did, and that a decline's reason changes nothing about what is filed.
-#: Carried as literals, so the reading needs nothing resolved out of history
-#: to know what it is looking for.
-SUPERSEDED = (
-    "is filed as a brief at the run's completion whether or not it is "
-    "declined there",
-    "An entry carrying a reason alone changes nothing about what is filed",
-    "whether or not an entry here declines it with a reason",
-)
-
-
-def superseded_in(text: str) -> list[str]:
-    return [sentence for sentence in SUPERSEDED if sentence in text]
-
-
-@pytest.mark.parametrize("path", sorted(fixed.shipped_texts()))
-def test_no_shipped_text_says_a_decline_changes_nothing_about_what_is_filed(path):
-    """No prompt and no schema still says that a routed finding is filed
-    whatever later verifications did, or that a decline changes nothing about
-    what is filed."""
-    assert superseded_in(fixed.shipped_texts()[path]) == []
-
-
-def test_the_reading_reports_each_superseded_sentence_planted_back():
-    """Control for the absences above: each sentence written back into a
-    shipped text is reported by the same reading."""
-    texts = fixed.shipped_texts()
-    host = texts[sorted(texts)[0]]
-    for sentence in SUPERSEDED:
-        assert superseded_in(f"{host} {sentence}.") == [sentence]
-
-
-# ==========================================================================
-# What this story left alone
-# ==========================================================================
-
-#: The paths the story's own scope.do_not_modify names, resolved through the
-#: shared story range so the comparison stays honest once the story commits:
-#: the contracts each entry's reason says stay right as they stand.
-LEFT_ALONE = [
-    "schemas/execution-history.schema.json",
-    "schemas/cross-run-history.schema.json",
-    "schemas/story-brief.schema.json",
-    "schemas/correction-pass.schema.json",
-    "schemas/self-route-result.schema.json",
-    "prompts/inspector.md",
-    "orchestration/inspection.py",
-    "workflows/story-workflow.json",
-    "workflows/refactor-workflow.json",
-    "prompts/story-implementer.md",
-    "prompts/story-tester.md",
-    "prompts/documenter.md",
-    "prompts/refactor-implementer.md",
-    "prompts/assist.md",
-]
-
-
-def test_the_history_schemas_the_contracts_and_the_stage_prompts_are_untouched():
-    assert conftest.story_diff(LEFT_ALONE, validation_file=THIS_MODULE) == ""
-
-
-def test_the_same_comparison_tells_an_edited_path_apart(tmp_path):
-    """Control for the absence above, over histories built here: one story
-    leaves those paths alone and one edits them, and the identical call is
-    empty for the first and names every path for the second."""
-    respecting = conftest.constructed_story(tmp_path, respected=LEFT_ALONE,
-                                            name="left-alone")
-    assert conftest.constructed_story_diff(respecting, LEFT_ALONE) == ""
-    violating = conftest.constructed_story(tmp_path, violated=LEFT_ALONE,
-                                           name="edited")
-    said = conftest.constructed_story_diff(violating, LEFT_ALONE)
-    for path in LEFT_ALONE:
-        assert path in said, path

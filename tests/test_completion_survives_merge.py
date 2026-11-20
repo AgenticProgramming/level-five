@@ -833,41 +833,6 @@ def test_claim_support_treats_a_merged_escalated_story_as_merged(
 
 
 # --------------------------------------------------------------------------
-# The shared range resolution, confirmed rather than changed
-# --------------------------------------------------------------------------
-
-
-def test_the_story_range_endpoint_resolves_to_the_amended_escalation_tip(
-        tmp_path):
-    """`conftest.story_commit_range` already handles the new shape.
-
-    Repositories of one story, differing only in how it ended. The
-    amended shape's endpoint is the tip that both carries the work and says the
-    story finished; the pre-story shape's is the separate completion commit
-    above the escalation; and a story that escalated and never resumed has no
-    endpoint at all. The last two are what make the first an answer about the
-    amended shape rather than about anything the resolver returns.
-    """
-    amended = conftest.escalating_story(tmp_path, amended=True,
-                                        name="amended-range")
-    tip = git(amended, "rev-parse", "HEAD").strip()
-    assert conftest.constructed_story_range(amended).endpoint == tip
-    assert story_coordinator.completion_commits(
-        amended, "HEAD", conftest.CONSTRUCTED_STORY_ID)
-
-    added = conftest.escalating_story(tmp_path, name="added-range")
-    added_tip = git(added, "rev-parse", "HEAD").strip()
-    added_range = conftest.constructed_story_range(added)
-    assert added_range.endpoint == added_tip
-    assert subject_of(added, added_range.endpoint) != \
-        subject_of(added, f"{added_range.endpoint}~1")
-
-    unresumed = conftest.escalating_story(tmp_path, resumed=False,
-                                          name="unresumed-range")
-    assert conftest.constructed_story_range(unresumed).endpoint is None
-
-
-# --------------------------------------------------------------------------
 # The escalation path, and both halves of the repair
 # --------------------------------------------------------------------------
 

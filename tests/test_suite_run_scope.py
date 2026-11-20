@@ -389,16 +389,6 @@ FIXTURE_ARTIFACTS = suite_declarations_in(ALL_THREE["stages"])
 RECORD_SCHEMAS = dict(zip(SUITE_DECLARATION_KEYS, COORDINATOR_RECORD_SCHEMAS))
 
 
-def test_the_derived_collection_names_the_records_this_story_is_about():
-    """The premise the parametrization rests on, so that a derivation
-    collecting nothing reddens here rather than emptying the cases."""
-    shipped = schema_validator.shipped_schemas()
-    assert set(RECORD_SCHEMAS) == set(FIXTURE_ARTIFACTS)
-    assert len(set(RECORD_SCHEMAS.values())) == len(RECORD_SCHEMAS)
-    for stem in RECORD_SCHEMAS.values():
-        assert stem in shipped, stem
-
-
 SCHEMA_STEMS = sorted(RECORD_SCHEMAS.values())
 
 

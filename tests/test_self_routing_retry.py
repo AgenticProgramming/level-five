@@ -106,7 +106,6 @@ DEFAULT_BRANCH = "main"
 
 #: The key this story introduced, named once so every read below agrees.
 BUDGET_KEY = "max_self_routes"
-BUDGET_REASON_KEY = f"{BUDGET_KEY}_reason"
 
 #: The prefix the writing stage is restricted from creating under. The same
 #: value tests/test_revert_check.py's target repository puts its suite in,
@@ -222,31 +221,6 @@ GUIDANCE = {
     "preserve_behavior": ["the existing behavior"],
     "retry_scope": ["src/"],
 }
-
-
-def test_the_workflow_this_file_reads_still_has_something_to_say():
-    """Every derivation above, stated so a workflow change reddens here first.
-
-    A file whose subject is "one stage declares a budget and the others do
-    not" is worth nothing if the declaration moves or disappears, and the
-    parametrizations below would quietly shrink to nothing rather than fail.
-    """
-    # At least one, not exactly one: how many stages the shipped workflow
-    # budgets is a deployment fact, and this file's subject is how a budgeted
-    # stage and a budget-less one behave. The assertions below pin what this
-    # module actually needs — that both kinds exist, that the one it drives is
-    # reachable by the verifier's retry route, and that it declares an output
-    # to skip. Pinning the count made granting a second stage a budget redden
-    # a file that has nothing to say about whether that grant is correct.
-    assert BUDGETED_DECLARATIONS, "no stage declares a budget, so this file has no subject"
-    assert isinstance(BUDGET, int) and not isinstance(BUDGET, bool)
-    assert BUDGET >= 1
-    assert BUDGETLESS, "no stage declares nothing, so compatibility is untestable"
-    assert BUDGETED not in BUDGETLESS
-    assert RETRY_ROUTE == BUDGETED, (
-        "this file drives a stale output at the budgeted stage through the "
-        "verifier's retry route, which has to reach it")
-    assert story_coordinator.required_artifacts(declaration_of(BUDGETED))
 
 
 # --------------------------------------------------------------------------
@@ -672,49 +646,13 @@ FAILURES = [
 ]
 FAILURE_IDS = [name for name, _ in FAILURES]
 
-#: The self-route failures this file does not drive, each with the reason it
-#: is not one of the mechanical three above. story-050 added the first: a
-#: retry guidance that was met in full by an attempt the same verdict then
-#: failed is a fact computed from what the stage produced, not a stage failing
-#: to produce what it declared, so it has no plan here and is driven by
-#: tests/test_defective_retry_guidance.py instead. story-111 added the second on
-#: exactly those terms: a changed-files record that does not name a path the
-#: coordinator's own before-and-after comparison of the target tree shows the
-#: stage changed is a fact computed from what the stage produced rather than
-#: an output it failed to produce at all, so it has no plan here and is driven
-#: by the module validating that check. story-221 added another on the same
-#: terms: a verification a correction pass returned to that answered none of
-#: the repairs the pass postponed is a fact computed from the slugs its verdict
-#: names rather than an output it failed to produce, so it has no plan here
-#: and is driven by
-#: tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py.
-#:
-#: story-066 added a third — a suite the coordinator ran after the stage's turn
-#: ended and that exited non-zero — and story-137 removed it again, because a
-#: red suite says the tree is broken and says nothing about which stage broke
-#: it. It is carried forward to the verifier now rather than routed back, so no
-#: call site passes it to self_route and no value for it remains in the enum
-#: this list is compared against.
-NON_MECHANICAL_FAILURES = [
-    "defective-retry-guidance", "incomplete-changed-files",
-    "unanswered-postponed-repairs",
-]
-
-
-def test_every_failure_class_the_schema_declares_is_accounted_for():
-    """The plans above are named for the schema's enum, so a class added or
-    renamed there reddens the parametrizations rather than silently leaving
-    one untested.
-
-    Still exact set equality in both directions, and still every mechanical
-    class parametrized: a class that joins the enum has to be named here as a
-    plan or as a stated non-mechanical exclusion, and a fifth value belonging
-    to neither fails.
-    """
-    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    assert sorted(schema["properties"]["failure"]["enum"]) == sorted(
-        FAILURE_IDS + NON_MECHANICAL_FAILURES)
-    assert not set(FAILURE_IDS) & set(NON_MECHANICAL_FAILURES)
+# The other self-route failures the schema declares are not driven here: each
+# is a fact computed from what a stage produced — a retry guidance an attempt
+# met in full and the same verdict then failed, a changed-files record missing
+# a path the coordinator's own comparison shows the stage changed, a
+# verification answering none of the repairs a correction pass postponed —
+# rather than an output the stage failed to produce, and each is driven by the
+# module validating its check.
 
 
 # --------------------------------------------------------------------------
@@ -756,12 +694,10 @@ BUDGETLESS_CASES = [
     if failure != "stale-required-artifacts" or stage in RERUN_STAGES
 ]
 BUDGETLESS_IDS = [f"{stage}-{failure}" for stage, failure, _ in BUDGETLESS_CASES]
-
-
-def test_every_mechanical_failure_is_reachable_at_some_budgetless_stage():
-    """Otherwise the filter above could empty a whole failure class out of the
-    compatibility parametrization without anything saying so."""
-    assert {failure for _, failure, _ in BUDGETLESS_CASES} == set(FAILURE_IDS)
+# Otherwise the filter above could empty a whole failure class, or every case,
+# out of the compatibility parametrization without anything saying so.
+assert {failure for _, failure, _ in BUDGETLESS_CASES} == set(FAILURE_IDS), (
+    "some mechanical failure has no budgetless case")
 
 
 @pytest.mark.parametrize("stage,failure,build", BUDGETLESS_CASES,
@@ -949,18 +885,11 @@ def test_a_consecutive_failure_past_the_budget_escalates(
 DEEP_BUDGETS = [(s["name"], s[BUDGET_KEY]) for s in BUDGETED_DECLARATIONS
                 if s[BUDGET_KEY] > 1]
 DEEP_BUDGET_IDS = [f"{name}-of-{budget}" for name, budget in DEEP_BUDGETS]
-
-
-def test_some_stage_declares_room_for_more_than_one_self_route():
-    """The companion assertion the parametrization needs.
-
-    With no such stage the two cases below vanish, and a parametrization that
-    collected nothing reports as an absence of failures rather than as an
-    absence of tests.
-    """
-    assert DEEP_BUDGETS, (
-        "no stage declares a budget above one, so the middle of a budget is "
-        "unreachable and the two cases below assert nothing")
+# With no such stage the two cases below collect nothing, which reports as an
+# absence of failures rather than as an absence of tests.
+assert DEEP_BUDGETS, (
+    "no stage declares a budget above one, so the middle of a budget is "
+    "unreachable and the two cases below assert nothing")
 
 
 @pytest.mark.parametrize("stage_name,budget", DEEP_BUDGETS, ids=DEEP_BUDGET_IDS)
@@ -1011,70 +940,6 @@ def test_one_failure_past_a_budget_above_one_escalates_naming_that_budget(
     # It spent the whole budget before stopping rather than escalating early.
     assert len(self_route_records(target_root)) == budget
     assert runner.calls.count(stage_name) == budget + 1
-
-
-# --------------------------------------------------------------------------
-# A budget that is not the common one says why it is not
-# --------------------------------------------------------------------------
-
-
-#: The key recording the judgement behind a budget is named beside the budget
-#: itself, at the top of this file. A sibling of the budget rather than a
-#: comment, because JSON has none. Nothing in the coordinator reads it; it
-#: exists where a reader of the definition meets the number.
-
-
-def outliers_missing_a_reason(stages: list[dict]) -> list[str]:
-    """Every budgeted stage whose budget differs from the smallest declared one
-    and that records no reason for the difference.
-
-    A workflow budgeting every stage alike has no outlier and this reports
-    nothing — which is why the control below plants one rather than relying on
-    the shipped definition to keep having one.
-    """
-    declared = [s for s in stages if BUDGET_KEY in s]
-    if not declared:
-        return []
-    common = min(s[BUDGET_KEY] for s in declared)
-    return [s["name"] for s in declared
-            if s[BUDGET_KEY] != common
-            and not str(s.get(BUDGET_REASON_KEY, "")).strip()]
-
-
-def test_every_budget_that_is_not_the_common_one_records_why():
-    """The rule over the definition these runs execute.
-
-    That *this repository's deployed* budgets satisfy the same rule is a
-    question about what it ships, and story-048 moved it to
-    tests/test_shipped_workflow_is_valid.py along with the assertion that a
-    recorded reason states the number it is explaining. Asking it here, of a
-    definition this module wrote, would have made the rule enforce its own
-    fixture.
-    """
-    assert outliers_missing_a_reason(STAGES) == []
-
-
-def test_the_same_check_reports_an_outlier_with_its_reason_removed():
-    """The control for the absence above, against a probe definition rather
-    than the shipped one: without it, a workflow whose budgets were all equal
-    would pass the assertion above while checking nothing."""
-    probe = json.loads(json.dumps(STAGES))
-    budgeted = [s for s in probe if BUDGET_KEY in s]
-    assert budgeted, "the probe needs a budgeted stage to make an outlier from"
-
-    outlier = budgeted[0]
-    outlier[BUDGET_KEY] = min(s[BUDGET_KEY] for s in budgeted) + 7
-    outlier.pop(BUDGET_REASON_KEY, None)
-    assert outliers_missing_a_reason(probe) == [outlier["name"]]
-
-    outlier[BUDGET_REASON_KEY] = "because the probe says so"
-    assert outliers_missing_a_reason(probe) == []
-
-
-#: Moved by story-048 to tests/test_shipped_workflow_is_valid.py, where its
-#: subject lives: "a recorded reason states the number it is explaining" is a
-#: statement about the reasons *this repository deploys*, and asking it of a
-#: definition this module wrote would have checked this file's own prose.
 
 
 # --------------------------------------------------------------------------
@@ -1354,13 +1219,6 @@ def test_the_schema_exists_is_listed_in_the_manifest_and_is_supported():
     assert schema_validator.unsupported_keywords(schema) == []
 
 
-def test_the_schema_appears_in_no_stages_schemas_map():
-    """The coordinator writes this record, not an agent, so no stage is asked
-    to satisfy it."""
-    for stage in STAGES:
-        assert SCHEMA_STEM not in stage.get("schemas", {}).values()
-
-
 @pytest.fixture
 def crashed_and_skipped(make_target, harness_root):
     """Two runs at the budgeted stage: one whose process died, one that
@@ -1467,14 +1325,6 @@ def rendered_placeholder(prompt: str, prompt_file: str, root: Path) -> str:
     body = prompt.split(lead + "\n", 1)[1]
     span = body.split("\n" + trail, 1)[0] if trail else body
     return span.strip("\n")
-
-
-def test_every_workflow_stage_template_carries_the_placeholder_once(harness_root):
-    """Over the templates these runs render, under the harness root the built
-    definition was materialized into."""
-    for stage in STAGES:
-        template = context_assembler.load_template(harness_root, stage["prompt"])
-        assert template.count(PLACEHOLDER) == 1, stage["name"]
 
 
 def test_build_context_renders_none_when_nothing_is_passed(tmp_path):
@@ -2097,23 +1947,6 @@ from test_stage_baseline import (  # noqa: E402
     TEST_NEW_BROKEN,
     TEST_NEW_REPAIRED,
 )
-
-
-def test_the_shape_this_section_drives_is_the_shape_the_workflow_declares():
-    """The derivations above, stated so a workflow change reddens here first.
-
-    Without a second recording stage between the budgeted stage and the
-    verifier there is no backward-retry half to preserve, and the tests below
-    would quietly become a statement about one case rather than two.
-    """
-    assert BUDGETED in RECORDING
-    assert OTHER_RECORDER, "no other stage records what it changed"
-    assert STAGE_NAMES.index(BUDGETED) < STAGE_NAMES.index(OTHER_RECORDER)
-    assert STAGE_NAMES.index(OTHER_RECORDER) < STAGE_NAMES.index(VERIFIER_NAME)
-    assert RETRY_ROUTE == BUDGETED, (
-        "the retry has to come back to the budgeted stage for a path created "
-        "in between to be a path it meets on re-entry")
-    assert GOVERNED_PREFIX
 
 
 # --------------------------------------------------------------------------

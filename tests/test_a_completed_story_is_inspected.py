@@ -60,8 +60,7 @@ inspection is inspected *before* the declaring stage, so that a finding about
 the change reaches the stage that can still answer it; a workflow declaring
 none is inspected from `_complete` exactly as it always was, with the same
 scope, the same filing and the same record. The workflow this module builds
-declares none — asserted below rather than assumed — so everything here is the
-second case, and the first is
+declares none, so everything here is the second case, and the first is
 `tests/test_inspection_findings_reach_the_story.py`'s subject.
 
 Nothing here reaches a model: `agent_runner.run_agent` is replaced for every
@@ -932,23 +931,6 @@ COORDINATOR_SOURCE = (
     ORCHESTRATION / "story_coordinator.py").read_text(encoding="utf-8")
 
 
-def test_the_fixture_declares_no_inspection_so_this_module_is_the_second_case():
-    """The premise every run below rests on, since story-147 gave the harness a
-    second position to inspect in.
-
-    A workflow declaring an inspection is inspected before the declaring stage
-    and `_complete` does not inspect at all. This fixture declares none, so
-    every run here reaches the post-story position — and an assertion here
-    about what a completed run does is a statement about the workflows that
-    declare none rather than about a position the coordinator still holds for
-    everything. The control is the shipped definition, which does declare one,
-    read through the same reader.
-    """
-    assert story_coordinator.inspection_declaration(WORKFLOW["stages"]) == {}
-    assert story_coordinator.inspection_declaration(
-        conftest.shipped_workflow(REPO_ROOT, "story-workflow")["stages"])
-
-
 def test_the_coordinator_calls_the_inspection_once_and_reads_nothing_from_it():
     """One call site, and it cannot turn an inspection into a decision.
 
@@ -1343,26 +1325,6 @@ RECORDS_LEAVING_THE_DOCUMENTS_ALONE = {
 }
 
 
-def test_the_fixture_declares_the_documents_it_says_it_does(tmp_path):
-    """The premise of every case below, asserted rather than assumed: the
-    override reaches the parsed configuration as the list this module wrote,
-    replacing conftest's declaration, and declaring nothing parses as an empty
-    list rather than as a missing key or as the conftest list surviving."""
-    both = build_target(tmp_path / "declared", tmp_path / "declared.txt",
-                        **declaring(DECLARED_DOCUMENT, DECLARED_NEIGHBOUR))
-    assert harness_config.load_config(both)[DOCUMENTS_KEY] == \
-        [DECLARED_DOCUMENT, DECLARED_NEIGHBOUR]
-
-    none = build_target(tmp_path / "undeclared", tmp_path / "undeclared.txt",
-                        **declaring())
-    assert harness_config.load_config(none)[DOCUMENTS_KEY] == []
-
-    # And the three files share one directory, which is what makes the
-    # neighbour case below a fact about the declaration rather than the tree.
-    assert len({story_inspection.containing_directory(one) for one in
-                (DECLARED_DOCUMENT, DECLARED_NEIGHBOUR, OUT_OF_SCOPE_FILE)}) == 1
-
-
 def test_a_changed_declared_document_is_in_the_changed_set_and_not_left_out(
         tmp_path, harness):
     """The case the story exists for.
@@ -1727,41 +1689,9 @@ def test_an_expansion_over_a_committed_tree_reaches_nothing_the_index_lacks(
 # ==========================================================================
 
 
-def module_tree(module) -> ast.Module:
-    return ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
-
-
-def listing_helper(module) -> ast.FunctionDef:
-    """The function in a module that runs the listing, found by the git
-    subcommand it spells rather than by a name written here — so this keeps
-    finding it after the rename the story makes."""
-    found = []
-    for node in ast.walk(module_tree(module)):
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        body = node.body[1:] if ast.get_docstring(node) else node.body
-        if any(isinstance(one, ast.Constant) and isinstance(one.value, str)
-               and "ls-files" in one.value
-               for statement in body for one in ast.walk(statement)):
-            found.append(node)
-    assert len(found) == 1, [node.name for node in found]
-    return found[0]
-
-
 def names_the_index(name: str) -> bool:
     """Whether an identifier explains itself as the index rather than the tree."""
     return "track" in name.lower() or "index" in name.lower()
-
-
-def test_the_listing_helpers_name_no_longer_explains_the_scope_as_the_index():
-    """The helper answers what the tree holds, and a reader meeting its name
-    has to be told that rather than told it is the index."""
-    assert not names_the_index(listing_helper(story_inspection).name)
-
-    # The control: the same reading over the helper in `inspection`, whose
-    # listing really is of what git tracks, reports it — so the absence above
-    # is a reading that can see the claim.
-    assert names_the_index(listing_helper(inspection).name)
 
 
 def sentences(text: str) -> list[str]:

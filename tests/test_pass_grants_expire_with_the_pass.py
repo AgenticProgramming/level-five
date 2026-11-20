@@ -72,7 +72,6 @@ from pathlib import Path
 import pytest
 
 import conftest
-import harness_config
 import schema_validator
 import story_coordinator
 from agent_runner import AgentResult
@@ -524,32 +523,15 @@ RESTRICTED_DIRECTORY = {
 RESTRICTED_FILE = {**RESTRICTED_DIRECTORY, "path": "docs/page.md",
                    "location": "docs/page.md - the first line"}
 
-
-def test_the_directory_shaped_findings_are_ones_a_bound_would_refuse():
-    """The premise: without the fix, each directory-shaped finding is taken
-    by a bound. The blocked-path bound takes the sealed prefix with no
-    extension in play; the restriction bound takes the directory the writing
-    stage's confinement governs, and takes the one-file control the same way.
-    """
-    assert EXTENSION not in SEALED_DIRECTORY
-    assert SEALED_DIRECTORY["path"].endswith("/")
-    assert story_coordinator.is_blocked(SEALED, RULES["blocked_paths"])
-    (refused,) = check(SEALED_DIRECTORY).refused
-    assert SEALED in refused.bound
-    assert "execution rules" in refused.bound
-
-    assert EXTENSION in RESTRICTED_DIRECTORY
-    assert RESTRICTED_DIRECTORY["path"].endswith("/")
-    assert ROUTES[RESTRICTED_DIRECTORY["category"]]["stage"] == WRITING
-    assert not story_coordinator.is_blocked(RESTRICTED_DIRECTORY["path"],
-                                            RULES["blocked_paths"])
-    confinement = confinement_of(WRITING)
-    assert confinement.governs(RESTRICTED_DIRECTORY["path"])
-    assert confinement.governs(RESTRICTED_FILE["path"])
-    for finding in (RESTRICTED_DIRECTORY, RESTRICTED_FILE):
-        (refused,) = check(finding).refused
-        assert confinement.wording in refused.bound
-    assert not RESTRICTED_FILE["path"].endswith("/")
+# The premise the two directory-shaped cases rest on: without the slash rule
+# the scope-extension check refuses each of them, so their "no refusal event"
+# is the slash rule's doing rather than a finding no bound would take.
+assert any(SEALED in refused.bound and "execution rules" in refused.bound
+           for refused in check(SEALED_DIRECTORY).refused), (
+    "the blocked-path bound does not refuse the sealed prefix")
+assert any(confinement_of(WRITING).wording in refused.bound
+           for refused in check(RESTRICTED_DIRECTORY).refused), (
+    "the writing stage's confinement does not refuse the restricted directory")
 
 
 def test_a_slash_terminated_path_under_the_blocked_prefix_escalates_rather_than_refusing(
@@ -722,17 +704,6 @@ NOTES_CORRECTABLE = {**CORRECTABLE_FINDING, "path": NOTES,
 #: The repairable finding the repair pass grants the documenter: the same
 #: file, under the category the table routes to the documenting stage.
 NOTES_REPAIRABLE = {**BEHAVIOUR_FINDING, "category": RECORD_CATEGORY}
-
-
-def test_the_premises_of_the_two_sequences():
-    """The correction pass enters at the documenting stage, the record
-    category routes there too, the behaviour category routes earlier, and
-    the notes are outside the confinement the probe gives the documenter."""
-    assert CORRECTION_ENTRY == DOCUMENTING
-    assert ROUTES[RECORD_CATEGORY]["stage"] == DOCUMENTING
-    assert ROUTES[BEHAVIOUR_CATEGORY]["stage"] == WRITING
-    assert STAGE_NAMES.index(WRITING) < STAGE_NAMES.index(DOCUMENTING)
-    assert not NOTES.startswith("docs/")
 
 
 @pytest.fixture
@@ -1036,14 +1007,10 @@ SEALED_PLAIN = {**BEHAVIOUR_FINDING, "path": SEALED_FILE,
                 "category": RECORD_CATEGORY}
 UNSEALED_PLAIN = {**SEALED_PLAIN, "path": UNSEALED_FILE,
                   "location": f"{UNSEALED_FILE} - the first line"}
-
-
-def test_the_plain_findings_carry_no_extension_and_one_is_blocked():
-    assert EXTENSION not in SEALED_PLAIN
-    assert EXTENSION not in UNSEALED_PLAIN
-    assert story_coordinator.is_blocked(SEALED_FILE, RULES["blocked_paths"])
-    assert not story_coordinator.is_blocked(UNSEALED_FILE, RULES["blocked_paths"])
-    assert ROUTES[SEALED_PLAIN["category"]]["stage"] == DOCUMENTING
+# Neither carries the extension field, or "without an extension" below would be
+# said of findings that have one.
+assert EXTENSION not in SEALED_PLAIN and EXTENSION not in UNSEALED_PLAIN, (
+    "a plain finding carries the extension field")
 
 
 def test_the_check_refuses_a_blocked_path_with_or_without_an_extension():
@@ -1283,16 +1250,6 @@ def test_one_is_defined_in_terms_of_the_other():
 
 def shipped_text(prompt: str) -> str:
     return (REPO_ROOT / "prompts" / prompt).read_text(encoding="utf-8")
-
-
-def test_every_shipped_definition_contributes_a_verifier_prompt():
-    """The premise of "both prompts": each shipped definition declares the
-    repair pass on one stage whose prompt is a file, and the two definitions
-    are read through the sibling's derivation rather than named."""
-    prompts = shipped_verifier_prompts()
-    assert len(prompts) == len(harness_config.workflow_names(REPO_ROOT))
-    for prompt in prompts:
-        assert (REPO_ROOT / "prompts" / prompt).is_file(), prompt
 
 
 @pytest.mark.parametrize("prompt", shipped_verifier_prompts())

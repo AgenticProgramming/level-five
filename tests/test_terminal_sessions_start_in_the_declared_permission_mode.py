@@ -157,6 +157,14 @@ A_NAMED_MODE = "xyzzyNamedForTheTerminal"
 #: read.
 LISTED_MODES = ("xyzzyFirstListedMode", "xyzzySecondListedMode")
 
+# A command line carrying an invented mode can only have read it from the
+# target if no invented mode is one the harness declares, and a refusal names
+# every listed value only if each of them can be told apart.
+assert not {A_NAMED_MODE, *LISTED_MODES} & {DEFAULT_MODE, classifying_mode()}, \
+    "an invented mode is one the harness declares"
+assert len({A_NAMED_MODE, *LISTED_MODES}) == 1 + len(LISTED_MODES), \
+    "the invented modes are not all different from one another"
+
 #: How each of those is written in a target's configuration, appended to the
 #: shared planning target's file as written. The empty entry is the key with
 #: nothing after it, which the configuration loader reads as an empty list.
@@ -255,22 +263,6 @@ def left_behind(target) -> tuple:
     worktrees and the local branches; and the state of the working tree."""
     return (remote_refs(target.remote), worktrees_of(target),
             branches_of(target), target.status())
-
-
-# ==========================================================================
-# The premises
-# ==========================================================================
-
-
-def test_the_invented_modes_are_none_the_harness_declares():
-    """A command line carrying an invented mode can only have read it from the
-    target. That needs the invented modes to differ from every mode the harness
-    declares, and from one another."""
-    declared = {DEFAULT_MODE, classifying_mode()}
-    assert A_NAMED_MODE not in declared
-    assert not declared & set(LISTED_MODES)
-    assert A_NAMED_MODE not in LISTED_MODES
-    assert len(set(LISTED_MODES)) == len(LISTED_MODES)
 
 
 # ==========================================================================

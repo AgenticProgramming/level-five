@@ -145,8 +145,7 @@ STORY = "story-002"
 OTHER = "story-003"
 THIRD = "story-004"
 
-#: A text the story parser cannot read at all, checked as such below rather
-#: than assumed.
+#: A text the story parser cannot read at all.
 UNREADABLE_TEXT = ":::\n"
 
 
@@ -315,21 +314,6 @@ def says_where(line: str, placed: Placed) -> bool:
     if not placed.where:
         return True
     return placed.where in line or str(Path(placed.where).resolve()) in line
-
-
-def test_every_place_puts_the_story_where_the_listing_finds_it(repository, tmp_path):
-    """The derivation every lookup case below rests on: each builder leaves a
-    story the listing knows, under the state the builder says, and in the
-    place it says. A builder that left its story nowhere would turn every
-    "not found" below into a fact about the fixture."""
-    for index, (name, place) in enumerate(PLACES.items()):
-        story_id = story_ids.format_story_id(10 + index)
-        placed = place(repository, tmp_path, story_id, f"key-{index}")
-        rows = [row for row in story_lookup.stories(repository, config_of(repository), NOW)
-                if row.story_id == story_id]
-        assert len(rows) == 1, (name, rows)
-        assert rows[0].state == placed.state, (name, rows[0])
-        assert rows[0].brief_key == f"key-{index}", (name, rows[0])
 
 
 # --------------------------------------------------------------------------
@@ -694,12 +678,6 @@ UNREADABLE_PLACES = {
     "committed on a local story branch": on_a_local_story_branch,
     "in a tree standing on its branch": in_a_tree_standing_on_its_branch,
 }
-
-
-def test_the_unreadable_text_is_one_the_story_reader_cannot_read():
-    """What every unreadable case rests on."""
-    assert story_coordinator.read_story(UNREADABLE_TEXT).parsed is None
-    assert story_coordinator.read_story(story_text(STORY, CANONICAL)).parsed is not None
 
 
 @pytest.mark.parametrize("place", list(UNREADABLE_PLACES))

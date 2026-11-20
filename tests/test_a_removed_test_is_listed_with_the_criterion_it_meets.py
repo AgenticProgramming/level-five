@@ -120,16 +120,6 @@ def a_record(**extra) -> dict:
     return {**least, **extra}
 
 
-def test_the_record_the_report_reads_is_the_one_the_validating_stage_writes():
-    """The premise of every run below: in the workflow they execute, one stage
-    writes the record the completion report reads and holds it to a schema,
-    so a removal the runner records is one the run validated and the one the
-    report reads."""
-    stage = validating_stage()
-    assert stage["name"] == suite.DECLARING
-    assert RECORD in stage["schemas"]
-
-
 # ==========================================================================
 # The schema
 # ==========================================================================

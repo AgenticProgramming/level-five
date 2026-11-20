@@ -768,30 +768,6 @@ def test_the_line_carries_its_parts_in_the_stated_shape(
     assert LINE.match(rendered)
 
 
-#: The clause story-241 removed from the end of the line, for the reading
-#: below and its control. It said the figures leave out time spent waiting
-#: for a turn at the test machine, and no run waits for one now.
-RETIRED_CLAUSE = "Excludes waiting for the machine."
-
-
-def says_it_excludes_waiting(line: str) -> bool:
-    """Whether a rendered line still claims its figures leave out a wait."""
-    return "waiting for the machine" in line.lower()
-
-
-@pytest.mark.parametrize("straight, sent, rate", [
-    (600, 1800, 0.5), (4500, 12600, 0.4), (60, 120, 0.0)])
-def test_the_line_no_longer_says_it_excludes_waiting_for_the_machine(
-        straight, sent, rate):
-    """Read over the rendered line itself, in any case, so a renderer that
-    put the clause back is reported whether or not the rest of the line
-    still matches. The control is the same rendered line with the retired
-    clause appended, which the same reading reports."""
-    line = story_coordinator.whole_story_run_time(straight, sent, rate)
-    assert not says_it_excludes_waiting(line), line
-    assert says_it_excludes_waiting(f"{line} {RETIRED_CLAUSE}")
-
-
 @pytest.mark.parametrize("seconds, minutes", [
     (60, 1), (599, 10), (660, 11), (1, 1), (0, 1)])
 def test_the_figures_are_whole_minutes(seconds, minutes):

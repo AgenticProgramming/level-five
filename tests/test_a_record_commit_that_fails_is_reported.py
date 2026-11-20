@@ -222,25 +222,6 @@ def events_log_lines(run_dir: Path) -> list[str]:
 # ==========================================================================
 
 
-def test_the_hook_refuses_a_commit_and_the_check_sees_a_staged_file(
-        target, arm):
-    """The controls for everything below, shown before anything rests on
-    them: the armed hook really refuses a commit and really says so, and
-    `staged` really reports a staged file."""
-    rejecting_hook(target, arm)
-    stage_the_sibling(target)
-    assert staged(target)
-    assert staged(target, SIBLING_SOURCE)
-
-    arm.write_text("armed\n", encoding="utf-8")
-    refused = subprocess.run(
-        ["git", "-C", str(target), "commit", "-m", "the hook sees this"],
-        capture_output=True, text=True)
-    assert refused.returncode != 0
-    assert HOOK_SAID in refused.stderr
-    assert staged(target, SIBLING_SOURCE), "the refusal itself unstages nothing"
-
-
 def test_a_broad_mode_record_the_hook_refuses_is_reported_and_left_unstaged(
         target, arm):
     """Written, not committed, git's words in the detail, and the tree left as

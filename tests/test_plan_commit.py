@@ -61,10 +61,8 @@ from pathlib import Path
 
 import pytest
 
-from conftest import repointed_at_todays_signature
 import conftest
 
-import context_assembler
 import harness_config
 import machine_load
 import plan_mandate
@@ -1267,12 +1265,12 @@ def test_an_interrupt_after_the_session_ends_exits_130_rather_than_dying_of_it(
 
 
 # --------------------------------------------------------------------------
-# Everything before the session is unchanged.
+# The pre-story texts, carried as committed fixtures.
 # --------------------------------------------------------------------------
 
 
-#: The two pre-story texts this module runs and reads, carried as committed
-#: fixtures rather than resolved out of this repository's commit graph.
+#: The two pre-story texts this module reads, carried as committed fixtures
+#: rather than resolved out of this repository's commit graph.
 PRE_STORY_FIXTURES = {
     "scripts/l5-plan": "l5-plan.at-story-023-baseline.py.txt",
     "prompts/planner.md": "prompts-planner.at-story-023-baseline.md.txt",
@@ -1285,171 +1283,14 @@ def pre_story_text(rel: str) -> str:
     story-029 folded this module's three private `git show` calls into
     `conftest.repository_file_at`, which resolved the same shared baseline they
     each resolved for themselves. story-053 moved where the text comes from:
-    it is an *input* — an earlier version of a script, run below to show what it
-    did not do — and resolving an input out of this repository's commit graph
+    it is an *input* — an earlier version of a script or a template, read below
+    beside today's — and resolving an input out of this repository's commit graph
     made it move whenever something was committed, renamed, squashed or
     rebased. Subject and strictness unchanged; the text is the same text,
     lifted from exactly that baseline and committed under
     `tests/history-fixtures/`.
     """
     return conftest.history_fixture(PRE_STORY_FIXTURES[rel])
-
-
-def pre_story_script(tmp_path: Path) -> Path:
-    """scripts/l5-plan as it was before this story, runnable.
-
-    Resolved through the shared baseline rather than HEAD, and placed in a
-    harness root whose other directories are symlinks to the real ones, so
-    the old script loads the same config, workflow, rules and template the
-    new one does without anything being written into the repository.
-    """
-    source = repointed_at_todays_signature(pre_story_text("scripts/l5-plan"))
-    root = tmp_path / "pre-story-harness"
-    (root / "scripts").mkdir(parents=True)
-    for name in ("orchestration", "prompts", "schemas", "workflows", "rules"):
-        os.symlink(HARNESS_ROOT / name, root / name)
-    script = root / "scripts" / "l5-plan"
-    script.write_text(source, encoding="utf-8")
-    script.chmod(0o755)
-    return script
-
-
-def test_the_argument_list_handed_to_claude_is_what_the_exec_passed(
-        tmp_path: Path, planning: Planning):
-    """The rendered prompt and every argument, compared against the old script.
-
-    The old script is the one this story replaced, read out of git at the
-    story's own baseline and run against the same repository with the same
-    stub, so this compares behaviour rather than a copy of it.
-    """
-    request = "a request with spaces and 'quotes'"
-    subprocess.run(
-        [sys.executable, str(pre_story_script(tmp_path)), request],
-        cwd=planning.root, env=planning.env(), capture_output=True, text=True,
-        check=True,
-    )
-    before = planning.session()
-
-    # Today's script states the workflow it renders against; the old one had no
-    # such flag and took the configured name, which is the same name. What
-    # reaches `claude` is therefore unchanged by the flag, which is why the
-    # comparison below is still an equality rather than a subtraction.
-    subprocess.run(
-        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW, request],
-        cwd=planning.root, env=planning.env(), capture_output=True, text=True,
-        check=True,
-    )
-    after = planning.session()
-
-    # story-055 gave the planner the shared prose partial, which the old script
-    # does not resolve: it renders `{{prose_layer}}` as the literal None, where
-    # today's script renders the partial's text. That is exactly and only what
-    # the two prompts differ by, so it is subtracted here rather than the
-    # comparison being loosened — every other argument, and every other byte of
-    # the prompt, is still held to equality, and anything else that changed
-    # still fails.
-    prose = context_assembler.resolved_partial(
-        HARNESS_ROOT, context_assembler.PROSE_LAYER, {}
-    )
-    assert prose, "the planner's prose partial is missing"
-    # story-069 gave the planner the name of the workflow the session was
-    # rendered against, which the old script does not resolve either: it
-    # renders `{{workflow_name}}` as the literal None where today's script
-    # renders the name it loaded. Subtracted here for the same reason and in
-    # the same shape as the partial above, the name resolved the way the script
-    # resolves it rather than written down.
-    name = harness_config.load_config(planning.root).get(
-        "workflow", "story-workflow")
-    # story-117 gave the planner the id this session reserved, which the old
-    # script does not resolve either: it renders `{{story_id}}` as the literal
-    # None where today's script renders the reserved id. Subtracted in the same
-    # shape, with the id read off the prompt the new script rendered rather
-    # than written down, so nothing here has to know what the remote answered.
-    reserved = re.search(r"The story id is (\S+)\.",
-                         after["argv"][after["argv"].index(
-                             "--append-system-prompt") + 1])
-    assert reserved, "the planner was not told the id it is planning"
-    # story-174 gave the planner the target's tests directory, which the old
-    # script does not resolve either: it renders `{{tests_dir}}` as the literal
-    # None where today's script renders the configured directory. Subtracted in
-    # the same shape as the name above, read off the target's configuration
-    # rather than written down, and replaced only where it stands on a line of
-    # its own — the form the placeholder renders in, and one a restriction line
-    # naming the same directory never takes.
-    tests_dir = harness_config.load_config(planning.root)["tests_dir"]
-    prompt_at = after["argv"].index("--append-system-prompt") + 1
-    without_prose = list(after["argv"])
-    without_prose[prompt_at] = (
-        without_prose[prompt_at]
-        .replace(prose, "None")
-        .replace(f"\n{name}\n", "\nNone\n")
-        .replace(f"\n{tests_dir}\n", "\nNone\n")
-        # The two places the id is injected, rather than every occurrence of
-        # the string: an id like `story-001` also appears inside the schema
-        # descriptions this prompt carries, and those are not this render.
-        .replace(f"The story id is {reserved.group(1)}.",
-                 "The story id is None.")
-        .replace(f".harness/stories/{reserved.group(1)}.yaml",
-                 ".harness/stories/None.yaml")
-    )
-    # story-210 states how hard this session thinks, which the old script does
-    # not: it passed no `--effort` argument at all and the session inherited
-    # whatever the developer's own tool was set to. This is the first of these
-    # subtractions that is of an *argument* rather than of a placeholder the
-    # prompt renders, so the flag and its level are removed from the copy of
-    # the list rather than replaced inside the prompt — every other argument,
-    # and every other byte of the prompt, is still held to equality below, and
-    # anything else that changed still fails. The level is read off the
-    # script's own constant rather than written down, through the shared
-    # loader, so what is removed is the argument the script declares and not
-    # whatever happens to follow the flag.
-    effort_at = without_prose.index("--effort")
-    assert without_prose[effort_at + 1] == conftest.load_script(
-        "l5-plan", name="l5_plan_for_the_effort_argument"
-    ).PLANNING_INTERVIEW_EFFORT
-    del without_prose[effort_at:effort_at + 2]
-    # story-239 starts the interview with the harness's plugin directory, which
-    # the old script did not pass either, so the session could not reach the
-    # brief-filing skill. Removed from the copy of the list in the shape the
-    # effort argument is, with the directory read off its one definition
-    # rather than written down, so what is removed is the directory the
-    # harness declares and not whatever happens to follow the flag.
-    plugin_at = without_prose.index("--plugin-dir")
-    assert without_prose[plugin_at + 1] == str(
-        harness_config.plugin_dir(HARNESS_ROOT))
-    del without_prose[plugin_at:plugin_at + 2]
-    assert without_prose == before["argv"]
-    assert after["argv"] != before["argv"]  # the partial really did reach it
-    # The working directory is the planning worktree since story-117, which is
-    # exactly what the old script did not have; the two are compared as "both
-    # inside the repository the plan is for" rather than as one path.
-    assert Path(after["cwd"]) != Path(before["cwd"])
-    assert Path(after["cwd"]).parent == worktrees.worktree_root(
-        planning.root, harness_config.load_config(planning.root))
-    assert "--append-system-prompt" in after["argv"]
-    assert f"Story request: {request}" in after["argv"]
-
-
-def test_the_old_script_did_not_commit_which_is_what_this_story_changed(
-        tmp_path: Path, planning: Planning):
-    """The control for the first test in this file.
-
-    It shows that running the *old* script over a session that wrote an
-    artifact leaves it uncommitted — so "the artifact ends up committed" is a
-    property of this story's change and not of the stub or the fixture.
-    """
-    script = pre_story_script(tmp_path)
-    before = planning.head()
-    subprocess.run(
-        [sys.executable, str(script), "add a thing"],
-        cwd=planning.root,
-        env=planning.env(L5_STUB_WRITE=writes(
-            (".harness/stories/story-900.yaml", artifact()))),
-        capture_output=True, text=True, check=True,
-    )
-
-    assert planning.head() == before
-    assert "?? .harness/stories/story-900.yaml" in planning.status()
 
 
 # --------------------------------------------------------------------------

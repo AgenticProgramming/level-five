@@ -107,6 +107,10 @@ from test_coordinator_runs_the_suite import (  # noqa: F401 - fixtures by name
 DECLARING_STAGE = next(s for s in WORKFLOW["stages"] if s["name"] == DECLARING)
 
 ORCHESTRATION_MODULES = sorted((REPO_ROOT / "orchestration").glob("*.py"))
+# Otherwise the scan parametrized over these could quietly collect nothing.
+assert any(path.name == "story_coordinator.py"
+           for path in ORCHESTRATION_MODULES), (
+    "the scan found no story_coordinator.py under orchestration/")
 COORDINATOR_SOURCE = (
     REPO_ROOT / "orchestration" / "story_coordinator.py").read_text(
         encoding="utf-8")
@@ -184,24 +188,6 @@ def pair_of_attempt(attempt: int) -> list[str]:
 # --------------------------------------------------------------------------
 # Both runs of a red-then-green story survive
 # --------------------------------------------------------------------------
-
-
-def test_the_fixture_really_makes_two_suite_runs(carried_forward_run):
-    """The premise every case in this section rests on, stated so a change to
-    the fixture reddens here rather than quietly halving the assertions.
-
-    Two invocations of the stage that declares the suite run, which is what
-    makes two coordinator suite runs of it. Since story-137 they sit in two
-    attempts rather than in two tries of one: the red suite is carried forward
-    and the retry the verifier routed is what brought the stage back, so no
-    self-route sits between them and the one line that does is the
-    carry-forward.
-    """
-    code, runner, run_dir = carried_forward_run
-    assert code == 0
-    assert runner.calls.count(DECLARING) == 2
-    assert self_route_records(run_dir) == []
-    assert len(carry_forward_lines(run_dir)) == 1
 
 
 def test_both_suite_runs_are_readable_when_the_run_ends(carried_forward_run):
@@ -586,13 +572,6 @@ def names_spelled_in(source: str) -> list[str]:
     source that does spell one, which is the control.
     """
     return sorted(name for name in DERIVED_NAMES if name in source)
-
-
-def test_the_scan_has_modules_to_scan():
-    """Otherwise the parametrization below could quietly collect nothing."""
-    assert len(ORCHESTRATION_MODULES) > 1
-    assert any(path.name == "story_coordinator.py"
-               for path in ORCHESTRATION_MODULES)
 
 
 @pytest.mark.parametrize("module", ORCHESTRATION_MODULES,

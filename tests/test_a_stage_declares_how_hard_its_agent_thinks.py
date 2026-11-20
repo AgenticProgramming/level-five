@@ -30,10 +30,10 @@ The subjects are kept apart, because they fail for different reasons:
     the `inspection` block rather than on the stage. The run below declares a
     different level in each place and reads back which one the invocation
     carried.
-  * **the reasons.** A reading over a definition's declarations, held against
-    definitions built here and then against every definition this repository
-    ships — the one place in this module where the shipped artifact is the
-    subject rather than an input.
+  * **the reasons.** A reading over a definition's declarations, shown to
+    report a violation on definitions built here and then held against every
+    definition this repository ships — the one place in this module where the
+    shipped artifact is the subject rather than an input.
 
 Every absence asserted here carries a demonstration that the same reading
 reports the violation it exists to catch:
@@ -131,9 +131,7 @@ INSPECTION_KEY = "inspection"
 
 #: Distinct levels for the three stages and for the inspection, so a value
 #: observed at an invocation identifies which declaration it came from. Taken
-#: from the CLI's vocabulary by position rather than written out, and the
-#: premise that there are enough distinct ones is asserted below rather than
-#: assumed.
+#: from the CLI's vocabulary by position rather than written out.
 WRITING_LEVEL, VALIDATING_LEVEL = LEVELS[0], LEVELS[1]
 JUDGING_LEVEL, INSPECTION_LEVEL = LEVELS[-1], LEVELS[2]
 
@@ -470,70 +468,6 @@ def branches(target: Path) -> list[str]:
 
 
 # ==========================================================================
-# The fixture is what it claims to be
-# ==========================================================================
-
-
-def test_the_vocabulary_has_enough_distinct_levels_to_tell_the_stages_apart():
-    """The premise every pass-through case rests on.
-
-    Each stage and the inspection are declared at a different level, so a level
-    read off an invocation says which declaration it came from. Two stages
-    sharing one would make that reading ambiguous while still passing, so the
-    distinctness is asserted rather than assumed.
-    """
-    chosen = [WRITING_LEVEL, VALIDATING_LEVEL, JUDGING_LEVEL, INSPECTION_LEVEL]
-    assert len(set(chosen)) == len(chosen), chosen
-    for level in chosen:
-        assert level in LEVELS
-
-
-def test_the_vocabulary_carries_the_substring_pair_the_reason_reading_survives():
-    """`high` is a substring of `xhigh`, which is why the reading below matches
-    a level as a word. The pair is found in the CLI's own vocabulary rather than
-    written here, so if that vocabulary ever loses it this premise says so
-    instead of the control quietly becoming vacuous."""
-    assert SUBSTRING_PAIR is not None, LEVELS
-    shorter, longer = SUBSTRING_PAIR
-    assert shorter in longer
-    assert shorter != longer
-
-
-def test_the_fixture_declares_a_level_on_every_stage_and_on_the_inspection():
-    """What the pass-through cases read, asserted of the definitions rather
-    than assumed of them: one declares everywhere, its companion nowhere, and
-    the inspection's level differs from the level of the stage carrying it."""
-    declaration = story_coordinator.inspection_declaration(DECLARED["stages"])
-    assert declaration[EFFORT_KEY] == INSPECTION_LEVEL
-    assert declaration[EFFORT_KEY] != DECLARED_LEVELS[JUDGING]
-    assert sorted(DECLARED_LEVELS) == sorted(STAGE_NAMES)
-
-    bare = story_coordinator.inspection_declaration(UNDECLARED["stages"])
-    assert EFFORT_KEY not in bare
-    assert [stage for stage in UNDECLARED["stages"]
-            if EFFORT_KEY in stage] == []
-    # The two definitions differ in the declarations under test and in nothing
-    # else, so a difference the runs below observe is this one.
-    assert with_every_level_removed(DECLARED) == UNDECLARED
-
-
-def with_every_level_removed(definition: dict) -> dict:
-    """`definition` with every level and recorded reason stripped, and its name
-    replaced by its companion's — which is what a definition declaring nothing
-    differs from it by."""
-    bare = json.loads(json.dumps(definition))
-    bare["name"] = UNDECLARED["name"]
-    for stage in bare["stages"]:
-        for key in (EFFORT_KEY, REASON_KEY):
-            stage.pop(key, None)
-        block = stage.get(INSPECTION_KEY)
-        if isinstance(block, dict):
-            for key in (EFFORT_KEY, REASON_KEY):
-                block.pop(key, None)
-    return bare
-
-
-# ==========================================================================
 # The command the runner builds
 # ==========================================================================
 
@@ -584,24 +518,6 @@ def invoke_run_agent(monkeypatch, tmp_path, **keywords) -> list[str]:
     )
     assert len(FakePopen.calls) == 1
     return FakePopen.calls[0]
-
-
-def test_the_command_cases_drive_the_runner_itself_and_not_the_stand_in():
-    """The premise the two cases below rest on, and one that fails silently.
-
-    Every test in this module runs under the autouse recorder, which replaces
-    `agent_runner.run_agent` so no path here can reach a provider. A case that
-    read the module attribute would therefore be asking the recorder what
-    command it built, and the recorder builds none — so the assertions would be
-    about a stand-in rather than about the harness. The bound function is
-    asserted to be the real one and the module attribute to be something else,
-    so the indirection is doing what it is there for rather than being an alias
-    for what the fixture installed.
-    """
-    assert RUN_AGENT is not agent_runner.run_agent
-    assert isinstance(agent_runner.run_agent, InspectionRecorder)
-    assert RUN_AGENT.__module__ == agent_runner.__name__
-    assert RUN_AGENT.__name__ == "run_agent"
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -918,9 +834,9 @@ def test_a_broad_mode_invocation_carries_no_level_at_all(environment,
 # ==========================================================================
 # The reason recorded beside a declared level
 #
-# The one section whose subject is what this repository ships. The property is
-# held first against definitions built here, with levels and reasons this module
-# chose, because what it is about is what a *declaration* has to carry; then the
+# The one section whose subject is what this repository ships. The reading is
+# first shown to report each way a declaration can fail to carry its reason, on
+# definitions built here with levels and reasons this module chose; then the
 # same reading is made of every definition under `workflows/`.
 # ==========================================================================
 
@@ -980,31 +896,15 @@ def levels_left_undeclared(definition: dict) -> list[str]:
     return missing
 
 
-def test_a_declared_level_is_recorded_where_a_reader_meets_it():
-    """How hard a stage thinks is a judgement about where being wrong is
-    expensive, and nothing in the harness reads the reason — so the sentence
-    beside the value is the only place that judgement survives. A reason that
-    never mentions its own level would satisfy a bare "a reason is present"
-    check while explaining nothing.
-
-    Held against a definition this test builds, with levels this test chose,
-    because that is what the property is about: what a declaration has to
-    carry. Both places a level is declared are covered, so neither is left to
-    the shipped reading alone.
-    """
-    assert len(level_declarations(DECLARED)) == len(STAGE_NAMES) + 1
-    assert levels_with_no_reason_stating_them(DECLARED) == []
-    assert levels_left_undeclared(DECLARED) == []
-
-
 @pytest.mark.parametrize("reason, reported", [
     (None, True), ("   ", True), ("a level nobody wrote down", True),
 ], ids=["absent", "blank", "silent about its own level"])
 def test_that_reading_reports_a_level_whose_reason_does_not_state_it(reason,
                                                                      reported):
-    """The control for the absence above, built rather than mutated from what
-    this repository ships: a reason that is absent, blank, or present and silent
-    about the level it explains is reported in every case."""
+    """The control for the absence the shipped sweep below asserts, built
+    rather than mutated from what this repository ships: a reason that is
+    absent, blank, or present and silent about the level it explains is
+    reported in every case."""
     extra = {} if reason is None else {REASON_KEY: reason}
     built = build_workflow(
         workflow_stage(**{EFFORT_KEY: LEVELS[0]}, **extra),
@@ -1041,18 +941,23 @@ def test_the_reading_matches_the_level_as_a_word_and_not_as_a_substring():
 
 
 def shipped_definitions() -> dict[str, dict]:
-    """Every workflow under `workflows/`, loaded the way a run loads it."""
-    return {path.stem: conftest.shipped_workflow(REPO_ROOT, path.stem)
-            for path in sorted((REPO_ROOT / "workflows").glob("*.json"))}
+    """Every workflow under `workflows/`, loaded the way a run loads it.
 
-
-def test_the_definition_this_repository_configures_is_among_those_swept():
-    """What the glob has to find for the sweeps below to mean anything. Asked of
-    the configured definition rather than of a count: another definition added
-    costs nothing to cover, and one removed is a deployment decision these
-    sweeps have nothing to say about."""
+    Refuses a mapping that leaves out the definition this repository
+    configures, which also refuses an empty one: the sweeps below are
+    parametrized over it and would otherwise pass on nothing. Asked of the
+    configured definition rather than of a count, because another definition
+    added costs nothing to cover and one removed is a deployment decision the
+    sweeps have nothing to say about.
+    """
+    found = {path.stem: conftest.shipped_workflow(REPO_ROOT, path.stem)
+             for path in sorted((REPO_ROOT / "workflows").glob("*.json"))}
     configured = conftest.repository_config()["workflow"]
-    assert configured in shipped_definitions()
+    assert configured in found, (
+        f"the configured workflow {configured!r} is not among the definitions "
+        f"found under workflows/ ({sorted(found)}), so the sweeps over them "
+        "would not cover what this repository runs")
+    return found
 
 
 @pytest.mark.parametrize("name", sorted(shipped_definitions()))

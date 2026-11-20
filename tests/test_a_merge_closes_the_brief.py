@@ -1008,37 +1008,3 @@ def test_the_permission_reader_reports_a_copy_that_asks_for_no_permission():
     # And the rest of the block survives the rewriting, so the reader is
     # reporting the one declaration rather than a parse that fell over.
     assert block_under(stripped, "permissions").get("contents") == "read"
-
-
-def test_the_block_reader_stops_at_the_end_of_the_block():
-    """The reader's own control: it reads the mapping under the key it was
-    given and not whatever follows it at column zero."""
-    text = ("permissions:\n"
-            "  contents: read\n"
-            "  issues: write\n"
-            "jobs:\n"
-            "  a-job:\n"
-            "    runs-on: ubuntu-latest\n")
-    assert block_under(text, "permissions") == {"contents": "read",
-                                                "issues": "write"}
-    assert block_under(text, "nothing-declares-this") == {}
-
-
-# --------------------------------------------------------------------------
-# 7. This module's own standing in the suite
-# --------------------------------------------------------------------------
-
-
-def test_this_module_is_declared_where_a_live_artifact_reader_must_be():
-    """It reads what this deployment ships, which is its whole subject, so it
-    is declared — and the declaration is shown to be about something: the scan
-    reports this module, and the table's equality is asserted in both
-    directions by the module that holds it."""
-    import test_baseline_honesty as scan
-
-    name = Path(__file__).name
-    assert scan.live_artifact_reads(
-        Path(__file__).read_text(encoding="utf-8"), name), (
-        "this module resolves no live artifact, so its declaration is stale")
-    assert name in scan.DECLARED_LIVE_ARTIFACT_READERS
-    assert scan.DECLARED_LIVE_ARTIFACT_READERS[name].strip()

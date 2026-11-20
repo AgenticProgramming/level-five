@@ -32,8 +32,7 @@ report the violation it exists to catch:
     mutating payload through the identical driver, which does produce one, so
     silence is shown to be about the input rather than about the driver;
   * "the guard writes nothing" is a before/after snapshot of a directory and of
-    the payload file in it, whose control is a stub program that appends to
-    that same file and is reported by the same snapshot;
+    the payload file in it;
   * "no granted entry writes to the tree" is checked against the guard's own
     mutator tables, with a control list carrying `Bash(rm:*)` and
     `Bash(git commit:*)` that the same check flags;
@@ -481,10 +480,13 @@ def test_the_same_driver_does_produce_a_decision_for_a_well_formed_payload():
 
 
 def _snapshot(directory: Path) -> dict[str, bytes]:
-    return {
+    captured = {
         str(path.relative_to(directory)): path.read_bytes()
         for path in sorted(directory.rglob("*")) if path.is_file()
     }
+    # An empty capture would make "nothing changed" hold of any program.
+    assert captured, f"the snapshot of {directory} captured no file"
+    return captured
 
 
 def test_the_guard_writes_nothing_to_the_payload_it_was_given(tmp_path):
@@ -502,27 +504,6 @@ def test_the_guard_writes_nothing_to_the_payload_it_was_given(tmp_path):
         assert result.returncode == 0, command
 
     assert _snapshot(workspace) == before
-
-
-def test_the_snapshot_reports_a_program_that_does_write(tmp_path):
-    """The control for the snapshot above: a stub that appends to the payload
-    file in its own working directory is caught by the identical check."""
-    workspace = tmp_path / "writing-workspace"
-    workspace.mkdir()
-    payload_file = workspace / "payload.json"
-    payload_file.write_text(payload_for("rm -rf build"), encoding="utf-8")
-    before = _snapshot(workspace)
-
-    stub = tmp_path / "writing_stub.py"
-    stub.write_text(
-        "import pathlib, sys\n"
-        "sys.stdin.read()\n"
-        "pathlib.Path('payload.json').open('a').write('touched')\n",
-        encoding="utf-8")
-    subprocess.run([sys.executable, str(stub)], input="{}", capture_output=True,
-                   text=True, cwd=str(workspace), check=True)
-
-    assert _snapshot(workspace) != before
 
 
 # ---------------------------------------------------------------------------
@@ -649,80 +630,6 @@ def test_run_agent_signature_is_unchanged_by_this_story(tmp_path):
         "    settings: str | None = None,\n", 1)
     assert _signature_names(widened) != (
         _signature_names(before) + ADDED_SINCE_STORY_035)
-
-
-#: The keyword arguments the coordinator calls its injected runner with on
-#: *every* invocation. Since story-063 the call site has one more that is
-#: conditional — `max_budget_usd`, passed only when the stage declares a
-#: max_execution_cost_usd, so that a stage under no ceiling is invoked with
-#: exactly these — and a scan keyed on unconditional keywords cannot express
-#: that. Every fake runner in the suite accepts the conditional one too; what
-#: holds that is the story's own module rather than this tuple, which would
-#: otherwise report a fake driving a ceiling-less workflow as unsatisfied.
-CALL_SITE_KWARGS = ("stage", "cwd", "log_path", "permission_mode", "model",
-                    "allowed_tools")
-
-
-def _unsatisfied_runners(directory: Path) -> list[tuple[str, list[str]]]:
-    """Runner-shaped callables under `directory` that the call site would break.
-
-    A definition is runner-shaped when it takes `stage` and `log_path` as
-    keyword-only arguments; it satisfies the call site when it names every
-    keyword the coordinator passes, or absorbs the rest with **kwargs.
-    """
-    unsatisfied = []
-    for module in sorted(directory.glob("*.py")):
-        tree = ast.parse(module.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            names = [arg.arg for arg in node.args.kwonlyargs]
-            if "stage" not in names or "log_path" not in names:
-                continue
-            if node.args.kwarg is not None:
-                continue
-            missing = [kwarg for kwarg in CALL_SITE_KWARGS if kwarg not in names]
-            if missing:
-                unsatisfied.append((f"{module.name}::{node.name}", missing))
-    return unsatisfied
-
-
-def _runner_shaped_count(directory: Path) -> int:
-    return sum(
-        1
-        for module in directory.glob("*.py")
-        for node in ast.walk(ast.parse(module.read_text(encoding="utf-8")))
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and {"stage", "log_path"} <= {arg.arg for arg in node.args.kwonlyargs}
-    )
-
-
-def test_every_fake_runner_in_the_suite_still_satisfies_the_call_site():
-    """AC11's consequence: no fake runner needed editing for this story.
-
-    Asserted as "each accepts what the coordinator passes" rather than as
-    "the suite passes", because a fake that had quietly grown a parameter
-    would still let the suite pass while breaking the next caller."""
-    tests_dir = HARNESS_ROOT / "tests"
-    assert _runner_shaped_count(tests_dir) > 0, \
-        "no fake runner was discovered, so this asserts nothing"
-    assert _unsatisfied_runners(tests_dir) == []
-
-
-def test_the_fake_runner_scan_reports_one_that_does_not_satisfy_it(tmp_path):
-    """The control for the scan above: a runner-shaped fake missing the call
-    site's newest keyword is reported by the identical scan, so the empty
-    result means "none present" rather than "none looked for"."""
-    planted = tmp_path / "planted"
-    planted.mkdir()
-    (planted / "test_planted.py").write_text(
-        "def fake_runner(prompt, *, stage, cwd, log_path, permission_mode,\n"
-        "                model):\n"
-        "    return None\n",
-        encoding="utf-8")
-    assert _runner_shaped_count(planted) == 1
-    assert _unsatisfied_runners(planted) == [
-        ("test_planted.py::fake_runner", ["allowed_tools"])]
 
 
 # ---------------------------------------------------------------------------
@@ -917,9 +824,9 @@ def allowed_tools_in(text: str) -> list[str]:
     """The allowed_tools entries of a config's text, in order.
 
     A reader of text rather than of a directory, because one of the two configs
-    is a template and one of the readings is at a git bound; cross-checked
-    against harness_config.load_config below so it cannot drift from the parse
-    the harness itself uses.
+    is a template and one of the readings is at a git bound; held to
+    harness_config.load_config over the shipped config below so it cannot
+    drift from the parse the harness itself uses.
     """
     entries: list[str] = []
     collecting = False
@@ -936,14 +843,6 @@ def allowed_tools_in(text: str) -> list[str]:
         if collecting:
             break
     return entries
-
-
-def test_this_modules_config_reader_agrees_with_the_harness_parse():
-    """So every assertion below is about the config rather than about a second
-    parser written here."""
-    assert allowed_tools_in((HARNESS_ROOT / CONFIG_REL).read_text(
-        encoding="utf-8")) == harness_config.load_config(
-            HARNESS_ROOT)["allowed_tools"]
 
 
 @pytest.mark.parametrize("command", ADDED_READ_ONLY)
@@ -1021,6 +920,11 @@ def test_no_granted_entry_names_a_command_that_writes(tmp_path):
         entries = allowed_tools_in(
             (HARNESS_ROOT / relative).read_text(encoding="utf-8"))
         assert entries, relative
+        if relative == CONFIG_REL:
+            # The list judged is the whole configured list: this module's
+            # reader agrees with the parse the harness itself uses.
+            assert entries == harness_config.load_config(
+                HARNESS_ROOT)["allowed_tools"], relative
         assert _writing_entries(entries, guard.MUTATORS,
                                 guard.GIT_MUTATORS) == [], relative
 

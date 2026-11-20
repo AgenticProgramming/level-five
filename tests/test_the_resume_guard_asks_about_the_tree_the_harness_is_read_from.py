@@ -48,9 +48,6 @@ the situation it exists to catch:
   * "the recorded revision is what the worktree case compares" is shown by
     clearing the field in memory, which clears the guard here and does not
     clear it under one checkout standing on the branch;
-  * "no function named `_checkout_story_branch` exists" is a scan whose
-    control is the same source with the definition put back, which the same
-    scan reports;
   * "the prose no longer carries the two false claims" is a scan whose control
     is today's text with each claim written back into it, which the same scan
     reports.
@@ -82,9 +79,6 @@ FIXED_TEXT = "The harness was fixed on the base before this resume."
 #: the checkout. Which one a refusal carries is how the two are told apart.
 RECORDED_REVISION_PHRASE = "still at revision"
 SHARED_CHECKOUT_PHRASE = "the same checkout as the target"
-
-#: The helper story-117 left without a caller and story-195 deleted.
-DEAD_HELPER = "_checkout_story_branch"
 
 #: The two claims the guard's prose carried about a shared root and no longer
 #: may: that the recorded revision could not serve as the comparison, and that
@@ -211,47 +205,6 @@ def common_dir(root: Path) -> Path:
     """The repository a working tree belongs to, as git names it."""
     return (root / git(root, "rev-parse", "--git-common-dir").stdout.strip()
             ).resolve()
-
-
-# --------------------------------------------------------------------------
-# The premise: the run works in a worktree of the shared repository
-# --------------------------------------------------------------------------
-
-
-def test_the_run_works_in_a_worktree_of_the_repository_the_harness_is_read_from(
-    tmp_path,
-):
-    """The fixture's own shape, demonstrated before anything is asked of it.
-
-    One repository, invoked from the base as both roots: the run stands on the
-    story branch in a worktree, the invoked tree stays on the base, and the
-    two are one repository and two working trees — which is the pair
-    `same_repository` decides False for and the recorded-revision form is put
-    to. The escalation's two commits are on the worktree's branch, and the
-    revision it recorded for the harness is the base's HEAD, untouched.
-
-    The control is one checkout already standing on the story branch, where
-    the run's tree *is* the invoked tree, `same_repository` answers True, and
-    the escalation commits do move past the recorded revision — the reason
-    that shape has a leg of its own.
-    """
-    root = shared(tmp_path)
-    base_before = revision(root)
-    escalate_in_a_worktree(root)
-    tree = conftest.run_root_for(root, STORY_ID)
-    state = state_in(tree)
-
-    assert revision(root) == base_before
-    assert state["harness_revision"] == base_before
-    assert state["escalation_commit"] == revision(tree, f"{STORY_BRANCH}~1")
-    assert revision(tree) != base_before
-    assert git(root, "status", "--porcelain").stdout.strip() == ""
-
-    one = one_checkout_on_the_branch(tmp_path)
-    escalate(one, one)
-    assert conftest.run_root_for(one, STORY_ID) == one
-    assert story_coordinator.same_repository(one, one) is True
-    assert state_in(one)["harness_revision"] != revision(one)      # control
 
 
 # --------------------------------------------------------------------------
@@ -486,30 +439,8 @@ def test_the_recorded_revision_is_what_the_worktree_case_compares(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# What the story removed, and what the prose says now
+# What the prose says now
 # --------------------------------------------------------------------------
-
-
-def top_level_functions(source: str) -> set[str]:
-    return {node.name for node in ast.parse(source).body
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-
-
-def test_the_dead_checkout_helper_is_gone():
-    """No function of that name is defined in the coordinator.
-
-    The control is the same source with the definition written back, which
-    the same scan reports — so the absence is the deletion rather than a scan
-    that has stopped seeing definitions.
-    """
-    source = COORDINATOR_PATH.read_text(encoding="utf-8")
-    defined = top_level_functions(source)
-
-    assert DEAD_HELPER not in defined
-    assert "unchanged_since_escalation" in defined
-
-    put_back = source + f"\n\ndef {DEAD_HELPER}(target_root, branch):\n    return []\n"
-    assert DEAD_HELPER in top_level_functions(put_back)              # control
 
 
 def leg_prose(source: str) -> tuple[str, str]:
@@ -583,24 +514,3 @@ def test_same_repository_says_it_decides_one_working_tree():
     assert "worktree" in docstring
     assert "recorded-revision" in docstring
     assert "a phrase this docstring does not carry" not in docstring   # control
-
-
-def test_no_module_keys_a_mutant_on_the_deleted_condition():
-    """The condition story-103 added is gone from the source, and no module
-    under `tests/` holds its text as a mutant anchor, so nothing reconstructs
-    a guard that requires the run's tree to resolve to `state.branch`.
-
-    The control is this module's own text, which carries the condition as
-    the literal the scan looks for, and which the same scan reports — so the
-    scan is reading the files it walks rather than matching nothing anywhere.
-    """
-    condition = "standing != _revision(target_root, state.branch)"
-    retired = "test_the_harness_leg_checks_the_tree_it_will_run.py"
-    tests_dir = Path(__file__).resolve().parent
-
-    assert condition not in COORDINATOR_PATH.read_text(encoding="utf-8")
-    assert not (tests_dir / retired).exists()
-
-    carrying = [path.name for path in sorted(tests_dir.glob("test_*.py"))
-                if condition in path.read_text(encoding="utf-8")]
-    assert carrying == [Path(__file__).name]                        # control

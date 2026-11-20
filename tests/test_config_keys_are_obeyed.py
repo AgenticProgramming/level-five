@@ -10,9 +10,9 @@ So nothing here asserts that a key is *mentioned*. Each key is set to a value
 this harness would never choose, and the harness is then observed acting on
 that value. Almost every value carries the token ``xyzzy``, which makes an
 accidental coincidence with anything the harness would pick impossible rather
-than unlikely. The keys `TOKEN_EXEMPT` names are exempt from that convention,
-and each exemption is forced rather than chosen: the value is a *number* —
-a duration, a retention bound, a count of hops — parsed as one and refused or
+than unlikely. The keys whose value is a *number* are exempt from that
+convention, and each exemption is forced rather than chosen: the value is a
+duration, a retention bound, a count of hops — parsed as one and refused or
 defaulted when it is not, so a value carrying the token would prove nothing
 about anything. What stands in for the token is stated at each of them in
 `VARYING`: a number no harness would pick, pinned from both sides by that
@@ -35,25 +35,22 @@ declining past it on the other.
   runner.
 
 * What the key set *is* comes from `schemas/harness-config.schema.json`,
-  through `harness_config.declared_config_keys()`. Coverage is set equality
-  against it in both directions — against `KEY_PROOFS`, so a key added with
-  no proof fails, and against an AST scan of `orchestration/` and `scripts/`,
-  so a key the harness reads and the schema does not declare fails. Neither
-  comparison is against a second maintained list.
+  through `harness_config.declared_config_keys()`. The mutation control below
+  runs over that set, so a key added with no proof or no mutation fails as a
+  missing entry, and an AST scan of `orchestration/` and `scripts/` is held
+  equal to it in both directions, so a key the harness reads and the schema
+  does not declare fails. Neither is held against a second maintained list.
 
 Every absence asserted here carries a control that constructs the violation:
 
 * the AST scan is fed a synthetic module reading a fourteenth key, and
   reports it;
-* the coverage comparison is fed a schema with an unproven key and a proof
-  naming an undeclared key, and reports both;
-* the "no varying value is a default" assertion is fed a proof value changed
-  to its default, and reports it;
 * and, the control that matters most, for **every** declared key a throwaway
   copy of `orchestration/` has that key's read replaced by the literal it
   falls back to, and that key's own proof is run there by a real pytest and
-  required to go red. A proof that set a key and asserted nothing about its
-  effect would survive the coverage checks and die here.
+  required to go red. Every proof first runs green in an unmutated copy, so
+  the red is the mutation's. A proof that set a key and asserted nothing about
+  its effect would pass that unmutated run and die here.
 
 Nothing in this module resolves a baseline out of git; the shared resolution
 in `tests/conftest.py` is used where history is read at all. Nothing invokes
@@ -116,84 +113,8 @@ THIS_REPO_CONFIG = harness_config.load_config(REPO_ROOT)
 
 
 # --------------------------------------------------------------------------
-# The varying values, the fallbacks they must not equal, and what "proven"
-# means for each key
+# The varying values, and what "proven" means for each key
 # --------------------------------------------------------------------------
-
-#: One distinctive token in every value, so an accidental coincidence with
-#: anything the harness would pick is impossible rather than unlikely.
-TOKEN = "xyzzy"
-
-#: The keys whose value cannot carry the token, with the reason. Every entry
-#: is a fact about the value's *type* rather than a concession: a duration is
-#: parsed to a number and a value that is not one refuses the run, so a token
-#: in it would prove nothing about anything.
-TOKEN_EXEMPT: dict[str, str] = {
-    "max_pause_wait_seconds": (
-        "the value is a duration in seconds, parsed to a number and refused at "
-        "pre-flight when it is not one, so it cannot carry a word"
-    ),
-    "history_retention_days": (
-        "the value is a retention bound in days, parsed to a non-negative "
-        "number and refused at the prune when it is not one, so it cannot "
-        "carry a word"
-    ),
-    "mandate_max_depth": (
-        "the value is a count of hops, parsed to a non-negative integer and "
-        "fallen back to the default when it is not one, so a value carrying a "
-        "word would be the default under another name and would prove nothing"
-    ),
-    "sync_timeout_seconds": (
-        "the value is a duration in seconds, parsed to a positive number and "
-        "refused by l5-sync when it is not one, so it cannot carry a word"
-    ),
-    "sweep_max_entries": (
-        "the value is a count of filing attempts, parsed to a positive integer "
-        "and refused by l5-sync when it is not one, so it cannot carry a word"
-    ),
-    "filed_query_timeout_seconds": (
-        "the value is a duration in seconds, parsed to a positive number and "
-        "reported as a problem by the query's settings resolution when it is "
-        "not one, so it cannot carry a word"
-    ),
-    "filed_query_max_items": (
-        "the value is a count of items one answer may carry, parsed to a "
-        "positive integer and reported as a problem by the query's settings "
-        "resolution when it is not one, so it cannot carry a word"
-    ),
-    "item_update_timeout_seconds": (
-        "the value is a duration in seconds, parsed to a positive number and "
-        "reported as the reason a publish did not happen when it is not one, "
-        "so it cannot carry a word"
-    ),
-    "suite_pass_timeout_seconds": (
-        "the value is a duration in seconds, parsed to a positive number and "
-        "reported as the reason no suite pass was published when it is not "
-        "one, so it cannot carry a word"
-    ),
-    "inspect_max_findings": (
-        "the value is a count of briefs one inspection may file, parsed to a "
-        "positive integer and refused by l5-inspect when it is not one, so it "
-        "cannot carry a word"
-    ),
-    "inspect_max_cost_usd": (
-        "the value is an allowance in US dollars, parsed to a positive number "
-        "and refused by l5-inspect when it is not one, so it cannot carry a "
-        "word"
-    ),
-    "inspect_min_severity": (
-        "the value is a severity the brief schema's own scale defines, parsed "
-        "to an integer in that range and refused by l5-inspect when it is not "
-        "one, so it cannot carry a word"
-    ),
-    "inspect_after_story_max_files": (
-        "the value is a count of files one post-story inspection may take into "
-        "scope, parsed to a positive integer and — because that inspection may "
-        "never refuse a run — switching the inspection off when it is not one, "
-        "so a value carrying a word would be the key absent under another name "
-        "and would prove nothing"
-    ),
-}
 
 #: How long the pause wait fixture is configured to allow. A duration no
 #: harness would choose and this repository does not configure, standing in
@@ -269,8 +190,8 @@ MANDATE_DEPTH = 0
 SYNC_TIMEOUT = 5.3
 SLEEPS_PAST_THE_BOUND = 12
 
-#: The default the fallback comparison and the ordering above are stated
-#: against, read off the transport rather than written here.
+#: The default the bound above sits below, read off the transport rather than
+#: written here.
 DEFAULT_SYNC_TIMEOUT = command_transport.DEFAULT_TIMEOUT_SECONDS
 
 #: The bound the sync proofs that are *not* about the bound configure instead
@@ -297,10 +218,6 @@ BOUND_THE_OTHER_SYNC_PROOFS_RUN_UNDER = DEFAULT_SYNC_TIMEOUT
 SWEEP_MAX_ENTRIES = 3
 SEEDED_PENDING_ENTRIES = SWEEP_MAX_ENTRIES + 2
 
-#: The default the fallback comparison and the ordering above are stated
-#: against, read off the sweep module rather than written here.
-DEFAULT_SWEEP_MAX_ENTRIES = outbox_sweep.DEFAULT_MAX_ENTRIES
-
 #: How long the fixture allows a filed-query command to run. Not a whole
 #: number of seconds, which no harness would pick: the default written in
 #: harness source is thirty and this repository configures none. It stands in
@@ -324,9 +241,7 @@ DEFAULT_SWEEP_MAX_ENTRIES = outbox_sweep.DEFAULT_MAX_ENTRIES
 #: the settings resolve and the kill past the bound are their own tests that
 #: consult no clock, and the answering half reports inconclusive when the spawn
 #: does not fit. So the headroom decides how often that is reported rather than
-#: whether the suite is red. Both sides are pinned exactly as before, and
-#: `test_no_proof_value_is_a_default_or_this_repositorys_own_configured_value`
-#: holds the ordering the two numbers must keep.
+#: whether the suite is red. Both sides are pinned exactly as before.
 FILED_QUERY_TIMEOUT = 6.5
 QUERY_SLEEPS_PAST_THE_BOUND = 12
 
@@ -341,10 +256,9 @@ QUERY_SLEEPS_PAST_THE_BOUND = 12
 FILED_QUERY_MAX_ITEMS = 3
 ITEMS_THE_COMMAND_ANSWERS_WITH = FILED_QUERY_MAX_ITEMS + 2
 
-#: The defaults the fallback comparison and the orderings above are stated
-#: against, read off the query module rather than written here.
+#: The default `FILED_QUERY_TIMEOUT` sits below, read off the query module
+#: rather than written here.
 DEFAULT_FILED_QUERY_TIMEOUT = filed_query.DEFAULT_TIMEOUT_SECONDS
-DEFAULT_FILED_QUERY_MAX_ITEMS = filed_query.DEFAULT_MAX_ITEMS
 
 #: The bound the query proofs that are *not* about the bound configure instead
 #: of `FILED_QUERY_TIMEOUT`. Two proofs here spawn a command and read what it
@@ -354,8 +268,8 @@ DEFAULT_FILED_QUERY_MAX_ITEMS = filed_query.DEFAULT_MAX_ITEMS
 #: this machine spawns a shell inside 6.5 seconds while the suite runs its
 #: modules in parallel and several of them spawn whole nested pytest runs, and
 #: that assertion is the one that goes red on a loaded machine. Neither may
-#: report inconclusive in its place: both are proof nodes, and the pristine
-#: control requires every proof node to have *passed*.
+#: report inconclusive in its place: both are proof nodes, and the unmutated
+#: run the mutation template makes requires every proof node to have *passed*.
 #:
 #: So the number is made irrelevant to them rather than widened: the bound is
 #: an input to these two and the subject of neither, and it is set to the value
@@ -396,8 +310,8 @@ BOUND_THE_OTHER_QUERY_PROOFS_RUN_UNDER = DEFAULT_FILED_QUERY_TIMEOUT
 ITEM_UPDATE_TIMEOUT = 2.7
 ITEM_SLEEPS_PAST_THE_BOUND = 9
 
-#: The default the fallback comparison and the ordering above are stated
-#: against, read off the item-update module rather than written here.
+#: The default the bound above sits below, read off the item-update module
+#: rather than written here.
 DEFAULT_ITEM_UPDATE_TIMEOUT = item_update.DEFAULT_TIMEOUT_SECONDS
 
 #: The bound the item proof that is *not* about the bound — the one for
@@ -426,8 +340,8 @@ ITEM_PROJECTION = "xyzzy-projection: the plan as it was committed"
 SUITE_PASS_TIMEOUT = 2.3
 PASS_SLEEPS_PAST_THE_BOUND = 9
 
-#: The default the fallback comparison and the ordering above are stated
-#: against, read off the module that reads the key rather than written here.
+#: The default the bound above sits below, read off the module that reads the
+#: key rather than written here.
 DEFAULT_SUITE_PASS_TIMEOUT = suite_pass.DEFAULT_TIMEOUT_SECONDS
 
 #: The bound the pass proof that is *not* about the bound configures instead of
@@ -480,12 +394,6 @@ INSPECT_MAX_COST = 0.29
 #: severity, and under the harness default the floor would drop them all before
 #: the cap, the scopes or the allowance could be asked about.
 INSPECT_MIN_SEVERITY = min(INSPECT_BRIEF["properties"]["severity"]["enum"])
-
-#: The defaults the fallback comparison and the ordering above are stated
-#: against, read off the inspection module rather than written here.
-DEFAULT_INSPECT_MAX_FINDINGS = inspection.DEFAULT_MAX_FINDINGS
-DEFAULT_INSPECT_MAX_COST = inspection.DEFAULT_MAX_COST_USD
-DEFAULT_INSPECT_MIN_SEVERITY = inspection.DEFAULT_MIN_SEVERITY
 
 #: How many files the fixture allows one post-story inspection to take into
 #: scope. A bound no harness would pick: there is no default at all — the key's
@@ -592,66 +500,6 @@ VARYING: dict[str, object] = {
     # well as the value: it lands beside the target rather than in the
     # sibling directory the harness would have picked for itself.
     "worktree_dir": "../xyzzy-worktrees",
-}
-
-#: What the harness uses when the key is absent, as written in the code that
-#: reads it. `None` is the answer for the four keys with no fallback at all:
-#: `allowed_tools`, `base_branch`, `census_command`, `model` and
-#: `verification_runner` are read with a bare `config.get`, and `test_command`
-#: is read with no default and no fallback, so a target that omits it cannot
-#: run the clean-clone check.
-FALLBACKS: dict[str, object] = {
-    "allowed_tools": None,
-    "architecture_docs": [],
-    "base_branch": None,
-    "branch_prefix": "story/",
-    # Read with a bare `config.get`: absent, the target names no list, and
-    # what is read is the harness's own file rather than any path of the
-    # target's.
-    "brief_categories_file": None,
-    "census_command": None,
-    "filed_query_command": None,
-    "filed_query_max_items": DEFAULT_FILED_QUERY_MAX_ITEMS,
-    "filed_query_timeout_seconds": DEFAULT_FILED_QUERY_TIMEOUT,
-    "history_dir": harness_config.DEFAULT_HISTORY_DIR,
-    "history_retention_days": None,
-    # No default at all: absent is the post-story inspection switched off, so
-    # what the code computes with the key unread is None.
-    "inspect_after_story_max_files": None,
-    "inspect_max_cost_usd": DEFAULT_INSPECT_MAX_COST,
-    "inspect_max_findings": DEFAULT_INSPECT_MAX_FINDINGS,
-    "inspect_min_severity": DEFAULT_INSPECT_MIN_SEVERITY,
-    # Read off the one module that reads the key, where the default is
-    # declared, rather than spelled here: unset or empty, both terminal
-    # sessions start in it.
-    "interactive_permission_mode":
-        harness_config.DEFAULT_INTERACTIVE_PERMISSION_MODE,
-    # No command at all is the ordinary case: unset, nothing is published and a
-    # planning session says so and is otherwise unchanged.
-    "item_update_command": None,
-    "item_update_timeout_seconds": DEFAULT_ITEM_UPDATE_TIMEOUT,
-    "logs_dir": ".harness/logs",
-    "mandate_max_depth": story_coordinator.DEFAULT_MANDATE_MAX_DEPTH,
-    "max_pause_wait_seconds": story_coordinator.NO_PAUSE_WAIT,
-    "model": None,
-    "permission_mode": "acceptEdits",
-    "runs_dir": ".harness/runs",
-    "source_dirs": None,
-    "standards_dir": ".harness/standards",
-    "stories_dir": ".harness/stories",
-    # No command at all is the ordinary case: unset, nothing is invoked and
-    # nothing is said after a completed run's push.
-    "suite_pass_command": None,
-    "suite_pass_timeout_seconds": DEFAULT_SUITE_PASS_TIMEOUT,
-    "sweep_max_entries": DEFAULT_SWEEP_MAX_ENTRIES,
-    "sync_command": None,
-    "sync_timeout_seconds": DEFAULT_SYNC_TIMEOUT,
-    "test_command": None,
-    "test_selection_command": None,
-    "tests_dir": None,
-    "verification_runner": None,
-    "worktree_dir": None,
-    "workflow": "story-workflow",
 }
 
 BEHAVIOURAL = "behavioural"
@@ -814,7 +662,7 @@ KEY_PROOFS: dict[str, Proof] = {
 # The mutations: each key's read replaced by the literal it falls back to
 #
 # This is what makes every proof above non-vacuous. A proof that configured a
-# key and asserted nothing about its effect passes the coverage checks and
+# key and asserted nothing about its effect passes in an unmutated copy and
 # dies here, because in the copy it runs in the key is no longer read where
 # the behaviour under proof consults it: a literal stands in place of that
 # read, so the configured value cannot reach the proof.
@@ -1111,7 +959,16 @@ def fixture_config(**overrides: object) -> dict[str, object]:
     Every key is varied in every fixture. A test that names one key asserts
     about that key alone; the rest being varied too is what makes the fixture
     a repository the harness has never seen defaults for.
+
+    No varying value may be the one this repository's own configuration sets
+    for its key: that is the literal a hardcoding would most plausibly be, so a
+    proof built on it would pass against the defect it exists to catch.
     """
+    own = sorted(key for key, value in VARYING.items()
+                 if key in THIS_REPO_CONFIG and value == THIS_REPO_CONFIG[key])
+    assert own == [], (
+        f"{own} vary to the value this repository already configures, so the "
+        f"proofs built on this fixture could pass against a hardcoded literal")
     values = dict(VARYING)
     values.update(overrides)
     return values
@@ -1463,79 +1320,6 @@ def test_the_same_reader_returns_the_declared_names_from_a_copied_schema(tmp_pat
 
 
 # --------------------------------------------------------------------------
-# Coverage: the declared set against KEY_PROOFS, in both directions
-# --------------------------------------------------------------------------
-
-
-def coverage_problems(declared, proofs) -> list[str]:
-    """What stops `proofs` from covering `declared` exactly.
-
-    A function rather than a pair of inline assertions, so the comparison can
-    be *shown* to report each direction against a constructed pair rather than
-    only observed to be silent against the real one.
-    """
-    problems = []
-    for key in sorted(set(declared) - set(proofs)):
-        problems.append(f"{key} is declared in the schema and has no proof")
-    for key in sorted(set(proofs) - set(declared)):
-        problems.append(f"{key} has a proof and is not declared in the schema")
-    return problems
-
-
-def test_every_declared_key_has_a_proof_and_every_proof_names_a_declared_key():
-    assert coverage_problems(DECLARED, KEY_PROOFS) == []
-
-
-def test_the_coverage_comparison_reports_a_declared_key_with_no_proof():
-    """The control for the first direction, constructed rather than argued."""
-    declared = (*DECLARED, "xyzzy_fourteenth")
-    assert coverage_problems(declared, KEY_PROOFS) == [
-        "xyzzy_fourteenth is declared in the schema and has no proof"]
-
-
-def test_the_coverage_comparison_reports_a_proof_naming_an_undeclared_key():
-    """The control for the second direction."""
-    proofs = dict(KEY_PROOFS)
-    proofs["xyzzy_retired"] = Proof("test_nothing", BEHAVIOURAL)
-    assert coverage_problems(DECLARED, proofs) == [
-        "xyzzy_retired has a proof and is not declared in the schema"]
-
-
-def test_every_proof_names_a_function_this_module_actually_defines():
-    """Without this, a typo in a node id would make the mutation control lie.
-
-    pytest exits non-zero when it collects nothing, and the mutation control
-    below reads a non-zero exit as "the proof went red". A node id naming no
-    function would therefore report a passing control for a proof that never
-    ran.
-    """
-    defined = {node.name for node in ast.parse(
-        Path(__file__).read_text(encoding="utf-8")).body
-        if isinstance(node, ast.FunctionDef)}
-    assert {proof.node for proof in KEY_PROOFS.values()} <= defined
-
-
-def test_the_runner_arguments_and_the_terminal_mode_are_the_only_argument_list_proofs():
-    """AC8's second half, as a fact of the mapping rather than as prose.
-
-    `model`, `permission_mode` and `allowed_tools` are handed to the agent
-    runner and are observable nowhere else — no file, no branch, no rendered
-    artifact carries them — so their proof asserts on the invocation. Since
-    story-234 the key naming the terminal sessions' permission mode joins
-    them, for the same reason about a different invocation: it reaches only
-    the command line `l5-plan` and `l5-assist` hand to Claude Code. Every other
-    key changes something a run leaves behind, so nothing else is entitled to
-    the weaker observation.
-    """
-    recorded = {key for key, proof in KEY_PROOFS.items()
-                if proof.kind == ARGUMENT_LIST}
-    assert recorded == {"model", "permission_mode", "allowed_tools",
-                        harness_config.INTERACTIVE_PERMISSION_MODE_KEY}
-    assert {proof.kind for proof in KEY_PROOFS.values()} == {BEHAVIOURAL,
-                                                             ARGUMENT_LIST}
-
-
-# --------------------------------------------------------------------------
 # Coverage: the declared set against what the harness actually reads
 # --------------------------------------------------------------------------
 
@@ -1610,12 +1394,17 @@ def sources_to_scan(root: Path = REPO_ROOT) -> list[Path]:
 
     The scripts carry no `.py` suffix — they are entry points on PATH — so
     they are listed by iterating the directory rather than by globbing an
-    extension, and parsed as Python text.
+    extension, and parsed as Python text. A listing missing either half would
+    leave every "read nowhere" claim made through it true of nothing, so both
+    halves must be found.
     """
     sources = sorted((root / "orchestration").glob("*.py"))
-    sources += sorted(path for path in (root / "scripts").iterdir()
-                      if path.is_file())
-    return sources
+    scripts = sorted(path for path in (root / "scripts").iterdir()
+                     if path.is_file())
+    assert sources, f"no orchestration module was found under {root}"
+    assert [path for path in scripts if not path.suffix], (
+        f"no extensionless entry point was found under {root / 'scripts'}")
+    return sources + scripts
 
 
 def keys_read_under(paths) -> set[str]:
@@ -1623,21 +1412,6 @@ def keys_read_under(paths) -> set[str]:
     for path in paths:
         found |= keys_read_in(path)
     return found
-
-
-def test_the_scan_reads_the_scripts_that_carry_no_py_suffix():
-    scanned = sources_to_scan()
-    extensionless = [path.name for path in scanned if path.suffix != ".py"]
-    assert "l5-plan" in extensionless
-    # l5-plan is the script that reads configuration; if the scan could not
-    # parse it, the key it reads would be invisible. Since story-072 that is
-    # `stories_dir` alone: no path in the script reads the configured workflow
-    # key any longer, because the workflow a session renders against is the one
-    # --workflow named or the one the developer confirmed. The key itself is
-    # still declared and still read, by the coordinator, where a story artifact
-    # naming no workflow resolves through it, and which the equality below over
-    # every scanned source holds.
-    assert keys_read_in(REPO_ROOT / "scripts" / "l5-plan") == {"stories_dir"}
 
 
 def test_the_keys_the_harness_reads_and_the_keys_the_schema_declares_are_equal():
@@ -1661,35 +1435,6 @@ def test_the_scan_reports_a_module_reading_a_key_the_schema_does_not_declare(
     read = keys_read_under([planted])
     assert read == {"xyzzy_fourteenth", "xyzzy_fifteenth"}
     assert read - set(DECLARED) == {"xyzzy_fourteenth", "xyzzy_fifteenth"}
-
-
-def test_the_scan_does_not_count_a_subscript_through_a_variable(tmp_path):
-    """The other half of the scan's claim, also constructed.
-
-    `harness_config.load_config` writes `config[key]` while building the
-    mapping. Counting that would report `key` and `current_list` as configured
-    keys, and the equality above would then have to be weakened to accommodate
-    them — which is how a coverage rule stops meaning anything.
-    """
-    planted = tmp_path / "builds_a_mapping.py"
-    planted.write_text(
-        "def build(lines):\n"
-        "    config = {}\n"
-        "    for key, value in lines:\n"
-        "        config[key] = value\n"
-        "    return config\n",
-        encoding="utf-8")
-    assert keys_read_under([planted]) == set()
-    # And over the real module, which both builds the mapping that way *and*
-    # reads keys by name: what is counted is declared keys and nothing else —
-    # the two variables the mapping is built through are no declared key, so
-    # neither can join them — and the key it reads through a module-level
-    # constant of its own is among them. Held to the declaration and to the
-    # module's own constant rather than to a list of its reads typed here.
-    read = keys_read_in(REPO_ROOT / "orchestration" / "harness_config.py")
-    assert read and read <= set(DECLARED)
-    assert harness_config.BRIEF_CATEGORIES_FILE_KEY in read
-    assert not read & {"key", "current_list"}
 
 
 def test_the_scan_resolves_a_key_read_through_a_module_level_constant(tmp_path):
@@ -1725,145 +1470,6 @@ def test_the_scan_resolves_a_key_read_through_a_module_level_constant(tmp_path):
     read = keys_read_in(REPO_ROOT / "orchestration" / "story_coordinator.py")
     assert "history_retention_days" in read
     assert "HISTORY_RETENTION_KEY" not in read
-
-
-# --------------------------------------------------------------------------
-# No varying value may be one the harness would have picked
-# --------------------------------------------------------------------------
-
-
-def decayed_values(varying: dict, fallbacks: dict, repo_config: dict) -> list[str]:
-    """Which proof values would pass against a hardcoded literal.
-
-    A value equal to the fallback proves nothing, because the code would
-    produce it with the key deleted. A value equal to what this repository
-    already configures proves nothing either, because that is the literal a
-    hardcoding would most plausibly be.
-    """
-    problems = []
-    for key in sorted(varying):
-        if varying[key] == fallbacks.get(key):
-            problems.append(f"{key} is set to the value the harness falls back to")
-        if key in repo_config and varying[key] == repo_config[key]:
-            problems.append(
-                f"{key} is set to the value this repository already configures")
-    return problems
-
-
-def test_no_proof_value_is_a_default_or_this_repositorys_own_configured_value():
-    assert decayed_values(VARYING, FALLBACKS, THIS_REPO_CONFIG) == []
-    assert set(VARYING) == set(DECLARED) == set(FALLBACKS)
-
-
-def test_every_varying_value_carries_the_distinctive_token():
-    """Every value but the one whose type forbids a word.
-
-    The exemption is named rather than skipped over, and it is held shut from
-    both sides: an exempt key must be declared, and every key that is not
-    exempt must still carry the token, so this cannot be widened by adding a
-    value that quietly stops carrying it.
-    """
-    assert set(TOKEN_EXEMPT) <= set(DECLARED)
-    for key, value in sorted(VARYING.items()):
-        if key in TOKEN_EXEMPT:
-            continue
-        rendered = " ".join(value) if isinstance(value, list) else str(value)
-        assert TOKEN in rendered, key
-
-
-def test_every_token_exempt_key_states_why_and_carries_a_value_of_its_own():
-    """What stands in for the token where the token cannot go.
-
-    A number cannot carry a word, so what makes an exempt key's value one the
-    harness would never pick is the number itself: distinct from the fallback,
-    distinct from anything this repository configures, and pinned from both
-    sides by its proof rather than merely non-zero. The exemption is held shut
-    from both directions — every exempt key must be declared, and every exempt
-    key must state a reason — so it cannot be widened by a value that quietly
-    stops carrying the token.
-    """
-    assert set(TOKEN_EXEMPT) <= set(DECLARED)
-    for key, reason in TOKEN_EXEMPT.items():
-        assert reason.strip(), key
-        assert VARYING[key] != FALLBACKS[key], key
-        assert VARYING[key] != THIS_REPO_CONFIG.get(key), key
-
-    assert WITHIN_THE_BOUND < PAUSE_WAIT < BEYOND_THE_BOUND
-    assert KEPT_AT_THE_BOUND < RETENTION_DAYS < DROPPED_AT_THE_BOUND
-    # And the sync bound, which is pinned on both sides at once: a command
-    # sleeping past it is killed under the configured value and would finish
-    # and land under the default, so the second half of its proof is what
-    # separates the number from merely being non-zero.
-    assert 0 < SYNC_TIMEOUT < SLEEPS_PAST_THE_BOUND < DEFAULT_SYNC_TIMEOUT
-    # And the sweep bound, pinned the same way: the seeded queue sits between
-    # the configured bound and the default, so the configured value leaves
-    # entries unattempted where the default would file every one of them.
-    assert 0 < SWEEP_MAX_ENTRIES < SEEDED_PENDING_ENTRIES < DEFAULT_SWEEP_MAX_ENTRIES
-    # And the two query bounds, pinned the same way: the command sleeps and
-    # answers between each configured value and the default written in harness
-    # source, so the configured value kills where the default would hear, and
-    # drops where the default would read every item.
-    assert 0 < FILED_QUERY_TIMEOUT < QUERY_SLEEPS_PAST_THE_BOUND \
-        < DEFAULT_FILED_QUERY_TIMEOUT
-    assert 0 < FILED_QUERY_MAX_ITEMS < ITEMS_THE_COMMAND_ANSWERS_WITH \
-        < DEFAULT_FILED_QUERY_MAX_ITEMS
-    # And the publish bound, pinned the same way: the command sleeps between
-    # the configured value and the default written in harness source, so the
-    # configured value kills where the default would let it publish.
-    assert 0 < ITEM_UPDATE_TIMEOUT < ITEM_SLEEPS_PAST_THE_BOUND \
-        < DEFAULT_ITEM_UPDATE_TIMEOUT
-    # And the suite-pass bound, pinned the same way and for the same reason.
-    assert 0 < SUITE_PASS_TIMEOUT < PASS_SLEEPS_PAST_THE_BOUND \
-        < DEFAULT_SUITE_PASS_TIMEOUT
-    # And the inspection cap, pinned the same way: what the invocation writes
-    # sits between the configured bound and the default, so the configured
-    # value excludes findings where the default would file every one of them.
-    assert 0 < INSPECT_MAX_FINDINGS < FINDINGS_THE_INVOCATION_WRITES \
-        < DEFAULT_INSPECT_MAX_FINDINGS
-    # And the severity floor, pinned by the finding its proof writes: the
-    # configured floor sits below the default written in harness source and the
-    # finding sits at the configured floor, so it is filed under the configured
-    # value and dropped beneath the default.
-    assert INSPECT_MIN_SEVERITY < DEFAULT_INSPECT_MIN_SEVERITY
-    assert INSPECT_MIN_SEVERITY == \
-        min(INSPECT_BRIEF["properties"]["severity"]["enum"])
-    # The cost allowance is handed to the invocation rather than pinning
-    # anything the harness later decides, so what makes it a number no harness
-    # would pick is that it is neither the default nor a whole dollar.
-    assert 0 < INSPECT_MAX_COST < DEFAULT_INSPECT_MAX_COST
-    # And the file cap, pinned by the repository its proof inspects: more files
-    # sit in the inspected scope than the bound allows, so the bound trims and
-    # an unbounded scope would carry all of them. There is no default to
-    # compare against — the key's absence is the mechanism switched off, which
-    # is what FALLBACKS records for it.
-    assert 0 < INSPECT_AFTER_STORY_MAX_FILES < FILES_IN_THE_INSPECTED_SCOPE
-    assert FALLBACKS["inspect_after_story_max_files"] is None
-
-
-@pytest.mark.parametrize("key", sorted(VARYING))
-def test_the_decay_check_reports_a_proof_value_changed_to_its_fallback(key):
-    """The first half of the control, for every key rather than for a sample.
-
-    `None` is the fallback for the five keys the code reads with no default,
-    and setting a proof value to it is the decay the check must report for
-    those, exactly as a literal default is for the other eight.
-    """
-    decayed = dict(VARYING)
-    decayed[key] = FALLBACKS[key]
-    assert f"{key} is set to the value the harness falls back to" in \
-        decayed_values(decayed, FALLBACKS, THIS_REPO_CONFIG)
-
-
-@pytest.mark.parametrize(
-    "key", sorted(k for k in VARYING if k in THIS_REPO_CONFIG))
-def test_the_decay_check_reports_a_proof_value_set_to_this_repositorys_own(key):
-    """The second half. `base_branch` and `model` are absent from this
-    repository's configuration, so there is no own-value for them to decay to
-    and the parametrization does not claim one."""
-    decayed = dict(VARYING)
-    decayed[key] = THIS_REPO_CONFIG[key]
-    assert f"{key} is set to the value this repository already configures" in \
-        decayed_values(decayed, FALLBACKS, THIS_REPO_CONFIG)
 
 
 # --------------------------------------------------------------------------
@@ -3496,10 +3102,22 @@ def harness_copy_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     module's readers can.
 
     Nothing runs pytest in the template and nothing edits it: `apply_mutation`
-    is handed the copy, and the pristine control runs its proofs in a copy.
+    is handed the copy. Before the template is handed out, every proof node is
+    run in an unmutated copy of it and must pass. Each mutation case asserts a
+    red, and that red means nothing unless the same proof is green with
+    nothing changed, so a copy that could not run a proof at all fails here
+    rather than lending every case a red that is not the mutation's.
     """
     root = tmp_path_factory.mktemp("throwaway-harness-template") / "throwaway-harness"
-    return build_harness_copy(root)
+    build_harness_copy(root)
+    pristine = tmp_path_factory.mktemp("throwaway-harness-pristine") / "throwaway-harness"
+    shutil.copytree(root, pristine, symlinks=True)
+    result = run_nodes(pristine, *sorted(
+        proof.node_id for proof in KEY_PROOFS.values()))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"{len(KEY_PROOFS)} passed" in result.stdout, \
+        result.stdout + result.stderr
+    return root
 
 
 @pytest.fixture
@@ -3531,31 +3149,22 @@ def run_nodes(root: Path, *nodes: str) -> subprocess.CompletedProcess:
         cwd=root, capture_output=True, text=True)
 
 
-def test_the_pristine_copy_runs_every_proof_green(harness_copy):
-    """The positive control the whole mutation control rests on.
-
-    Each case below asserts that a mutated copy goes red. That means nothing
-    unless an unmutated copy goes green for the right reason, so every proof
-    node runs here in a copy with nothing changed.
-    """
-    root = harness_copy
-    result = run_nodes(root, *sorted(
-        proof.node_id for proof in KEY_PROOFS.values()))
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert f"{len(KEY_PROOFS)} passed" in result.stdout
-
-
-@pytest.mark.parametrize("key", sorted(KEY_PROOFS))
+@pytest.mark.parametrize("key", sorted(DECLARED))
 def test_the_proof_for_each_key_goes_red_when_that_key_stops_being_read(
         key, harness_copy):
     """For every declared key, not for a sample of them.
 
     This is the assertion that makes the proofs above mean something. A proof
     that configured its key and then asserted nothing about its effect would
-    satisfy the coverage checks, satisfy the no-default check, and pass in a
-    copy where a literal stands in place of the read it goes through — and
-    only this reports it.
+    satisfy the scan's equality, pass in an unmutated copy, and pass in a copy
+    where a literal stands in place of the read it goes through — and only
+    this reports it. The cases are the keys the schema declares rather than
+    the keys `KEY_PROOFS` names, so a declared key with no proof or no
+    mutation fails here instead of dropping out.
     """
+    assert key in KEY_PROOFS and key in MUTATIONS, (
+        f"{key} is declared in the schema and has no proof or no mutation "
+        f"here, so nothing shows it is obeyed")
     root = harness_copy
     apply_mutation(root, key)
     node = KEY_PROOFS[key].node_id
@@ -3594,12 +3203,6 @@ def inventory_copy(tmp_path: Path) -> Path:
     return root
 
 
-def test_the_inventory_agrees_in_both_directions_with_the_new_schema_present(
-        tmp_path):
-    result = run_nodes(inventory_copy(tmp_path), *INVENTORY_NODES)
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
 def test_removing_the_new_schemas_manifest_line_turns_the_inventory_red(tmp_path):
     """The control: the inventory accepts the file because it is *named*.
 
@@ -3607,6 +3210,11 @@ def test_removing_the_new_schemas_manifest_line_turns_the_inventory_red(tmp_path
     look" are the same green.
     """
     root = inventory_copy(tmp_path)
+    # The premise the red below rests on: with the manifest line still in
+    # place the same nodes pass in this copy, so their failure once it is
+    # removed is the removal's and not a copy that cannot run them.
+    agreeing = run_nodes(root, *INVENTORY_NODES)
+    assert agreeing.returncode == 0, agreeing.stdout + agreeing.stderr
     manifest = root / "schemas" / "manifest.json"
     names = json.loads(manifest.read_text(encoding="utf-8"))["schemas"]
     assert "harness-config" in names
@@ -3618,78 +3226,8 @@ def test_removing_the_new_schemas_manifest_line_turns_the_inventory_red(tmp_path
 
 
 # --------------------------------------------------------------------------
-# The harness itself is unchanged
+# A key the schema does not declare is refused
 # --------------------------------------------------------------------------
-
-#: The files this story states carry no edit. Compared over the story's own
-#: commit range through the shared resolution, never as the working tree
-#: against HEAD: the coordinator commits the tree when a run completes, so a
-#: HEAD comparison reports clean for every path the moment the story commits.
-UNCHANGED = (
-    ".harness/config.yaml",
-    "orchestration/story_coordinator.py",
-    "orchestration/context_assembler.py",
-    "orchestration/run_status.py",
-    "orchestration/schema_validator.py",
-    "scripts/",
-    "workflows/",
-    "prompts/",
-)
-
-
-@pytest.mark.parametrize("relative", UNCHANGED)
-def test_this_story_left_the_harnesss_own_behaviour_alone(relative, tmp_path):
-    """Restated over a story this test builds rather than recalled out of this
-    repository's own commit graph.
-
-    The claim is unchanged: a story that touches none of these paths leaves an
-    empty diff over its own range. What moved is where the evidence comes from.
-    Bounded at this repository's history the assertion re-stated a frozen past
-    fact whose answer moved whenever something was committed, renamed, squashed
-    or rebased — a rename gives a path a new add-commit, and every assertion
-    bounded by that path's range then goes silently, vacuously green. Here the
-    story is constructed, the predicate is the same predicate, and the control
-    beside it shows the same call reporting the violation.
-    """
-    respecting = conftest.constructed_story(tmp_path, respected=[relative],
-                                            name="scope-respected")
-    assert conftest.constructed_story_diff(respecting, [relative]) == ""
-    violating = conftest.constructed_story(tmp_path, violated=[relative],
-                                           name="scope-violated")
-    assert conftest.constructed_story_diff(violating, [relative]) != ""
-
-
-def test_the_unchanged_comparison_can_tell_a_changed_path_apart(tmp_path):
-    """The control for the absence above.
-
-    An empty diff is what a comparison bounded at the wrong commits reports
-    too, so the same resolution is run against a synthetic repository in which
-    the file really did change, and must report it.
-    """
-    repo = tmp_path / "synthetic"
-    repo.mkdir()
-    _git(repo, "init", "-q")
-    _git(repo, "config", "user.email", "test@example.com")
-    _git(repo, "config", "user.name", "Test")
-    (repo / "tests").mkdir()
-    (repo / "subject.py").write_text("original\n", encoding="utf-8")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "before the story")
-    (repo / "subject.py").write_text("edited by the story\n", encoding="utf-8")
-    (repo / "tests" / MODULE_NAME).write_text("# the story's own module\n",
-                                              encoding="utf-8")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "the story's run commit")
-
-    changed = conftest.story_diff(["subject.py"],
-                                  validation_file=repo / "tests" / MODULE_NAME,
-                                  repo=repo)
-    assert "edited by the story" in changed
-    unchanged = conftest.story_diff(["tests/"],
-                                    validation_file=repo / "tests" / MODULE_NAME,
-                                    repo=repo, diff_filter="M")
-    assert unchanged == ""
-
 
 def test_a_key_the_schema_does_not_declare_refuses_the_run(tmp_path):
     """The declaration is also the run-time check, since story-043.

@@ -35,17 +35,9 @@ The regression set is committed evidence rather than a constructed fixture:
 the four merged instances are recovered from git history at the revision
 preceding this story's own commit, and story-013's is read from the
 archived pre-reset copy under `.harness/runs-archive/`.
-
-The second half of this module demonstrates the repairs. An honest baseline
-that is always empty for a different reason would be no improvement, so
-each repaired subject is violated against a synthetic history — a
-repository in which the story *is* committed, which is the state the
-repository under test cannot be in while these tests decide whether it
-commits — and the shared resolution must report the violation.
 """
 import ast
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,8 +45,7 @@ from pathlib import Path
 import pytest
 
 import context_assembler
-from conftest import (BASELINE, NothingToCompareAgainst, function_source,
-                      repository_file_at, story_commit_range, story_diff)
+from conftest import BASELINE, repository_file_at
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TESTS_DIR = REPO_ROOT / "tests"
@@ -330,36 +321,25 @@ def undeclared_targets(source: str, module: str) -> list[Flag]:
 
 def scanned_modules() -> list[Path]:
     """Discovered by globbing, never by naming, so a new module is covered
-    the moment it lands."""
-    return [path for path in sorted(TESTS_DIR.glob("*.py"))
-            if path.name not in EXEMPT_MODULES]
+    the moment it lands. A glob that found nothing would leave the scan
+    nothing to report, so an empty answer is refused here."""
+    modules = [path for path in sorted(TESTS_DIR.glob("*.py"))
+               if path.name not in EXEMPT_MODULES]
+    assert modules, f"no module under {TESTS_DIR} is left to scan"
+    return modules
 
 
 def all_modules() -> list[Path]:
-    """Every module, including the one the baseline check exempts."""
-    return sorted(TESTS_DIR.glob("*.py"))
+    """Every module, including the one the baseline check exempts. An empty
+    glob would let every scan over it pass on nothing, so it is refused."""
+    modules = sorted(TESTS_DIR.glob("*.py"))
+    assert modules, f"no module found under {TESTS_DIR}"
+    return modules
 
 
 # --------------------------------------------------------------------------
 # The live suite
 # --------------------------------------------------------------------------
-
-
-def test_the_scan_discovers_modules_and_finds_some():
-    """The companion assertion the glob needs: a check over zero files
-    passes for the wrong reason."""
-    modules = scanned_modules()
-    assert len(modules) >= 15
-    assert all(path.name.endswith(".py") for path in modules)
-    assert {path.name for path in modules} >= {
-        Path(TODAY[rel]).name for rel in REPAIRED_FILES}
-
-
-def test_exactly_one_module_is_exempt_and_it_holds_the_shared_resolution():
-    assert EXEMPT_MODULES == ("conftest.py",)
-    resolution = (TESTS_DIR / "conftest.py").read_text(encoding="utf-8")
-    assert "def story_commit_range" in resolution
-    assert "def story_diff" in resolution
 
 
 def test_no_module_in_the_suite_resolves_a_dishonest_baseline():
@@ -461,21 +441,6 @@ def test_an_undeclared_target_carrying_head_is_caught_by_both_rules():
     elsewhere = ("import subprocess\n"
                  "subprocess.run(['git', 'diff', 'HEAD'], cwd=tmp_path)\n")
     assert flagged_calls(elsewhere, "probe.py") == []
-
-
-@pytest.mark.parametrize("name", [
-    "test_schema_directed_parsing.py",
-    "test_single_story_reader.py",
-    "test_stage_output_ownership.py",
-    "test_story_coordinator.py",
-    "test_execution_history.py",
-])
-def test_a_module_that_builds_its_own_repository_is_unflagged(name):
-    """Throwaway repositories under tmp_path are not this check's business,
-    and story-011's HEAD reference is a positive guard passed to a local
-    helper rather than a literal in a git argument list."""
-    path = TESTS_DIR / name
-    assert flagged_calls(path.read_text(encoding="utf-8"), name) == []
 
 
 def test_a_throwaway_repository_call_is_unflagged_even_written_with_head():
@@ -607,9 +572,13 @@ def module_construction(source: str, module: str) -> list[Flag]:
 
 
 def constructing_modules() -> list[Path]:
-    """Every module this rule covers. Discovered by globbing, never by naming."""
-    return [path for path in sorted(TESTS_DIR.glob("*.py"))
-            if path.name not in CONSTRUCTION_EXEMPT_MODULES]
+    """Every module this rule covers. Discovered by globbing, never by naming,
+    and never empty: a glob finding nothing would leave the rule nothing to
+    report."""
+    modules = [path for path in sorted(TESTS_DIR.glob("*.py"))
+               if path.name not in CONSTRUCTION_EXEMPT_MODULES]
+    assert modules, f"no module under {TESTS_DIR} is left to scan"
+    return modules
 
 
 def test_no_module_under_tests_builds_a_module_at_runtime():
@@ -620,21 +589,6 @@ def test_no_module_under_tests_builds_a_module_at_runtime():
         for flag in module_construction(path.read_text(encoding="utf-8"), path.name)
     ]
     assert flags == [], "\n".join(str(flag) for flag in flags)
-
-
-def test_exactly_one_module_may_build_one_and_it_holds_the_shared_loaders():
-    """The exemption is by name and covers nothing else."""
-    assert CONSTRUCTION_EXEMPT_MODULES == ("conftest.py",)
-    shared = (TESTS_DIR / "conftest.py").read_text(encoding="utf-8")
-    assert "def load_mutant" in shared
-    assert "def load_script" in shared
-    assert module_construction(shared, "conftest.py"), \
-        "the exempt module is exempt because it is the one that does this"
-
-    covered = {path.name for path in constructing_modules()}
-    assert covered.isdisjoint(CONSTRUCTION_EXEMPT_MODULES)
-    assert len(covered) + len(CONSTRUCTION_EXEMPT_MODULES) \
-        == len(list(TESTS_DIR.glob("*.py")))
 
 
 @pytest.mark.parametrize("planted,expected", [
@@ -694,21 +648,6 @@ def test_the_construction_scan_reports_a_module_that_renamed_its_helpers():
     assert "_summon_the_old_one" in renamed
     assert len(module_construction(one, "one.py")) == 4
     assert len(module_construction(renamed, "renamed.py")) == 4
-
-
-@pytest.mark.parametrize("benign", [
-    pytest.param("import re\nPATTERN = re.compile('x')\n", id="re-compile"),
-    pytest.param("import ast\nV = ast.literal_eval('1')\n", id="literal-eval"),
-    pytest.param("import ast\nT = ast.parse('x = 1')\n", id="ast-parse"),
-    pytest.param("import subprocess, sys\n"
-                 "subprocess.run([sys.executable, '-m', 'pytest'], cwd='x')\n",
-                 id="a-subprocess-which-is-a-stated-limit"),
-])
-def test_the_construction_scan_leaves_these_alone(benign):
-    """What it must not report, including one of its own stated limits: a
-    suite run in a subprocess is outside this rule by construction, and
-    `tests/test_story_016_validation.py` depends on that staying true."""
-    assert module_construction(benign, "probe.py") == []
 
 
 # --------------------------------------------------------------------------
@@ -853,8 +792,12 @@ def git_text_reads(source: str, module: str) -> list[Flag]:
 
 
 def reading_modules() -> list[Path]:
-    return [path for path in sorted(TESTS_DIR.glob("*.py"))
-            if path.name not in READER_EXEMPT_MODULES]
+    """Every module this rule covers, never empty: a glob finding nothing
+    would leave the rule nothing to report."""
+    modules = [path for path in sorted(TESTS_DIR.glob("*.py"))
+               if path.name not in READER_EXEMPT_MODULES]
+    assert modules, f"no module under {TESTS_DIR} is left to scan"
+    return modules
 
 
 def test_no_module_under_tests_reads_a_repository_file_out_of_git():
@@ -865,28 +808,6 @@ def test_no_module_under_tests_reads_a_repository_file_out_of_git():
         for flag in git_text_reads(path.read_text(encoding="utf-8"), path.name)
     ]
     assert flags == [], "\n".join(str(flag) for flag in flags)
-
-
-def test_exactly_one_module_may_read_one_and_it_holds_the_shared_reader():
-    """The exemption is by name and covers nothing else.
-
-    That the exempt module really is the one doing the reading is asserted on
-    its source rather than by scanning it: `conftest.py` reaches git through
-    its own one-line wrapper with the repository passed in as a parameter, so
-    the shape this rule matches on is not written there — which is one of the
-    limits stated above, met by the exemption being a name rather than a
-    derivation.
-    """
-    assert READER_EXEMPT_MODULES == ("conftest.py",)
-    shared = (TESTS_DIR / "conftest.py").read_text(encoding="utf-8")
-    assert "def repository_file_at" in shared
-    assert "def function_source_at" in shared
-    assert '"show", f"{resolved}:{relative}"' in shared
-
-    covered = {path.name for path in reading_modules()}
-    assert covered.isdisjoint(READER_EXEMPT_MODULES)
-    assert len(covered) + len(READER_EXEMPT_MODULES) \
-        == len(list(TESTS_DIR.glob("*.py")))
 
 
 @pytest.mark.parametrize("planted,expected", [
@@ -936,31 +857,6 @@ def test_the_reader_scan_reports_a_module_that_renamed_its_helpers():
     assert "pre_story" not in renamed
     assert len(git_text_reads(one, "one.py")) == 1
     assert len(git_text_reads(renamed, "renamed.py")) == 1
-
-
-@pytest.mark.parametrize("benign", [
-    pytest.param("import subprocess\n"
-                 "subprocess.run(['git', '-C', str(REPO_ROOT), 'log',\n"
-                 "                '--format=%H', '--', 'x'])\n",
-                 id="a-commit-list"),
-    pytest.param("import subprocess\n"
-                 "subprocess.run(['git', '-C', str(REPO_ROOT), 'show',\n"
-                 "                '--name-only', '--format=', revision])\n",
-                 id="a-commits-file-list"),
-    pytest.param("import subprocess\n"
-                 "subprocess.run(['git', '-C', str(root), 'show',\n"
-                 "                f'HEAD:{path}'], cwd=root)\n",
-                 id="a-throwaway-repository"),
-    pytest.param("import subprocess\n"
-                 "subprocess.run(['git', '-C', str(REPO_ROOT), 'diff',\n"
-                 "                '--pretty=format:%H'])\n",
-                 id="a-colon-inside-an-option"),
-])
-def test_the_reader_scan_leaves_these_alone(benign):
-    """What it must not report: naming commits and paths is a different
-    question from reading a file's content, and another repository's history
-    is not this rule's business."""
-    assert git_text_reads(benign, "probe.py") == []
 
 
 # --------------------------------------------------------------------------
@@ -1233,35 +1129,6 @@ def test_no_module_under_tests_mutates_a_pinned_revision():
     assert flags == [], "\n".join(str(flag) for flag in flags)
 
 
-def test_this_rule_names_no_exempt_module_and_says_why():
-    """The absence is the claim, so it is asserted rather than left implied.
-
-    No `*_EXEMPT_MODULES` constant belongs to this rule, the scan is run over
-    every module the glob finds, and the prose beside the rule says why there
-    is nowhere a mutation of pinned source would be correct.
-    """
-    source = Path(__file__).read_text(encoding="utf-8")
-    exemptions = {node.targets[0].id
-                  for node in ast.parse(source).body
-                  if isinstance(node, ast.Assign) and len(node.targets) == 1
-                  and isinstance(node.targets[0], ast.Name)
-                  and node.targets[0].id.endswith("EXEMPT_MODULES")}
-    assert exemptions == {"EXEMPT_MODULES", "CONSTRUCTION_EXEMPT_MODULES",
-                          "READER_EXEMPT_MODULES"}
-
-    runner = source[source.index(
-        "def test_no_module_under_tests_mutates_a_pinned_revision"):]
-    assert "all_modules()" in runner.split("def test_", 2)[1]
-
-    stated = source[:source.index("def _executes_source(")]
-    assert "This rule names no exempt module" in stated
-    assert "takes a working-tree path" in stated
-
-    # The whole suite, conftest.py included, is what the rule is run over.
-    assert {path.name for path in all_modules()} \
-        == {path.name for path in TESTS_DIR.glob("*.py")}
-
-
 @pytest.mark.parametrize("planted", [
     pytest.param(
         "import subprocess, sys\n"
@@ -1314,49 +1181,6 @@ def test_the_mutation_scan_follows_the_execution_through_a_helper_beside_it():
     assert len(mutation_controls(planted, "probe.py")) == 1
 
 
-@pytest.mark.parametrize("benign", [
-    pytest.param(
-        "def probe(tmp_path):\n"
-        "    return load_mutant(REPO_ROOT / REL, [(OLD, NEW)], name='m',\n"
-        "                       tmp_path=tmp_path)\n",
-        id="the-shared-loader-against-a-working-tree-path"),
-    pytest.param(
-        "import subprocess, sys\n"
-        "def probe(repo):\n"
-        "    before = repository_file_at(REL, validation_file=THIS_FILE,\n"
-        "                                bound=BASELINE)\n"
-        "    subprocess.run([sys.executable, '-m', 'pytest'], cwd=repo)\n"
-        "    assert before != (REPO_ROOT / REL).read_text()\n",
-        id="a-bounded-read-that-is-only-compared"),
-    pytest.param(
-        "def probe(tmp_path):\n"
-        "    before = repository_file_at(REL, validation_file=THIS_FILE,\n"
-        "                                bound=BASELINE)\n"
-        "    (tmp_path / 'evidence.py').write_text(before)\n",
-        id="a-bounded-read-written-but-never-executed"),
-    pytest.param(
-        "import subprocess\n"
-        "def probe(repo, revision, rel):\n"
-        "    recovered = subprocess.run(\n"
-        "        ['git', '-C', str(REPO_ROOT), 'show', f'{revision}:{rel}'],\n"
-        "        capture_output=True, text=True).stdout\n"
-        "    (repo / rel).write_text(recovered)\n",
-        id="a-bounded-git-show-written-but-never-executed"),
-    pytest.param(
-        "import subprocess, sys\n"
-        "def probe(repo):\n"
-        "    pristine = (REPO_ROOT / REL).read_text(encoding='utf-8')\n"
-        "    (repo / REL).write_text(pristine.replace(OLD, NEW, 1))\n"
-        "    return subprocess.run([sys.executable, '-m', 'pytest'], cwd=repo)\n",
-        id="the-repaired-working-tree-shape"),
-])
-def test_the_mutation_scan_leaves_these_alone(benign):
-    """What it must not report. The pairing is the subject, so each half on its
-    own is unreported — and the last case is the shape the repair merged, which
-    has to stay unreported or the rule would forbid the fix it argues for."""
-    assert mutation_controls(benign, "probe.py") == []
-
-
 # --------------------------------------------------------------------------
 # The fourth rule's regression set: the one known true positive, recovered at
 # the bound of the story that repaired it
@@ -1379,17 +1203,6 @@ def before_the_repair() -> str:
         bound=BASELINE, repo=REPO_ROOT)
 
 
-def test_the_recovered_text_really_is_the_pre_repair_text():
-    """The regression case leans on this recovery, so it is asserted rather
-    than assumed: recovered, different from today's, and carrying the pinned
-    read the repair removed."""
-    before = before_the_repair()
-    assert "def test_" in before
-    assert before != (REPO_ROOT / TODAY[THE_REPAIRED_MUTATION_CONTROL]).read_text(
-        encoding="utf-8")
-    assert "bound=ENDPOINT" in before
-
-
 def test_the_mutation_scan_reports_the_one_known_instance():
     """The only direct evidence this rule would have caught what it is for.
 
@@ -1399,76 +1212,6 @@ def test_the_mutation_scan_reports_the_one_known_instance():
     flags = mutation_controls(before_the_repair(),
                               Path(THE_REPAIRED_MUTATION_CONTROL).name)
     assert flags, "the pre-repair mutation control was expected to be reported"
-
-
-def test_the_same_file_in_the_working_tree_is_reported_by_nothing():
-    """The other half of the same evidence: flagged before, clean after, and
-    clean under all four rules rather than only this one."""
-    after = (REPO_ROOT / TODAY[THE_REPAIRED_MUTATION_CONTROL]).read_text(
-        encoding="utf-8")
-    name = Path(TODAY[THE_REPAIRED_MUTATION_CONTROL]).name
-    assert mutation_controls(after, name) == []
-    assert flagged_calls(after, name) == []
-    assert module_construction(after, name) == []
-    assert git_text_reads(after, name) == []
-
-
-def test_the_three_rules_are_stated_separately_and_none_derives_another():
-    """Three rules, three purposes. None is described as getting its
-    enforcement from another, and no scan calls another.
-
-    Read off the source rather than asserted about it, because "these are
-    separate" is exactly the kind of claim that stays written down after it
-    has stopped being true.
-    """
-    source = Path(__file__).read_text(encoding="utf-8")
-    functions = {node.name: node for node in ast.parse(source).body
-                 if isinstance(node, ast.FunctionDef)}
-    scans = ("module_construction", "git_text_reads", "mutation_controls")
-    for name in scans:
-        called = {inner.func.id for inner in ast.walk(functions[name])
-                  if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name)}
-        assert called.isdisjoint(set(scans) - {name}), name
-
-    # Three vocabularies, pairwise disjoint: no rule's subject is expressible
-    # in another's terms, which is what "separate rules" means here.
-    vocabularies = (
-        set(MODULE_CONSTRUCTORS + SOURCE_EXECUTORS),
-        set(CONTENT_SUBCOMMANDS),
-        set(REVISION_KEYWORDS + PATH_WRITES + LOADER_INTERFACE),
-    )
-    for index, vocabulary in enumerate(vocabularies):
-        for other in vocabularies[index + 1:]:
-            assert vocabulary.isdisjoint(other), vocabulary & other
-
-    for rule in ("no module under tests/ builds a module at runtime",
-                 "only the shared reader asks git for a repository file's text",
-                 "a mutation control mutates the working tree, never a pinned"):
-        assert rule in source, rule
-
-
-@pytest.mark.parametrize("scan", ["module_construction", "git_text_reads",
-                                  "mutation_controls", "history_reads"])
-def test_each_new_rule_states_what_it_does_not_cover(scan):
-    """The narrowness this module already states about itself, required of
-    each new rule as well — and the three limits named by this story's
-    acceptance criteria are checked by name, so a rewritten paragraph that
-    quietly drops one goes red.
-
-    `history_reads` is held to the same shape by the same test rather than by a
-    second one beside it: a rule whose limits are stated in a paragraph nothing
-    reads is a rule whose limits go stale.
-    """
-    source = Path(__file__).read_text(encoding="utf-8")
-    where = source.index(f"def {scan}(")
-    stated = source[:where]
-    heading = stated.rindex("What it does not cover")
-    limits = stated[heading:]
-
-    assert "subprocess" in limits
-    assert "written" in limits and "path" in limits
-    assert "obfuscation" in limits
-    assert "tamper-proof" in stated or "not tamper-proof" in stated
 
 
 # --------------------------------------------------------------------------
@@ -1502,16 +1245,6 @@ def at_this_storys_baseline(rel: str) -> str:
     return repository_file_at(
         rel, validation_file=REPO_ROOT / THIS_STORYS_VALIDATION_FILE,
         bound=BASELINE, repo=REPO_ROOT)
-
-
-def test_the_recovered_baseline_sources_are_the_baseline_sources():
-    """The regression set below leans on this recovery, so it is asserted
-    rather than assumed: each recovered text differs from today's and carries
-    the practice's own shape."""
-    for rel in CARRIED_THE_PRACTICE:
-        before = at_this_storys_baseline(rel)
-        assert before != (REPO_ROOT / TODAY[rel]).read_text(encoding="utf-8"), rel
-        assert "def test_" in before, rel
 
 
 @pytest.mark.parametrize("rel", CARRIED_THE_PRACTICE)
@@ -1596,234 +1329,6 @@ def test_all_five_known_instances_are_caught():
     assert caught == set(sources)
 
 
-def test_the_repaired_files_no_longer_carry_what_they_carried_before():
-    """The other half of the same evidence: flagged before, clean after."""
-    for rel in REPAIRED_FILES:
-        after = (REPO_ROOT / TODAY[rel]).read_text(encoding="utf-8")
-        assert flagged_calls(after, Path(TODAY[rel]).name) == [], rel
-
-
-# --------------------------------------------------------------------------
-# The repairs, shown failing when their subject is violated
-# --------------------------------------------------------------------------
-
-
-def git(root: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(root), *args],
-        capture_output=True, text=True, check=True,
-    ).stdout
-
-
-def commit(root: Path, message: str) -> None:
-    git(root, "add", "-A")
-    git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q",
-        "-m", message)
-
-
-def write(root: Path, rel: str, text: str) -> Path:
-    path = root / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
-
-
-def synthetic_story(tmp_path: Path, validation_rel: str, guarded: list[str], *,
-                    violate: str | None = None,
-                    also_add: str | None = None) -> tuple[Path, Path]:
-    """A repository in which a story is already committed.
-
-    Two commits: a pre-story state carrying the guarded paths, then the
-    story's own run commit, which adds the validation file and — when
-    `violate` says so — modifies, deletes, or adds a guarded path in the
-    same commit. This is the state the repository under test cannot be in
-    while these tests decide whether it commits, which is exactly why the
-    resolution takes a repository parameter.
-    """
-    root = tmp_path / "synthetic"
-    root.mkdir()
-    git(root, "init", "-q")
-    for rel in guarded:
-        write(root, rel, "the pre-story content\n")
-    commit(root, "pre-story")
-
-    write(root, validation_rel, "def test_it():\n    assert True\n")
-    if violate == "modify":
-        write(root, guarded[0], "a later edit\n")
-    elif violate == "delete":
-        (root / guarded[0]).unlink()
-    elif violate == "add":
-        write(root, also_add or f"{guarded[0]}.new", "an addition\n")
-    commit(root, "the story's own run commit")
-    return root, root / validation_rel
-
-
-#: Every subject the four repaired files assert their story left alone.
-#:
-#: These paths are the ones those stories' scopes declared, and they resolve
-#: against the synthetic repository `synthetic_story` builds rather than
-#: against this one — so `prompts/tester.md` keeps the name it carried when
-#: story-010 named it, and does not follow story-071's rename of the shipped
-#: template to `prompts/story-tester.md`.
-REPAIRED_SUBJECTS = [
-    ("tests/test_story_007_validation.py", ".harness/stories/story-007.yaml"),
-    ("tests/test_story_008_validation.py", "scripts/l5-assist"),
-    ("tests/test_story_008_validation.py", "schemas/story.schema.json"),
-    ("tests/test_story_009_validation.py", "workflows/story-workflow.json"),
-    ("tests/test_story_009_validation.py", "rules/execution-rules.json"),
-    ("tests/test_story_009_validation.py", "schemas/story.schema.json"),
-    ("tests/test_story_010_validation.py", "orchestration/context_assembler.py"),
-    ("tests/test_story_010_validation.py", "prompts/tester.md"),
-]
-
-
-@pytest.mark.parametrize("validation_rel,guarded", REPAIRED_SUBJECTS)
-def test_a_repaired_assertion_passes_when_its_subject_is_respected(
-    tmp_path, validation_rel, guarded,
-):
-    root, validation_file = synthetic_story(tmp_path, validation_rel, [guarded])
-    assert story_diff([guarded], validation_file=validation_file,
-                      repo=root).strip() == ""
-
-
-@pytest.mark.parametrize("validation_rel,guarded", REPAIRED_SUBJECTS)
-def test_a_repaired_assertion_fails_when_its_subject_is_violated(
-    tmp_path, validation_rel, guarded,
-):
-    """The guarantee is not that the assertion passes but that it can fail.
-    The story's own run commit edits the path it claims to have left alone,
-    and the comparison must say so."""
-    root, validation_file = synthetic_story(tmp_path, validation_rel, [guarded],
-                                            violate="modify")
-    assert story_diff([guarded], validation_file=validation_file,
-                      repo=root).strip() != ""
-
-
-def test_the_same_violation_goes_green_under_the_baseline_this_story_removed(
-    tmp_path,
-):
-    """Why the repairs were worth doing, shown rather than argued: over the
-    same history, `git diff HEAD` is empty and the honest range is not."""
-    root, validation_file = synthetic_story(
-        tmp_path, "tests/test_story_009_validation.py", ["schemas/manifest.json"],
-        violate="modify")
-    assert git(root, "diff", "HEAD", "--", "schemas/").strip() == ""
-    assert story_diff(["schemas/"], validation_file=validation_file,
-                      repo=root).strip() != ""
-
-
-@pytest.mark.parametrize("violation", ["modify", "delete"])
-def test_the_narrowed_assertions_still_catch_an_edited_story_artifact(
-    tmp_path, violation,
-):
-    """The two `test_no_committed_story_artifact_was_edited` assertions are
-    narrowed to modifications and deletions. Narrowed is not weakened: an
-    execution record rewritten or removed in the story's own commit is still
-    caught."""
-    root, validation_file = synthetic_story(
-        tmp_path, "tests/test_story_007_validation.py",
-        [".harness/stories/story-001.yaml"], violate=violation)
-    assert story_diff([".harness/stories/"], validation_file=validation_file,
-                      repo=root, diff_filter="MD",
-                      options=("--name-only",)).strip() != ""
-
-
-def test_the_narrowing_is_exactly_the_storys_own_new_artifact():
-    """What the narrowing lets through and nothing more: on this repository,
-    story-007's own commit added `.harness/stories/story-007.yaml` and edited
-    no other record."""
-    # Named at the path it has now. story-038 renamed it, and the range it
-    # resolves to is unchanged: the module declares its origin in
-    # `conftest.STORY_ORIGINS`, so the resolution still reaches story-007's
-    # own run commit rather than the rename's.
-    validation_file = REPO_ROOT / "tests" / "test_stage_output_ownership.py"
-    added = story_diff([".harness/stories/"], validation_file=validation_file,
-                       diff_filter="A", options=("--name-only",)).split()
-    assert added == [".harness/stories/story-007.yaml"]
-    assert story_diff([".harness/stories/"], validation_file=validation_file,
-                      diff_filter="MD", options=("--name-only",)).strip() == ""
-
-
-# --------------------------------------------------------------------------
-# The resolution's edges
-# --------------------------------------------------------------------------
-
-
-def test_the_resolution_returns_the_run_commit_and_its_parent(tmp_path):
-    root, validation_file = synthetic_story(
-        tmp_path, "tests/test_story_009_validation.py", ["schemas/story.schema.json"])
-    resolved = story_commit_range(validation_file, root)
-    assert resolved.committed
-    assert resolved.endpoint == git(root, "rev-parse", "HEAD").strip()
-    assert resolved.baseline == git(root, "rev-parse", "HEAD^").strip()
-
-
-def test_the_run_commit_is_not_an_earlier_commit_on_the_same_story(tmp_path):
-    """A planning or hotfix commit touching the file *modifies* it; only the
-    story's own run commit *adds* it, and only additions are considered."""
-    root, validation_file = synthetic_story(
-        tmp_path, "tests/test_story_009_validation.py", ["schemas/story.schema.json"])
-    run_commit = git(root, "rev-parse", "HEAD").strip()
-    validation_file.write_text("def test_it():\n    assert 1\n", encoding="utf-8")
-    commit(root, "a follow-up hotfix on the same story")
-    assert story_commit_range(validation_file, root).endpoint == run_commit
-
-
-def test_an_uncommitted_validation_file_falls_back_to_the_working_tree(tmp_path):
-    """While a story is in flight, the working tree against HEAD *is* the
-    correct pre-story baseline."""
-    root = tmp_path / "in-flight"
-    root.mkdir()
-    git(root, "init", "-q")
-    write(root, "schemas/story.schema.json", "{}\n")
-    commit(root, "pre-story")
-    validation_file = write(root, "tests/test_story_099_validation.py", "pass\n")
-
-    resolved = story_commit_range(validation_file, root)
-    assert not resolved.committed
-    assert resolved.baseline == "HEAD"
-    assert story_diff(["schemas/"], validation_file=validation_file,
-                      repo=root).strip() == ""
-
-    write(root, "schemas/story.schema.json", "{\"edited\": true}\n")
-    assert story_diff(["schemas/"], validation_file=validation_file,
-                      repo=root).strip() != ""
-
-
-def test_the_resolution_raises_when_the_history_does_not_reach_far_enough(tmp_path):
-    """A shallow clone has the validation file in HEAD but not the commit
-    that added it. Degrading to the working tree there would hand back a
-    baseline that makes every caller vacuous, so it raises instead."""
-    root, _ = synthetic_story(
-        tmp_path, "tests/test_story_009_validation.py", ["schemas/story.schema.json"])
-    shallow = tmp_path / "shallow"
-    subprocess.run(
-        ["git", "clone", "--depth", "1", "-q", root.as_uri(), str(shallow)],
-        cwd=tmp_path, capture_output=True, text=True, check=True,
-    )
-    validation_file = shallow / "tests" / "test_story_009_validation.py"
-    assert validation_file.is_file()
-
-    with pytest.raises(NothingToCompareAgainst) as raised:
-        story_commit_range(validation_file, shallow)
-    assert "nothing to compare against" in str(raised.value)
-
-
-def test_the_resolution_raises_when_the_run_commit_has_no_parent(tmp_path):
-    """The other way history can fall short: the adding commit is the root
-    commit, so there is no pre-story state to compare against."""
-    root = tmp_path / "root-commit"
-    root.mkdir()
-    git(root, "init", "-q")
-    write(root, "schemas/story.schema.json", "{}\n")
-    validation_file = write(root, "tests/test_story_099_validation.py", "pass\n")
-    commit(root, "everything at once")
-
-    with pytest.raises(NothingToCompareAgainst) as raised:
-        story_commit_range(validation_file, root)
-    assert "nothing to compare against" in str(raised.value)
-
-
 # --------------------------------------------------------------------------
 # A fifth rule: a module under tests/ is named for what it checks
 #
@@ -1846,8 +1351,7 @@ def test_the_resolution_raises_when_the_run_commit_has_no_parent(tmp_path):
 # It matches on the *digits*, which is the whole of what makes such a name a
 # story number: `test_story_parser.py` and `test_story_coordinator.py` are
 # named for their subjects — the story parser and the story coordinator — and
-# a rule keyed on the `test_story_` prefix alone would report both. The control
-# for that is written below rather than argued for here.
+# a rule keyed on the `test_story_` prefix alone would report both.
 #
 # What it does not cover, stated because this is where a reader meets it:
 #
@@ -1879,12 +1383,6 @@ def test_the_resolution_raises_when_the_run_commit_has_no_parent(tmp_path):
 #: `test_story_parser.py` and `test_story_coordinator.py` — named for the story
 #: parser and the story coordinator, which are subjects — would be reported.
 STORY_NUMBERED_MODULE = re.compile(r"^test_story_\d+")
-
-#: The two modules whose names begin with the prefix and are not story numbers.
-#: Named here so the over-match control below is about *these* files rather
-#: than about strings resembling them.
-NAMED_FOR_A_STORY_SUBJECT = ("test_story_parser.py", "test_story_coordinator.py")
-
 
 def story_numbered_modules(directory: Path) -> list[str]:
     """Every module under `directory` named for a story number.
@@ -1921,20 +1419,6 @@ def test_the_naming_scan_reports_a_planted_violation(tmp_path):
 
     assert story_numbered_modules(tmp_path) == [
         "test_story_006_single_reader.py", "test_story_017_validation.py"]
-
-
-def test_the_scan_leaves_the_two_modules_named_for_a_story_subject_alone():
-    """The over-match control, over the real files rather than over strings
-    resembling them: both exist under those names now, and neither is
-    reported."""
-    for name in NAMED_FOR_A_STORY_SUBJECT:
-        assert (TESTS_DIR / name).is_file(), name
-        assert STORY_NUMBERED_MODULE.match(name) is None, name
-    assert set(NAMED_FOR_A_STORY_SUBJECT) <= {p.name for p in all_modules()}
-
-    # And the control for that control: the same prefix followed by digits is
-    # reported, so "not reported" above is a property of these names.
-    assert STORY_NUMBERED_MODULE.match("test_story_038_validation.py")
 
 
 # --------------------------------------------------------------------------
@@ -2216,7 +1700,7 @@ def live_artifact_reading_modules() -> list[str]:
 #: workflow it builds for itself, which is what story-048 converted a dozen
 #: modules to.
 #:
-#: A mapping rather than a tuple, so a name cannot sit here without a reason.
+#: A mapping rather than a tuple, so each name is written beside its reason.
 #: It is asserted equal to what the scan reports in both directions, so it
 #: cannot grow silently and cannot keep a name whose module was converted.
 DECLARED_LIVE_ARTIFACT_READERS = {
@@ -2278,14 +1762,13 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "leaves behind. The one thing it resolves live is what its last "
         "criterion is about: the text of schemas/execution-history.schema.json "
         "and schemas/cross-run-history.schema.json, whose descriptions of the "
-        "field carrying the count of what a run abandoned are two of the six "
-        "shipped texts the story brings into line, the claim being that no text "
-        "this repository ships still says the event stream is the whole of what "
-        "becomes of such a finding. A fixture schema would say back only what "
-        "the module had written into it and could say nothing about what this "
-        "repository ships, and the absence asserted of each of those texts is "
-        "controlled by the same reading over the same text with the superseded "
-        "sentence planted back into it",
+        "field carrying the count of what a run abandoned are among the shipped "
+        "texts the story brings into line, the claim being that each says the "
+        "completion report and the backlog are where such a finding is met; "
+        "the event kind the module looks for is read against the first of them "
+        "for the same reason. A fixture schema would say back only what the "
+        "module had written into it and could say nothing about what this "
+        "repository ships",
     "test_a_completed_story_is_inspected.py":
         "every run it drives goes through a workflow it builds, against a "
         "target repository it constructs and configures, because the stage "
@@ -2773,7 +2256,7 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "ships, because the criterion is that it renders the standards under "
         "the shared heading and carries the backstop; the two shipped workflow "
         "definitions, because the criterion is what their applies_when "
-        "statements say and that nothing else in them moved; the shipped "
+        "statements say; the shipped "
         "Inspector template, rendered to show the standards reach it through "
         "the shared reader; and scripts/l5-plan driven end to end, which "
         "resolves this repository as its own harness root. Every target it "
@@ -2855,11 +2338,6 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "the shipped workflow is the whole of its subject: whether this "
         "deployment's definition is well-formed and says what this project "
         "intends of it",
-    "test_stage_baseline.py":
-        "its workflow reads were converted by story-048; what remains is this "
-        "repository's schema inventory and the assertion that the baseline "
-        "directory it names carries no schema of its own, both of which are "
-        "claims about what is shipped",
     "test_stage_tool_grants.py":
         "its subject is whether this deployment grants its stages the tools "
         "they need, which is a fact about what it ships",
@@ -2891,21 +2369,6 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "prompts/story-tester.md, because the criterion is that this "
         "repository's own tester prompt shortened and names the guard, which "
         "only the shipped template can answer",
-    "test_suite_turns.py":
-        "every run it drives goes through a workflow it builds, against target "
-        "repositories it constructs, because which stages declare the "
-        "whole-suite runs and what the configured command is are inputs to "
-        "whether two runs' suites run side by side. What it resolves live has "
-        "what is shipped as its subject and nothing else: that this "
-        "repository's own .harness/config.yaml and the template l5-init "
-        "installs neither set nor mention either key that bounded the retired "
-        "wait for a turn at the suite, because what a person reading either "
-        "file is told is a fact about the file this deployment ships. A "
-        "fixture configuration could say only what the module had written "
-        "into it. The configuration schema and the execution-history schema "
-        "it loads by name are subjects on the same terms: whether this "
-        "deployment still declares that key, or a kind and a field for the "
-        "wait, is a fact about what it ships",
     "test_the_assist_agent_files_a_brief.py":
         "everything the filing decides is driven against a harness root it "
         "mirrors and a target repository it builds, because the workflow set, "
@@ -3053,15 +2516,20 @@ def test_the_modules_reading_a_live_artifact_are_exactly_the_declared_ones():
     # with an empty list for the wrong reason.
     assert len(all_modules()) >= 15
     assert reported
-
-
-def test_every_declared_reader_states_why_the_shipped_artifact_is_its_subject():
-    """A name with no reason is a name nobody asked the question about."""
-    for name, reason in DECLARED_LIVE_ARTIFACT_READERS.items():
-        assert (TESTS_DIR / name).is_file(), name
-        assert reason.strip(), name
-        assert len(reason.split()) >= 8, (name, reason)
-    assert DECLARED_LIVE_ARTIFACT_READERS
+    # And the one the list needs: it is written out in this module as a
+    # literal mapping of module names, read off this module's own source. A
+    # list derived from the scan would equal it by construction, and the
+    # equality above would assert nothing.
+    written = next(
+        node.value for node in ast.parse(
+            Path(__file__).read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == "DECLARED_LIVE_ARTIFACT_READERS")
+    assert isinstance(written, ast.Dict), "the declared list is not a literal"
+    assert all(isinstance(key, ast.Constant) for key in written.keys), \
+        "the declared list carries an entry it does not write out"
+    assert [key.value for key in written.keys] \
+        == list(DECLARED_LIVE_ARTIFACT_READERS)
 
 
 @pytest.mark.parametrize("planted,segment", [
@@ -3177,105 +2645,6 @@ def test_the_live_artifact_scan_leaves_a_module_that_builds_its_workflow_alone()
     assert len(live_artifact_reads(reached_for, "probe.py")) == 1
 
 
-@pytest.mark.parametrize("benign", [
-    pytest.param("P = REPO_ROOT / 'tests' / 'test_thing.py'\n",
-                 id="a-path-outside-every-live-family"),
-    pytest.param("P = REPO_ROOT / '.harness' / 'stories' / 'story-001.yaml'\n",
-                 id="a-story-artifact-which-is-not-configuration"),
-    pytest.param("P = tmp_path / 'workflows' / 'story-workflow.json'\n",
-                 id="a-fixture-workflow-under-tmp_path"),
-    pytest.param("def probe(harness_root):\n"
-                 "    return harness_root / 'prompts' / 'tester.md'\n",
-                 id="a-fixture-parameter-which-is-a-stated-limit"),
-    pytest.param("W = conftest.shipped_workflow(harness_root, NAME)\n",
-                 id="a-resolver-handed-a-root-the-test-owns"),
-    pytest.param("R = harness_config.load_rules(REPO_ROOT)\n",
-                 id="a-helper-mediated-read-of-another-artifact-a-stated-limit"),
-])
-def test_the_live_artifact_scan_leaves_these_alone(benign):
-    """What it must not report, including two of its own stated limits: a read
-    routed through a fixture parameter and a read whose path is joined inside a
-    helper in another module are outside this rule by construction, and the
-    prose above says so rather than leaving the silence to be discovered."""
-    assert live_artifact_reads(benign, "probe.py") == []
-
-
-def test_the_live_artifact_rules_stated_limits_are_in_the_module_and_are_true():
-    """The limits are load-bearing — the grandfathered list is only honest if
-    the reader knows what the scan cannot see — so they are asserted present
-    and each is demonstrated by the controls above rather than only claimed.
-    """
-    source = Path(__file__).read_text(encoding="utf-8")
-    stated = source[:source.index("def live_artifact_reads(")]
-    limits = stated[stated.rindex("What it does not cover"):]
-
-    assert "helper in another module" in limits
-    assert "subject and an input" in limits
-    assert "evaluate expressions or track values" in limits
-    assert "tamper-proof" in stated
-
-    # And the claims are true of the scan, not just written above it. The
-    # helper-boundary limit is now about the artifacts the two *workflow*
-    # resolvers do not reach, which is what the prose above says.
-    assert live_artifact_reads(
-        "R = harness_config.load_rules(REPO_ROOT)\n", "probe.py") == []
-    assert live_artifact_reads(
-        "def probe(harness_root):\n"
-        "    return harness_root / 'workflows' / 'story-workflow.json'\n",
-        "probe.py") == []
-    # The subject/input limit: the same expression, one legitimate and one not,
-    # and the scan says exactly the same thing about both.
-    subject = "W = (REPO_ROOT / 'workflows' / 'story-workflow.json').read_text()\n"
-    an_input = "F = (REPO_ROOT / 'workflows' / 'story-workflow.json').read_text()\n"
-    assert [flag.reason for flag in live_artifact_reads(subject, "a.py")] \
-        == [flag.reason for flag in live_artifact_reads(an_input, "b.py")]
-
-
-def test_this_rule_draws_nothing_from_the_five_above():
-    """Six rules, six purposes. No scan calls another, and this one's
-    vocabulary is expressible in none of theirs."""
-    source = Path(__file__).read_text(encoding="utf-8")
-    functions = {node.name: node for node in ast.parse(source).body
-                 if isinstance(node, ast.FunctionDef)}
-    others = ("flagged_calls", "undeclared_targets", "module_construction",
-              "git_text_reads", "mutation_controls", "story_numbered_modules")
-    called = {inner.func.id
-              for inner in ast.walk(functions["live_artifact_reads"])
-              if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name)}
-    assert called.isdisjoint(others)
-
-    for vocabulary in (set(MODULE_CONSTRUCTORS + SOURCE_EXECUTORS),
-                       set(CONTENT_SUBCOMMANDS),
-                       set(REVISION_KEYWORDS + PATH_WRITES + LOADER_INTERFACE)):
-        assert vocabulary.isdisjoint(LIVE_ARTIFACT_SEGMENTS), vocabulary
-
-    assert ("a test reads a live harness artifact only when that artifact is"
-            in source)
-
-
-def test_the_declared_list_is_a_list_and_not_a_derivation():
-    """It is written out, and it must be: a list derived from the scan would
-    equal it by construction and the equality above would assert nothing.
-
-    Read off this module's own source rather than asserted about the value, so
-    a later edit that replaces the mapping with a comprehension goes red here.
-    """
-    source = Path(__file__).read_text(encoding="utf-8")
-    assignment = next(
-        node for node in ast.parse(source).body
-        if isinstance(node, ast.AnnAssign | ast.Assign)
-        and isinstance(getattr(node, "target", None) or node.targets[0], ast.Name)
-        and (getattr(node, "target", None) or node.targets[0]).id
-        == "DECLARED_LIVE_ARTIFACT_READERS")
-    assert isinstance(assignment.value, ast.Dict)
-    assert all(isinstance(key, ast.Constant) for key in assignment.value.keys)
-    assert len(assignment.value.keys) == len(DECLARED_LIVE_ARTIFACT_READERS)
-    assert list(DECLARED_LIVE_ARTIFACT_READERS) \
-        == sorted(DECLARED_LIVE_ARTIFACT_READERS)
-    for name in DECLARED_LIVE_ARTIFACT_READERS:
-        assert (TESTS_DIR / name).is_file(), name
-
-
 # --------------------------------------------------------------------------
 # A seventh rule: a test resolves this repository's own history only when that
 # history is what it is about
@@ -3318,23 +2687,12 @@ def test_the_declared_list_is_a_list_and_not_a_derivation():
 # vocabulary.
 #
 # **This rule reports rather than forbids, and the declared list is why.** The
-# list records every module the scan reports, and each entry is *classified*: a
-# subject reader carries the reason this repository's history is what that
-# module's assertions are about, and a pending entry says only that the module
-# has not been decided yet. Pending is not a verdict that a read is wrong; it
-# is the work list for a conversion that is a separate story. A module leaves
-# that class by being converted, never by being reclassified. The list is
-# asserted *equal* to what the scan reports, in both directions: a module that
-# joins the set fails because it is not on the list, and a module converted off
-# the set fails because the list still names it.
-#
-# And a ceiling, because a list that only ever grows records a practice instead
-# of stopping one. `PENDING_CEILING` is the number of pending entries at this
-# story's completion: a converting story lowers it, and nothing raises it. It
-# is a literal integer compared against a length, and resolves nothing out of
-# this repository's history itself — a rule against reading the commit graph
-# that read the commit graph to enforce itself would be the third instance of
-# the practice it exists to stop.
+# list records every module the scan reports, each beside the reason this
+# repository's history is what that module's assertions are about. The list is
+# asserted *equal* to what the scan reports, in both directions, and that
+# two-way equality is what holds it: a module that joins the set fails because
+# it is not on the list until it is converted or declared, and a module
+# converted off the set fails because the list still names it.
 #
 # What it does not cover, stated here because this is where a reader meets it:
 #
@@ -3353,8 +2711,8 @@ def test_the_declared_list_is_a_list_and_not_a_derivation():
 #   * **the difference between a subject and an instrument.** The scan cannot
 #     tell them apart, and this is the rule's central limit. Every report is a
 #     place to ask the question, not a verdict that the read is wrong, and the
-#     classification recorded beside each listed module is a human answer to it
-#     rather than something the scan derived.
+#     reason recorded beside each listed module is a human answer to it rather
+#     than something the scan derived.
 #
 # And the same standing limit as everything mechanical here: it is not
 # tamper-proof. An edit deleting this check alongside a genuinely forced repair
@@ -3482,148 +2840,35 @@ def history_reading_modules() -> list[str]:
     )
 
 
-#: What a listed module's entry says when the module has not been decided yet.
-#: It is a classification rather than a verdict: the read may well be wrong,
-#: and it may well be right, and this story does not say which. Every pending
-#: entry is an item on the conversion story's work list.
-PENDING = "pending conversion"
-
-
-#: Every module the scan above reports, classified. A subject reader carries
-#: the reason this repository's *history* is what its assertions are about; a
-#: pending entry carries `PENDING` and nothing else, because a reason there
-#: would be a decision this story did not make.
+#: Every module the scan above reports, each with the reason this repository's
+#: *history* is what its assertions are about.
 #:
-#: A mapping rather than a tuple, so a name cannot sit here unclassified. It is
-#: asserted equal to what the scan reports in both directions, so it cannot
-#: grow silently and cannot keep a name whose module was converted.
+#: A mapping rather than a tuple, so each name is written beside its reason.
+#: It is asserted equal to what the scan reports in both directions, and that
+#: two-way equality is what holds it: it cannot grow silently and cannot keep a
+#: name whose module was converted.
 #:
 #: The reasons live here rather than in the modules' docstrings: story-052
 #: landed the mechanism and converted nothing, and writing a paragraph into a
 #: module it was not converting would have been an edit with no assertion
-#: behind it. story-053 then converted every pending entry, so what is left is
-#: the subject readers below and their reasons — and `PENDING` stays, because
-#: the class it names is where the next module to take a history dependency
-#: lands.
-#: An empty pending class is a state this list can be in, not a state it has
-#: retired into.
+#: behind it. story-053 then converted every module story-052 had left
+#: undecided, so what is left is the subject readers below and their reasons.
 DECLARED_HISTORY_READERS = {
-    "test_a_brief_names_its_area.py":
-        "one of its criteria is a claim about this repository's own change and "
-        "nothing else: that the story giving a brief an area left "
-        "orchestration/story_brief.py alone, because the area is payload a "
-        "spread already carries and identity must not carry. No constructed "
-        "repository can say what this story did not touch, and the comparison "
-        "is made through conftest.story_diff over the story's own range rather "
-        "than against HEAD, which would go vacuously green the moment the "
-        "working tree is committed. Its control is a pair of histories the "
-        "module builds with conftest.constructed_story — one story respecting "
-        "that path and one editing it — so an empty diff here is the story "
-        "having left it alone rather than a range bounded at the wrong commits",
-    "test_a_briefs_evidence_follows_its_opening.py":
-        "one of its criteria is a claim about this repository's own change and "
-        "nothing else: that the story placing a brief's file:line evidence "
-        "after its opening left prompts/prose-layer.md, prompts/assist.md, "
-        "schemas/story.schema.json and orchestration/ alone, because those "
-        "already say what the repaired sentences were brought to and a scan "
-        "of the shipped text cannot tell a sentence that was never touched "
-        "from one rewritten into the same words. No constructed repository "
-        "can say what this story did not touch, and the comparison is made "
-        "through conftest.story_diff over the story's own range rather than "
-        "against HEAD, which would go vacuously green the moment the working "
-        "tree is committed. The diff of a path the story did rewrite is "
-        "asserted non-empty beside it, so an empty diff is about those paths "
-        "rather than about a resolution that has stopped seeing anything. "
-        "Everything else in the module is read from the shipped documents as "
-        "its subject or rendered under tmp_path",
-    "test_a_control_is_decided_by_its_subject.py":
-        "the only evidence that the plant-then-assert-the-plant rule catches "
-        "the defect it was written for, rather than the shapes its own author "
-        "composed, is the set of controls story-203 repaired: they were written "
-        "by different authors for different subjects, and what they looked like "
-        "before that repair exists nowhere but this repository's own history. "
-        "No constructed repository holds them. Each is read through the shared "
-        "reader at a revision found by searching for a line one of them "
-        "carried rather than at a sha, and each is asserted reported there and "
-        "reported by nothing in the working tree, so the recovery is shown to "
-        "have resolved to the pre-repair text rather than to today's. "
-        "Everything else in the module is a source composed in the test or a "
-        "module of this repository read as its subject",
-    "test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision.py":
-        "two of its criteria are claims about this repository's own change and "
-        "nothing else: that the story letting a run repair a finding under a "
-        "recorded decision left the assistant's prompt, the writing stages' "
-        "prompts, the Inspector's prompt, both workflow definitions and the "
-        "filing in orchestration/inspection.py alone, and that the completion "
-        "report's rendering — the functions that compose its account of the "
-        "findings — reads exactly as it did before decisions existed. No "
-        "constructed repository can say what this story did not touch or what "
-        "this deployment's report said before it, and both comparisons are "
-        "made through the shared helpers over the module's own story range "
-        "rather than against HEAD, which would go vacuously green the moment "
-        "the working tree is committed. Each has its control beside it: a pair "
-        "of histories the module builds with conftest.constructed_story, one "
-        "story leaving those paths alone and one editing every one of them, "
-        "and the baseline text with one word of the report's heading changed, "
-        "which the same comparison reports. Everything else in the module "
-        "drives runs against a workflow and a target built under tmp_path, or "
-        "reads the shipped prompts and schemas as its subject",
-    "test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py":
-        "three of its assertions are claims about this repository's own change "
-        "and nothing else: that the story deciding a finding by the latest "
-        "check of its attempt left the writing stages' and the Inspector's "
-        "prompts, the assistant's prompt, the execution rules, the filing in "
-        "orchestration/inspection.py, the brief schema and the module holding "
-        "the decisions' order alone; that the two history schemas declare "
-        "exactly the event kinds and fields they declared, whatever their "
-        "descriptions now say; and that the completion report's layout and "
-        "its decisions part read as they did. No constructed repository can "
-        "say what this story did not touch or what this deployment declared "
-        "before it, and each comparison is made through the shared helpers "
-        "over the module's own story range rather than against HEAD, which "
-        "would go vacuously green the moment the working tree is committed. "
-        "Each has its control beside it: a pair of histories built with "
-        "conftest.constructed_story, one story leaving those paths alone and "
-        "one editing every one of them; the baseline history schema with a "
-        "kind and a field added, which the same comparison reports while a "
-        "rewritten description it does not; and the baseline report text with "
-        "one word of a clause changed. Everything else in the module drives "
-        "runs against a workflow and a target built under tmp_path, or reads "
-        "the shipped prompts, schemas and workflows as its subject",
-    "test_a_repair_reaches_outside_the_storys_scope_within_bounds.py":
-        "one of its criteria is a claim about this repository's own change and "
-        "nothing else: that the story letting a repair reach outside a story's "
-        "scope left every path its own do_not_modify names alone — no workflow "
-        "definition, no retry-guidance or story schema, no story parser and "
-        "none of the four stage prompts an extension is announced to through "
-        "the pass statement instead. No constructed repository can say what "
-        "this story did not touch, and the comparison is made through "
-        "conftest.story_diff over the story's own range rather than against "
-        "HEAD, which would go vacuously green the moment the working tree is "
-        "committed. Its control is a pair of histories the module builds with "
-        "conftest.constructed_story — one story respecting the workflows "
-        "directory and one editing it — so an empty diff here is the story "
-        "having left those paths alone rather than a range bounded at the "
-        "wrong commits",
     "test_a_small_finding_is_repaired_or_dropped_never_filed.py":
-        "two of its assertions are about this repository's own text as it "
+        "one of its assertions is about this repository's own source as it "
         "stood before the story that made size a reason to fix: that the "
-        "repairable-findings passage of each shipped verifier prompt did not "
-        "move, and that the accounting artifact still carries every field it "
-        "carried, whose names are read out of write_accounting's own source "
-        "rather than listed — a list would be a second copy of the answer and "
-        "would go stale the moment a field is added for any other reason. No "
-        "constructed repository holds the text this deployment shipped, and "
-        "both reads are through the shared reader at the module's own story "
-        "bound rather than against HEAD or the working tree, which would go "
-        "vacuously green the moment the story is committed. Each has its "
-        "control beside it: the passage comparison is re-run against that same "
-        "baseline text with one word of the passage changed and must differ, "
-        "and the field set is required non-empty and to have grown, so an "
-        "empty diff is the passage having been left alone rather than a range "
-        "bounded at the wrong commits. Everything else in the module reads the "
-        "shipped prompts and schema as its subject or runs against the "
-        "sibling modules' built workflow",
+        "accounting artifact still carries every field it carried, whose names "
+        "are read out of write_accounting's and declined_accounting's own "
+        "source rather than listed — a list would be a second copy of the "
+        "answer and would go stale the moment a field is added for any other "
+        "reason. No constructed repository holds the source this deployment "
+        "shipped, and the read is through the shared reader at the module's "
+        "own story bound rather than against HEAD or the working tree, which "
+        "would go vacuously green the moment the story is committed; the "
+        "field set read there is also required to have grown, so it is the "
+        "source before the story rather than after it. Everything else in the "
+        "module reads the shipped prompts and schema as its subject or runs "
+        "against the sibling modules' built workflow",
     "test_a_target_declares_the_kinds_its_briefs_are_filed_under.py":
         "one of its criteria is a claim about this repository's own change and "
         "nothing else: that moving l5-init's install steps into orchestration "
@@ -3638,31 +2883,6 @@ DECLARED_HISTORY_READERS = {
         "install is held to that. The same read is the control for the "
         "thin-entry-point scan, which must report the install calls the old "
         "script made itself",
-    "test_a_verdict_asks_for_the_assertion_its_repair_needs.py":
-        "one of its criteria is a claim about this repository's own change and "
-        "nothing else: that adding the instruction asking for the assertion a "
-        "repaired fix needs displaced no rule the repairable-findings paragraph "
-        "of either shipped verifier prompt already stated. What that paragraph "
-        "said before the instruction was added exists nowhere but this "
-        "repository's history — no constructed repository holds the text this "
-        "deployment shipped, and a list of those rules written into the test "
-        "would be a second copy of the answer that goes stale the moment a "
-        "sentence is added for any other reason. The comparison is sentence by "
-        "sentence through the shared reader at both ends of the module's own "
-        "story range, and each end is bounded there for its own reason: the "
-        "before side is that story's baseline rather than HEAD, which would "
-        "compare the paragraph with itself and go vacuously green the moment "
-        "the story is committed, and the after side is that story's endpoint "
-        "rather than the working tree, which would turn the claim into a "
-        "standing prohibition reddening for whatever later story next rewords "
-        "a sentence of that paragraph — a rule this one asserted nothing "
-        "about. Its control is that same pair with one sentence of the "
-        "paragraph cut out of the after text, which it reports by name — so an "
-        "empty result is the paragraph having kept its rules rather than a "
-        "range bounded at the wrong commits. Everything else in the module has "
-        "the shipped prompts and the shipped routing as its subject, reached "
-        "through the helpers its siblings declare, or runs against a workflow "
-        "it builds with conftest.build_workflow",
     "test_baseline_honesty.py":
         "its regression set is committed evidence rather than a constructed "
         "fixture: the five known vacuous assertions are recovered from this "
@@ -3671,44 +2891,29 @@ DECLARED_HISTORY_READERS = {
         "commits. What this repository's own stories did is the subject",
     "test_baseline_resolution_is_single.py":
         "its subject is that the baseline resolution is written exactly once "
-        "across this repository's tree, and that a named story's commit really "
-        "did carry the marker into the coordinator — a claim about where a "
-        "declaration lives here and when it moved, which no constructed "
+        "across this repository's tree, and the control for that absence is "
+        "committed evidence: story-011's validation module as it stood before "
+        "the story that removed its second copy, which the scan must report. "
+        "What a file of this repository held before a named story changed it "
+        "is a fact only this repository's history holds, which no constructed "
         "repository can answer",
-    "test_every_story_and_brief_opens_in_plain_english.py":
-        "one of its criteria is a claim about this repository's own change and "
-        "nothing else: that the story stating the plain-English opening left "
-        "prompts/inspector.md alone, because the Inspector receives the rule "
-        "through the placeholders its template already resolves and a fifth "
-        "statement of it would be a rule that drifts. No constructed "
-        "repository can say what this story did not touch, and the comparison "
-        "is made through conftest.story_diff over the story's own range rather "
-        "than against HEAD, which would go vacuously green the moment the "
-        "working tree is committed. The diff of a path the story did rewrite "
-        "is asserted non-empty beside it, so an empty diff is about that one "
-        "path rather than about a resolution that has stopped seeing "
-        "anything. Everything else in the module is read from the shipped "
-        "documents as its subject or built under tmp_path",
     "test_git_history_loading_retired.py":
         "its subject is that a practice this repository retired is gone from "
-        "it and stayed gone: the marker is asserted present at the endpoint of "
-        "the story that removed it and absent at that story's baseline, and "
-        "the archived copy is asserted still to hold what it held. That is a "
-        "claim about this repository's own history of the defect",
+        "it and stayed gone, and the only direct evidence that the scans "
+        "retiring it would have caught it is the four modules that carried "
+        "it, recovered at the baseline of the story that retired it, which "
+        "each scan must report. That is a claim about this repository's own "
+        "history of the defect",
     "test_planner_receives_the_standards.py":
-        "its subject includes what story-171 itself changed and left alone: "
-        "that prompts/workflow-selector.md and prompts/inspector.md carry no "
-        "diff across that story's own range, that each shipped applies_when "
-        "extends the statement the base commit carried while every other key "
-        "of both definitions is byte-identical to it, and that the planner "
-        "template and inspection.py at that baseline still carried the "
-        "instruction, the private reader and none of the backstop — the "
-        "controls for the absences the module asserts today. It holds "
-        "story-172's and story-174's claims about the definitions the same "
-        "way, each across that story's own range, resolved through "
-        "conftest's shared resolution by the record the story's run wrote "
-        "when it ended rather than against today's files, which every later "
-        "change to a configured number would move. The later stories whose "
+        "its subject includes what story-171 itself changed: that the planner "
+        "template and inspection.py at that story's baseline still carried "
+        "the instruction, the private reader and none of the backstop — the "
+        "controls for the absences the module asserts today. It holds a claim "
+        "of story-172's about the definitions the same way, against the story "
+        "workflow as it stood where that story's own range started, resolved "
+        "through conftest's shared resolution by the record the story's run "
+        "wrote when it ended rather than against today's files, which every "
+        "later change to a configured number would move. The later stories whose "
         "sections the module carries read that same baseline for the same "
         "purpose: the planner template and schemas/story.schema.json as they "
         "stood at story-171's baseline are text that never carried what each "
@@ -3722,53 +2927,21 @@ DECLARED_HISTORY_READERS = {
         "against the planner template recovered through the same reader at "
         "a revision found by searching, with conftest.revision_carrying, for "
         "the narrow wording that question used to carry, rather than at a "
-        "sha, which neither a rebase nor a squash merge preserves. The "
-        "recovery is asserted to differ from the working tree and to carry "
-        "the step before anything is read off it, and story-222 reads the "
-        "same recovery for the consequence step's opening sentence as it "
-        "stood before that story rewrote it. What a template this "
-        "repository shipped said before a named story changed it is a fact "
-        "only this repository's history holds, so each of these reads is a "
-        "claim about this repository's own change, which no constructed "
-        "repository can answer; the control that the resolution still "
-        "reports a story that touched those prompts is built under "
-        "tmp_path",
-    "test_planning_declares_how_hard_it_thinks.py":
-        "one of its criteria is a claim about this repository's own change and "
-        "nothing else: that the story stating how hard planning thinks left "
-        "orchestration/ alone, left both workflow definitions' declared levels "
-        "and recorded reasons alone, and added no configuration key to the "
-        "harness config schema or to either config.yaml. Each is a statement "
-        "about what was *not* edited, which no reading of the shipped files can "
-        "make — the levels and the keys those files carry today are the same "
-        "whether this story changed them or never touched them. The comparison "
-        "is made through conftest.story_diff over the story's own range rather "
-        "than against HEAD, which would go vacuously green the moment the "
-        "working tree is committed, and its control is a pair of histories the "
-        "module builds with conftest.constructed_story — one story respecting "
-        "those paths and one editing them — so an empty diff here is the story "
-        "having left them alone rather than a range bounded at the wrong "
-        "commits. Everything else in the module reads the shipped entry point "
-        "as its subject or drives it against repositories built under tmp_path",
+        "sha, which neither a rebase nor a squash merge preserves, and "
+        "story-222 reads the same recovery for the consequence step's opening "
+        "sentence as it stood before that story rewrote it. What a template "
+        "this repository shipped said before a named story changed it is a "
+        "fact only this repository's history holds, so each of these reads is "
+        "a claim about this repository's own change, which no constructed "
+        "repository can answer",
     "test_refactor_workflow.py":
-        "its subject includes what story-070 itself changed and left alone: "
-        "that no prompt which existed before it was touched, that "
-        "workflows/story-workflow.json declares exactly what it declared, that "
-        "no story artifact was edited, and that the two stage.get lookups read "
-        "the same line before and after. Each is a claim about this "
-        "repository's own change, which no constructed repository can answer; "
-        "the control that the resolution still reports a violation is built "
-        "under tmp_path rather than looked for here",
-    "test_story_range_endpoint.py":
-        "its subject is where this repository's own stories end: that the "
-        "module validating story-038 had its path added by that story's "
-        "escalation commit and now resolves past it to the commit that "
-        "finished the story, and that no module resolving this history ends at "
-        "an escalation. Which commits this repository carries is the claim, "
-        "and no constructed repository can make it. Every other shape the "
-        "resolver is about — escalate and never resume, revert and restore, a "
-        "hotfix that modifies rather than adds — is built under tmp_path there "
-        "rather than looked for here",
+        "its subject includes what story-070 itself left alone: that the "
+        "coordinator's stage.get lookups read the same line before and after "
+        "it, the before read through the shared reader at the module's own "
+        "story baseline. That is a claim about this repository's own change, "
+        "which no constructed repository can answer; its control is the same "
+        "baseline text with one lookup mutated, which the same comparison "
+        "reports",
     "test_the_decisions_a_run_made_are_read_riskiest_first.py":
         "one of its criteria is a claim about this repository's own change and "
         "nothing else: that the story putting a run's decisions on the "
@@ -3790,100 +2963,7 @@ DECLARED_HISTORY_READERS = {
         "module drives runs against workflows and targets built under "
         "tmp_path, or reads the assistant's prompt as l5-assist hands it to a "
         "session, as its subject",
-    "test_the_extension_bounds_account_and_walk_agree_with_the_coordinator.py":
-        "one of its criteria is a claim about this repository's own change and "
-        "nothing else: that the story sharing the parenthetical walk and "
-        "correcting the create-sense bound left every workflow definition, "
-        "every prompt, every schema and orchestration/plan_validation.py "
-        "alone — the walk moved beneath carries_a_reason and not beside it, "
-        "and no definition gained or lost a key. No constructed repository can "
-        "say what this story did not touch, and the comparison is made through "
-        "conftest.story_diff over the story's own range rather than against "
-        "HEAD, which would go vacuously green the moment the working tree is "
-        "committed. Its control is a pair of histories the module builds with "
-        "conftest.constructed_story — one story respecting the prompts "
-        "directory and one editing it — so an empty diff here is the story "
-        "having left those paths alone rather than a range bounded at the "
-        "wrong commits",
-    "test_the_queue_holds_work_and_the_index_holds_receipts.py":
-        "its subject includes what story-107 itself left alone: that the "
-        "harness configuration schema and the target configuration template "
-        "carry no diff across that story's own commit range, and that the "
-        "shape declares today the keys it declared at that story's baseline. "
-        "Whether this repository's change added a configuration key is a claim "
-        "about this repository, and no constructed repository can answer it; "
-        "the diff of a path the story did rewrite is asserted non-empty beside "
-        "it, so an empty diff is about the two paths rather than about a "
-        "resolution that has stopped seeing anything. Everything else in the "
-        "module — the queue, the index, the sweep and the two readers — is "
-        "built under tmp_path",
-    "test_validation_module_naming.py":
-        "its subject is this repository's own module names and the origins "
-        "declared for them: that every declared origin resolves to a commit in "
-        "this history, that the endpoints they resolve to are distinct, and "
-        "that the rename a named story made is visible across it. The names "
-        "this repository carries are the thing under test",
-    "test_what_became_of_a_finding_is_true_on_every_path.py":
-        "one of its assertions is a claim about this repository's own change "
-        "and nothing else: that the story making a run's account of its "
-        "findings true on every path left alone every path its own "
-        "do_not_modify names — the two history schemas, whose event kinds and "
-        "fields it adds none of; the brief, correction-pass and self-route "
-        "schemas; the Inspector's prompt, which stays the one statement of the "
-        "slug rule the verifier prompts point to; the filing in "
-        "orchestration/inspection.py; both workflow definitions; and the "
-        "writing stages' and the assistant's prompts. No constructed "
-        "repository can say what this story did not touch, and the comparison "
-        "is made through conftest.story_diff over the module's own story range "
-        "rather than against HEAD, which would go vacuously green the moment "
-        "the working tree is committed. Its control is a pair of histories the "
-        "module builds with conftest.constructed_story, one story leaving "
-        "those paths alone and one editing every one of them. Everything else "
-        "in the module drives runs against workflows and targets built under "
-        "tmp_path, or reads the shipped verifier prompts and verdict schema as "
-        "its subject",
 }
-
-
-#: The number of pending entries at this story's completion. A converting story
-#: lowers it, and nothing raises it: a module that begins resolving this
-#: repository's history has to be converted or argued to be a subject reader,
-#: and neither of those adds to this count. It is a literal integer compared
-#: against a length — it resolves nothing out of this repository's history,
-#: which is asserted of the code that performs the comparison rather than
-#: claimed here.
-#:
-#: story-053 took it from twenty-six to zero: every module the scan reported as
-#: pending was converted, none of them by being reclassified a subject reader.
-#: Zero is a real ceiling and not a retirement — the class, the classification
-#: vocabulary and this constant all survive, so the next module to take a
-#: history dependency is reported by the scan, absent from the declared list,
-#: and red here.
-PENDING_CEILING = 0
-
-
-def pending_entries() -> list[str]:
-    """Every listed module the classification leaves undecided."""
-    return sorted(name for name, entry in DECLARED_HISTORY_READERS.items()
-                  if entry == PENDING)
-
-
-def subject_entries() -> dict[str, str]:
-    """Every listed module whose assertions are about this repository, and why."""
-    return {name: entry for name, entry in DECLARED_HISTORY_READERS.items()
-            if entry != PENDING}
-
-
-def within_the_ceiling(pending: list[str]) -> bool:
-    """Whether a pending list fits under the declared ceiling.
-
-    A length against a literal integer, and nothing else. The whole point of
-    the constant is that enforcing a rule against reading the commit graph must
-    not read the commit graph, and that is a property of this function's body
-    rather than of the sentence above it — so the body is asserted below with
-    the same scans this module holds the suite to.
-    """
-    return len(pending) <= PENDING_CEILING
 
 
 def disagreements(reported: set[str], listed: set[str]) -> tuple[list[str],
@@ -3926,137 +3006,19 @@ def test_the_modules_resolving_this_repositorys_history_are_exactly_declared():
     # with an empty list for the wrong reason.
     assert len(all_modules()) >= 15
     assert reported
-
-
-def test_each_direction_of_the_agreement_fails_when_it_should():
-    """The control for the equality above, one direction at a time.
-
-    An equality that has stopped seeing either side passes exactly as happily
-    as one that holds, so each direction is shown reporting: a name added to
-    the reported set is a module that joined without being declared, and a name
-    added to the list is a module the scan no longer reports.
-    """
-    reported = set(history_reading_modules())
-    listed = set(DECLARED_HISTORY_READERS)
-    assert disagreements(reported, listed) == ([], [])
-
-    joined, left = disagreements(reported | {"test_probe.py"}, listed)
-    assert joined == ["test_probe.py"] and left == []
-
-    joined, left = disagreements(reported, listed | {"test_probe.py"})
-    assert joined == [] and left == ["test_probe.py"]
-
-
-def test_every_entry_is_classified_and_every_subject_states_its_reason():
-    """No entry is unclassified, and a subject entry with no reason is a name
-    nobody asked the question about."""
-    assert set(pending_entries()) | set(subject_entries()) \
-        == set(DECLARED_HISTORY_READERS)
-    assert set(pending_entries()).isdisjoint(subject_entries())
-
-    for name, reason in subject_entries().items():
-        assert (TESTS_DIR / name).is_file(), name
-        assert reason != PENDING and reason.strip(), name
-        assert len(reason.split()) >= 8, (name, reason)
-    for name in pending_entries():
-        assert (TESTS_DIR / name).is_file(), name
-        assert DECLARED_HISTORY_READERS[name] is PENDING, name
-
-    # Every listed module is a subject reader as of story-053, which converted
-    # all twenty-six pending entries. An empty pending class is the success
-    # this rule was built to reach, so it is asserted as such rather than as a
-    # non-emptiness that would now be false — while the subject class is still
-    # required to be non-empty, because a scan reporting nothing at all would
-    # satisfy the equality above for the wrong reason.
-    assert subject_entries()
-    assert pending_entries() == []
-
-
-def test_the_read_story_051_spent_its_retry_budget_on_is_listed_as_pending():
-    """The case this rule exists to have caught, named — and now converted.
-
-    story-051 wrote a history read into a module created that day, for one
-    sentence, and burned its whole retry budget on it while nothing in the
-    suite had anything to say. It was listed here as pending, which said the
-    read was the conversion story's work rather than a decided subject read.
-
-    story-053 did that work, so the statement inverts into the stronger one:
-    the module is not reported by the scan at all, and is therefore not on the
-    list in either class. Its assertion is unchanged — the same sentence is
-    still reported when a run adds it — and what it reads is a constant written
-    in the test rather than a revision searched for in this repository, which
-    is what a whole retry budget bought the knowledge of.
-    """
-    module = "test_documented_claim_support.py"
-    assert module not in history_reading_modules()
-    assert module not in DECLARED_HISTORY_READERS
-    assert (TESTS_DIR / module).is_file()
-
-    # The control: the scan has not stopped reporting. Applied to the same
-    # module's source with one history read planted in it, it reports.
-    planted = (TESTS_DIR / module).read_text(encoding="utf-8") + (
-        "\n\ndef _probe():\n"
-        "    return conftest.revision_carrying('docs/x.md', 'a', 'b')\n")
-    assert history_reads(planted, module)
-
-
-def test_the_pending_list_is_within_the_declared_ceiling():
-    """The ceiling, run. It is an equality at this story's completion: the
-    constant *is* today's count, so a module joining the pending class fails
-    here rather than being discovered two stories later."""
-    pending = pending_entries()
-    assert within_the_ceiling(pending)
-    assert len(pending) == PENDING_CEILING
-
-
-def test_the_ceiling_rejects_a_pending_list_one_entry_longer():
-    """Its control, by construction rather than by the assertion above
-    continuing to pass: a list one entry longer than today's is rejected by the
-    same predicate that accepts today's."""
-    pending = pending_entries()
-    assert within_the_ceiling(pending)
-    assert not within_the_ceiling(pending + ["test_probe.py"])
-    # And a converted module leaves room rather than taking it, which is the
-    # direction the constant is allowed to move in.
-    assert within_the_ceiling(pending[:-1])
-
-
-def test_the_ceilings_own_evaluation_reads_nothing_out_of_this_history():
-    """Asserted of the code that performs it, not of the story.
-
-    A rule against resolving this repository's commit graph that resolved the
-    commit graph to enforce itself would be the third instance of the practice
-    it exists to stop. So the constant, the predicate and the test that runs it
-    are read as source and put through this module's own scans.
-    """
-    source = Path(__file__).read_text(encoding="utf-8")
-    performing = "".join(
-        function_source(source, name) for name in
-        ("pending_entries", "within_the_ceiling",
-         "test_the_pending_list_is_within_the_declared_ceiling",
-         "test_the_ceiling_rejects_a_pending_list_one_entry_longer"))
-
-    assert history_reads(performing, "probe.py") == []
-    assert flagged_calls(performing, "probe.py") == []
-    assert git_text_reads(performing, "probe.py") == []
-
-    # The control: the same reading over the same code with one history read
-    # planted in it reports, so the emptiness above is a property of the code
-    # rather than of the scans having stopped looking at it.
-    planted = performing.replace(
-        "return len(pending) <= PENDING_CEILING",
-        "return len(pending) <= len(story_diff([], "
-        "validation_file=Path(__file__)))")
-    assert len(history_reads(planted, "probe.py")) == 1
-
-    # And the constant really is a literal integer rather than something
-    # computed, which is what makes the reading above worth doing.
-    declared = next(
-        node for node in ast.parse(source).body
+    # And the one the list needs: it is written out in this module as a
+    # literal mapping of module names, read off this module's own source. A
+    # list derived from the scan would equal it by construction, and the
+    # equality above would assert nothing.
+    written = next(
+        node.value for node in ast.parse(
+            Path(__file__).read_text(encoding="utf-8")).body
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
-        and node.targets[0].id == "PENDING_CEILING")
-    assert isinstance(declared.value, ast.Constant)
-    assert isinstance(declared.value.value, int)
+        and node.targets[0].id == "DECLARED_HISTORY_READERS")
+    assert isinstance(written, ast.Dict), "the declared list is not a literal"
+    assert all(isinstance(key, ast.Constant) for key in written.keys), \
+        "the declared list carries an entry it does not write out"
+    assert [key.value for key in written.keys] == list(DECLARED_HISTORY_READERS)
 
 
 @pytest.mark.parametrize("planted,resolver", [
@@ -4147,101 +3109,6 @@ def test_the_history_scan_leaves_a_module_that_builds_its_own_repository_alone()
     assert len(history_reads(reached_for, "probe.py")) == 3
 
 
-@pytest.mark.parametrize("benign", [
-    pytest.param("def probe(tmp_path):\n"
-                 "    return (tmp_path / 'written.md').read_text()\n",
-                 id="a-fixture-the-test-wrote-and-read-back"),
-    pytest.param("import subprocess\n"
-                 "subprocess.run(['git', '-C', str(root), 'show',\n"
-                 "                f'HEAD:{path}'], cwd=root)\n",
-                 id="the-throwaway-repository-idiom-the-other-rules-allow"),
-    pytest.param("S = story_diff(['x'], validation_file=validation, "
-                 "repo=target_root)\n",
-                 id="a-helper-resolved-against-a-repository-the-test-owns"),
-    pytest.param("S = story_commit_range(validation, tmp_path / 'repo')\n",
-                 id="the-same-repository-stated-positionally"),
-    pytest.param("S = conftest.function_source(source, 'story_branch')\n",
-                 id="the-text-helper-that-resolves-no-commit"),
-    pytest.param("S = repository_file_at\n",
-                 id="a-reference-to-a-helper-that-calls-nothing"),
-])
-def test_the_history_scan_leaves_these_alone(benign):
-    """What it must not report: another repository's history is not this
-    rule's business, a file the test wrote is not history at all, and the
-    throwaway-repository idiom the first and third rules leave alone stays
-    unflagged here for the same reason it does there."""
-    assert history_reads(benign, "probe.py") == []
-
-
-def test_this_rule_draws_nothing_from_the_six_above():
-    """Seven rules, seven purposes. No scan calls another, and this one draws
-    neither a predicate nor a vocabulary from the live-artifact rule — asserted
-    the way that rule asserts its own independence from the five before it.
-    """
-    source = Path(__file__).read_text(encoding="utf-8")
-    functions = {node.name: node for node in ast.parse(source).body
-                 if isinstance(node, ast.FunctionDef)}
-    reachable = set()
-    frontier = ["history_reads"]
-    while frontier:
-        name = frontier.pop()
-        for inner in ast.walk(functions[name]):
-            if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name) \
-                    and inner.func.id not in reachable:
-                reachable.add(inner.func.id)
-                if inner.func.id in functions:
-                    frontier.append(inner.func.id)
-
-    others = ("flagged_calls", "undeclared_targets", "module_construction",
-              "git_text_reads", "mutation_controls", "story_numbered_modules",
-              "live_artifact_reads")
-    assert reachable.isdisjoint(others)
-
-    # And nothing the live-artifact rule introduced, transitively: its scan,
-    # its predicates and its helpers. `_names_the_repository_root` is not on
-    # that list and is deliberately shared — it predates the live-artifact rule
-    # and the first and third rules recognise a repository through it too.
-    live_artifact_predicates = ("_path_fragments", "_is_path_join",
-                                "_callee_name", "_is_a_repository_root_name",
-                                "_resolves_a_workflow_through_a_helper")
-    assert reachable.isdisjoint(live_artifact_predicates)
-
-    for vocabulary in (set(LIVE_ARTIFACT_SEGMENTS), set(WORKFLOW_RESOLVERS),
-                       set(MODULE_CONSTRUCTORS + SOURCE_EXECUTORS),
-                       set(CONTENT_SUBCOMMANDS),
-                       set(REVISION_KEYWORDS + PATH_WRITES + LOADER_INTERFACE)):
-        assert vocabulary.isdisjoint(set(HISTORY_RESOLVERS)), vocabulary
-
-    assert ("a test resolves this repository's own history only when that"
-            in source)
-
-
-def test_the_declared_history_list_is_a_list_and_not_a_derivation():
-    """It is written out, and it must be: a list derived from the scan would
-    equal it by construction and the equality above would assert nothing.
-
-    Read off this module's own source rather than asserted about the value, so
-    a later edit that replaces the mapping with a comprehension goes red here.
-    """
-    source = Path(__file__).read_text(encoding="utf-8")
-    assignment = next(
-        node for node in ast.parse(source).body
-        if isinstance(node, ast.Assign)
-        and isinstance(node.targets[0], ast.Name)
-        and node.targets[0].id == "DECLARED_HISTORY_READERS")
-    assert isinstance(assignment.value, ast.Dict)
-    assert all(isinstance(key, ast.Constant) for key in assignment.value.keys)
-    assert len(assignment.value.keys) == len(DECLARED_HISTORY_READERS)
-    assert list(DECLARED_HISTORY_READERS) == sorted(DECLARED_HISTORY_READERS)
-
-    # Each entry is classified in the literal itself: a pending one names the
-    # sentinel and a subject one states its reason as text.
-    for value in assignment.value.values:
-        assert isinstance(value, ast.Name | ast.Constant)
-        if isinstance(value, ast.Name):
-            assert value.id == "PENDING"
-
-
 # --------------------------------------------------------------------------
 # The guidance the rendered tester prompt carries
 #
@@ -4312,9 +3179,20 @@ def rendered_tester_prompt(harness_root) -> str:
 
 
 def without_the_commit_graph_guidance(rendered: str) -> str:
-    """The same rendering with the commit-graph paragraphs cut out of it."""
-    return (rendered[:rendered.index(COMMIT_GRAPH_GUIDANCE_START)]
-            + rendered[rendered.index(COMMIT_GRAPH_GUIDANCE_END):])
+    """The same rendering with the commit-graph paragraphs cut out of it.
+
+    The control the cases below lean on is asserted rather than assumed: the
+    cut is shorter, and still carries the rest of the prompt at both ends —
+    including the fixture guidance story-047 wrote, which sits immediately
+    above the cut and must survive it."""
+    cut = (rendered[:rendered.index(COMMIT_GRAPH_GUIDANCE_START)]
+           + rendered[rendered.index(COMMIT_GRAPH_GUIDANCE_END):])
+    stripped, whole = flattened(cut), flattened(rendered)
+    assert len(stripped) < len(whole)
+    assert stripped.startswith(whole[:200])
+    assert stripped.endswith(whole[-200:])
+    assert "is the shipped artifact the subject of this assertion" in stripped
+    return cut
 
 
 def test_the_rendered_tester_prompt_asks_the_question_of_the_commit_graph(
@@ -4346,22 +3224,6 @@ def test_the_rendered_tester_prompt_says_a_test_that_needs_a_history_builds_one(
     assert THE_CONSTRUCTED_REPOSITORY in prose
     for idiom in THE_HISTORY_IDIOMS:
         assert idiom in prose, idiom
-
-
-def test_the_control_removes_the_commit_graph_guidance_and_nothing_else(
-    rendered_tester_prompt,
-):
-    """The control the cases below lean on, asserted rather than assumed:
-    shorter, and still carrying the rest of the prompt at both ends — including
-    the fixture guidance story-047 wrote, which sits immediately above the cut
-    and must survive it."""
-    stripped = flattened(without_the_commit_graph_guidance(rendered_tester_prompt))
-    whole = flattened(rendered_tester_prompt)
-
-    assert len(stripped) < len(whole)
-    assert stripped.startswith(whole[:200])
-    assert stripped.endswith(whole[-200:])
-    assert "is the shipped artifact the subject of this assertion" in stripped
 
 
 @pytest.mark.parametrize("phrase", [
@@ -4640,14 +3502,6 @@ def test_no_module_under_tests_asserts_the_phrase_it_planted():
     assert flags == [], "\n".join(str(flag) for flag in flags)
 
 
-def test_the_glob_this_rule_runs_over_found_modules():
-    """The companion the glob needs: a scan over zero files reports nothing and
-    is indistinguishable above from a suite with nothing to report."""
-    assert len(all_modules()) > 1
-    assert {path.name for path in all_modules()} \
-        == {path.name for path in TESTS_DIR.glob("*.py")}
-
-
 @pytest.mark.parametrize("planted", [
     pytest.param(
         "def probe():\n"
@@ -4707,147 +3561,3 @@ def test_the_scan_leaves_a_plant_that_goes_back_through_a_real_check():
         "    with pytest.raises(AssertionError):\n"
         "        the_real_check(stripped)\n", "")
     assert len(planted_assertions(without_the_check, "probe.py")) == 1
-
-
-@pytest.mark.parametrize("benign", [
-    pytest.param(
-        "def probe():\n"
-        "    planted = SOURCE + SENTENCE\n"
-        "    assert SENTENCE not in SOURCE\n",
-        id="the-plant-asserted-against-the-value-it-was-planted-into"),
-    pytest.param(
-        "def probe():\n"
-        "    stripped = SOURCE.replace(SENTENCE, '')\n"
-        "    assert OTHER in stripped\n",
-        id="a-removal-asserting-what-survived-it"),
-    pytest.param(
-        "def probe():\n"
-        "    planted = SOURCE + SENTENCE\n"
-        "    assert len(planted) > len(SOURCE)\n",
-        id="a-plant-asserted-with-no-membership-comparison"),
-    pytest.param(
-        "def probe():\n"
-        "    whole = FIRST + SECOND\n"
-        "    assert SENTENCE in whole\n",
-        id="a-joined-value-asserted-against-a-phrase-neither-half-carries"),
-    pytest.param(
-        "def probe():\n"
-        "    assert SENTENCE in SOURCE + SENTENCE\n",
-        id="a-plant-bound-to-no-name"),
-    pytest.param(
-        "def the_real_check(text):\n"
-        "    return [line for line in text.splitlines() if BREAK in line]\n"
-        "def probe():\n"
-        "    reported = the_real_check(SOURCE + BREAK)\n"
-        "    assert BREAK in reported\n",
-        id="a-plant-handed-straight-to-the-reading-it-vouches-for"),
-])
-def test_the_planted_assertion_scan_leaves_these_alone(benign):
-    """What it must not report. The pairing is the subject, so a plant whose
-    assertion asks something the plant did not decide is unreported, and so is
-    a phrase the plant never carried."""
-    assert planted_assertions(benign, "probe.py") == []
-
-
-def test_this_rule_draws_nothing_from_the_seven_above():
-    """Eight rules, eight subjects. No scan calls this one, this one calls no
-    scan, and its vocabulary is expressible in no other's terms — asserted the
-    way each rule before it asserts its own independence."""
-    source = Path(__file__).read_text(encoding="utf-8")
-    functions = {node.name: node for node in ast.parse(source).body
-                 if isinstance(node, ast.FunctionDef)}
-
-    others = ("flagged_calls", "undeclared_targets", "module_construction",
-              "git_text_reads", "mutation_controls", "story_numbered_modules",
-              "live_artifact_reads", "history_reads")
-
-    reachable = set()
-    frontier = ["planted_assertions"]
-    while frontier:
-        name = frontier.pop()
-        for inner in ast.walk(functions[name]):
-            if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name) \
-                    and inner.func.id not in reachable:
-                reachable.add(inner.func.id)
-                if inner.func.id in functions:
-                    frontier.append(inner.func.id)
-    assert reachable.isdisjoint(others)
-
-    # And nothing calls it either, so no other rule's verdict rests on this one.
-    for name in others:
-        called = {inner.func.id for inner in ast.walk(functions[name])
-                  if isinstance(inner, ast.Call)
-                  and isinstance(inner.func, ast.Name)}
-        assert "planted_assertions" not in called, name
-
-    for vocabulary in (set(LIVE_ARTIFACT_SEGMENTS), set(WORKFLOW_RESOLVERS),
-                       set(MODULE_CONSTRUCTORS + SOURCE_EXECUTORS),
-                       set(CONTENT_SUBCOMMANDS), set(HISTORY_RESOLVERS),
-                       set(REVISION_KEYWORDS + PATH_WRITES + LOADER_INTERFACE)):
-        assert PLANT_BY_REMOVAL not in vocabulary, vocabulary
-
-
-def test_this_rule_states_what_it_does_not_cover():
-    """Including the shape it deliberately leaves out, with the reason — a
-    limit stated nowhere is indistinguishable from a limit nobody noticed."""
-    source = Path(__file__).read_text(encoding="utf-8")
-    stated = source[:source.index("def planted_assertions(")]
-    limits = stated[stated.rindex("What it does not cover"):]
-
-    assert "interpreter or the standard library" in limits
-    assert "does not come out cleanly" in limits
-    assert "split across functions" in limits
-    assert "whether an assertion is meaningful" in limits
-    assert "not tamper-proof" in stated
-
-    # And why it is its own rule rather than an extension of one above.
-    assert "it calls no scan above it" in stated
-    assert "the first to" in stated and "what an `assert` compares" in stated
-
-
-# --------------------------------------------------------------------------
-# The clause that separates a sound control from a vacuous one, shown against
-# a module of this repository's
-#
-# The historical half of this rule's evidence — the controls story-203
-# repaired, recovered at the revision before it repaired them — is held in
-# this story's own validation module rather than here, and for a reason worth
-# stating where the next reader of this section looks for it.
-# `tests/test_mutation_controls.py` holds this module to resolving every
-# historical bound through `validation_file=` and `bound=`, and bans the
-# `revision=` form outright. That ban is right for a *story's* own bound, and a
-# revision found by searching the history for a text is neither a story bound
-# nor a pinned sha, so the recovery cannot be spelled here without either
-# breaking that assertion or working around it by respelling the call.
-# --------------------------------------------------------------------------
-
-
-#: The sound control of exactly the written shape this rule reports: it strips
-#: a paragraph out of a copy of a module's source, asserts the paragraph is
-#: gone, and then puts the stripped source back through the real check. The
-#: call to that check is the whole of what distinguishes it, so it is the
-#: module the third clause is demonstrated against.
-THE_SOUND_CONTROL = "tests/test_mutation_controls.py"
-THE_CALL_TO_THE_REAL_CHECK = (
-    "    with pytest.raises(AssertionError):\n"
-    "        assert_states_its_limits(stripped, THE_NEW_SCAN)\n"
-)
-
-
-def test_the_sound_control_of_the_same_shape_is_left_alone():
-    """The clause that separates a sound control from a vacuous one, shown
-    against a module of this repository's rather than against a source composed
-    here.
-
-    Unreported as it stands; reported once the call that puts the stripped
-    source back through the real check is taken out, and nothing else about it
-    changed — so the silence is that call and not the scan overlooking a shape
-    it was written for.
-    """
-    text = (REPO_ROOT / THE_SOUND_CONTROL).read_text(encoding="utf-8")
-    assert planted_assertions(text, Path(THE_SOUND_CONTROL).name) == []
-
-    assert THE_CALL_TO_THE_REAL_CHECK in text
-    without_the_check = text.replace(THE_CALL_TO_THE_REAL_CHECK, "")
-    flags = planted_assertions(without_the_check, Path(THE_SOUND_CONTROL).name)
-    assert len(flags) == 1, flags

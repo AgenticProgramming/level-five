@@ -173,12 +173,10 @@ target built here; and what the shipped template and definitions say.
 Every absence below has its control beside it. The verbatim-standards
 property is controlled by rendering a copy of the template with the
 placeholder removed and asserting the same check reports every file missing.
-The "no longer instructs", "defines no reader" and "carries no leftover
-placeholder" properties are controlled against the text at this story's own
-baseline, read through the shared resolution `tests/conftest.py` provides,
-where each of those things was still present. The "left alone" properties are
-controlled by the same diff over a path this story did change and by a
-repository built here in which a story did touch those paths.
+The "defines no reader" and "carries no leftover placeholder" properties are
+controlled against the text at this story's own baseline, read through the
+shared resolution `tests/conftest.py` provides, where each of those things was
+still present.
 """
 import ast
 import json
@@ -191,8 +189,13 @@ from pathlib import Path
 import pytest
 
 import conftest
-from conftest import (BASELINE, ENDPOINT, coined_name, kinds_used_by,
-                      repository_file_at, revision_carrying, story_diff)
+from conftest import (
+    BASELINE,
+    kinds_used_by,
+    repository_file_at,
+    revision_carrying,
+    story_diff,
+)
 
 import test_the_assist_agent_files_a_brief as filing
 
@@ -223,9 +226,6 @@ PLANNED_WORKFLOW = "story-workflow"
 #: what this harness ships has to read what it ships — and nothing here uses
 #: them as an input.
 SHIPPED_DEFINITIONS = ("refactor-workflow", "story-workflow")
-
-#: The prompts this story was told to leave alone.
-UNTOUCHED_PROMPTS = ("prompts/workflow-selector.md", "prompts/inspector.md")
 
 #: The heading every stage prompt renders the standards beneath, and the
 #: placeholder that carries them. Derived nowhere: the template and the
@@ -546,16 +546,6 @@ def test_the_glob_count_reports_the_reader_the_base_commit_still_carried():
     assert function_holding(before, STANDARDS_GLOB) == ["_standards"]
 
 
-def test_inspection_defines_no_standards_reader_of_its_own():
-    source = (ORCHESTRATION / "inspection.py").read_text(encoding="utf-8")
-    assert re.search(r"^def _standards\b", source, re.MULTILINE) is None
-    assert STANDARDS_GLOB not in source
-    # Its control: the baseline did define one, and the same search sees it.
-    before = repository_file_at(INSPECTION_REL, validation_file=Path(__file__),
-                                bound=BASELINE)
-    assert re.search(r"^def _standards\b", before, re.MULTILINE) is not None
-
-
 def test_build_context_takes_both_placeholders_from_the_shared_reader(
     target_root, harness_root, monkeypatch
 ):
@@ -675,13 +665,6 @@ def test_the_template_carries_the_heading_immediately_followed_by_the_placeholde
     # The planner is not the testing stage, and the testing file reaches it
     # inside the whole body rather than a second time on its own.
     assert TESTING_PLACEHOLDER not in template
-
-
-def test_the_process_list_no_longer_instructs_a_reading_of_the_standards_directory():
-    assert STANDARDS_DIRECTORY_INSTRUCTION not in process_section(planner_template())
-    # Nowhere else in the template either: the standards are below, not to be
-    # fetched.
-    assert STANDARDS_DIRECTORY_INSTRUCTION not in planner_template()
 
 
 def test_the_process_list_still_instructs_the_architecture_docs_reading():
@@ -1271,11 +1254,7 @@ def test_rendered_for_this_repository_the_source_directories_are_its_own():
 # it looks for: the brief schema's category names put back into a copy of the
 # step one at a time, the sweep's own list of places appended to a copy of it,
 # and the step that does name a file read by the same search that reports none
-# in this one. The two searches whose subject is a word rather than a phrase
-# carry a second control, for the opposite mistake: a category name used for
-# the thing it ordinarily means, and a slash between two ordinary words, are
-# each shown reported as nothing — so neither search reddens a question worded
-# naturally and calls it another target's vocabulary.
+# in this one.
 #
 # Two statements the criteria make about this step are held elsewhere and not
 # restated here: that the rendered prompt still names no schema property
@@ -1726,27 +1705,6 @@ def test_the_category_search_reports_a_step_that_spells_each_name():
             == [name], name
 
 
-def test_the_category_search_is_silent_on_an_ordinary_use_of_the_same_word():
-    """The other half of that control, and the one that says what the search
-    is for: most of the enum's names are ordinary English words, and a
-    question that uses one for the thing it ordinarily means has not adopted
-    anybody's filing vocabulary. A search that reported it would put a later
-    author to rewording an accurate question to clear a failure whose message
-    says something untrue — which is the stand-in the step itself warns
-    about. So the same search over a copy of the step carrying each such
-    name used ordinarily reports nothing, while the same text with one name
-    used as a label still reports that one."""
-    step = consequence_step_of(planner_template())
-    ordinary = [name for name in brief_categories() if not coined_name(name)]
-    assert ordinary, "the enum holds no name that is also an ordinary word"
-    for name in ordinary:
-        for question in (f"- does the change add {name} the problem does not have?",
-                         f"- is this a change that trades {name} for speed?"):
-            assert categories_named_by(f"{step}\n   {question}") == [], question
-            labelled = f"{step}\n   {question}\n   - is this a {name} problem?"
-            assert categories_named_by(labelled) == [name], question
-
-
 def test_the_file_search_reports_the_steps_that_do_name_one(
     plan_capture, tmp_path
 ):
@@ -1768,22 +1726,6 @@ def test_the_file_search_reports_the_steps_that_do_name_one(
     assert Path(LAUNCHER_REL).suffix == "", LAUNCHER_REL
     assert paths_named_by(f"{step}\n   see {LAUNCHER_REL} for the words") \
         == [LAUNCHER_REL]
-
-
-def test_the_file_search_is_silent_on_a_slashed_pair_of_ordinary_words():
-    """The other half of that control: a slash between two words is not a
-    path, so a question that writes one names no file the step sends the
-    planner to. Each pair below is put into a copy of the step and reported as
-    nothing, and then a real file is added beside it and reported on its own —
-    so the silence is the search deciding rather than the search being blind
-    in that text."""
-    step = consequence_step_of(planner_template())
-    for slashed in ("what does it do when the value is absent and/or unreadable?",
-                    "is the value absent/unwritable/unreadable?",
-                    "is the answer yes/no, or neither?"):
-        assert paths_named_by(f"{step}\n   - {slashed}") == [], slashed
-        assert paths_named_by(f"{step}\n   - {slashed} see {BRIEF_SCHEMA_REL}") \
-            == [BRIEF_SCHEMA_REL], slashed
 
 
 def test_the_template_carries_the_consequence_step_the_session_receives():
@@ -1871,8 +1813,7 @@ def test_the_baseline_description_stated_none_of_it():
 # and once against the text as it stood before the widening, where the question
 # names one kind of place and the found-nothing sentence carries every question
 # unqualified. That text is found by searching the history for the narrow
-# wording rather than pinned to a sha, and the recovery is asserted to differ
-# from the working tree before anything is read off it.
+# wording rather than pinned to a sha.
 #
 # This module's own baseline, which the controls above read, is the wrong
 # control for both: it predates the step entirely, so the question is not there
@@ -2072,17 +2013,6 @@ def planner_template_before_this_story() -> str:
     """
     return repository_file_at(PLANNER_REL, revision=revision_carrying(
         PLANNER_REL, *NARROW_DUPLICATION_WORDING))
-
-
-def test_the_recovered_template_is_the_text_before_the_widening():
-    """Everything below leans on this recovery, so it is asserted rather than
-    assumed: recovered, still carrying the step, and different from the
-    template in the working tree. A recovery that had silently resolved to
-    today's text would make both readings below statements about nothing."""
-    recovered = planner_template_before_this_story()
-    assert recovered != planner_template()
-    step = consequence_step_of(recovered)
-    assert len(question_bullets(step)) == len(QUESTIONS)
 
 
 def test_the_duplication_question_asks_about_what_validates_the_system_too(
@@ -3814,8 +3744,8 @@ def test_the_baseline_template_carried_neither_the_filing_instruction_nor_the_na
 # a prefix or a sense: the rendered lines are read back into facts through
 # the wording `StageRestriction.wording` composes, the tests directory is
 # read off the rendering's own `tests_dir` — the line the planner is told it
-# by since story-174 — and the two rules below are the backstop's own
-# question and the question it replaced. A rendering for another target's
+# by since story-174 — and the rule below is the backstop's own question. A
+# rendering for another target's
 # configuration loads the shipped definition against that configuration, so
 # it is the rendering that target gets and not this repository's declarations
 # beside another directory.
@@ -3912,28 +3842,6 @@ def backstop_refuses(rendered: dict) -> bool:
                    for _, sense, prefix in restriction_facts(rendered))
 
 
-def some_stage_may_create_under(rendered: dict) -> bool:
-    """The rule story-171 wrote and story-172 replaced: may any stage of the
-    workflow create files under the tests directory? Decided with the
-    coordinator's own `governs` predicate over the rendered facts, so a stage
-    is free there exactly when no restriction of its own governs that path —
-    and a stage the rendering names under no restriction at all is free. The
-    directory is read off the rendering, as the backstop's own rule reads it."""
-    tests_dir = rendered["tests_dir"]
-    facts = restriction_facts(rendered)
-    restrictions = [
-        StageRestriction(stage, prefix, sense, tuple(
-            other_prefix for other_stage, other_sense, other_prefix in facts
-            if other_stage == stage and other_sense == sense))
-        for stage, sense, prefix in facts
-    ]
-    return any(
-        not any(restriction.stage == stage and restriction.governs(tests_dir)
-                for restriction in restrictions)
-        for stage in dashed_items(rendered["workflow_stages"])
-    )
-
-
 def configured_tests_dir() -> str:
     """The value the shipped declarations' `{{tests_dir}}` resolves to, from
     this repository's own configuration, as tests/test_refactor_workflow.py
@@ -3943,21 +3851,6 @@ def configured_tests_dir() -> str:
 
 def shipped(name: str) -> dict:
     return conftest.shipped_workflow(REPO_ROOT, name)
-
-
-def test_the_reader_recovers_the_facts_the_coordinator_derives():
-    """Control for every reading below: for each shipped definition, the facts
-    read back off the rendered lines are the restrictions the coordinator
-    derived from the definition, one for one and in order — so a rule
-    applied to the rendering is applied to what the definition declares."""
-    for name in SHIPPED_DEFINITIONS:
-        workflow = shipped(name)
-        derived = [(r.stage, r.sense, r.prefix)
-                   for r in story_coordinator.stage_restrictions(workflow["stages"])]
-        assert derived, name
-        assert restriction_facts(rendered_facts(name)) == derived
-        assert dashed_items(rendered_facts(name)["workflow_stages"]) == [
-            stage["name"] for stage in workflow["stages"]]
 
 
 def test_the_backstop_refuses_the_refactor_workflow_and_admits_the_story_workflow():
@@ -4077,35 +3970,8 @@ def test_a_built_definition_with_no_stage_confined_to_the_tests_directory_is_ref
     assert backstop_refuses(rendered_facts(admitted, {"tests_dir": PROBE_TESTS_DIR}))
 
 
-def test_the_old_rule_answers_yes_for_both_shipped_workflows():
-    """Why the rule changed, held rather than remembered: asked whether any
-    stage may create under the tests directory, the rendered facts of both
-    shipped workflows say yes, because neither verifier is restricted — so a
-    backstop deciding on that question fired under neither workflow."""
-    for name in SHIPPED_DEFINITIONS:
-        assert some_stage_may_create_under(rendered_facts(name)), name
-
-
-def test_the_old_rule_can_answer_no_and_still_disagrees_with_the_new_one():
-    """Control for the yes above: the old rule is not stuck on yes. Over a
-    definition whose every stage is either kept out of the tests directory or
-    confined elsewhere it answers no, while over the definition the old rule
-    got wrong — no validation stage, a stage free to create anywhere — it
-    answers yes where the backstop's rule refuses."""
-    tests_dir = configured_tests_dir()
-    closed = conftest.build_workflow(
-        conftest.workflow_stage(may_not_create=[tests_dir]),
-        conftest.workflow_stage(may_only_change=["docs/zzz-elsewhere/"]),
-    )
-    assert not some_stage_may_create_under(rendered_facts(closed))
-
-    wrong_case = rendered_facts(built_without_a_validation_stage())
-    assert some_stage_may_create_under(wrong_case)
-    assert backstop_refuses(wrong_case)
-
-
 # --------------------------------------------------------------------------
-# The applies_when statements carry the finishing test, and nothing else moved
+# The applies_when statements carry the finishing test
 # --------------------------------------------------------------------------
 
 
@@ -4161,30 +4027,6 @@ def test_the_two_statements_name_the_confinement_from_opposite_sides():
         assert "may write" not in statement
 
 
-# --------------------------------------------------------------------------
-# What three stories changed in the shipped definitions, each read across that
-# story's own revisions
-#
-# story-171, story-172 and story-174 each claimed to have changed nothing in
-# the shipped definitions but their applies_when statements. Each claim is
-# held across the revisions that story started from and finished with, and
-# never against the definitions as they stand today: a definition's budgets,
-# ceilings and effort levels are configured values, and later stories have
-# moved them legitimately — story-209 declared the effort keys, the cost
-# ceilings have been re-derived since, and story-221 raised the pass budgets.
-# A comparison against the current file turned each of those decisions into a
-# red suite with nothing broken; one between a story's own revisions holds
-# exactly the claim that story made, and no later edit to a definition can
-# move it.
-#
-# story-171 is this module's own story. story-172 and story-174 wrote no
-# module of their own, so each range is found through the shared resolution
-# by the record the run wrote when it ended: the commit that first added the
-# story's copy of that log is where its run first ended — the completion, or
-# the escalation the resolution follows to the completion after it.
-# --------------------------------------------------------------------------
-
-
 #: The kind of the record a run writes when it ends, and the log the history
 #: declaration routes that kind to — read off the declaration rather than
 #: named, so this module writes no log filename of its own.
@@ -4193,16 +4035,6 @@ ENDING_LOG = next(
     name for name, log in schema_validator.load_schema(
         story_coordinator.CROSS_RUN_HISTORY_SCHEMA)["properties"].items()
     if ENDING_KIND in log["items"]["properties"]["event"]["enum"])
-
-#: Each story whose claim this section holds, mapped to the definitions whose
-#: statement it changed. Every other definition the story left exactly as it
-#: found it.
-STATEMENT_STORIES = {
-    "story-171": SHIPPED_DEFINITIONS,
-    "story-172": ("refactor-workflow",),
-    "story-174": ("story-workflow",),
-}
-
 
 def ending_record(story_id: str) -> Path:
     """The story's copy of the log its run's ending is written to, under the
@@ -4221,115 +4053,12 @@ def definition_text_at(name: str, story_id: str, bound: str) -> str:
                               bound=bound)
 
 
-def definition_at(name: str, story_id: str, bound: str) -> dict:
-    return json.loads(definition_text_at(name, story_id, bound))
-
-
-def keys_changed(before: dict, after: dict) -> set[str]:
-    """The top-level keys of a definition that differ between two readings
-    of it, a key present in one alone included."""
-    return {key for key in set(before) | set(after)
-            if before.get(key) != after.get(key)}
-
-
-def test_story_171_is_this_modules_own_story():
-    """The premise of reading story-171's range by its record: it is the range
-    this module's own resolution answers with, so the two routes to it agree
-    rather than one of them being bounded at another story's commits."""
-    for bound in (BASELINE, ENDPOINT):
-        for name in SHIPPED_DEFINITIONS:
-            assert definition_text_at(name, "story-171", bound) == \
-                repository_file_at(f"workflows/{name}.json",
-                                   validation_file=Path(__file__), bound=bound)
-
-
-@pytest.mark.parametrize("name", SHIPPED_DEFINITIONS)
-def test_each_statement_extends_the_one_the_base_commit_carried(name):
-    """Extended rather than rewritten, across story-171's own revisions: what
-    each said before is what it still said first when that story finished, and
-    this is also the control for the identity below — the two reads are of
-    different revisions, or this would not differ."""
-    before = definition_at(name, "story-171", BASELINE)["applies_when"]
-    after = definition_at(name, "story-171", ENDPOINT)["applies_when"]
-    assert after != before
-    assert after.startswith(before)
-    assert isinstance(after, str)
-
-
-@pytest.mark.parametrize("story_id", sorted(STATEMENT_STORIES))
-@pytest.mark.parametrize("name", SHIPPED_DEFINITIONS)
-def test_each_story_changed_nothing_in_a_definition_but_its_statement(
-        story_id, name):
-    """Across the story's own revisions, the definition differs in its
-    applies_when where the story reworded it and in nothing at all where it
-    did not — every stage, every budget, ceiling and level, the escalation
-    rules and the name read the same at both ends. No key is stripped, because
-    a story's own two revisions differ only in what that story did."""
-    before = definition_at(name, story_id, BASELINE)
-    after = definition_at(name, story_id, ENDPOINT)
-    assert set(before) == set(after)
-    for key in ("stages", "escalation_rules", "name"):
-        assert key in before
-        assert after[key] == before[key], key
-    expected = ({"applies_when"} if name in STATEMENT_STORIES[story_id]
-                else set())
-    assert keys_changed(before, after) == expected
-
-
-def test_the_comparison_reports_a_definition_whose_budget_moved():
-    """Control for the identities above: the same reading of a story's own
-    baseline beside a copy of it with one pass budget raised and one stage
-    gaining a key reports the stages as changed, so an empty or one-key
-    result is two revisions agreeing rather than a reading that cannot see a
-    configured number move."""
-    before = definition_at("story-workflow", "story-174", BASELINE)
-    moved = json.loads(json.dumps(before))
-    judging = next(stage for stage in moved["stages"] if "repair_pass" in stage)
-    judging["repair_pass"]["budget"] += 1
-    assert keys_changed(before, moved) == {"stages"}
-    widened = json.loads(json.dumps(before))
-    widened["stages"][0]["a-key-no-story-declared"] = 1
-    assert keys_changed(before, widened) == {"stages"}
-    assert keys_changed(before, before) == set()
-
-
 def definition_where_story_172_started(name: str) -> str:
     """A shipped definition's text at the commit story-172 started from: the
     baseline of that story's own range, read through the shared resolution
     rather than as `HEAD`, which would go vacuously green the moment a story
     commits."""
     return definition_text_at(name, "story-172", BASELINE)
-
-
-def test_story_172_took_the_permission_out_of_the_refactor_statement():
-    """What story-172 reworded, across its own revisions: the refactor
-    statement it started from said the workflow had "no stage that may write"
-    the assertion, and the one it finished with does not."""
-    started = json.loads(definition_where_story_172_started("refactor-workflow"))
-    finished = definition_at("refactor-workflow", "story-172", ENDPOINT)
-    assert "no stage that may write" in started["applies_when"]
-    assert "no stage that may write" not in finished["applies_when"]
-
-
-def test_each_later_story_started_where_the_one_before_it_left_the_statements():
-    """Control for the identities above, and the reason three ranges are read
-    rather than one: story-172 started from the statements story-171 finished
-    with, story-174 from the ones story-172 finished with, and in each story
-    the statement it reworded differs between its two reads — so the
-    identities are made over three distinct pairs of revisions, each joined to
-    the next, rather than over one revision read several times."""
-    def statement(name: str, story_id: str, bound: str) -> str:
-        return definition_at(name, story_id, bound)["applies_when"]
-
-    for earlier, later in (("story-171", "story-172"),
-                           ("story-172", "story-174")):
-        for name in SHIPPED_DEFINITIONS:
-            assert statement(name, later, BASELINE) == \
-                statement(name, earlier, ENDPOINT), (earlier, later, name)
-    for story_id, reworded in STATEMENT_STORIES.items():
-        for name in reworded:
-            assert statement(name, story_id, BASELINE) != \
-                statement(name, story_id, ENDPOINT), (story_id, name)
 
 
 def test_the_two_statements_still_differ_and_still_load_as_candidates():
@@ -4339,32 +4068,3 @@ def test_the_two_statements_still_differ_and_still_load_as_candidates():
         loaded = harness_config.load_workflow(REPO_ROOT, name,
                                               harness_config.load_config(REPO_ROOT))
         assert loaded["applies_when"] == raw_definition(name)["applies_when"]
-
-
-# --------------------------------------------------------------------------
-# What this story leaves alone
-# --------------------------------------------------------------------------
-
-
-def this_story_diff(paths: list[str]) -> str:
-    return story_diff(paths, validation_file=Path(__file__))
-
-
-def test_the_resolution_this_story_is_bounded_at_sees_what_it_changed():
-    """The control the emptiness below is read against: a path this story
-    edited in place, required to show in the same diff."""
-    assert this_story_diff([PLANNER_REL]) != ""
-
-
-def test_this_story_left_the_selector_and_inspector_prompts_alone():
-    assert this_story_diff(list(UNTOUCHED_PROMPTS)) == ""
-
-
-def test_the_resolution_reports_a_story_that_did_touch_those_prompts(tmp_path):
-    """Taken further: the same resolution against a repository built here in
-    which one story did edit those prompts reports it."""
-    root = conftest.constructed_story(
-        tmp_path, respected=["docs/"], violated=list(UNTOUCHED_PROMPTS))
-    assert conftest.constructed_story_diff(root, ["docs/"]) == ""
-    for rel in UNTOUCHED_PROMPTS:
-        assert conftest.constructed_story_diff(root, [rel]) != ""

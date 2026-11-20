@@ -18,8 +18,8 @@ repository ships is the one story-081 established:
 
   * **the behaviour** — a stage record naming a path beneath a blocked stories
     directory escalates the run and the summary names the path; the same
-    record without the prefix completes; the predicate discriminates in both
-    directions — runs against the workflow this module builds and the rule set
+    record without the prefix completes — runs against the workflow this
+    module builds and the rule set
     it declares. What is asserted is that a blocked stories prefix works, not
     that this repository happens to declare one, so relocating or renaming
     anything this repository deploys leaves these assertions pointed where
@@ -97,6 +97,11 @@ WRITING, VALIDATING, DOCUMENTING, VERIFYING = STAGE_NAMES
 #: this module being edited.
 RECORDING_STAGES = [stage["name"] for stage in WORKFLOW["stages"]
                     if "changed_files" in stage]
+# More than one, so the escalation is shown to hold for whichever stage records
+# the path rather than for the one stage a shrunken parametrization would keep.
+assert len(RECORDING_STAGES) > 1, (
+    f"only {RECORDING_STAGES} of the built workflow declare a changed-files "
+    "record")
 
 PASS = {"status": "passed", "blocking_issues": [], "unverified": [],
         "retry_recommended": False}
@@ -280,37 +285,6 @@ def matches_any(path: str, blocked: list[str]) -> bool:
     return any(path.startswith(prefix) for prefix in blocked)
 
 
-def test_the_blocked_prefix_is_the_one_the_fixture_rules_declare(fixture_rules,
-                                                                 stories_prefix):
-    """The predicate the escalations above rest on, exercised in both
-    directions against the declaration this module itself carries.
-
-    Beneath the prefix matches; outside it does not. Without the second half
-    an escalation could be a list that matches everything, and without the
-    first a control could be a list that matches nothing.
-    """
-    blocked = fixture_rules["blocked_paths"]
-    assert stories_prefix in blocked
-    assert matches_any(stories_prefix + "story-001.yaml", blocked)
-    assert not matches_any(UNBLOCKED_PATH, blocked)
-
-
-def test_the_covered_stages_are_the_workflow_stages_that_declare_a_record():
-    """What the parametrization above covers, and what it therefore leaves
-    uncovered.
-
-    Two claims the parametrized cases cannot make about themselves: that they
-    run for more than one stage — a single-stage sweep would satisfy the
-    escalation assertion while saying nothing about "every stage" — and that
-    the workflow holds a stage they skip, which is what makes the selection a
-    selection rather than the whole stage list under another name.
-    """
-    assert len(RECORDING_STAGES) > 1
-    skipped = [name for name in STAGE_NAMES if name not in RECORDING_STAGES]
-    assert skipped == [VERIFYING]
-    assert "changed_files" not in WORKFLOW["stages"][STAGE_NAMES.index(VERIFYING)]
-
-
 # --------------------------------------------------------------------------
 # The deployment, read out of what this repository ships
 # --------------------------------------------------------------------------
@@ -329,11 +303,10 @@ def test_this_repository_blocks_the_story_directory_to_every_stage():
     one holds the half they cannot: that this repository's own
     `rules/execution-rules.json` carries the entry, so a stage of a real run
     cannot edit the story that governs it. Drop the entry and it fails here,
-    along with the literal anchor in `tests/test_planner_injection.py` that
-    pins the shipped `blocked_paths` list and the resolved-path assertion
-    below — and no behavioural case, which is the point of the division: the
-    escalation, its control and the predicate run against this module's own
-    rule set and say nothing about what this repository declares.
+    along with the resolved-path assertion below — and no behavioural case,
+    which is the point of the division: the escalation, its control and the
+    predicate run against this module's own rule set and say nothing about
+    what this repository declares.
 
     The entry is spelled as the directory this repository configures its
     stories at, so the assertion is that *this deployment's* story directory

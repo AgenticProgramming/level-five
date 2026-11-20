@@ -82,9 +82,10 @@ The subjects, in the order the criteria state them:
     words in the marker beside it — with a run in which the verdict *did*
     decline the finding as the control.
 
-  * **the shipped texts** that stated the superseded rule: the two coordinator
-    docstrings, the two schema descriptions of the field that carries the count,
-    and the two spent-allowance test docstrings.
+  * **the shipped texts** that stated the superseded rule: the coordinator
+    docstrings and the schema descriptions of the field that carries the count,
+    each held to saying where the durable record is and that the finding is
+    filed.
 
 Every absence asserted here is demonstrated to be able to fail:
 
@@ -109,21 +110,7 @@ Every absence asserted here is demonstrated to be able to fail:
     verdict made routable, where every one of those is written;
   * "the account of a resumed run names neither reading the interrupted entry
     superseded" sits beside that entry's final attempt, which the same reading
-    finds in the account and in what the filing was offered;
-  * "no shipped text still says the event stream is the whole of what becomes of
-    an abandoned finding" sits beside each of those same texts with the sentence
-    planted back into it, which the same reading reports — and beside two
-    accurate sentences carrying one half of that claim each, which the same
-    reading does not report, so the silence is the claim being absent rather
-    than a phrase this repository happens not to have written lately;
-  * and that same silence is held to two things the reading promises about how
-    it reads. A sentence ends however it ends, shown against the cut that ended
-    one only where a full stop is followed by a space: that cut reports the
-    arrangement a contract puts two of its own accurate descriptions in, and
-    the reading does not. And the claim is found however its halves are
-    spelled, shown against the match that did not fold case: the same claim
-    written with its second half opening the sentence is reported now and was
-    reported nowhere before.
+    finds in the account and in what the filing was offered.
 
 Nothing here reaches a model: the sibling module's guard on
 `agent_runner.run_agent` is installed for every test here too, and every run
@@ -141,9 +128,8 @@ repository deploys is `tests/test_shipped_workflow_is_valid.py`'s subject.
 
 `.harness/docs/ARCHITECTURE.md` is not asserted on: this story's plan assigns
 its two passages to the documenter, the stage that runs after this one. The
-sweep below therefore reads `orchestration/` and `schemas/`, and the two test
-docstrings this story names, which are all in the tree by the end of this
-stage's turn.
+texts read below are in `orchestration/` and `schemas/`, which are in the tree
+by the end of this stage's turn.
 """
 from __future__ import annotations
 
@@ -169,7 +155,6 @@ from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures 
 )
 
 REPO_ROOT = conftest.HARNESS_ROOT
-TESTS_DIR = REPO_ROOT / "tests"
 
 STORY_ID = inspected.STORY_ID
 
@@ -189,9 +174,11 @@ ABANDONED = "abandoned"
 #: between the two pass blocks failing, each pass meeting its spent allowance,
 #: the correction pass routing, and a verdict being recorded as passed, which is
 #: what says the two spent allowances were met on one verdict rather than on
-#: two. Each is held against the execution history's own enum in the premise
-#: test, so a renamed kind fails there rather than leaving a reading that
-#: quietly matches nothing.
+#: two. Each of the others is asserted present in some run below, so a renamed
+#: one fails that reading; the last is only ever asserted absent, so it is held
+#: against the execution history's own enum where that schema is loaded, and a
+#: renamed kind fails there rather than leaving a reading that quietly matches
+#: nothing.
 CLEAN_CLONE_FAILED = "clean-clone-failed"
 REPAIR_RECORDED = "repair-pass-recorded"
 CORRECTION_RECORDED = "correction-pass-recorded"
@@ -267,21 +254,17 @@ def with_a_clean_clone_check(definition: dict) -> dict:
 
 CHECKED_WORKFLOW = with_a_clean_clone_check(WORKFLOW)
 
-#: The stage the definition declares the inspection and both passes on, and the
-#: artifact the inspection writes, both found through the coordinator's own
-#: readers rather than by position.
-DECLARATION = story_coordinator.inspection_declaration(WORKFLOW["stages"])
-FINDINGS_ARTIFACT = DECLARATION["result"]
 JUDGING_STAGE = next(stage for stage in WORKFLOW["stages"]
                      if stage.get("inspection"))
-#: The categories a finding of either kind may name, read off the definition
-#: rather than written, so what counts as routable here is what the coordinator
-#: routes on.
-ROUTES = JUDGING_STAGE["on_failure"]["retry_routing"]
 RETRY_CATEGORY = inspected.RETRY_CATEGORY
 
 CROSS_RUN_SCHEMA = schema_validator.load_schema("cross-run-history")
 HISTORY_SCHEMA = schema_validator.load_schema("execution-history")
+
+# The one-verdict run below is read for the absence of this kind, which a kind
+# no run can write would satisfy on every history.
+assert VERIFICATION_PASSED in \
+    HISTORY_SCHEMA["items"]["properties"]["event"]["enum"], VERIFICATION_PASSED
 
 
 @pytest.fixture
@@ -297,55 +280,6 @@ def harness(tmp_path) -> Path:
 def target(tmp_path) -> Path:
     return inspected.build_target(tmp_path / "account-target",
                                   workflow=WORKFLOW["name"])
-
-
-def test_the_definition_declares_the_inspection_and_both_allowances_together():
-    """The premise every run below rests on. The inspection, the correction
-    pass and the repair pass are declared on one stage, so one verdict can both
-    name a routed finding and meet a spent allowance; each allowance is one, so
-    one pass spends it; and the repair pass has the retry table its findings'
-    categories resolve against."""
-    assert FINDINGS_ARTIFACT == inspected.FINDINGS_ARTIFACT
-    assert JUDGING_STAGE["name"] == inspected.JUDGING
-    assert JUDGING_STAGE["correction_pass"]["budget"] == ALLOWANCE
-    assert JUDGING_STAGE["repair_pass"]["budget"] == ALLOWANCE
-    assert JUDGING_STAGE["repair_pass"]["result"] == REPAIR_ARTIFACT
-    assert RETRY_CATEGORY in JUDGING_STAGE["on_failure"]["retry_routing"]
-    # And the shipped pre-flight accepts it, so a run refused for the
-    # definition's shape could not be mistaken for one of the cases below.
-    assert story_coordinator.repair_pass_problems(WORKFLOW["stages"]) == []
-    assert story_coordinator.correction_pass_problems(WORKFLOW["stages"]) == []
-
-
-def test_the_checked_definition_is_the_same_one_with_a_check_between_them():
-    """The premise the pair about a pass the run never reached rests on: the
-    check is declared on the same stage as both allowances, so it really does
-    sit between the two blocks, and its failure routes somewhere the definition
-    declares. Everything else is the definition above, so the two runs differ
-    in the check and in nothing else."""
-    checked = next(stage for stage in CHECKED_WORKFLOW["stages"]
-                   if stage.get("inspection"))
-    assert checked["name"] == JUDGING_STAGE["name"]
-    assert checked["clean_clone"]["retry_stage"] == \
-        CHECKED_WORKFLOW["stages"][0]["name"]
-    assert story_coordinator.repair_pass_problems(
-        CHECKED_WORKFLOW["stages"]) == []
-    assert [stage for stage in CHECKED_WORKFLOW["stages"]
-            if "clean_clone" in stage] == [checked]
-    without = json.loads(json.dumps(CHECKED_WORKFLOW))
-    for stage in without["stages"]:
-        stage.pop("clean_clone", None)
-    assert without == WORKFLOW
-
-
-def test_the_event_kinds_this_module_looks_for_are_kinds_the_history_declares():
-    """Every kind named above is one the execution history's own enum carries,
-    so a reading that finds none of them below is a run that did not take that
-    route rather than a name nothing has answered to since it was renamed."""
-    declared = HISTORY_SCHEMA["items"]["properties"]["event"]["enum"]
-    for kind in (CLEAN_CLONE_FAILED, REPAIR_RECORDED, CORRECTION_RECORDED,
-                 CORRECTION_ROUTED, VERIFICATION_PASSED):
-        assert kind in declared, kind
 
 
 # ==========================================================================
@@ -553,21 +487,6 @@ def abandonment_records(run) -> list[dict]:
     by prose — which is how the log's own declaration says they are told
     apart, the event kind not being projected."""
     return [one for one in run.log_records if ABANDONED in one]
-
-
-def test_the_clause_reading_keeps_a_ground_carrying_the_separator_whole():
-    """The reading parts one finding's clause from the next at the separator
-    and steps over it inside a ground's parentheses, so a ground that says,
-    after its reason, that a drop was asked for and could not be read is read
-    as that finding's ground and not as a finding of its own — and the two
-    findings of the same clause are still read as two."""
-    clause = (CLAUSES["backlog"] + "zzz-a (a reason; a drop was asked for and "
-              "could not be read); zzz-b (the verdict recorded no ground).")
-    report = f"{FINDINGS_HEADING}\n{clause}\n\n## Next Step\nmerge it\n"
-    assert named_in(report, "backlog") == {
-        "zzz-a": "a reason; a drop was asked for and could not be read",
-        "zzz-b": "the verdict recorded no ground",
-    }
 
 
 # ==========================================================================
@@ -1559,21 +1478,6 @@ UNROUTABLE = {
 }
 
 
-def test_the_unroutable_shapes_really_are_ones_this_definition_refuses():
-    """The premise the pair below rests on: the category is one the definition
-    does not declare, the path is a directory rather than a file, and the entry
-    each is made from is one this definition routes when neither is applied."""
-    assert UNDECLARED_CATEGORY not in ROUTES
-    assert CHANGED_DIRECTORY.endswith("/")
-    assert CHANGED.startswith(CHANGED_DIRECTORY)
-    assert inspected.CORRECTABLE_FINDING["category"] in ROUTES
-    for how in UNROUTABLE.values():
-        assert story_coordinator._malformed_findings(
-            [{**inspected.CORRECTABLE_FINDING, **how}], [], ROUTES) is not None
-    assert story_coordinator._malformed_findings(
-        [dict(inspected.CORRECTABLE_FINDING)], [], ROUTES) is None
-
-
 def asking_again_beside(entry, target, harness, tmp_path, name):
     """A run whose correction allowance is spent by its first verdict and whose
     second asks for the same routed finding again beside `entry`.
@@ -2323,85 +2227,17 @@ def test_the_coordinator_renders_the_account_and_derives_none_of_it():
 
 
 # ==========================================================================
-# No shipped text still says the event stream is the whole of it
+# What the shipped texts say becomes of an abandoned finding
 # ==========================================================================
 
 
-#: What the superseded texts said: that a finding a spent allowance left is
-#: named in the event stream, where a developer meets it — which was untrue of
-#: a stream living in a run directory the story's cleanup deletes.
-#:
-#: Held as the two things one sentence had to say to be making that claim,
-#: rather than as either phrase anywhere in a file, because each half on its
-#: own is ordinary English this repository already writes about unrelated
-#: things: `orchestration/worktrees.py` says what a developer meets on every
-#: `ls`, `orchestration/inspection.py` says where a developer meets a refile,
-#: and the escalation's own comments say which renderings of the event stream
-#: its commit carries. A reading looking for either would report the next
-#: accurate sentence written that way in a swept directory, and report it with
-#: a message about an abandoned finding — so it would redden the suite for
-#: something this rule has nothing to say about. The conjunction is asked
-#: sentence by sentence for the same reason: a file carrying both halves in
-#: two unrelated sentences is making neither claim.
-SUPERSEDED = ("event stream", "a developer meets")
-
-#: The sentence the two writers' docstrings carried, as they carried it. It
-#: exists to be planted into a text and read back, which needs a sentence and
-#: not a commit, so it is written here rather than resolved out of this
-#: repository's history: nothing moves under it when something is rebased, and
-#: the assertion beside it holds it to carrying both halves above.
-SUPERSEDED_SENTENCE = (
-    "A second verdict still carrying findings is not an error and routes "
-    "nowhere, so the findings are named in the event stream, where a "
-    "developer meets them, and the run completes."
-)
-
-#: The same claim with its second half opening the sentence, which is how a
-#: docstring or a field description says it most naturally. It makes the
-#: superseded claim exactly, and a reading that looked for the halves as they
-#: are spelled above — lower-case, mid-sentence — reported it nowhere, so the
-#: reading folds case and the control below is what says so.
-SUPERSEDED_SENTENCE_CAPITALISED = (
-    "A developer meets each such finding in the event stream, which is the "
-    "whole of what becomes of it."
-)
-
-#: Two accurate sentences carrying one half each about something that is not
-#: an abandoned finding — the run's cost total, which
-#: `.harness/docs/ARCHITECTURE.md` states in almost these words today, and the
-#: escalation's two commits. Written here rather than read out of the tree, so
-#: the control is about the reading rather than about whichever sentence some
-#: document happens to carry this week. The reading must report neither, which
-#: is the whole of what says it reports the claim rather than a phrase.
-UNRELATED_BUT_ACCURATE = (
-    "The run total is reported where a developer meets the run's end, in the "
-    "completion report's own cost section.",
-    "Both renderings of the event stream are inside the commit the escalation "
-    "makes, so a repository that tracks its run directory is not left dirty.",
-)
-
-#: Two more accurate sentences carrying one half each, arranged the way a JSON
-#: contract arranges its fields: a `"description"` closes on a full stop and a
-#: quotation mark, and the next field's opens a character later, so there is no
-#: blank line between them and no full stop followed by a space either. This is
-#: the arrangement `planted_with` below deliberately does not make, and the one
-#: the cut has to survive — a sentence that ends any other way than in a full
-#: stop and a space still has to end, or two accurate sentences in two
-#: different fields are read as one claim and reported as one. That is what the
-#: cut this module shipped first did, over this repository's own contracts.
-FLUSH_NEIGHBOURS = (
-    '"description": "The sequence is the 1-based position in the event '
-    'stream."',
-    '"description": "What a developer meets as the wall-clock time the event '
-    'was appended."',
-)
-
-#: What each of those texts says instead, and what makes the absence above
-#: worth asserting rather than being an absence for any reason at all: the
-#: account a developer reads is in the completion report, and the finding is
-#: going to the backlog like every other one the verdict left. Two claims every
-#: one of the six makes; what each of them says *beyond* them differs, because a
-#: docstring, a schema description and a test docstring are not owed the same
+#: What each text that stated the superseded rule — that a finding a spent
+#: allowance left is named in the event stream, where a developer meets it,
+#: which was untrue of a stream living in a run directory the story's cleanup
+#: deletes — says instead: the account a developer reads is in the completion
+#: report, and the finding is going to the backlog like every other one the
+#: verdict left. Two claims each of them makes; what each says *beyond* them
+#: differs, because a docstring and a schema description are not owed the same
 #: detail, and a needle per text would be this module carrying a copy of each.
 INSTEAD = ("completion report", "backlog")
 
@@ -2415,165 +2251,15 @@ INSTEAD = ("completion report", "backlog")
 COUNTS_EVERY_NAMED = "counts every finding the verdict named"
 THE_ROUTED_ONES = "routed"
 
-#: Where this repository's own shipped source and contracts live. The
-#: architecture document is deliberately not among them: its two passages are
-#: this story's to correct and the documenter's to write, and that stage runs
-#: after this one, so a sweep including it would be red when the suite runs
-#: after this stage's turn and green afterwards — which would say nothing about
-#: either stage's work. The verifier confirms that document.
-SWEPT_DIRECTORIES = ("orchestration", "schemas")
-
-
-#: Where a sentence of a flowed passage ends: after a full stop, a question
-#: mark or an exclamation mark, whatever stands next to it — a space, the
-#: quotation mark that closes a JSON string, a closing bracket or brace, a
-#: comma, or the end of the passage. Both halves are lookarounds, so the
-#: terminator stays on the sentence it ends and the character after it opens
-#: the next.
-SENTENCE_ENDS = re.compile(r"""(?<=[.!?])(?=[\s"')\]},]|\Z)""")
-
 
 def flowed(text: str) -> str:
-    """`text` with its line wrapping removed, so a sentence that straddles a
-    newline — which every one of these did, being wrapped source — is still
-    found."""
+    """`text` with its line wrapping removed, so a phrase that straddles a
+    newline — which wrapped source does — is still found."""
     return " ".join(text.split())
 
 
-def passages(text: str) -> list[str]:
-    """`text` cut where a blank line ends a passage, each passage flowed.
-
-    A passage carrying no terminator at all — a heading, an item of a list, a
-    clause that runs to the blank line — ends here, where no reading of its
-    punctuation could end it.
-    """
-    return [flowed(one) for one in text.split("\n\n") if one.strip()]
-
-
-def sentences(text: str) -> list[str]:
-    """`text` cut into one claim at a time: into passages, and each passage at
-    every sentence end it carries.
-
-    A file is not a claim: two unrelated sentences supplying one half of the
-    superseded one each say nothing about an abandoned finding, and a reading
-    over the whole text could not tell that from a sentence making the claim.
-
-    Neither can a reading that ends a sentence only where a full stop is
-    followed by a space, which is what this was. A contract's `"description"`
-    closes on `."`, so every description in a schema arrived here glued to its
-    neighbour — two accurate sentences in two different fields read as one
-    claim — and the longest piece that cut produced over the swept corpus
-    spanned whole function bodies. The passage cut and `SENTENCE_ENDS` are both
-    here for that, and it is
-    `test_the_reading_ends_a_sentence_however_it_ends` that holds it rather
-    than this paragraph.
-    """
-    return [one.strip() for passage in passages(text)
-            for one in SENTENCE_ENDS.split(passage) if one.strip()]
-
-
-def says_the_event_stream_is_the_whole(text: str) -> bool:
-    """Whether `text` still claims the event stream is where a developer meets
-    a finding a spent pass allowance abandoned — one sentence of it saying both
-    halves of that claim, rather than the file carrying them somewhere.
-
-    Case is folded, because where a half falls in its sentence is not what the
-    claim is: written with its second half opening one it says exactly the
-    same thing, and the match that read the halves as they are spelled above
-    reported that spelling nowhere.
-    """
-    return any(all(half.lower() in one.lower() for half in SUPERSEDED)
-               for one in sentences(text))
-
-
-def said_by_the_cut_that_ended_only_at_a_full_stop_and_a_space(
-        text: str) -> bool:
-    """The same conjunction over the same halves, asked of the pieces the
-    superseded cut left: the whole text flowed, ended only where a full stop is
-    followed by a space.
-
-    Kept because "the reading does not report this arrangement" is an absence,
-    and what makes that absence worth asserting is that the reading it replaced
-    does report it. Written here rather than recovered from this repository's
-    history, on the terms `SUPERSEDED_SENTENCE` above is written on: the control
-    needs a cut and not a commit, so nothing moves under it when something is
-    rebased.
-    """
-    pieces = [one for one in flowed(text).split(". ") if one.strip()]
-    return any(all(half.lower() in one.lower() for half in SUPERSEDED)
-               for one in pieces)
-
-
-def said_where_the_halves_are_spelled_as_they_are_here(text: str) -> bool:
-    """The same conjunction over the same cut, matched without folding case:
-    the reading before the fold, kept as the other half of the same control."""
-    return any(all(half in one for half in SUPERSEDED)
-               for one in sentences(text))
-
-
-def planted_with(text: str, sentence: str) -> str:
-    """`text` with `sentence` appended as a sentence of its own.
-
-    The boundary is put in deliberately: appended flush, a planted sentence
-    joins whatever the text's own tail was in mid-sentence, and the reading
-    above would then be asked about a run-on the plant and the file share
-    between them instead of about the plant.
-    """
-    return f"{text.rstrip().rstrip('.')}.\n\n{sentence}"
-
-
-def planted_flush(text: str, sentence: str) -> str:
-    """`text` with `sentence` put hard against its tail, which is left ending
-    however it ended.
-
-    The arrangement `planted_with` above avoids, and the one the reading has to
-    survive: no blank line, and no full stop followed by a space at the join. A
-    contract's fields sit next to each other exactly this way, which is why the
-    cut this module shipped first read the descriptions of this repository's
-    own schemas as run-ons.
-    """
-    return f"{text.rstrip()} {sentence}"
-
-
-def swept_texts() -> dict[str, str]:
-    """Every shipped source file and contract under the directories above, keyed
-    by its path relative to this repository. Found by walking rather than by a
-    listing, so a passage nobody thought to name is still read."""
-    found = {}
-    for directory in SWEPT_DIRECTORIES:
-        for path in sorted((REPO_ROOT / directory).rglob("*")):
-            if path.is_dir() or "__pycache__" in path.parts:
-                continue
-            if path.suffix not in (".py", ".json"):
-                continue
-            found[str(path.relative_to(REPO_ROOT))] = path.read_text(
-                encoding="utf-8")
-    return found
-
-
-#: The two modules holding the spent-allowance case of one pass each, and how
-#: the test in each of them is found: by the name it ends in rather than by
-#: being listed, so the docstring read is the one about the event stream and a
-#: module that renamed that test fails here rather than being read for some
-#: other text. They are read by name rather than swept, because this module
-#: holds the superseded sentence itself in order to look for it and a sweep of
-#: `tests/` would report its own searcher.
-SPENT_ALLOWANCE_TESTS = ("test_correction_pass.py", "test_repair_pass.py")
-SPENT_ALLOWANCE_TEST_SUFFIX = "_recorded_in_the_event_stream"
-
 #: The two functions that record a spent allowance.
 SPENT_ALLOWANCE_WRITERS = ("_correction_pass_recorded", "_repair_pass_recorded")
-
-
-def spent_allowance_test_docstring(module: str) -> str:
-    """The docstring of the one test in `module` about what the event stream
-    records when an allowance is spent, found by the suffix above."""
-    tree = ast.parse((TESTS_DIR / module).read_text(encoding="utf-8"))
-    found = [ast.get_docstring(node) or "" for node in tree.body
-             if isinstance(node, ast.FunctionDef)
-             and node.name.endswith(SPENT_ALLOWANCE_TEST_SUFFIX)]
-    assert len(found) == 1, (module, found)
-    return found[0]
 
 
 def schema_text(name: str) -> str:
@@ -2604,9 +2290,7 @@ def texts_declaring_the_count() -> dict[str, str]:
 
     These are the texts a reader consults to learn what the number means, so
     they are the ones that owe the distinction between what the count covers
-    and what the account covers. The two test docstrings below are not among
-    them: what they are about is that the run's own event stream names each
-    finding, which is true of a routed finding and a verifier's own alike.
+    and what the account covers.
     """
     texts = {name: conftest.function_source(COORDINATOR_SOURCE, name)
              for name in SPENT_ALLOWANCE_WRITERS}
@@ -2615,34 +2299,14 @@ def texts_declaring_the_count() -> dict[str, str]:
     return texts
 
 
-def superseded_texts() -> dict[str, str]:
-    """Every text this story brings into line, keyed by where it is. The
-    docstrings of the two writers, the two schema descriptions of the field that
-    carries the count, and the two spent-allowance test docstrings."""
-    texts = dict(texts_declaring_the_count())
-    for name in SPENT_ALLOWANCE_TESTS:
-        texts[name] = spent_allowance_test_docstring(name)
-    return texts
-
-
-def test_no_shipped_source_or_contract_says_the_event_stream_is_the_whole():
-    """The eleventh criterion, swept rather than listed: no file under the
-    directories above still carries the sentence, wherever it might have been
-    said. The control beside this one shows the same reading reporting it."""
-    carrying = sorted(relative for relative, text in swept_texts().items()
-                      if says_the_event_stream_is_the_whole(text))
-    assert carrying == []
-
-
 def test_each_text_this_story_brings_into_line_says_the_new_rule_instead():
-    """The named half of the same criterion, and what makes its absence worth
-    asserting: each of these texts says where the durable record is and that
-    the finding is filed, rather than saying nothing at all."""
-    texts = superseded_texts()
+    """Each shipped text that stated the superseded rule says where the durable
+    record is and that the finding is filed, rather than saying nothing at
+    all."""
+    texts = texts_declaring_the_count()
     assert len(texts) == len(SPENT_ALLOWANCE_WRITERS) \
-        + len(SPENT_ALLOWANCE_TESTS) + len(abandoned_descriptions())
+        + len(abandoned_descriptions())
     for where, text in texts.items():
-        assert not says_the_event_stream_is_the_whole(text), where
         for says in INSTEAD:
             assert says in flowed(text), (where, says)
 
@@ -2665,120 +2329,3 @@ def test_the_texts_declaring_the_count_say_which_findings_it_covers():
     for where, text in texts.items():
         assert COUNTS_EVERY_NAMED in flowed(text), where
         assert THE_ROUTED_ONES in flowed(text), where
-
-
-def test_the_reading_reports_the_superseded_sentence_where_it_is_planted():
-    """The control for both absences above. Each subject, with the sentence
-    planted back into it, is handed to the same reading, which reports it — so
-    the silence above is these texts having been brought into line rather than a
-    reading that has stopped seeing anything.
-
-    The sweep is controlled the same way, over a copy of every swept file, so
-    the walk that found nothing is shown to find something in each of them.
-    """
-    assert all(half in SUPERSEDED_SENTENCE for half in SUPERSEDED)
-    for where, text in superseded_texts().items():
-        assert says_the_event_stream_is_the_whole(
-            planted_with(text, SUPERSEDED_SENTENCE)), where
-
-    swept = swept_texts()
-    assert swept, "the sweep read nothing at all"
-    planted = {relative: planted_with(text, SUPERSEDED_SENTENCE)
-               for relative, text in swept.items()}
-    assert sorted(relative for relative, text in planted.items()
-                  if says_the_event_stream_is_the_whole(text)) == sorted(swept)
-
-
-def test_the_reading_reports_neither_half_of_the_claim_on_its_own():
-    """The control in the other direction, and what the sweep above would be
-    worth without it: a reading looking for one half alone passes this module's
-    own absence today and reports the next accurate sentence somebody writes.
-
-    Each sentence below carries one half about something that is not an
-    abandoned finding — the run's cost total, and the escalation's two commits.
-    The reading reports neither on its own, and reports neither when it is
-    planted into a swept file, so the silence over this repository is the
-    conjunction deciding rather than a sweep that has stopped seeing.
-    """
-    swept = swept_texts()
-    assert swept, "the sweep read nothing at all"
-    for sentence in UNRELATED_BUT_ACCURATE:
-        # The premise: it really does carry one half, so a reading looking for
-        # that half alone *would* report it.
-        carried = [half for half in SUPERSEDED if half in sentence]
-        assert len(carried) == 1, sentence
-        assert not says_the_event_stream_is_the_whole(sentence), sentence
-        reported = sorted(
-            relative for relative, text in swept.items()
-            if says_the_event_stream_is_the_whole(planted_with(text, sentence)))
-        assert reported == [], (sentence, reported)
-
-
-def test_the_reading_ends_a_sentence_however_it_ends():
-    """What the sweep above promises about how it reads, held by an assertion
-    rather than by the docstring that states it.
-
-    The two sentences below are accurate, carry one half of the claim each and
-    say nothing about an abandoned finding — and they are arranged the way a
-    contract arranges two of its own fields: no blank line between them, and no
-    space after the full stop that ends the first. The cut that ended a
-    sentence only at a full stop and a space read them as one run-on piece and
-    reported that piece as the claim, which is a false report about a
-    repository whose contracts are written this way throughout.
-
-    The control is that cut, asked about the same arrangement, which does
-    report it — so the silence is the sentence ending where it ends rather than
-    a reading that has stopped seeing. The arrangement is put to the whole
-    sweep as well, appended to every swept file, because a false report over
-    this corpus is what the defect cost and the cheapest way out of one is to
-    reword a true sentence.
-    """
-    for neighbour in FLUSH_NEIGHBOURS:
-        # The premise: each really does carry one half, so a reading that
-        # glues them *would* report the pair.
-        carried = [half for half in SUPERSEDED if half in neighbour]
-        assert len(carried) == 1, neighbour
-        assert not says_the_event_stream_is_the_whole(neighbour), neighbour
-
-    arranged = planted_flush(*FLUSH_NEIGHBOURS)
-    assert not says_the_event_stream_is_the_whole(arranged)
-    assert said_by_the_cut_that_ended_only_at_a_full_stop_and_a_space(arranged)
-
-    swept = swept_texts()
-    assert swept, "the sweep read nothing at all"
-    arranged_into = {}
-    for relative, text in swept.items():
-        for neighbour in FLUSH_NEIGHBOURS:
-            text = planted_flush(text, neighbour)
-        arranged_into[relative] = text
-    assert sorted(relative for relative, text in arranged_into.items()
-                  if says_the_event_stream_is_the_whole(text)) == []
-    assert sorted(
-        relative for relative, text in arranged_into.items()
-        if said_by_the_cut_that_ended_only_at_a_full_stop_and_a_space(text)) \
-        == sorted(swept)
-
-
-def test_the_reading_finds_the_claim_however_its_halves_are_spelled():
-    """The other half of the same guarantee. The claim says the same thing with
-    its second half opening the sentence, which is how a docstring or a field
-    description says it most naturally, and the match that read the halves as
-    this module spells them reported that spelling nowhere.
-
-    The control is that match, asked about the same sentence and silent on it,
-    and the sweep is asked too: planted into every swept file the capitalised
-    claim is reported, so the criterion is about the claim rather than about
-    one spelling of it.
-    """
-    assert all(half.lower() in SUPERSEDED_SENTENCE_CAPITALISED.lower()
-               for half in SUPERSEDED)
-    assert says_the_event_stream_is_the_whole(SUPERSEDED_SENTENCE_CAPITALISED)
-    assert not said_where_the_halves_are_spelled_as_they_are_here(
-        SUPERSEDED_SENTENCE_CAPITALISED)
-
-    swept = swept_texts()
-    assert swept, "the sweep read nothing at all"
-    planted = {relative: planted_with(text, SUPERSEDED_SENTENCE_CAPITALISED)
-               for relative, text in swept.items()}
-    assert sorted(relative for relative, text in planted.items()
-                  if says_the_event_stream_is_the_whole(text)) == sorted(swept)

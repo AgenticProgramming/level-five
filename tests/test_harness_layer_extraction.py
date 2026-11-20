@@ -37,7 +37,8 @@ Every absence asserted here carries a demonstration that it can fail:
     finds it, and beside a stage prompt, which carries both;
   * "the assist template receives none of the harness layer" sits beside the
     same searches over a stage template and the planner's, which carry the
-    placeholders it is silent about;
+    placeholders it is silent about, and over the harness partial, which
+    carries the text it is silent about;
   * "editing one file changes every stage" is the existing one-file-edit
     control, restated for the second partial, and the templates are read back
     unchanged so the change is the one file's.
@@ -56,9 +57,8 @@ import story_coordinator
 import story_parser
 from agent_runner import AgentResult
 
-# The module whose subject is the layer's own text, imported for the one
-# fixture the two share — the idiom `tests/test_no_test_bounds_the_machine.py`
-# already uses to reach into `tests/test_command_transport.py`.
+# The module whose subject is the layer's own text, imported whole for the one
+# fixture the two share, `planner_prompt`, which is bound by name below.
 import test_a_question_to_the_developer_is_about_consequences \
     as consequences_module
 
@@ -493,6 +493,13 @@ def test_assist_receives_the_prose_partial_and_not_the_harness_one(
     # than a search looking for something nothing spells.
     assert "{{harness_layer}}" in context_assembler.load_template(
         harness_root, STAGE_TEMPLATES[0])
+    # And the partial that placeholder resolves to carries both strings searched
+    # for above, so their absence from the assist template is a fact about its
+    # reach rather than about a partial that stopped spelling them.
+    harness_partial = context_assembler.load_template(
+        harness_root, "harness-layer.md")
+    assert "[Harness Layer]" in harness_partial
+    assert "All work must:" in harness_partial
     assert "{{prose_layer}}" in context_assembler.load_template(
         harness_root, "planner.md")
 

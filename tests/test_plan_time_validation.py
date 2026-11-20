@@ -105,7 +105,6 @@ L5_PLAN = HARNESS_ROOT / "scripts" / "l5-plan"
 L5_RUN = HARNESS_ROOT / "scripts" / "l5-run"
 PLAN_VALIDATION = HARNESS_ROOT / "orchestration" / "plan_validation.py"
 PLANNER_PROMPT = HARNESS_ROOT / "prompts" / "planner.md"
-VALIDATION_FILE = Path(__file__).resolve()
 
 # --------------------------------------------------------------------------
 # Everything about the workflow is read off the workflow, here as in the
@@ -133,22 +132,10 @@ UNRESTRICTED_STAGE = next(
 )
 
 #: The confinement beside it, for the assertions about what the strictness
-#: check leaves alone. Read off the same workflow, so a definition that stopped
-#: declaring one would fail the anchor below rather than pass vacuously.
+#: check leaves alone. Read off the same workflow.
 CONFINEMENT = next(restriction for restriction in RESTRICTIONS
                    if restriction.sense == story_coordinator.CONFINEMENT)
 UNDEFINED_STAGE = "cartographer"
-
-
-def test_the_workflow_this_file_reads_still_has_something_to_say():
-    """The derivations above are load-bearing; an empty one would go green."""
-    assert RESTRICTIONS, "the workflow declares no path restriction"
-    assert UNDEFINED_STAGE not in STAGE_NAMES
-    assert UNRESTRICTED_STAGE in STAGE_NAMES
-    # Both senses are declared, so the assertions that turn on the difference
-    # between them have a real difference to turn on.
-    assert RESTRICTION.sense != CONFINEMENT.sense
-    assert CONFINEMENT.stage in STAGE_NAMES
 
 
 # --------------------------------------------------------------------------
@@ -238,35 +225,6 @@ def reasoned(text: str) -> str:
             continue
         lines[index] = f"{item}{entry.rstrip()} ({COPY_REASON})\n"
     return "".join(lines)
-
-
-def test_reasoned_reasons_every_bare_entry_and_only_those():
-    """The helper the corpus modules lean on, asserted before it is used.
-
-    Positive: a copy with two bare entries and one reasoned entry comes back
-    with all three carrying a reason, and only those three lines differ.
-    Control: text carrying no do_not_modify block comes back byte for byte,
-    so a helper that found nothing could not pass as one that reasoned it.
-    """
-    text = scope_reason_artifact(BARE_ENTRY_LINE).replace(
-        BARE_ENTRY_LINE, f"{BARE_ENTRY_LINE}\n{BARE_ENTRY_LINE}-more\n"
-        f"{REASONED_ENTRY_LINE}")
-    before = story_coordinator.read_story(stamped(text)).parsed
-    assert plan_validation.scope_reason_problems(before) != []
-
-    after = story_coordinator.read_story(stamped(reasoned(text))).parsed
-    assert plan_validation.scope_reason_problems(after) == []
-    assert len(after["scope"]["do_not_modify"]) == 3
-    assert after["scope"]["do_not_modify"][2] == before["scope"]["do_not_modify"][2]
-    changed = [(a, b) for a, b in zip(text.splitlines(), reasoned(text).splitlines())
-               if a != b]
-    assert [a for a, _ in changed] == [BARE_ENTRY_LINE, f"{BARE_ENTRY_LINE}-more"]
-    assert all(b.endswith(f" ({COPY_REASON})") for _, b in changed)
-
-    without_block = text.replace("  do_not_modify:\n", "  do_not_modify: []\n")
-    for line in (BARE_ENTRY_LINE, f"{BARE_ENTRY_LINE}-more", REASONED_ENTRY_LINE):
-        without_block = without_block.replace(line + "\n", "")
-    assert reasoned(without_block) == without_block
 
 
 #: The defects l5-plan must report, and what each is defective about. Keyed
@@ -402,79 +360,6 @@ def plan_time_problems(text: str) -> list[str]:
         found += plan_validation.blocked_work_problems(reading.parsed,
                                                       BLOCKED_PATHS)
     return found
-
-
-def test_every_defect_this_file_uses_is_actually_defective():
-    """Otherwise a refusal test could pass on an artifact nothing objects to."""
-    for name, text in DEFECTS.items():
-        assert plan_time_problems(text), \
-            f"the {name} artifact has nothing wrong with it"
-    # Stamped, because this is the one artifact here that must have nothing
-    # wrong with it, and an artifact with no mandate has something wrong with
-    # it since story-087. The defects above are what a *session* writes, which
-    # is before the stamp, so they carry none.
-    assert plan_time_problems(stamped(artifact())) == []
-
-
-def test_the_scope_reason_defects_differ_from_the_control_in_the_one_entry_alone():
-    """The anchor for the scope-reason class: each of its defects is the
-    control artifact with one line changed, that line is the do_not_modify
-    entry, and the pre-flight readers find nothing wrong with either — so
-    what refuses them below is the shape of that entry and not a schema,
-    exception or strictness defect riding along with it."""
-    control = artifact("story-900").splitlines()
-    for name in ("scope-reason-bare", "scope-reason-empty"):
-        defective = DEFECTS[name].splitlines()
-        assert len(defective) == len(control), name
-        changed = [(before, after) for before, after in zip(control, defective)
-                   if before != after]
-        assert changed == [(REASONED_ENTRY_LINE, {
-            "scope-reason-bare": BARE_ENTRY_LINE,
-            "scope-reason-empty": EMPTY_PARENTHETICAL_LINE,
-        }[name])], name
-        reading = story_coordinator.read_story(stamped(DEFECTS[name]))
-        assert reading.problems == [], name
-        assert story_coordinator.stage_exception_problems(reading.parsed, STAGES) == []
-        assert plan_validation.strictness_problems(reading.parsed, STAGES) == []
-        assert plan_validation.scope_reason_problems(reading.parsed) != [], name
-    # And the bare line really is bare, and the empty one really is empty.
-    assert "(" not in BARE_ENTRY_LINE
-    assert EMPTY_PARENTHETICAL_LINE.endswith(" ()")
-
-
-def test_the_story_222_defects_add_their_entry_to_the_control_and_nothing_else():
-    """The anchor for story-222's two classes, in the scope-reason one's
-    idiom: each defect is the control artifact with lines added and none of
-    its own changed, every reader that ran before this story finds nothing
-    wrong with it, and of the two new classes exactly its own reports it — so
-    what refuses it below is the added entry. Each one's repaired counterpart,
-    which the end-to-end cases commit as their control, has nothing wrong with
-    it at all.
-
-    The gap entries really are bare and empty, the blocked file really is
-    beneath a path the execution rules block, and the file beside it really
-    is not — each decided by the coordinator's own reading of a blocked
-    path."""
-    control = artifact("story-900").splitlines(keepends=True)
-    gap_defects = {"gap-reason-bare", "gap-reason-empty"}
-    for name, (repaired, _, _) in STORY_222_DEFECTS.items():
-        defective = DEFECTS[name].splitlines(keepends=True)
-        remaining = iter(defective)
-        assert all(line in remaining for line in control), name
-        assert len(defective) > len(control), name
-        reading = story_coordinator.read_story(stamped(DEFECTS[name]))
-        assert reading.problems == [], name
-        assert story_coordinator.stage_exception_problems(reading.parsed, STAGES) == []
-        assert plan_validation.strictness_problems(reading.parsed, STAGES) == []
-        assert plan_validation.scope_reason_problems(reading.parsed) == []
-        gaps = plan_validation.gap_reason_problems(reading.parsed)
-        work = plan_validation.blocked_work_problems(reading.parsed, BLOCKED_PATHS)
-        expected = (1, 0) if name in gap_defects else (0, 1)
-        assert (len(gaps), len(work)) == expected, name
-        assert plan_time_problems(stamped(repaired)) == [], name
-    assert "(" not in BARE_GAP and EMPTY_GAP.endswith(" ()")
-    assert story_coordinator.is_blocked(BLOCKED_FILE, BLOCKED_PATHS)
-    assert not story_coordinator.is_blocked(BESIDE_FILE, BLOCKED_PATHS)
 
 
 # --------------------------------------------------------------------------
@@ -952,16 +837,6 @@ def unscoped(restriction) -> str:
     return f"the {restriction.stage} leaves {restriction.prefix} alone entirely"
 
 
-def test_the_synthetic_pair_differs_in_nothing_but_its_sense():
-    """The anchor: same prefix, two senses, two distinct stages."""
-    confinement = BOTH_SENSES[story_coordinator.CONFINEMENT]
-    creation = BOTH_SENSES[story_coordinator.CREATE_RESTRICTION]
-    assert confinement.prefix == creation.prefix
-    assert confinement.stage != creation.stage
-    assert confinement.stage not in STAGE_NAMES
-    assert creation.stage not in STAGE_NAMES
-
-
 def test_a_sentence_restating_a_confinement_accurately_is_not_reported():
     confinement = BOTH_SENSES[story_coordinator.CONFINEMENT]
     assert plan_validation.strictness_problems(
@@ -1032,10 +907,9 @@ def test_the_module_names_no_stage_and_no_restricted_prefix():
 # splitting, and single quotes are not a delimiter.
 #
 # Every sentence below is composed from RESTRICTED_STAGE and RESTRICTED_PREFIX
-# as the rest of this file does, and the last assertion in the section scans
-# the section's own source for a literal of either. Each absence — "this
-# quoted sentence is not reported" — sits beside the same sentence with its
-# delimiters stripped, which the same check reports.
+# as the rest of this file does. Each absence — "this quoted sentence is not
+# reported" — sits beside the same sentence with its delimiters stripped,
+# which the same check reports.
 #
 # The architecture document is not asserted on here. This story assigns its
 # strictness_problems entry to the stage that runs after this one, in
@@ -1225,31 +1099,6 @@ def test_the_docstring_says_what_a_quoted_span_is_and_why_it_is_exempt():
     assert re.search(r"single quotes? (?:are|is) not", doc)
     assert "text about text" in doc
     assert re.search(r"restat", doc)
-
-
-def quoted_span_section() -> str:
-    """The source of this section alone, between its header and the next."""
-    source = VALIDATION_FILE.read_text(encoding="utf-8")
-    start = source.index("# A quoted span is text about text")
-    end = source.index("# The scope-reason check", start)
-    return source[start:end]
-
-
-def test_this_section_names_no_stage_and_no_restricted_prefix():
-    """The same scanner the file applies to the module under test, over the
-    section that composes every sentence above, with the same control."""
-    section = quoted_span_section()
-    assert "def quoted_pattern" in section
-    assert "def test_a_single_quoted_span_is_not_a_span" in section
-    literals = STAGE_NAMES + [restriction.prefix
-                              for restriction in RESTRICTIONS]
-    found = [literal for literal in literals
-             if re.search(re.escape(literal), section, re.IGNORECASE)]
-    assert found == []
-    for literal in literals:
-        planted = f'{section}\nSTAGE = "{literal}"\n'
-        assert [x for x in literals
-                if re.search(re.escape(x), planted, re.IGNORECASE)] != []
 
 
 # --------------------------------------------------------------------------
@@ -2634,18 +2483,6 @@ def approval_wrapper(name: str) -> str:
     return conftest.function_source(
         (HARNESS_ROOT / "orchestration" / "plan_approval.py").read_text(
             encoding="utf-8"), name)
-
-
-def test_the_pre_story_harness_has_no_plan_validation_module(tmp_path: Path):
-    """The control above is only a control if the old code really is old."""
-    root = pre_story_harness(tmp_path)
-    assert not (root / "orchestration" / "plan_validation.py").exists()
-    assert "plan_validation" not in (root / "scripts" / "l5-plan").read_text(
-        encoding="utf-8")
-    # Today's script validates, through the approval module's wrapper since
-    # story-225, and that wrapper is what calls the plan-time checks.
-    assert "plan_approval.validate(" in L5_PLAN.read_text(encoding="utf-8")
-    assert "plan_validation.artifact_problems(" in approval_wrapper("validate")
 
 
 # --------------------------------------------------------------------------

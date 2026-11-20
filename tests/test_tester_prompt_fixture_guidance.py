@@ -205,24 +205,15 @@ GUIDANCE_START = "Ask, at the moment you write an assertion"
 
 
 def without_the_guidance(rendered: str) -> str:
-    """The same rendering with the guidance paragraphs cut out of it."""
+    """The same rendering with the guidance paragraphs cut out of it, and
+    nothing else: shorter than the rendering, and still carrying the rest of
+    the prompt at both ends, so a phrase missing from it is missing because the
+    guidance went rather than because the cut took the prompt with it."""
     start = rendered.index(GUIDANCE_START)
-    return rendered[:start] + rendered[rendered.index(GUIDANCE_END):]
-
-
-def test_the_control_really_removes_the_guidance_and_nothing_else(rendered):
-    """The control the cases below lean on, asserted rather than assumed:
-    shorter, missing every phrase the guidance contributed, and still carrying
-    the rest of the prompt at both ends."""
-    stripped = flat(without_the_guidance(rendered))
-    whole = flat(rendered)
-
-    assert len(stripped) < len(whole)
-    assert THE_QUESTION not in stripped
-    assert THE_INSTRUCTION not in stripped
-    assert THE_RECONCILIATION not in stripped
-    assert stripped.startswith(whole[:200])
-    assert stripped.endswith(whole[-200:])
+    cut = rendered[:start] + rendered[rendered.index(GUIDANCE_END):]
+    assert len(cut) < len(rendered)
+    assert cut.startswith(rendered[:200]) and cut.endswith(rendered[-200:])
+    return cut
 
 
 def test_the_rendering_leaves_no_unresolved_placeholder(rendered):

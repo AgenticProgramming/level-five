@@ -50,9 +50,8 @@ implementation. The subjects are kept apart deliberately:
 Every command driven here is a file the test wrote, and
 `fixture_command_problems` is what makes that a checked property rather than
 a habit: it refuses a path that already exists and a path inside this
-repository, and the control below shows it reporting both against
-`scripts/l5-sync`. Nothing here reaches a network, invokes `gh`, or depends
-on a tracker existing.
+repository. Nothing here reaches a network, invokes `gh`, or depends on a
+tracker existing.
 """
 from __future__ import annotations
 
@@ -141,23 +140,6 @@ SPAWN_BOUND_SECONDS = 5.0
 CHILD_SLEEP_SECONDS = 8
 
 
-def test_the_bounds_the_process_group_tests_rest_on_are_ordered():
-    """The ordering the separately declared bounds above have to keep.
-
-    Each of the process-group assertions is decided by where the kill lands
-    between the two sleeps, and nothing else states that arrangement: the
-    child's sleep has to outlast the bound or a surviving child would be
-    indistinguishable from a killed one, and the leader's has to outlast both
-    or the command would finish rather than be killed. Written here so that
-    retuning one of them for a slower machine reddens this rather than
-    quietly turning the tests below into ones that pass for another reason.
-    """
-    assert SPAWN_BOUND_SECONDS < CHILD_SLEEP_SECONDS < LONGER_THAN_ANY_BOUND
-    # And the control waits for a marker the child writes after that sleep,
-    # so its patience has to outlast the sleep it is waiting through.
-    assert CHILD_SLEEP_SECONDS < PATIENCE_SECONDS
-
-
 # --------------------------------------------------------------------------
 # Every command this module drives is a file this module wrote
 # --------------------------------------------------------------------------
@@ -202,19 +184,6 @@ def fixture_file(directory: Path, name: str, text: str, *,
 def fixture_command(directory: Path, name: str, body: str, **kwargs) -> Path:
     """A shell script this module wrote, ready to be a `sync_command`."""
     return fixture_file(directory, name, "#!/bin/sh\n" + body, **kwargs)
-
-
-def test_the_fixture_check_reports_a_command_this_module_did_not_write():
-    """The control for the property every fixture command above rests on.
-
-    Silence from the check means nothing until it has been shown to speak, so
-    it is pointed at a shipped entry point — which exists, and lives inside
-    this repository — and must report both.
-    """
-    problems = fixture_command_problems(SCRIPTS / "l5-sync")
-    assert len(problems) == 2, problems
-    assert any("already exists" in problem for problem in problems)
-    assert any(str(REPO_ROOT) in problem for problem in problems)
 
 
 # --------------------------------------------------------------------------
@@ -657,7 +626,14 @@ def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None
     the whole call, including whatever it did before launching the command,
     which can only make the report more frequent and never lets a late kill
     be read as one that landed in time.
+
+    What it decides by rests on the bounds' order, which is checked before it
+    decides: the call is killed at the spawn bound before the child's sleep
+    could end, and the leader is still sleeping when the bound kills it.
     """
+    assert SPAWN_BOUND_SECONDS < CHILD_SLEEP_SECONDS < LONGER_THAN_ANY_BOUND, (
+        "the spawn bound, the child's sleep and the leader's sleep are out of "
+        "order, so a marker's absence no longer says the kill landed in time")
     if came_back_after >= CHILD_SLEEP_SECONDS:
         machine_load.inconclusive(
             f"the call came back {came_back_after:.1f}s after it was made, not "
@@ -770,33 +746,6 @@ def test_the_same_child_survives_when_only_the_leader_is_killed(tmp_path):
     finally:
         if process.poll() is None:  # pragma: no cover - the kill above succeeded
             process.kill()
-
-
-def test_the_pid_reader_answers_none_for_a_path_the_redirect_has_only_opened(
-        tmp_path):
-    """The three states the recorded pid passes through, driven directly.
-
-    The two readers above take the file as they find it, and whether they
-    find it mid-write depends on the load on the machine at that moment --
-    so a green suite says nothing about which state they saw. This drives
-    each state instead, and the middle one is the one that matters: a file
-    the shell's redirect has created and not yet written into.
-
-    That the middle state is a real one rather than a branch this reader
-    invented is established where it matters, by the caller:
-    `tests/test_no_test_bounds_the_machine.py` hands `spawned_child_pid` a
-    pid file holding the empty string and requires the inconclusive report,
-    which is the behaviour the None answered here exists to produce.
-    """
-    absent = tmp_path / "never-written.pid"
-    opened = tmp_path / "opened.pid"
-    opened.write_text("", encoding="utf-8")
-    written = tmp_path / "written.pid"
-    written.write_text("4242\n", encoding="utf-8")
-
-    assert recorded_pid(absent) is None
-    assert recorded_pid(opened) is None
-    assert recorded_pid(written) == 4242
 
 
 # --------------------------------------------------------------------------
@@ -1237,31 +1186,8 @@ def test_the_reference_script_keeps_the_promise_that_it_does_not_commit(
 
 
 # --------------------------------------------------------------------------
-# The queue module this transport was written against is untouched
+# The transport answers only in the filings the queue defines
 # --------------------------------------------------------------------------
-
-
-UNCHANGED = ("orchestration/outbox.py", "orchestration/story_coordinator.py")
-
-
-@pytest.mark.parametrize("relative", UNCHANGED)
-def test_this_story_left_the_queue_and_the_coordinator_alone(relative, tmp_path):
-    """Restated over a story this test builds rather than recalled out of this
-    repository's own commit graph.
-
-    The claim is the story's: a transport written against the queue's contract
-    does not edit the queue, and no sweep call site is added inside a run. The
-    predicate is the shared resolution's, and the control beside it shows the
-    same call reporting the violation — so an empty diff here is a fact about
-    a story that respected the path rather than about a comparison bounded at
-    commits where nothing could differ.
-    """
-    respecting = conftest.constructed_story(tmp_path, respected=[relative],
-                                            name="scope-respected")
-    assert conftest.constructed_story_diff(respecting, [relative]) == ""
-    violating = conftest.constructed_story(tmp_path, violated=[relative],
-                                           name="scope-violated")
-    assert conftest.constructed_story_diff(violating, [relative]) != ""
 
 
 def test_the_transport_answers_only_in_the_filings_the_queue_defines():
@@ -1275,5 +1201,3 @@ def test_the_transport_answers_only_in_the_filings_the_queue_defines():
     assert command_transport.refused is outbox.refused
     assert command_transport.deferred is outbox.deferred
     assert command_transport.Filing is outbox.Filing
-
-

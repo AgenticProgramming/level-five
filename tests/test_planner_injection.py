@@ -1,8 +1,7 @@
 """What reaches the planner is injected, never restated in the template.
 
 Two stories share that subject and this module validates both, which is why
-it declares two origins in `conftest.STORY_ORIGINS` and every story-range
-call below names the one it means:
+it declares two origins in `conftest.STORY_ORIGINS`:
 
 - story-008: the planner's story *contract* is the schema file, not a copy
   of it.
@@ -433,66 +432,6 @@ def test_build_context_still_resolves_every_stage_schema_placeholder(
 # --------------------------------------------------------------------------
 
 
-def _unchanged_by_story_008(rel: str, repo: Path, *,
-                            diff_filter: str | None = None) -> bool:
-    """Whether a story's own change left `rel` alone, in `repo`.
-
-    Not `git diff HEAD`, which was what this helper asked before story-015.
-    That asks whether the working tree is dirty here — a question about
-    whoever is working right now, answered "clean" for every path the moment
-    the coordinator commits the story. The baseline resolution lives in
-    `tests/conftest.py`: the story's own run commit against its parent.
-
-    Since story-053 the repository is one the caller built. The resolution and
-    the strictness are exactly what they were; what changed is that the story
-    being asked about is constructed here rather than recalled out of this
-    repository's own commit graph, where every answer moved when something was
-    committed, renamed, squashed or rebased.
-    """
-    return story_diff(
-        [rel], validation_file=Path(repo) / conftest.CONSTRUCTED_VALIDATION_REL,
-        repo=Path(repo), diff_filter=diff_filter, options=("--stat",),
-    ).strip() == ""
-
-
-def test_l5_assist_is_unchanged(tmp_path):
-    rel = "scripts/l5-assist"
-    assert _unchanged_by_story_008(
-        rel, conftest.constructed_story(tmp_path, respected=[rel],
-                                        name="assist-left-alone"))
-    assert not _unchanged_by_story_008(
-        rel, conftest.constructed_story(tmp_path, violated=[rel],
-                                        name="assist-edited"))
-
-
-def test_the_story_schema_is_unchanged(tmp_path):
-    rel = "schemas/story.schema.json"
-    assert _unchanged_by_story_008(
-        rel, conftest.constructed_story(tmp_path, respected=[rel],
-                                        name="schema-left-alone"))
-    assert not _unchanged_by_story_008(
-        rel, conftest.constructed_story(tmp_path, violated=[rel],
-                                        name="schema-edited"))
-
-
-def test_no_committed_story_artifact_was_edited(tmp_path):
-    """Modifications and deletions only: a story's own run commit adds its own
-    `.harness/stories/` artifact, and an addition was never an edit."""
-    rel = ".harness/stories"
-    assert _unchanged_by_story_008(
-        rel, conftest.constructed_story(tmp_path, respected=[rel],
-                                        name="records-left-alone"),
-        diff_filter="MD")
-    assert not _unchanged_by_story_008(
-        rel, conftest.constructed_story(tmp_path, violated=[rel],
-                                        name="records-rewritten"),
-        diff_filter="MD")
-    assert _unchanged_by_story_008(
-        rel, conftest.constructed_story(tmp_path, violated=[rel],
-                                        violation="add", name="records-added"),
-        diff_filter="MD")
-
-
 def test_every_committed_story_artifact_still_parses():
     import schema_validator
     import story_parser
@@ -544,11 +483,21 @@ def workflow() -> dict:
 
 
 def rules() -> dict:
-    return harness_config.load_rules(REPO_ROOT)
+    """The shipped execution rules, refused if they block no path: every
+    assertion that the rendered prompt lists the blocked paths passes on an
+    empty list."""
+    loaded = harness_config.load_rules(REPO_ROOT)
+    assert loaded["blocked_paths"], "the shipped rules declare no blocked path"
+    return loaded
 
 
 def stage_names() -> list[str]:
-    return [stage["name"] for stage in workflow()["stages"]]
+    """The built workflow's stage names, refused if there are none: every
+    assertion that a name reached the render, or stayed out of the template,
+    passes on an empty list."""
+    names = [stage["name"] for stage in workflow()["stages"]]
+    assert names, "the built workflow defines no stage"
+    return names
 
 
 def declared_restrictions() -> list:
@@ -559,8 +508,16 @@ def declared_restrictions() -> list:
     here, so a module asserting that a restriction reached the prompt is asking
     the same question the assembler answered. A restriction carries its own
     wording, which is what the assertions below look for in a rendered line.
+
+    Refused unless it holds restrictions of both senses: every assertion that
+    a restriction reached the render passes on an empty list, and one telling
+    the senses apart has nothing to tell apart without both.
     """
-    return story_coordinator.stage_restrictions(workflow()["stages"])
+    restrictions = story_coordinator.stage_restrictions(workflow()["stages"])
+    assert {restriction.sense for restriction in restrictions} >= {
+        story_coordinator.CREATE_RESTRICTION, story_coordinator.CONFINEMENT}, (
+        "the built workflow does not declare a restriction of each sense")
+    return restrictions
 
 
 def full_context() -> dict:
@@ -646,46 +603,6 @@ def run_script(name: str, *args: str, cwd: Path, env: dict | None = None
 # --------------------------------------------------------------------------
 
 
-def test_the_workflow_defines_the_four_expected_stages():
-    """Anchor the data-driven assertions below, so an accidentally emptied
-    workflow cannot vacuously pass.
-
-    Two anchors since story-048, because there are now two workflows in play.
-    The one this module *builds* is what the renders below inject, and what is
-    anchored of it is that it declares four distinct stages and a create
-    restriction on one of them. The one this repository *deploys* is what the
-    end-to-end `l5-plan` case injects, and its four stages and its
-    restrictions are named here as they always were — since story-154 the
-    documenter's confinement on the configured document beside the
-    implementer's and tester's. That half is a claim about what is deployed,
-    which is why this module stays a declared reader of it.
-    """
-    assert len(stage_names()) == 4
-    assert len(set(stage_names())) == len(stage_names())
-    assert declared_restrictions()
-    assert all(restriction.stage in stage_names()
-               for restriction in declared_restrictions())
-    # Both senses are declared, so a rendered list that collapsed them would
-    # be caught below rather than passing on a workflow that only ever states
-    # one of them.
-    assert {restriction.sense for restriction in declared_restrictions()} == {
-        story_coordinator.CREATE_RESTRICTION, story_coordinator.CONFINEMENT}
-    assert rules()["blocked_paths"] == [
-        ".git/", ".harness/runs/", ".harness/history/", ".harness/stories/",
-        "rules/"]
-
-    deployed = conftest.shipped_workflow(REPO_ROOT, "story-workflow")
-    assert [stage["name"] for stage in deployed["stages"]] == [
-        "implementer", "tester", "documenter", "verifier"]
-    assert [(restriction.stage, restriction.sense, restriction.prefix)
-            for restriction in story_coordinator.stage_restrictions(
-                deployed["stages"])] == [
-        ("implementer", story_coordinator.CREATE_RESTRICTION, "tests/"),
-        ("tester", story_coordinator.CONFINEMENT, "tests/"),
-        ("documenter", story_coordinator.CONFINEMENT,
-         ".harness/docs/ARCHITECTURE.md")]
-
-
 def test_the_template_names_no_workflow_stage_of_its_own():
     text = PLACEHOLDER.sub("", planner_template())
     for name in stage_names():
@@ -759,47 +676,6 @@ def test_config_context_renders_an_absent_tests_directory_as_none():
     rendered = context_assembler.render(planner_template(), context)
     assert PLACEHOLDER.search(rendered) is None
     assert names_on_its_own_line(rendered, "None")
-
-
-#: What the restrictions placeholder was called before a second sense of
-#: restriction arrived. The field name rather than the braced form, because a
-#: snapshot of a *template* carries it braced and a snapshot of a module
-#: carries it bare, and what both are being read for is the name.
-RETIRED_PLACEHOLDER = "stage_create_restrictions"
-
-#: The committed snapshots of past prompts that carry the retired name. They
-#: are evidence of what a prompt once said rather than copies of the current
-#: template, so a rename of the placeholder leaves them exactly as they are.
-FIXTURES_CARRYING_THE_RETIRED_NAME = (
-    "prompts-planner.at-story-023-baseline.md.txt",
-    "prompts-planner.at-story-025-baseline.md.txt",
-    "test_story_009_validation.py.txt",
-)
-
-
-def test_the_retired_placeholder_name_is_gone_from_the_template():
-    """The rename, read off the shipped template.
-
-    Its control is the test below, which finds the retired name still present
-    where it belongs — so this absence is the template having been renamed
-    rather than a search that stopped matching anything.
-    """
-    assert RETIRED_PLACEHOLDER not in planner_template()
-    assert RESTRICTIONS_PLACEHOLDER in planner_template()
-
-
-@pytest.mark.parametrize("name", FIXTURES_CARRYING_THE_RETIRED_NAME)
-def test_the_frozen_snapshots_still_carry_the_name_they_were_written_with(name):
-    """A history fixture is not updated when the thing it snapshots changes.
-
-    These are committed records of what a prompt once said. Renaming the
-    placeholder inside one would destroy the evidence and make the fixture a
-    stale copy of the current template instead — so each is asserted to carry
-    the retired name still, beside the shipped template above, which does not.
-    """
-    text = conftest.history_fixture(name)
-    assert RETIRED_PLACEHOLDER in text
-    assert RESTRICTIONS_PLACEHOLDER not in text
 
 
 def test_the_skeleton_stage_field_description_stays():
@@ -955,10 +831,9 @@ def test_workflow_context_and_build_context_render_blocked_paths_identically(
     assert built["blocked_paths"] == injected["blocked_paths"]
 
     # Derived from the rules this assertion loaded and both renders consumed,
-    # not restated: the claim here is that the two renders agree, and a second
-    # literal listing of the blocked paths is a second maintenance site rather
-    # than part of that claim. The anchor above is where the shipped list is
-    # named as a literal.
+    # not restated: the claim here is that the two renders agree, and a
+    # literal listing of the blocked paths would be a typed copy of a declared
+    # value rather than part of that claim.
     expected = "\n".join(f"- {path}" for path in the_rules["blocked_paths"])
     assert the_rules["blocked_paths"], "an emptied rule set renders nothing"
     assert built["blocked_paths"] == expected
@@ -1162,40 +1037,3 @@ def test_l5_run_still_finds_the_target_root_from_a_subdirectory(target_root):
     assert result.returncode == 1
     assert "reviewer" in result.stderr
     assert NO_CONFIG_MESSAGE not in result.stderr
-
-
-# --------------------------------------------------------------------------
-# What story-009 leaves alone
-# --------------------------------------------------------------------------
-
-
-def _unchanged_by_story_009(rel: str, repo: Path) -> bool:
-    """Whether a story's own change left `rel` alone, in `repo`.
-
-    Not `git diff HEAD`. That asks whether the working tree is dirty here,
-    which is a question about whoever is working right now: it goes vacuously
-    green the moment anything is committed, and red for every later story that
-    legitimately edits one of these paths. Bound the comparison at both ends
-    instead — that story's own run commit against its parent.
-
-    Since story-015 the resolution lives once in `tests/conftest.py` rather
-    than being restated here, and since story-053 the history it resolves is
-    one the caller built. The rename that made this module name an origin
-    rather than infer one is exactly the shape that makes a read of this
-    repository's own graph unsafe: a rename gives a path a new add-commit, and
-    an assertion bounded by that range then passes on nothing.
-    """
-    return story_diff(
-        [rel], validation_file=Path(repo) / conftest.CONSTRUCTED_VALIDATION_REL,
-        repo=Path(repo), options=("--stat",),
-    ).strip() == ""
-
-
-@pytest.mark.parametrize("rel", ["workflows/", "rules/", "schemas/"])
-def test_the_definitions_this_story_injects_are_unchanged(rel, tmp_path):
-    assert _unchanged_by_story_009(
-        rel, conftest.constructed_story(tmp_path, respected=[rel],
-                                        name="definitions-left-alone"))
-    assert not _unchanged_by_story_009(
-        rel, conftest.constructed_story(tmp_path, violated=[rel],
-                                        name="definitions-edited"))

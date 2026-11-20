@@ -34,8 +34,8 @@ target with a story whose declared scope this module narrows and whose
 `do_not_modify` carries one reasoned entry and one bare one. Every name comes
 off those definitions rather than being spelled at an assertion. The cases
 whose subject genuinely is what this repository ships — the two verifier
-prompts, the verdict and history schemas, where `carries_a_reason` is defined,
-that no workflow definition changed — read the shipped artifacts through the
+prompts, the verdict and history schemas, where `carries_a_reason` is defined
+— read the shipped artifacts through the
 sibling modules' readers and say so.
 
 Every absence asserted here carries a demonstration that it can fail:
@@ -54,8 +54,6 @@ Every absence asserted here carries a demonstration that it can fail:
     prefix, which is acted on whole and files nothing;
   * "the story artifact is not written to" sits beside a rendering of it with
     the scope block altered, which the same comparison tells apart;
-  * "no workflow definition changed" resolves through the shared story range
-    and sits beside constructed histories the same call tells apart;
   * each refusal the judgement leaves standing — an unreadable record, an
     entry carrying no reason, a bound asked before the reasoned one — sits
     beside the one judgement that does lift the entry, accepted by the same
@@ -2333,36 +2331,6 @@ def test_the_plan_time_reason_check_decides_as_it_did():
 # ==========================================================================
 # What this story left alone
 # ==========================================================================
-
-
-#: The paths the story's own scope.do_not_modify names, resolved through the
-#: shared story range so the comparison stays honest once the story commits.
-LEFT_ALONE = [
-    "workflows/",
-    "schemas/retry-guidance.schema.json",
-    "schemas/story.schema.json",
-    "orchestration/story_parser.py",
-    "prompts/story-implementer.md",
-    "prompts/story-tester.md",
-    "prompts/documenter.md",
-    "prompts/refactor-implementer.md",
-]
-
-
-def test_no_workflow_definition_and_none_of_the_left_alone_paths_changed():
-    assert conftest.story_diff(LEFT_ALONE, validation_file=Path(__file__)) == ""
-
-
-def test_the_same_comparison_tells_an_edited_workflow_apart(tmp_path):
-    """Control for the absence above, over histories built here: one story
-    respects the workflows directory and one edits it, and the identical call
-    is empty for the first and non-empty for the second."""
-    respecting = conftest.constructed_story(tmp_path, respected=["workflows/"],
-                                            name="workflows-left-alone")
-    assert conftest.constructed_story_diff(respecting, ["workflows/"]) == ""
-    violating = conftest.constructed_story(tmp_path, violated=["workflows/"],
-                                           name="workflows-edited")
-    assert conftest.constructed_story_diff(violating, ["workflows/"]) != ""
 
 
 def test_no_budget_key_is_read_for_extensions():

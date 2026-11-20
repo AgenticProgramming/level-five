@@ -19,12 +19,11 @@ What this module holds is the documents a brief writer reads against that:
     read off a document that has stopped saying where the evidence goes;
   * the rendered Inspector prompt — the template with the prose layer and the
     schema resolved into it, which is what the Inspector actually reads — says
-    the same, so the two texts it obeys no longer contradict each other;
-  * no document has regained any of the three superseded clauses;
-  * the texts the repaired sentences were brought to — the prose layer, the
-    schema's body description, the story schema's description, the skill's
-    body section, the assist prompt and the outbox module — are what they were
-    before this story, and nothing under `orchestration/` changed.
+    the same and carries none of the three superseded clauses, so the two
+    texts it obeys no longer contradict each other;
+  * the texts the repaired sentences were brought to — the schema's body
+    description and the skill's body section — still put the names and the
+    evidence in the paragraphs after the opening.
 
 The documents are read live, through the same paths
 `tests/test_a_brief_is_titled_for_its_end_state.py` reads them, because they
@@ -39,8 +38,7 @@ where a rebase or a squash would move them — and the placement scan is run
 over each superseded sentence and shown reporting it. It is also run over a
 copy of each shipped sentence with its "after the opening" clause cut out,
 which shows that the sentence the scan passes is the one it read and that the
-clause is what it decided on. The unchanged-path assertions are read against
-a diff of a path this story did change.
+clause is what it decided on.
 
 What the scan does not cover is stated rather than left to be discovered. It
 decides on the sentences that name both the evidence and the opening; a
@@ -52,12 +50,9 @@ placing it wrongly, which is a false alarm and never a false silence.
 
 Nothing here invokes a model and nothing here runs the suite.
 """
-from pathlib import Path
 import re
 
 import pytest
-
-from conftest import story_diff
 
 import test_a_brief_is_titled_for_its_end_state as titled
 import test_every_story_and_brief_opens_in_plain_english as plain
@@ -146,22 +141,6 @@ AFTER_THE_OPENING = (
     "after the opening",
     "after that opening",
 )
-
-#: The paths this story was to leave alone, relative to the repository root.
-#: `orchestration/` is the whole directory: no check scores where a brief's
-#: evidence sits, and none was to be added.
-LEFT_ALONE = (
-    f"prompts/{plain.PROSE_LAYER}",
-    f"prompts/{plain.ASSIST_TEMPLATE}",
-    "schemas/story.schema.json",
-    "orchestration/",
-)
-
-#: A path this story did change, which the unchanged-path assertions are read
-#: against: a diff that reports nothing here would be reporting nothing about
-#: anything.
-CHANGED = f"prompts/{plain.INSPECTOR_TEMPLATE}"
-
 
 # --------------------------------------------------------------------------
 # The scan
@@ -383,13 +362,8 @@ def test_the_render_scan_reports_the_superseded_inspector_sentence(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# The superseded clauses, gone from every document
+# The clause scan, over the sentences that carried the superseded clauses
 # --------------------------------------------------------------------------
-
-
-@DOCUMENTS
-def test_no_document_carries_a_clause_this_story_superseded(document):
-    assert superseded_clauses_in(SHIPPED[document]) == [], document
 
 
 def test_the_clause_scan_reports_each_of_them_in_the_sentence_it_came_from():
@@ -404,20 +378,8 @@ def test_the_clause_scan_reports_each_of_them_in_the_sentence_it_came_from():
 
 
 # --------------------------------------------------------------------------
-# What the repaired sentences were brought to, unchanged
+# What the repaired sentences were brought to
 # --------------------------------------------------------------------------
-
-
-def test_the_texts_the_repair_was_brought_to_are_unchanged():
-    """The prose layer, the assist prompt, the story schema and everything
-    under orchestration/ are what this story found them, by the shared
-    baseline the suite resolves a story's range with."""
-    assert story_diff(list(LEFT_ALONE), validation_file=Path(__file__)) == ""
-
-
-def test_the_same_diff_reports_a_path_this_story_did_change():
-    """The control the emptiness above is read against."""
-    assert story_diff([CHANGED], validation_file=Path(__file__)) != ""
 
 
 def test_the_brief_schemas_body_description_is_what_it_was():

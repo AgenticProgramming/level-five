@@ -592,27 +592,6 @@ def test_the_scan_for_a_restated_flattening_reports_one(tmp_path: Path):
     ]
 
 
-def test_the_scan_reads_the_directory_it_is_given(tmp_path: Path):
-    """And it reads that directory rather than always this repository's, which
-    is what lets the control above mean anything.
-
-    It also shows why the standing assertion asks what was walked: an empty
-    directory and a directory that was never created answer the verdict
-    identically, and only the walk distinguishes them.
-    """
-    empty = tmp_path / "nothing-here"
-    empty.mkdir()
-    assert recomputations(empty) == []
-    assert modules_scanned(empty) == []
-
-    never_created = tmp_path / "not-a-directory-at-all"
-    assert not never_created.exists()
-    assert recomputations(never_created) == []
-    assert modules_scanned(never_created) == []
-
-    assert modules_scanned(TESTS_DIR) != []
-
-
 # --------------------------------------------------------------------------
 # The rule as the schema states it
 # --------------------------------------------------------------------------

@@ -17,8 +17,7 @@ story that legitimately adds an artifact or an event. The guarantees they
 carried are stated directly in tests/test_coordinator_contract.py. What
 survives here is what never depended on the historical coordinator: the
 log-line-to-history correspondence, the ordering and retry-stream checks,
-the schema conformance of a run's history, and the prompt-scope assertion
-with the baseline resolution it needs.
+and the schema conformance of a run's history.
 """
 import ast
 import inspect
@@ -1132,55 +1131,6 @@ def test_a_retry_recorded_without_its_decision_is_caught(
         "a retry rerouted without its decision", tmp_path, target_root, harness_root)
     entry = next(e for e in history_of(run_dir) if e["event"] == "verification-failed")
     assert "retry_decision" not in entry
-
-
-def test_no_prompt_template_was_changed_by_this_story(tmp_path):
-    """Bounded at both ends of the story's own commit range.
-
-    `git diff HEAD` answers "is the working tree dirty here", which stops
-    being a statement about this story the moment the story is committed.
-    Diffing a pre-story revision against the working tree fixes that and
-    overshoots: it asserts nobody may ever change these paths again, and
-    goes red on the next legitimate prompt edit by any later story.
-
-    Both ends bounded, the question is the one the name asks — did *this
-    story* touch these paths — and it stays answerable forever without
-    freezing them. The range is resolved by `conftest.story_diff`, the
-    shared resolution of a story's own commit range: the oldest commit that
-    added this validation file, against that commit's parent. story-026
-    folded this file's own copy of that resolution into the shared one, so
-    the subject and the strictness are unchanged and only the two bounds
-    come from somewhere else. While the story is still in flight the file
-    has no adding commit and the range degrades to HEAD against the working
-    tree, which is the correct pre-story baseline at that moment.
-
-    Since story-053 the repository the range is resolved in is one this test
-    builds. Asked of this repository's own graph the assertion re-stated a
-    frozen fact and took its evidence from a history that moves under it: a
-    rename gives a path a new add-commit and empties the range, a squash makes
-    it unresolvable in a clone. The predicate and the paths are unchanged, and
-    the control below shows the same call reporting a story that does touch
-    them.
-    """
-    paths = ["prompts/", "workflows/", "rules/"]
-    respecting = conftest.constructed_story(tmp_path, respected=paths,
-                                            name="templates-left-alone")
-    assert _templates_unchanged_by_this_story(respecting, paths)
-    violating = conftest.constructed_story(tmp_path, violated=paths,
-                                           name="templates-edited")
-    assert not _templates_unchanged_by_this_story(violating, paths)
-
-
-def _templates_unchanged_by_this_story(repo, paths) -> bool:
-    """Whether a story's own run commit left `paths` alone, in `repo`.
-
-    The predicate the assertion above is made of, named so it can be driven
-    against a repository somebody else built:
-    `tests/test_baseline_resolution_is_single.py` runs it over its own
-    synthetic histories to show that the folded resolution still turns this
-    module's assertion red when a story touches one of the three paths.
-    """
-    return conftest.constructed_story_diff(repo, list(paths)).strip() == ""
 
 
 # --------------------------------------------------------------------------

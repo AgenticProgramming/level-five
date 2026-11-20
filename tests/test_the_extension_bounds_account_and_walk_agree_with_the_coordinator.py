@@ -39,9 +39,7 @@ Every absence asserted here carries a demonstration that it can fail:
     that reports the walk when the pre-story readers are handed to it;
   * "every committed entry is judged and split as before" compares against a
     reference written from the pre-story readers, and a reference altered in
-    one detail disagrees with it over the same corpus;
-  * "no workflow, prompt or schema changed" resolves through the shared story
-    range and sits beside constructed histories the same call tells apart.
+    one detail disagrees with it over the same corpus.
 """
 
 from __future__ import annotations
@@ -216,36 +214,6 @@ def tree_of(run_dir: Path) -> Path:
     """The tree the run worked in, which holds its run directory under the
     configured runs_dir — two levels above it."""
     return run_dir.parents[2]
-
-
-# ==========================================================================
-# The fixture is what it claims to be
-# ==========================================================================
-
-
-def test_the_probe_differs_from_the_fixture_in_the_one_restriction_it_adds():
-    assert story_coordinator.restrictions_on(
-        next(s for s in WORKFLOW["stages"] if s["name"] == RESTRICTED)) == []
-    restrictions = create_restrictions()
-    assert [one.prefix for one in restrictions] == list(GUARDED_PREFIXES)
-    for one in restrictions:
-        assert one.sense == story_coordinator.CREATE_RESTRICTION
-        assert one.stage == RESTRICTED
-    for restriction in restrictions:
-        assert restriction.governs(EXISTING) == (restriction.prefix == GUARDED)
-        assert restriction.governs(MISSING) == (restriction.prefix == GUARDED)
-        assert restriction.governs(DEEP_FILE)
-    # Everything but the one key is the fixture's own.
-    without = json.loads(json.dumps(PROBE))
-    for stage in without["stages"]:
-        stage.pop("may_not_create", None)
-    without["name"] = WORKFLOW["name"]
-    assert without == WORKFLOW
-    # The guarded paths are under no other bound the check asks.
-    for path in (EXISTING, MISSING, DEEP_FILE):
-        assert not story_coordinator.is_blocked(path, RULES["blocked_paths"])
-        assert story_coordinator.do_not_modify_bound(DECLARED, path) is None
-        assert not extended.in_declared_scope(path)
 
 
 # ==========================================================================
@@ -537,20 +505,6 @@ FIRST_VERDICTS = {
     "repair-pass": repairing(IN_SCOPE_HALF),
     "correction-pass": inspected.passing_with(inspected.naming_the_slug(ROUTED_FINDING)),
 }
-
-
-def test_the_second_verdicts_finding_is_refused_and_names_the_slug():
-    """The premises: each refused half names the routed slug, is refused by
-    the blocked-path bound, and the two carry different refusals."""
-    for half in (REFUSED_ON_RETURN, REFUSED_AGAIN):
-        assert story_inspection.names_a_slug(half["location"], (SLUG,))
-        (decision,) = inspected_check(half).refused
-        assert SEALED in decision.bound
-    assert story_coordinator.refusal_reason(inspected_check(REFUSED_ON_RETURN).refused[0]) \
-        != story_coordinator.refusal_reason(inspected_check(REFUSED_AGAIN).refused[0])
-    for first in FIRST_VERDICTS.values():
-        acted, _ = story_inspection.acted_on_by([ROUTED_FINDING], first)
-        assert acted == [ROUTED_FINDING]
 
 
 @pytest.mark.parametrize("first", list(FIRST_VERDICTS), ids=list(FIRST_VERDICTS))
@@ -901,21 +855,6 @@ def routing_both(run_dir: Path) -> None:
         findings=[ROUTED_FINDING, OTHER_ROUTED_FINDING])
 
 
-def test_the_two_routed_findings_carry_different_slugs_and_both_are_acted_on():
-    """The premise of the pair below: the second finding is routed under its
-    own slug, and a verdict naming both halves acts on both."""
-    assert OTHER_SLUG != SLUG
-    assert story_inspection.names_a_slug(OTHER_IN_SCOPE_HALF["location"],
-                                         (OTHER_SLUG,))
-    assert not story_inspection.names_a_slug(OTHER_IN_SCOPE_HALF["location"],
-                                             (SLUG,))
-    acted, left = story_inspection.acted_on_by(
-        [ROUTED_FINDING, OTHER_ROUTED_FINDING],
-        repairing(IN_SCOPE_HALF, OTHER_IN_SCOPE_HALF))
-    assert acted == [ROUTED_FINDING, OTHER_ROUTED_FINDING]
-    assert left == []
-
-
 def test_the_amendment_moves_only_the_refused_slug_and_keeps_the_other_acted_on(
         tmp_path):
     """Both routed findings acted on by the first verdict; the second verdict
@@ -1261,16 +1200,7 @@ def test_the_comparison_tells_an_altered_reader_apart():
 # ==========================================================================
 
 
-LEFT_ALONE = [
-    "workflows/",
-    "prompts/",
-    "schemas/",
-    "orchestration/plan_validation.py",
-]
-
-
 def test_no_workflow_prompt_or_schema_changed_and_plan_validation_is_untouched():
-    assert conftest.story_diff(LEFT_ALONE, validation_file=Path(__file__)) == ""
     assert "carries_a_reason = story_coordinator.carries_a_reason" in \
         PLAN_VALIDATION_SOURCE
 

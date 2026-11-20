@@ -28,8 +28,8 @@ can report the violation it exists to catch:
     the developer's own commit, which does carry it, and beside the one
     excluded case — a resumed crashed run — whose commit does too;
   * "a story artifact never appears in a story commit again" sits beside
-    story-013's archived patch, where one does, and beside the pre-story
-    coordinator reproducing that patch's shape on the same fixture;
+    the frozen evidence of the pre-story coordinator absorbing the artifact on
+    the same fixture;
   * "no flag, environment variable or configuration key skips the check" is a
     scan paired with a copy of the check with a bypass planted in it, and an
     attempt that sets seven environment variables and five configuration keys
@@ -47,7 +47,6 @@ from pathlib import Path
 
 import pytest
 
-from conftest import BASELINE, ENDPOINT
 import conftest
 
 import story_coordinator
@@ -446,41 +445,6 @@ def crashed_run(target_root: Path, stage: str = "tester") -> None:
         story_coordinator.RunState(story_id=STORY_ID, branch=STORY_BRANCH,
                                    status="running", current_stage=stage),
     )
-
-
-# --------------------------------------------------------------------------
-# The coordinator as it stood before this story
-#
-# Every "unaffected" claim is made against this rather than against a shape
-# written here, so the control for each is the thing the story did change,
-# observed the same way.
-# --------------------------------------------------------------------------
-
-
-COORDINATOR_REL = "orchestration/story_coordinator.py"
-
-
-def coordinator_function(name: str, bound: str) -> str:
-    """One coordinator function's source text at one end of this story's range.
-
-    story-029 retired the pre-story and endpoint *modules* this file used to
-    load: a coordinator recovered out of history runs against today's
-    workflow, schemas and config, and stops running as soon as any of them
-    legitimately changes. A comparison that only ever read a function's text
-    never needed a running module, so it reads the text.
-
-    story-053 moved where the text comes from. Both ends of this story's range
-    are frozen past texts, and resolving them out of this repository's commit
-    graph made the comparison depend on facts about the graph rather than about
-    the code: a squash makes the range unresolvable in a clone, and a rename
-    gives a path a new add-commit and empties the range silently. Both bounds
-    are carried as committed fixtures, lifted from exactly the bounds this used
-    to resolve — the same evidence, in the tree, and unable to move under an
-    assertion that has nothing to say about it.
-    """
-    assert bound in (BASELINE, ENDPOINT), bound
-    return conftest.history_fixture(
-        f"story_coordinator.{name}.at-story-021-{bound}.py.txt")
 
 
 # --------------------------------------------------------------------------
@@ -948,23 +912,6 @@ def test_an_uncommitted_story_artifact_reaches_no_commit_the_run_makes(
 # --------------------------------------------------------------------------
 
 
-ARCHIVE = REPO_ROOT / ".harness" / "runs-archive" / "story-013-vacuous-tests"
-
-
-def test_story_013s_archived_commit_is_the_regression_this_closes():
-    """The observed case, read out of the archive rather than described: the
-    story commit carried the story's own artifact, and the run's record of what
-    changed does not name it."""
-    patch = (ARCHIVE / "pre-reset-branch.patch").read_text(encoding="utf-8")
-    record = json.loads(
-        (ARCHIVE / "run" / "changed-files.json").read_text(encoding="utf-8"))
-
-    assert "diff --git a/.harness/stories/story-013.yaml" in patch
-    assert "Subject: [PATCH] story-013:" in patch
-    named = set(record["modified"]) | set(record["created"]) | set(record["deleted"])
-    assert ".harness/stories/story-013.yaml" not in named
-
-
 #: What the defect looked like when it happened, and what the reproduction
 #: that used to sit here demonstrated. Frozen by story-029, which deleted the
 #: reproduction: its control recovered the pre-story coordinator out of git
@@ -984,10 +931,8 @@ def test_a_story_artifact_no_longer_reaches_a_story_commit(
     The control is the frozen evidence beside the archive, which records what
     the same fixture did before the check existed — the artifact inside the
     story's own commit — so the absence below is the check and not the
-    fixture. The evidence is read rather than described, and it is
-    cross-checked against the archived patch it points at by
-    `test_story_013s_archived_commit_is_the_regression_this_closes` above and
-    by the assertion below.
+    fixture. The evidence is read rather than described, by the assertion
+    below.
     """
     now = make_target("regression-target")
     plan(now, commit_it=True)   # what the planner does since story-023
@@ -1017,29 +962,6 @@ def test_a_story_artifact_no_longer_reaches_a_story_commit(
     assert demonstrated["earlier_coordinator_exit_code"] == 0
     assert demonstrated["current_coordinator_exit_code_with_the_artifact_uncommitted"] == 1
     assert demonstrated["current_coordinator_absorbed_the_artifact"] is False
-
-
-def test_the_frozen_evidence_says_what_the_archive_says():
-    """The evidence is only evidence if it agrees with the committed instance
-    it points at, so the two are read together rather than trusted apart.
-
-    The archive is read-only committed evidence, and every fact the record
-    claims about it is checked against the archive's own files.
-    """
-    evidence = json.loads(ABSORBED_EVIDENCE.read_text(encoding="utf-8"))
-    observed = evidence["observed_instance"]
-    archive = REPO_ROOT / observed["archive"]
-
-    patch = (archive / observed["patch"]).read_text(encoding="utf-8")
-    record = json.loads((archive / observed["record"]).read_text(encoding="utf-8"))
-    named = set(record["modified"]) | set(record["created"]) | set(record["deleted"])
-
-    assert f"diff --git a/{observed['artifact']}" in patch
-    assert f"Subject: [PATCH] {observed['commit_subject_prefix']}" in patch
-    assert observed["artifact_in_the_story_commit"] is True
-    assert (observed["artifact"] in named) \
-        is observed["artifact_named_by_the_runs_own_record"]
-    assert observed["artifact_named_by_the_runs_own_record"] is False
 
 
 # --------------------------------------------------------------------------
@@ -1223,24 +1145,6 @@ def executable_source(text: str) -> str:
             continue
         kept.append(line)
     return "\n".join(kept)
-
-
-def test_neither_terminal_commit_was_changed_to_achieve_any_of_this():
-    """What the story forbade, checked against the earlier module rather than
-    against a phrase: `_complete` and `_escalate` still stage what they staged.
-
-    The control is `run_story` itself, compared the same way, which did change
-    — so this is a comparison that can report a difference.
-
-    Both sides are bounded at this story's own commit range, per
-    `at_story_endpoint` above: story-024 later moved the summary's
-    construction out of `_escalate`, and that is not story-021 changing it.
-    """
-    for name in ("_complete", "_escalate"):
-        assert coordinator_function(name, ENDPOINT) \
-            == coordinator_function(name, BASELINE), name
-    assert coordinator_function("run_story", ENDPOINT) \
-        != coordinator_function("run_story", BASELINE)
 
 
 # --------------------------------------------------------------------------

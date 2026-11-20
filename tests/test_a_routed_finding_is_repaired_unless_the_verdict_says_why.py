@@ -14,10 +14,9 @@ The subjects, in the order the criteria state them:
 
   * **both verifier prompts** — found through the shipped workflows' inspection
     declarations rather than named — state the inverted default, carry the cost
-    sentence once, state the right to decline once rather than three times, no
-    longer close either route on "nothing if it does not", give the repairable
-    paragraph the story-artifact bound in the correctable paragraph's own
-    words, and agree in the passages this story changed.
+    sentence once, state the right to decline once rather than three times,
+    give the repairable paragraph the story-artifact bound in the correctable
+    paragraph's own words, and agree in the passages this story changed.
 
     That last claim was "character for character" until story-214, which gave
     one of the two prompts a statement that is true of its workflow alone: a
@@ -238,9 +237,7 @@ PERMITTED_DIVERGENCE_PHRASES = (PERMITTED_DIVERGENCE_PHRASE,
 #: repairable paragraph lacked, by its opening words.
 ARTIFACT_BOUND = "Do not record one against the approved story artifact"
 
-#: The two closings this story removes, and the one statement of the right to
-#: decline it keeps.
-REMOVED_CLOSING = "nothing if it does not"
+#: The one statement of the right to decline a routed finding.
 RIGHT_TO_DECLINE = "too small"
 
 
@@ -249,16 +246,6 @@ def slot_paragraph(text: str) -> str:
     one before the slot, on the terms the sibling module reads it."""
     marker = f"{{{{{FINDINGS_FIELD}}}}}"
     return flowed(text[:text.index(marker)].rstrip().split("\n\n")[-1])
-
-
-def test_the_default_is_carried_by_more_than_one_shipped_prompt():
-    """The premise of the parity criterion: the refactor workflow carries a
-    verifier prompt of its own, so "identical between the two" is a claim
-    about two files rather than one file compared with itself."""
-    prompts = verifier_prompts()
-    assert len(set(prompts)) > 1, prompts
-    for prompt in prompts:
-        assert prompt.is_file(), prompt
 
 
 @pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
@@ -298,29 +285,6 @@ def test_the_prompt_states_the_cost_asymmetry_in_one_sentence(prompt: Path):
     # retry" is not counted — the self-route passage says it of a different
     # thing.)
     assert text.count("archives no attempt") == 1
-
-
-@pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
-def test_neither_route_closes_on_nothing_if_it_does_not(prompt: Path):
-    """The closing offer both routes used to end on is gone from the whole
-    prompt. The control below shows the check reports it when present."""
-    text = flowed(prompt.read_text(encoding="utf-8"))
-    assert REMOVED_CLOSING not in text
-
-
-def test_the_removed_closing_is_reported_when_it_is_put_back():
-    """Control for the absence above: a copy of a shipped prompt with the old
-    closing appended to its correctable-bounds paragraph is caught by the
-    same check, so an empty result is about the prompt and not about a
-    search that matches nothing."""
-    text = verifier_prompts()[0].read_text(encoding="utf-8")
-    bounds = paragraph_containing(text, CORRECTION_BOUNDS_PHRASE)
-    assert REMOVED_CLOSING not in flowed(text)
-    put_back = flowed(text).replace(
-        bounds, bounds + f" That is a blocking issue if it matters and "
-                         f"{REMOVED_CLOSING}.")
-    assert put_back != flowed(text)
-    assert REMOVED_CLOSING in put_back
 
 
 @pytest.mark.parametrize("prompt", verifier_prompts(), ids=lambda p: p.name)
@@ -483,40 +447,6 @@ def shipped_prompt_texts() -> dict[str, str]:
 def prompts_that_may_carry_the_divergence() -> set[str]:
     """The names of the prompts the walk permits the statement in."""
     return {prompt.name for prompt in verifier_prompts_declaring_validation()}
-
-
-def test_exactly_one_shipped_prompt_may_carry_the_permitted_divergence():
-    """The premise the narrowing rests on: the permission is derived from a
-    fact that separates the two shipped workflows rather than granted to
-    everything the walk looks at. One of them declares a stage confined to the
-    tests directory and the other declares none, so one prompt may carry the
-    statement and the other may not."""
-    permitted = set(verifier_prompts_declaring_validation())
-    assert len(permitted) == 1, permitted
-    assert permitted < set(verifier_prompts()), permitted
-
-
-def test_each_permitted_phrase_names_a_different_sentence():
-    """The premise the widened walk rests on: the declared phrases are a list of
-    distinct statements rather than several spellings of one.
-
-    In the prompt permitted to carry them, each phrase is carried by exactly one
-    sentence, no two phrases are carried by the same sentence, and neither is
-    found inside another. Without that, setting one phrase's sentence aside
-    could take another's with it and the per-phrase count could be satisfied by
-    a single sentence — either of which would make the widening a hole rather
-    than a list.
-    """
-    (carrier,) = prompts_that_may_carry_the_divergence()
-    whole = sentences(flowed(shipped_prompt_texts()[carrier]))
-    carried = {phrase: [one for one in whole if phrase in one]
-               for phrase in PERMITTED_DIVERGENCE_PHRASES}
-    for phrase, found in carried.items():
-        assert len(found) == 1, (phrase, found)
-    assert len({found[0] for found in carried.values()}) == len(carried)
-    for phrase in PERMITTED_DIVERGENCE_PHRASES:
-        others = [one for one in PERMITTED_DIVERGENCE_PHRASES if one != phrase]
-        assert not any(phrase in one or one in phrase for one in others), phrase
 
 
 def test_the_passages_are_identical_between_the_shipped_prompts():
@@ -775,19 +705,6 @@ def test_declined_accounting_marks_a_reason_given_or_not_per_left_finding():
         assert as_far_as(entry, said) == (said, {}), entry
     assert REASON not in declined[1]
     assert story_inspection.declined_accounting([], reasons) == []
-
-
-def test_the_field_by_field_comparison_reports_a_field_that_says_something():
-    """Control for the comparison above: an entry carrying a further field
-    set, or one of the named fields changed or missing, is reported by the
-    same two halves — so the comparison passing says the entry says what was
-    expected and nothing more, rather than that it looks at nothing."""
-    said = {SLUG: OWN_FINDING["slug"], "reason_given": False, "dropped": False}
-    assert as_far_as({**said, "a_later_marker": False}, said) == (said, {})
-    assert as_far_as({**said, "a_later_marker": True}, said) != (said, {})
-    assert as_far_as({**said, "dropped": True}, said) != (said, {})
-    missing = {key: value for key, value in said.items() if key != "dropped"}
-    assert as_far_as(missing, said) != (said, {})
 
 
 def test_a_left_finding_with_no_slug_is_declined_without_a_reason():

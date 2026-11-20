@@ -99,7 +99,6 @@ import pytest
 
 import conftest
 import harness_config
-import story_coordinator
 import story_inspection
 from conftest import BASELINE, ENDPOINT
 
@@ -228,6 +227,32 @@ TIED = ("made-first", "made-sixth")
 
 def rank(level: str) -> int:
     return LEVELS.index(level)
+
+
+# The premises every order below rests on. The order made is not the order the
+# report must give, over the same names. The costlier of the crossing pair is
+# also the surer and was made later, and summing the levels ranks that pair the
+# other way, which is what makes blast radius leading the thing it shows. The
+# tied pair is equal on both levels and was made in order.
+assert MADE != RISKIEST_FIRST and sorted(MADE) == sorted(RISKIEST_FIRST), (
+    f"the decisions are made in {MADE}, which leaves the report's order "
+    f"{RISKIEST_FIRST} nothing to show")
+assert all(rank(DECISIONS_MADE[CROSSING[0]][DECISION][field])
+           > rank(DECISIONS_MADE[CROSSING[1]][DECISION][field])
+           for field in LEVEL_FIELDS) \
+    and MADE.index(CROSSING[1]) < MADE.index(CROSSING[0]), (
+        f"{CROSSING[0]} is not both costlier and surer than {CROSSING[1]}, "
+        f"and made after it")
+assert (rank(DECISIONS_MADE[CROSSING[1]][DECISION][BLAST_RADIUS])
+        - rank(DECISIONS_MADE[CROSSING[1]][DECISION][CONFIDENCE])) > \
+    (rank(DECISIONS_MADE[CROSSING[0]][DECISION][BLAST_RADIUS])
+     - rank(DECISIONS_MADE[CROSSING[0]][DECISION][CONFIDENCE])), (
+        f"summing the levels ranks {CROSSING} as the report does, so the "
+        f"order could not tell blast radius leading from the sum")
+assert [DECISIONS_MADE[TIED[0]][DECISION][field] for field in LEVEL_FIELDS] \
+    == [DECISIONS_MADE[TIED[1]][DECISION][field] for field in LEVEL_FIELDS] \
+    and MADE.index(TIED[0]) < MADE.index(TIED[1]), (
+        f"{TIED} are not equal on both levels and made in order")
 
 
 def repairing_with(*names: str, decisions: dict = DECISIONS_MADE) -> dict:
@@ -373,47 +398,8 @@ def the_report_names_what_the_log_holds(run) -> None:
 
 
 # ==========================================================================
-# The decisions and the workflows are what they claim to be
+# The workflow with its inspection taken out
 # ==========================================================================
-
-
-def test_the_decisions_are_made_in_an_order_the_report_must_not_keep():
-    """The premises every order below rests on. Each decision is the shape a
-    verdict's decision takes, on a finding naming no routed slug and the one
-    category the workflow routes. The report's order is not the order made.
-    The costlier of the crossing pair is also the surer and was made later, and
-    summing the levels would rank the pair the other way, which is what makes
-    blast radius leading the thing it shows; the tie is equal on both levels.
-    And the decision log declares both levels in the vocabulary the verdict
-    uses, so the order the oracle reads them in is the one the report reads
-    them in."""
-    for finding in DECISIONS_MADE.values():
-        assert set(finding[DECISION]) == set(decided.CHOSEN)
-        assert finding["category"] in decided.ROUTES
-        assert not story_inspection.names_a_slug(finding["location"],
-                                                 (SLUG, OTHER_SLUG))
-    assert {QUESTION, ANSWER} <= set(decided.CHOSEN)
-    assert MADE != RISKIEST_FIRST
-    assert sorted(MADE) == sorted(RISKIEST_FIRST)
-
-    surer, unsurer = (DECISIONS_MADE[name][DECISION] for name in CROSSING)
-    assert rank(surer[BLAST_RADIUS]) > rank(unsurer[BLAST_RADIUS])
-    assert rank(surer[CONFIDENCE]) > rank(unsurer[CONFIDENCE])
-    assert MADE.index(CROSSING[1]) < MADE.index(CROSSING[0])
-
-    def summed(decision: dict) -> int:
-        return (rank(decision[BLAST_RADIUS])
-                + len(LEVELS) - 1 - rank(decision[CONFIDENCE]))
-    assert summed(unsurer) > summed(surer)
-
-    first, second = (DECISIONS_MADE[name][DECISION] for name in TIED)
-    assert [first[field] for field in LEVEL_FIELDS] == \
-        [second[field] for field in LEVEL_FIELDS]
-    assert MADE.index(TIED[0]) < MADE.index(TIED[1])
-
-    declared = decided.DECLARATIONS[decided.DECISION_LOG]["properties"]
-    for field in LEVEL_FIELDS:
-        assert declared[field]["enum"] == LEVELS, field
 
 
 def uninspected_workflow(budget: int = 2) -> dict:
@@ -443,18 +429,6 @@ def fresh_uninspected(tmp_path: Path, name: str) -> tuple[Path, Path]:
     return (inspected.build_target(tmp_path / f"{name}-target",
                                    workflow=decided.WORKFLOW_NAME),
             materialize_uninspected(tmp_path / f"{name}-harness"))
-
-
-def test_the_uninspected_workflow_declares_a_repair_pass_and_no_inspection():
-    """The premise of the runs declaring no inspection: the coordinator's own
-    readers find no inspection and the same repair pass, and the pre-flight
-    accepts the definition, so a run refused for its shape cannot be mistaken
-    for one of the cases below."""
-    stages = uninspected_workflow()["stages"]
-    assert story_coordinator.inspection_declaration(stages) == {}
-    assert story_coordinator.repair_pass_declaration(stages)["result"] \
-        == decided.REPAIR_ARTIFACT
-    assert story_coordinator.repair_pass_problems(stages) == []
 
 
 # ==========================================================================

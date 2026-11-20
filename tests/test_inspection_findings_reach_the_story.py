@@ -140,9 +140,9 @@ class FakeClock:
 
     Nothing waits: each sleep asked for is recorded and added to the clock.
     `on_advance` is called with the new time after each sleep, which is how a
-    test acts partway through a wait. Moved here from
-    `tests/test_suite_turns.py`, where the turn at the suite it was written to
-    observe has gone.
+    test acts partway through a wait. Moved here from the module that
+    validated the turn at the suite it was written to observe, once that turn
+    had gone.
     """
 
     def __init__(self, on_advance=None):
@@ -210,22 +210,21 @@ WORKFLOW = conftest.build_workflow(
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]
 WRITING, VALIDATING, JUDGING = STAGE_NAMES
 
-#: The stage the fixture declares the inspection on, and the declaration, both
-#: found by the coordinator's own reader rather than by position — so an
-#: assertion about "the stage the inspection runs before" cannot disagree with
-#: what the coordinator would do with the same definition.
+#: The fixture's inspection declaration, found by the coordinator's own reader
+#: rather than by position — so an assertion about it cannot disagree with what
+#: the coordinator would do with the same definition.
 DECLARATION = story_coordinator.inspection_declaration(WORKFLOW["stages"])
-DECLARING_STAGE = next(stage["name"] for stage in WORKFLOW["stages"]
-                       if stage.get("inspection"))
-
-#: The key the declaration names its run-directory artifact under. Spelled once,
-#: here, and derived from this by every assertion that goes looking for the file.
-RESULT_KEY = "result"
 
 #: The stage the correction pass re-enters at, read off the declaration.
 CORRECTION = next(stage for stage in WORKFLOW["stages"]
                   if "correction_pass" in stage)["correction_pass"]
 CORRECTION_ENTRY = CORRECTION["stage"]
+# A pass that re-entered the judge would judge itself without running
+# anything, and its second entry to the judging stage would be
+# indistinguishable from the first, so the case counting the judge's
+# invocations needs an entry the workflow defines short of the judge.
+assert CORRECTION_ENTRY in STAGE_NAMES and CORRECTION_ENTRY != JUDGING, (
+    CORRECTION_ENTRY, STAGE_NAMES)
 
 #: The one category the fixture's table routes, so a failed verdict has
 #: somewhere to go and the run reaches a second attempt.
@@ -740,29 +739,6 @@ def driven(target, harness, tmp_path):
 # ==========================================================================
 # The fixture is what it claims to be
 # ==========================================================================
-
-
-def test_the_fixture_declares_the_inspection_on_the_stage_that_judges():
-    """The premise every case below rests on.
-
-    Read through the coordinator's own reader rather than by position, and
-    asserted to be the judging stage rather than any stage — an inspection
-    declared on the first stage would run before anything had changed, and
-    every assertion about what it found would be vacuous.
-    """
-    assert DECLARATION[RESULT_KEY] == FINDINGS_ARTIFACT
-    assert DECLARING_STAGE == JUDGING
-    assert DECLARING_STAGE == STAGE_NAMES[-1]
-    assert [stage["name"] for stage in WORKFLOW["stages"]
-            if stage.get("inspection")] == [JUDGING]
-
-
-def test_the_correction_pass_reenters_somewhere_other_than_the_judging_stage():
-    """The premise the once-per-attempt case rests on: a pass that re-entered
-    the judge would judge itself without running anything, and the second entry
-    to the judging stage would be indistinguishable from the first."""
-    assert CORRECTION_ENTRY in STAGE_NAMES
-    assert CORRECTION_ENTRY != JUDGING
 
 
 def test_neither_orchestration_module_carries_a_findings_artifact_name():
@@ -2923,22 +2899,17 @@ def shipped_judging_prompts() -> list[Path]:
     """The prompt of every stage that declares an inspection, in every
     workflow this repository ships. The subject here is what the harness
     ships, so the shipped definitions are read — and the prompts are found
-    through their declarations rather than named."""
+    through their declarations rather than named.
+
+    Refused when it finds none, because the test parametrized over it then
+    collects nothing and reports no failure."""
     found = []
     for path in sorted((conftest.HARNESS_ROOT / "workflows").glob("*.json")):
         stages = json.loads(path.read_text(encoding="utf-8"))["stages"]
         found += [conftest.HARNESS_ROOT / "prompts" / stage["prompt"]
                   for stage in stages if stage.get("inspection")]
+    assert found, "no shipped workflow declares an inspection on a prompted stage"
     return found
-
-
-def test_a_shipped_workflow_declares_the_inspection_on_a_prompted_stage():
-    """The premise of the prompt assertion: there is at least one such stage,
-    and each of its prompts renders the findings."""
-    prompts = shipped_judging_prompts()
-    assert prompts
-    for prompt in prompts:
-        assert f"{{{{{FINDINGS_FIELD}}}}}" in prompt.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("prompt", shipped_judging_prompts(),

@@ -40,9 +40,6 @@ reasons:
   * **what nothing reads.** Neither level is read back out to decide anything:
     each is loaded exactly once, at the argument list it is passed on, and no
     branch or comparison in the script mentions either.
-  * **what the story left alone.** The seam a workflow stage's level travels
-    through, both workflow definitions, and the three places a configuration
-    key would have had to be declared.
 
 Every absence asserted here carries a demonstration that the same reading
 reports the violation it exists to catch:
@@ -63,11 +60,7 @@ reports the violation it exists to catch:
   * "no reason is another's repeated" sits beside two constants sharing one
     comment, which the same reading reports;
   * "nothing reads either level to decide anything" sits beside a source that
-    branches on one, which the same reading reports;
-  * "this story left the orchestration, the workflows and the configuration
-    alone" sits beside two histories built by `conftest.constructed_story`, one
-    whose story respects those paths and one whose story edits them, which the
-    identical call tells apart.
+    branches on one, which the same reading reports.
 
 What is deliberately *not* asserted: that a reason names its own level as a
 word. The sibling story that gave a workflow *stage* a level holds every
@@ -85,9 +78,8 @@ copied into that mirror, because the script is the subject.
 
 Nothing here invokes a model: every `claude` is the stub that
 `tests/test_workflow_proposal.py` installs on PATH, which writes the answer it
-was told to write and logs what it was given. The only commit graphs read are
-this story's own range, through the shared resolution in `tests/conftest.py`,
-and the two the control above builds under a temporary directory.
+was told to write and logs what it was given. No commit graph of this
+repository is read.
 """
 from __future__ import annotations
 
@@ -906,56 +898,3 @@ def test_that_reading_reports_a_script_that_branches_on_a_level():
         "    return argv + [A_LEVEL]\n")
     assert names_read_to_decide(passing, {"A_LEVEL"}) == []
     assert loads_of(passing, "A_LEVEL") == 1
-
-
-# ==========================================================================
-# What this story deliberately left alone
-# ==========================================================================
-
-#: The paths this story declares it does not touch, each for its own reason.
-#: `orchestration/` holds the seam a workflow *stage*'s level travels to its
-#: invocation through, and planning is not a stage of any workflow, so it
-#: declares its own level rather than reaching through that path. The two
-#: definitions hold how hard a stage thinks, which was decided against a
-#: different kind of invocation — one made many times per run and again on every
-#: retry — and reopening it here would decide it by accident. The last three are
-#: the places a configuration key would have had to be declared, and a key is
-#: what would let planning's level drift again by a different route from the one
-#: this story closes. story-234 later declared a key in all three, for the
-#: permission mode the interview starts in. That is not a level, and the change
-#: lies outside story-210's own range, which is all this comparison reads.
-LEFT_ALONE = (
-    "orchestration",
-    "workflows",
-    "schemas/harness-config.schema.json",
-    ".harness/config.yaml",
-    "templates/config.yaml",
-)
-
-
-def test_this_story_left_the_seam_the_definitions_and_the_configuration_alone():
-    """Resolved through the shared story range rather than against HEAD.
-
-    A comparison against HEAD goes vacuously green the moment the coordinator
-    commits the working tree, which is exactly when this assertion would stop
-    saying anything. Its control is the pair of histories below.
-    """
-    assert conftest.story_diff(list(LEFT_ALONE),
-                              validation_file=Path(__file__)) == ""
-
-
-def test_the_same_comparison_tells_a_story_that_touched_them_apart(tmp_path):
-    """The control for the absence above, over histories built here.
-
-    One story respects those paths and one edits them; the identical call is
-    empty for the first and non-empty for the second, so an empty answer above
-    is this story having left them alone rather than a range bounded at the
-    wrong commits.
-    """
-    respecting = conftest.constructed_story(
-        tmp_path, respected=list(LEFT_ALONE), name="planning-left-them-alone")
-    assert conftest.constructed_story_diff(respecting, LEFT_ALONE) == ""
-
-    violating = conftest.constructed_story(
-        tmp_path, violated=list(LEFT_ALONE), name="planning-edited-them")
-    assert conftest.constructed_story_diff(violating, LEFT_ALONE) != ""

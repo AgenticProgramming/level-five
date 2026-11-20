@@ -266,26 +266,6 @@ AMONG_OLDER_LINES = inserted_after(OLDER_LINE, NEW_LINE)
 BESIDE_TEXT = "def beside():\n    return 22\n"
 
 
-def test_the_code_the_story_builds_on_is_what_the_cases_rest_on():
-    """The premises: the story adds lines, the line the cases call the
-    story's is one of them and the older line is not, each pair of repairs
-    differs from the story's text where it says, and the base's amendment
-    touches the older line alone."""
-    assert STORY_LINES
-    assert line_number(STORY_TEXT, STORY_LINE) in STORY_LINES
-    assert OLDER_LINE_NUMBER not in STORY_LINES
-    assert line_number(STORY_TEXT, FIRST_LINE) not in STORY_LINES
-    for repaired in (ON_A_STORY_LINE, ON_AN_OLDER_LINE, BESIDE_A_STORY_LINE,
-                     AMONG_OLDER_LINES):
-        assert repaired != STORY_TEXT
-    assert added_lines(STORY_TEXT, ON_A_STORY_LINE) == \
-        (line_number(STORY_TEXT, STORY_LINE),)
-    assert added_lines(STORY_TEXT, ON_AN_OLDER_LINE) == (OLDER_LINE_NUMBER,)
-    assert added_lines(OLDER_TEXT, rewritten(OLDER_LINE, BASE_AMENDMENT,
-                                             OLDER_TEXT)) == \
-        (line_number(OLDER_TEXT, OLDER_LINE),)
-
-
 # ==========================================================================
 # The findings, the decisions and the verdicts
 # ==========================================================================

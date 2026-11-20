@@ -218,35 +218,6 @@ BESIDES = (BESIDE_FIRST, BESIDE_SECOND, BESIDE_THIRD)
 EVERY_MARKER = tuple(one["body"] for one in READINGS + BESIDES)
 
 
-def test_the_three_readings_are_three_identities_and_all_about_the_change():
-    """The premise the criterion rests on. If two readings shared an identity
-    the queue would hold one entry for them by the outbox's own dedupe, and
-    the criterion would be vacuous; if one named no changed file it would be
-    held rather than routed, and the verdicts would have nothing to decline."""
-    identities = [json.dumps(inspection.identity(one), sort_keys=True)
-                  for one in READINGS]
-    assert len(set(identities)) == len(READINGS), identities
-    assert len({one["slug"] for one in READINGS}) == len(READINGS)
-    assert len({one["category"] for one in READINGS}) == len(READINGS)
-    assert len({tuple(sorted(inspection.bare_paths(one)))
-                for one in READINGS}) == len(READINGS)
-    own, others = story_inspection.about_the_change(
-        [_Found(one) for one in READINGS], (CHANGED_FILE, CHANGED_TEST))
-    assert [one.finding for one in own] == list(READINGS)
-    assert others == []
-    # And the ones beside the change are the other way, so the two-instants
-    # case below reads both kinds.
-    own, others = story_inspection.about_the_change(
-        [_Found(one) for one in BESIDES], (CHANGED_FILE, CHANGED_TEST))
-    assert own == []
-    assert [one.finding for one in others] == list(BESIDES)
-
-
-class _Found:
-    def __init__(self, found: dict):
-        self.finding = found
-
-
 # ==========================================================================
 # Driving a run whose Inspector reads differently each attempt
 # ==========================================================================

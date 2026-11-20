@@ -121,7 +121,6 @@ from test_the_kinds_a_brief_is_filed_under_are_stated_once import (
     FIELD,
     INVENTED_KINDS,
     INVENTED_NAMES,
-    NAME,
     REFERRING,
     VOCABULARY,
     harness_declaring,
@@ -187,21 +186,6 @@ def old_key(brief: dict, name: str = OLD_NAME) -> str:
 def a_renamed_finding(**overrides) -> dict:
     """A finding of the renamed kind, which the fixture roots both define."""
     return a_finding(**{FIELD: RENAMED, **overrides})
-
-
-def test_the_two_roots_differ_in_the_record_alone(renamed_root,
-                                                  unrecorded_root):
-    """What every recognition and control below rests on: both lists declare
-    the same kinds in the same order, the one records the old name on the
-    renamed kind, the other records nothing, and the old name is no kind."""
-    renamed = schema_validator.load_vocabulary(VOCABULARY, renamed_root)
-    unrecorded = schema_validator.load_vocabulary(VOCABULARY, unrecorded_root)
-    assert [kind[NAME] for kind in renamed] == INVENTED_NAMES
-    assert [kind[NAME] for kind in unrecorded] == INVENTED_NAMES
-    assert renamed[0][REPLACES] == [OLD_NAME]
-    assert not any(REPLACES in kind for kind in unrecorded)
-    assert OLD_NAME not in INVENTED_NAMES
-    assert old_key(a_renamed_finding()) != key_of(a_renamed_finding())
 
 
 # ==========================================================================

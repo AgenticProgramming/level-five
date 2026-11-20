@@ -209,20 +209,18 @@ def prefix_of(workflow: dict) -> str:
     return workflow["stages"][0]["may_not_create"][0]
 
 
-def test_the_definitions_this_module_builds_can_be_told_apart():
-    """The derivations above are load-bearing: an accidental overlap would
-    make every "it was rendered against the one that was confirmed" assertion
-    vacuous."""
-    built = (ADDING, PRESERVING, THIRD)
-    assert len({workflow["name"] for workflow in built}) == len(built)
-    assert len({workflow["applies_when"] for workflow in built}) == len(built)
-    assert len({prefix_of(workflow) for workflow in built}) == len(built)
-    for workflow in built:
-        for other in built:
-            if workflow is not other:
-                assert distinctive(workflow, other), (workflow["name"],
-                                                      other["name"])
-    assert UNDEFINED not in {workflow["name"] for workflow in built}
+# The derivations above are load-bearing: an accidental overlap would make
+# every "it was rendered against the one that was confirmed" assertion here,
+# and in the modules that render against these definitions, vacuous.
+assert all(
+    len({read(w) for w in (ADDING, PRESERVING, THIRD)}) == 3
+    for read in (lambda w: w["name"], lambda w: w["applies_when"], prefix_of)
+), "two of this module's definitions share a name, a statement or a prefix"
+assert all(
+    distinctive(one, other)
+    for one in (ADDING, PRESERVING, THIRD)
+    for other in (ADDING, PRESERVING, THIRD) if one is not other
+), "one of this module's definitions declares no stage another lacks"
 
 
 # ==========================================================================
@@ -259,17 +257,6 @@ def test_a_definition_with_no_usable_statement_is_reported(case):
 
     assert problems
     assert probe["name"] in " ".join(problems)
-
-
-def test_the_builder_defaults_the_statement_and_takes_none_to_omit_it():
-    """The fixture half of the same fact: a built definition satisfies the
-    validator without its caller saying anything, and a caller that wants a
-    definition carrying none asks for that explicitly."""
-    assert story_coordinator.applies_when_problems(
-        conftest.build_workflow(conftest.workflow_stage(name="drafting"))) == []
-    assert story_coordinator.applies_when_problems(
-        conftest.build_workflow(conftest.workflow_stage(name="drafting"),
-                                applies_when=None))
 
 
 # --------------------------------------------------------------------------
@@ -1657,53 +1644,14 @@ def squashed(text: str) -> str:
     return "".join(text.split())
 
 
-def test_the_stub_writes_only_where_the_real_turn_could_have_written(tmp_path):
-    """The guard the whole section rests on, driven directly.
-
-    Run twice against the same stub: once asked for a path inside the directory
-    it was invoked in, where it delivers, and once for a path outside it, where
-    it writes nothing and says what the real turn said. Without this pair, every
-    delivery below could be the stub's permission-free `write_text` standing in
-    for a turn that could never have delivered at all.
-    """
-    stub = tmp_path / "claude"
-    stub.write_text(stub_source(), encoding="utf-8")
-    stub.chmod(0o755)
-    inside_root = tmp_path / "workspace"
-    inside_root.mkdir()
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    payload = answer(ADDING["name"])
-
-    def run(asked_for: Path) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [sys.executable, str(stub), "--append-system-prompt",
-             f"Write your answer to {asked_for}", "a request"],
-            cwd=inside_root, capture_output=True, text=True,
-            env={**os.environ, "L5_STUB_LOG": str(tmp_path / "log.jsonl"),
-                 "L5_STUB_SELECTION": payload})
-
-    within = answer_in(inside_root / "logs")
-    within.parent.mkdir()
-    run(within)
-    assert within.read_text(encoding="utf-8") == payload
-
-    beyond = answer_in(outside)
-    result = run(beyond)
-    assert not beyond.exists()
-    assert OUTSIDE_THE_WORKSPACE in result.stdout
-
-
 def test_an_unnamed_plan_reaches_a_proposal_by_the_route_production_uses(
     planning, planning_harness,
 ):
     """The story's first criterion, end to end: no `--workflow`, two
     invocations, and the answer arriving because the invoked process wrote it
-    to the path the invocation named — the stub now writes nowhere else.
-
-    Its control is the pair above: the same stub asked for a path it could not
-    have written writes nothing, so a proposal here is a delivery rather than a
-    test filling in for one.
+    to the path the invocation named — the stub now writes nowhere else, and
+    asked for a path it could not have written it writes nothing, so a proposal
+    here is a delivery rather than a test filling in for one.
     """
     head = planning.head()
     status, output = plan_on_a_terminal(

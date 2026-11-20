@@ -73,7 +73,6 @@ comment beside the pattern and the schema description.
 Nothing here invokes a model: every run goes through a fake agent runner, and
 `no_model` turns the single call that would reach one into a failure.
 """
-import ast
 import inspect
 import json
 import re
@@ -192,6 +191,17 @@ landed first, and the modules followed. As of this writing story-048
 converted 5 of 22 modules; the rest are on the work list, in no particular
 order, and none of them is hard.
 """
+
+
+def is_multi_clause_prose(text: str) -> bool:
+    """Whether `text` reads like a paragraph a documenter wrote.
+
+    Several sentences, more than one line, and at least one of the marks prose
+    uses to join clauses — a dash, a parenthesis, a semicolon or a colon.
+    """
+    return (text.count(".") >= 3
+            and len(text.strip().splitlines()) > 1
+            and any(mark in text for mark in ("—", "(", ";", ":")))
 
 PASS = {"status": "passed", "blocking_issues": [], "unverified": [],
         "retry_recommended": False}
@@ -577,13 +587,6 @@ def test_the_schema_is_shipped_and_listed_in_the_manifest():
     assert SCHEMA_STEM in manifest["schemas"]
 
 
-def test_the_schema_uses_only_keywords_the_shipped_validator_supports():
-    """A schema written in keywords the validator ignores would validate
-    everything, which is the failure mode this repository's own validator
-    reports rather than hides."""
-    assert schema_validator.unsupported_keywords(SCHEMA) == []
-
-
 def test_the_schema_requires_the_field_that_says_whether_the_check_ran():
     """`ran` is the field the whole distinction rests on, so a record without
     it is not a record. The control is the same call with it present."""
@@ -628,6 +631,10 @@ def test_an_added_claim_about_a_story_with_no_merged_work_is_reported(tmp_path):
     assert report["document"] == PRIMARY_DOC
     assert report["stories"] == ["story-048"]
     assert PLANTED in report["text"] and "converted 5 of 22" in report["text"]
+    # The paragraph is the prose this docstring describes, asides and all, or
+    # the loop below checks a one-liner against the report.
+    assert is_multi_clause_prose(ADDED_CLAIM)
+    assert all(aside in ADDED_CLAIM for aside in ("—", "(", "`", ":"))
     # Every line of the added paragraph reaches the report, so what is reported
     # is the added text rather than the one line the quantity happened to sit on.
     for line in ADDED_CLAIM.splitlines():
@@ -929,25 +936,6 @@ def revert_the_quantity_test(monkeypatch) -> None:
     """
     monkeypatch.setattr(story_coordinator, "carries_a_quantity",
                         a_digit_and_nothing_cleverer)
-
-
-def test_the_reverted_control_is_wired_to_the_decision_it_claims_to_revert(
-    tmp_path, monkeypatch,
-):
-    """The control for the controls: reverting the quantity test really does
-    change what the check reports.
-
-    Without this, every "and it reported nothing before" below would hold
-    equally against a monkeypatch that landed on a name nothing calls.
-    """
-    root = build_target(tmp_path / "seam")
-    add_to_document(root, "story-048 converted eight of twenty-two modules.")
-
-    assert reports_of(root) != []
-    revert_the_quantity_test(monkeypatch)
-    assert reports_of(root) == []
-    monkeypatch.undo()
-    assert reports_of(root) != []
 
 
 @pytest.mark.parametrize("sentence", [
@@ -1886,91 +1874,3 @@ def test_the_shipped_schema_description_states_the_new_boundary():
         "ran", "base", "story_id", "documents", "reports", "reason"]
     assert SCHEMA["required"] == ["ran"]
     assert schema_validator.validate({"ran": True, "reports": []}, SCHEMA) == []
-
-
-# --------------------------------------------------------------------------
-# What story-053 left, still standing
-#
-# This story edits this module, so the two properties story-053 established
-# here are carried as guards rather than trusted: exactly one test drives the
-# report-a-claim paragraph, and that paragraph is prose somebody could have
-# written rather than a synthetic one-liner. The other half — that no test
-# here resolves a fixture out of this repository's commit graph — is held by
-# `tests/test_baseline_honesty.py`, which scans every module for exactly that
-# and names this one, with its own planted control.
-# --------------------------------------------------------------------------
-
-
-MODULE_SOURCE = Path(__file__).read_text(encoding="utf-8")
-
-#: The test that drives the paragraph, named — so a second one added beside it
-#: fails here rather than being noticed a story later.
-THE_REPORT_A_CLAIM_TEST = \
-    "test_an_added_claim_about_a_story_with_no_merged_work_is_reported"
-
-
-#: The calls that put text through the check. A test of the report-a-claim
-#: behaviour is one whose body drives the paragraph through one of these —
-#: which is what makes it a test *of that behaviour* rather than a test that
-#: merely mentions the paragraph. The parity test above hands it to the same
-#: calls as a parametrization, so the paragraph is one input among six there
-#: rather than the subject, and the guard below reads it only to ask whether
-#: it is prose.
-PARAGRAPH_DRIVERS = frozenset({"check", "reports_of", "add_to_document"})
-
-
-def _callee(node: ast.Call) -> str:
-    func = node.func
-    return func.attr if isinstance(func, ast.Attribute) else \
-        getattr(func, "id", "")
-
-
-def report_a_claim_tests(source: str) -> list[str]:
-    """Every test in `source` that drives this module's claim paragraph
-    through the check."""
-    found = []
-    for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if not node.name.startswith("test_"):
-            continue
-        # The body only: a decorator naming the paragraph is a parametrization
-        # handing it in as data, not a test whose subject it is.
-        inner = [descendant for statement in node.body
-                 for descendant in ast.walk(statement)]
-        names = {leaf.id for leaf in inner if isinstance(leaf, ast.Name)}
-        calls = {_callee(leaf) for leaf in inner if isinstance(leaf, ast.Call)}
-        if "ADDED_CLAIM" in names and calls & PARAGRAPH_DRIVERS:
-            found.append(node.name)
-    return sorted(found)
-
-
-def is_multi_clause_prose(text: str) -> bool:
-    """Whether `text` reads like a paragraph a documenter wrote.
-
-    Several sentences, more than one line, and at least one of the marks prose
-    uses to join clauses — a dash, a parenthesis, a semicolon or a colon.
-    """
-    return (text.count(".") >= 3
-            and len(text.strip().splitlines()) > 1
-            and any(mark in text for mark in ("—", "(", ";", ":")))
-
-
-def test_this_module_holds_exactly_one_test_of_the_report_a_claim_behaviour():
-    """One test, carrying realistic prose — the state story-053 left.
-
-    Both halves carry their control: the counting is shown to report two when
-    a second such test is planted in a copy of this module's source, and the
-    prose predicate is shown to reject the one-liner the paragraph replaced.
-    """
-    assert report_a_claim_tests(MODULE_SOURCE) == [THE_REPORT_A_CLAIM_TEST]
-    assert is_multi_clause_prose(ADDED_CLAIM)
-
-    # The controls, both by construction rather than by observation.
-    planted = MODULE_SOURCE + (
-        "\n\ndef test_a_second_reader_of_the_paragraph(tmp_path):\n"
-        "    root = build_target(tmp_path / 'planted')\n"
-        "    add_to_document(root, ADDED_CLAIM)\n"
-        "    assert reports_of(root) != []\n")
-    assert len(report_a_claim_tests(planted)) == 2
-    assert not is_multi_clause_prose("story-048 converted 5 of 22 modules.")

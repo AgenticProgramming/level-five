@@ -45,18 +45,24 @@ Replace these starter standards with your repository's real expectations.
 - A test is not needed when it only guards wording a past story already
   removed, unless that wording is a rule an agent tends to drift back toward;
   when another test asserts the same behaviour at the same point and fails in
-  every case this one does; when it can no longer fail; or when it tests the
-  behaviour of a test helper. A test that is not needed is not written, and
-  one the suite held before the run is removed only by a story planned and
-  approved to remove it, which records each test it removes with the
-  criterion it meets, in these words, and why. So a story that removes
-  wording gets no standing test that the wording is gone, unless the wording
-  is a rule an agent tends to drift back toward: the stage that judges the
-  work establishes the removal from the diff.
+  every case this one does; when it can no longer fail; when it tests the
+  behaviour of a test helper; or when it tests another test, reading its
+  source, running it, or checking what it asserts, names or holds. A test
+  that could pass by checking nothing asserts for itself that it has
+  something to check, in its own body or in the helper or fixture it rests
+  on, rather than leaving that to a test of its own. A test that is not
+  needed is not written, and one the suite held before the run is removed
+  only by a story planned and approved to remove it, which records each test
+  it removes with the criterion it meets, in these words, and why. So a
+  story that removes wording gets no standing test that the wording is gone,
+  unless the wording is a rule an agent tends to drift back toward: the stage
+  that judges the work establishes the removal from the diff.
 - Whatever the criteria above would say of them, these stay however they
   look. A test that is the only thing that would fail if a behaviour broke
   stays, however old it is. A scan that enforces a written rule about how
   tests are written, across the whole suite, stays with its planted
-  controls, wherever that rule is written. A planted control stays where its
-  check reads something the repository ships rather than only input the test
-  built for itself.
+  controls, wherever that rule is written. A scan that runs the same check
+  over the same modules as another scan is the exception: the copy goes, and
+  so does any control of it that repeats one the remaining scan already has.
+  A planted control stays where its check reads something the repository
+  ships rather than only input the test built for itself.

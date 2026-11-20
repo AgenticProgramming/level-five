@@ -10,7 +10,6 @@ which is gitignored and absent in CI.
 """
 import inspect
 import json
-import re
 from pathlib import Path
 
 import context_assembler
@@ -44,9 +43,6 @@ ORIGINAL_STORY_SECTIONS = (
 MANDATE_SECTION = ("mandate",)
 
 ENFORCED_STORY_SECTIONS = ORIGINAL_STORY_SECTIONS + MANDATE_SECTION
-
-PLACEHOLDER = re.compile(r"\{\{[a-z_]+\}\}")
-
 
 #: The loaded workflow build_context has taken as a required argument
 #: since story-028, which injects the workflow's own facts — its stages,
@@ -444,14 +440,6 @@ def test_the_section_list_tracks_the_schema_file_rather_than_a_constant(tmp_path
 # --------------------------------------------------------------------------
 # Prompts carry the schema, not a copy of it
 # --------------------------------------------------------------------------
-
-
-def test_the_three_rewritten_prompts_contain_no_inline_json_body(harness_root):
-    """Once placeholders are stripped, no JSON object punctuation survives."""
-    for name in ("story-implementer.md", "story-tester.md", "story-verifier.md"):
-        text = (harness_root / "prompts" / name).read_text()
-        stripped = PLACEHOLDER.sub("", text)
-        assert not set(stripped) & set("{}"), name
 
 
 def test_each_prompt_injects_the_schema_for_every_artifact_it_must_write(harness_root):

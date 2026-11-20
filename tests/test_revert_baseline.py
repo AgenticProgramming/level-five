@@ -7,14 +7,12 @@ stage agents edit its working tree, and the coordinator is run. Whether an
 edit is permitted is then whatever the suite does in a clone with that edit
 restored - the same question the check asks, answered by running it.
 
-The defect this story fixes is reproduced before it is fixed. story-018
-escalated because `git checkout HEAD -- <path>` cannot restore a file the
-tester created during the run: the coordinator commits once, at _complete,
-so that file has no version at HEAD.
-`test_the_old_head_baseline_cannot_restore_a_file_created_during_the_run`
-constructs exactly that clone and exactly that checkout and watches it fail,
-with a file that predates the story as its control. Every claim below about
-the new baseline deciding that case is read against that reproduction.
+The defect this story fixes is story-018's escalation: `git checkout HEAD --
+<path>` cannot restore a file the tester created during the run, because the
+coordinator commits once, at _complete, so that file has no version at HEAD.
+Every claim below about the new baseline deciding that case is made with such
+a file — one the run created, which the captured baseline holds and HEAD does
+not.
 
 Every absence asserted here carries a control:
 
@@ -40,7 +38,6 @@ import inspect
 import json
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -502,13 +499,6 @@ def capture(target_root: Path, scratch: Path, prefix: str = PREFIX,
         scratch, target_root, BASELINE, stage, [prefix], accounted_for=set())
 
 
-def suite_in(directory: Path) -> int:
-    return subprocess.run(
-        [sys.executable, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"],
-        cwd=directory, capture_output=True, text=True,
-    ).returncode
-
-
 def mirror_harness(tmp_path: Path, workflow: dict) -> Path:
     """A harness root carrying a definition derived from the one built above.
 
@@ -572,65 +562,15 @@ def pre_story(path: str) -> str:
 
 
 # --------------------------------------------------------------------------
-# The defect, reproduced: HEAD cannot restore what the run created
+# The defect: HEAD cannot restore what the run created
 # --------------------------------------------------------------------------
-
-
-def clone_with_the_working_tree_applied(target_root: Path, clone: Path) -> None:
-    """The clone builder's sequence up to where the revert used to happen.
-
-    Written out here rather than called, because the revert the story removed
-    ran *before* the builder's commit: after the commit every path in the
-    clone has a HEAD version, including the ones that had none in the target,
-    and the failure being reproduced could not occur.
-    """
-    subprocess.run(["git", "clone", "--quiet", "--no-hardlinks",
-                    str(target_root), str(clone)], cwd=target_root, check=True,
-                   capture_output=True)
-    diff = git(target_root, "diff", "--binary", "HEAD").stdout
-    if diff.strip():
-        subprocess.run(["git", "-C", str(clone), "apply", "--whitespace=nowarn", "-"],
-                       input=diff, text=True, check=True, capture_output=True)
-    untracked = git(target_root, "ls-files", "--others", "--exclude-standard",
-                    "-z").stdout.split("\0")
-    for rel in filter(None, untracked):
-        source = target_root / rel
-        if source.is_file():
-            destination = clone / rel
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
-
-
-def test_the_old_head_baseline_cannot_restore_a_file_created_during_the_run(
-    target, tmp_path,
-):
-    """story-018's escalation, constructed rather than asserted from its run.
-
-    A file the tester wrote this run reaches the clone (the builder carries
-    untracked files), but it has no version at HEAD, so the checkout the
-    check used to perform fails outright — which is why the check reported
-    that it could not run and the coordinator escalated.
-
-    The control is the file that predates the story: the same checkout in the
-    same clone succeeds, so what fails here is the baseline, not the clone.
-    """
-    creates_the_broken_new_test(target, run_dir_of(target))
-    clone = tmp_path / "clone"
-    clone_with_the_working_tree_applied(target, clone)
-    assert (clone / "tests" / "test_new.py").is_file()
-
-    created = git(clone, "checkout", "HEAD", "--", "tests/test_new.py", check=False)
-    predates = git(clone, "checkout", "HEAD", "--", "tests/test_app.py", check=False)
-
-    assert created.returncode != 0
-    assert "tests/test_new.py" in created.stderr
-    assert predates.returncode == 0
 
 
 def test_the_captured_baseline_restores_the_same_file_the_checkout_could_not(
     target, tmp_path,
 ):
-    """The repair, at the level the reproduction above failed at."""
+    """The repair, at the level story-018's checkout failed at: a file the run
+    created, which has no version at HEAD, is restored from the baseline."""
     creates_the_broken_new_test(target, run_dir_of(target))
     baseline = capture(target, tmp_path / "before")
     assert (baseline / "tests" / "test_new.py").read_text() == TEST_NEW_BROKEN
@@ -640,48 +580,6 @@ def test_the_captured_baseline_restores_the_same_file_the_checkout_could_not(
     story_coordinator._build_clone(target, clone, revert=["tests/test_new.py"],
                                    baseline=baseline)
     assert git(clone, "show", "HEAD:tests/test_new.py").stdout == TEST_NEW_BROKEN
-
-
-# --------------------------------------------------------------------------
-# The premises: the retried edits really are a repair and free coverage
-# --------------------------------------------------------------------------
-
-
-def test_reverting_the_repair_of_the_run_created_file_fails_the_suite(
-    target, tmp_path,
-):
-    """The premise under the permitted case below. Without the second half,
-    the check could be failing the suite for some unrelated reason and
-    "permitted" would mean nothing."""
-    module_only(target, run_dir_of(target))
-    creates_the_broken_new_test(target, run_dir_of(target))
-    baseline = capture(target, tmp_path / "before")
-    repairs_the_new_test(target, run_dir_of(target))
-
-    reverted = story_coordinator.run_clean_clone(
-        target, TEST_COMMAND, None, tmp_path / "with-revert",
-        revert=["tests/test_new.py"], baseline=baseline)
-    intact = story_coordinator.run_clean_clone(
-        target, TEST_COMMAND, None, tmp_path / "no-revert")
-
-    assert reverted.ran is True and reverted.exit_code != 0
-    assert intact.ran is True and intact.exit_code == 0
-
-
-def test_the_function_appended_to_the_run_created_file_needed_no_change(tmp_path):
-    """The premise under the escalated case: the appended function passes
-    against the tree as the tester left it and as the implementer left it, so
-    the only thing separating it from a repair is that reverting it costs
-    nothing."""
-    for name, new_test in (("before", TEST_NEW_PASSING),
-                           ("after", TEST_NEW_PASSING + ADDED_COVERAGE_NEW)):
-        scratch = tmp_path / name
-        write(scratch / "conftest.py", ROOT_CONFTEST)
-        write(scratch / "src" / "app.py", APP_ADDITIVE)
-        write(scratch / "tests" / "conftest.py", TESTS_CONFTEST_AT_HEAD)
-        write(scratch / "tests" / "test_app.py", TEST_APP_AT_HEAD)
-        write(scratch / "tests" / "test_new.py", new_test)
-        assert suite_in(scratch) == 0, name
 
 
 # --------------------------------------------------------------------------
@@ -1430,29 +1328,3 @@ def test_no_second_clone_builder_was_added():
     cloners = [node.name for node in ast.walk(tree)
                if isinstance(node, ast.FunctionDef) and invokes_git_clone(node)]
     assert cloners == ["_build_clone"]
-
-
-# --------------------------------------------------------------------------
-# What this story left alone
-# --------------------------------------------------------------------------
-
-
-def test_this_story_edited_no_story_artifact_and_no_schema_inventory(tmp_path):
-    """The control is the file the story did edit: if the diff resolution had
-    stopped seeing anything, the last assertion would fail too.
-
-    Restated over a story this test builds. The four claims are what they were
-    — records untouched, the inventory untouched, no schema added, and the one
-    schema the story did edit reported — and each is now checked against a
-    history constructed here rather than recalled out of this repository's own
-    graph, where a rename, a squash or a rebase moved the evidence under it.
-    """
-    added = "schemas/revert-check-result.schema.json"
-    root = conftest.constructed_story(
-        tmp_path, respected=[".harness/stories/", "schemas/manifest.json"],
-        violated=[added])
-    assert conftest.constructed_story_diff(root, [".harness/stories/"]) == ""
-    assert conftest.constructed_story_diff(root, ["schemas/manifest.json"]) == ""
-    assert conftest.constructed_story_diff(root, ["schemas/"],
-                                           diff_filter="A") == ""
-    assert conftest.constructed_story_diff(root, [added]) != ""

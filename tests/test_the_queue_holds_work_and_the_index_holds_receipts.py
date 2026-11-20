@@ -24,10 +24,9 @@ implementation. The subjects are kept apart deliberately:
     backwards — so the entry a sweep must relocate is one the module itself
     produced.
 
-  * **the shipped artifacts.** `.gitignore`, `schemas/harness-config.schema.json`
-    and `templates/config.yaml` are live harness artifacts and are the subjects
-    of the assertions that name them: what this harness ships is what those
-    criteria are about. The harness root the inspections run against is a
+  * **the shipped artifacts.** `.gitignore` is a live harness artifact and is
+    the subject of the assertion that names it: what this harness ships is
+    what those criteria are about. The harness root the inspections run against is a
     mirrored one this module does not ship, because *how* the Inspector routes
     is a mechanism and the definition it walks is an input to it.
 
@@ -47,10 +46,6 @@ Every absence asserted here carries a demonstration that it can fail:
   * "an inspection before a sweep left the pre-split landed entry's bytes
     unchanged" sits beside the same comparison over a failed entry in the same
     place, which the same Inspector does overwrite;
-  * "the two configured artifacts are unchanged by this story" sits beside the
-    same diff over the module the split rewrote, which is not empty;
-  * "the harness configuration declares what it declared" sits beside the
-    requirement that it declares anything at all;
   * "the receipt index is ignored" sits beside a tracked path, which the same
     question does not report;
   * "neither reader reaches the two directories" sits beside the same scan over
@@ -862,47 +857,6 @@ def test_the_shipped_status_command_names_the_index(tmp_path):
 # ==========================================================================
 # The harness configuration gains no key, and the index is ignored
 # ==========================================================================
-
-
-HARNESS_CONFIG_SCHEMA = "schemas/harness-config.schema.json"
-CONFIG_TEMPLATE = "templates/config.yaml"
-
-#: A path this story did rewrite, so the emptiness asserted over the two above
-#: sits beside a diff of the same shape that is not empty.
-REWRITTEN_BY_THIS_STORY = "orchestration/outbox.py"
-
-
-def test_this_story_left_the_configured_shape_and_the_template_alone():
-    """No new key, decided by the story's own commit range rather than against
-    HEAD or the working tree — which would go vacuously green the moment the
-    story commits."""
-    assert conftest.story_diff([HARNESS_CONFIG_SCHEMA, CONFIG_TEMPLATE],
-                               validation_file=Path(__file__)) == ""
-    assert conftest.story_diff([REWRITTEN_BY_THIS_STORY],
-                               validation_file=Path(__file__)) != ""
-
-
-def test_the_harness_configuration_declares_the_keys_it_declared_before():
-    """The same claim through what the shape says rather than through a diff.
-
-    Both ends are this module's own story's bounds. Reading the near end out of
-    the working tree instead would make this an assertion that *no later story*
-    ever declares a key, which is not what this module is about and is not true:
-    story-114 declares `inspect_min_severity` and reddened this test without
-    saying anything about the story it belongs to.
-
-    The second assertion is the control the first needs: two empty sets would
-    compare equal, so the shape is required to declare something.
-    """
-    after = json.loads(conftest.repository_file_at(
-        HARNESS_CONFIG_SCHEMA, validation_file=Path(__file__),
-        bound=conftest.ENDPOINT))
-    before = json.loads(conftest.repository_file_at(
-        HARNESS_CONFIG_SCHEMA, validation_file=Path(__file__),
-        bound=conftest.BASELINE))
-
-    assert set(after["properties"]) == set(before["properties"])
-    assert set(after["properties"]) != set()
 
 
 def test_the_index_location_is_a_constant_rather_than_something_configured(

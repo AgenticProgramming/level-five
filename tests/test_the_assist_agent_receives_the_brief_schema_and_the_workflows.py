@@ -72,7 +72,6 @@ BRIEF_SCHEMA_KEY = BRIEF_SCHEMA_NAME.replace("-", "_") + "_schema"
 BRIEF_SCHEMA_PLACEHOLDER = "{{" + BRIEF_SCHEMA_KEY + "}}"
 CANDIDATES_KEY = "workflow_candidates"
 CANDIDATES_PLACEHOLDER = "{{" + CANDIDATES_KEY + "}}"
-PROSE_PLACEHOLDER = "{{prose_layer}}"
 HARNESS_PLACEHOLDER = "{{harness_layer}}"
 
 #: What the shared render puts in for a placeholder whose key its context
@@ -184,18 +183,6 @@ def prose_only_prompt(monkeypatch, prose_only_launcher) -> str:
     """
     return appended(launching(monkeypatch, harness_root=REPO_ROOT,
                               module=prose_only_launcher))
-
-
-def test_the_narrowed_launcher_still_renders_the_prose_partial(
-        prose_only_prompt):
-    """The control launcher is the launcher minus this story and nothing more:
-    the partial it kept still resolves, so an absence reported over it is the
-    injection's absence rather than a launcher that rendered nothing."""
-    partial = context_assembler.resolved_partial(REPO_ROOT, PROSE_LAYER, {})
-    assert partial, REPO_ROOT
-
-    assert partial in prose_only_prompt
-    assert PROSE_PLACEHOLDER not in prose_only_prompt
 
 
 # ==========================================================================

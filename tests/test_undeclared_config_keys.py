@@ -37,8 +37,6 @@ Every absence asserted here carries a demonstration that it can fail:
     check over the same configuration with an undeclared key put back;
   * "a comment naming a retired key is not refused" sits beside the same
     line with its `#` removed, which is refused;
-  * "the retired mechanism's three names appear nowhere in the repository"
-    sits beside the same scan asked for a name that does exist;
   * "the scan reports nothing under orchestration/ beyond the two
     legitimate mentions" sits beside a throwaway root with a tie planted
     under orchestration/, which the same scan reports.
@@ -791,103 +789,9 @@ def test_no_fixture_configuration_under_tests_carries_an_undeclared_key(
     assert "conftest.py" in scanned, scanned
 
 
-def test_the_dict_built_fixture_configuration_carries_no_undeclared_key():
-    """The one fixture configuration the sweep above cannot see.
-
-    story-039's proofs build their config from a dict and render it, so no
-    run of `key: value` lines exists in that module's source to be found.
-    The dict is asked directly instead. Its control is the same predicate
-    over the same fixture with a key added, which `fixture_config` accepts
-    because it takes arbitrary overrides.
-    """
-    import test_config_keys_are_obeyed as obeyed
-
-    assert harness_config.undeclared_config_problems(
-        obeyed.fixture_config(), REPO_ROOT) == []
-    assert harness_config.undeclared_config_problems(
-        obeyed.fixture_config(project="level-five"), REPO_ROOT)
-
-
 # --------------------------------------------------------------------------
 # 5. The mechanism is gone, not joined by a sibling
 # --------------------------------------------------------------------------
-
-
-def _scanned_sources() -> list[Path]:
-    """Every file that is harness source rather than harness prose.
-
-    `.harness/` is excluded whole. The story excludes `.harness/runs/`
-    explicitly, and the same reason covers the rest of that directory: it is
-    the harness's record of its own work, not the harness. `.harness/stories/`
-    holds the story artifact that *asked* for the deletion, which necessarily
-    names what it deletes, and `.harness/docs/ARCHITECTURE.md` is a history
-    that may keep describing a mechanism in the past tense. Neither is a place
-    the mechanism could survive: what "deleted rather than joined by a sibling"
-    means is that no code, schema, prompt, workflow, rule or test spells it,
-    which is what the directories below hold.
-
-    The tracked set is the working tree's `tests/*.py` united with what `git
-    ls-files` reports, and not `git ls-files` alone. A test file written by
-    this stage is untracked until the coordinator's `git add -A` at commit, so
-    a scan of the tracked set alone cannot see the module the claim is made
-    in: it would pass while this file spelled all three names, and start
-    failing the moment the story committed. The union puts the claimant inside
-    its own claim, which is what `test_the_scan_reaches_this_module` checks.
-    """
-    listed = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files"],
-                            capture_output=True, text=True,
-                            check=True).stdout.split()
-    paths = {REPO_ROOT / name for name in listed
-             if not name.startswith(".harness/")}
-    paths.update((REPO_ROOT / "tests").glob("*.py"))
-    return sorted(path for path in paths if path.is_file())
-
-
-def _files_mentioning(name: str) -> list[str]:
-    found = []
-    for path in _scanned_sources():
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        if name in text:
-            found.append(str(path.relative_to(REPO_ROOT)))
-    return found
-
-
-@pytest.mark.parametrize("name", DELETED_NAMES)
-def test_the_retired_mechanisms_names_appear_nowhere_in_the_repository(name):
-    """Its control is the next test: the same scan over the same files finds
-    a name that does exist, so an empty result here means the name is gone
-    rather than that the scan is reading nothing."""
-    assert _files_mentioning(name) == []
-
-
-def test_the_scan_that_found_nothing_can_find_something():
-    """The negative control for the three assertions above."""
-    found = _files_mentioning(SURVIVING_NAME)
-    assert "orchestration/harness_config.py" in found, found
-    assert "orchestration/story_coordinator.py" in found, found
-
-
-def test_the_scan_reaches_this_module():
-    """The other half of that control, and the one the absence needs most.
-
-    The three names are gone from the harness; the place they are likeliest to
-    survive is a test module *about* their deletion. So this asserts that the
-    scanned set contains this file — had it not, the absence above would be
-    green while this module spelled all three, and would go red on its own
-    the moment the run committed and `git ls-files` began reporting it.
-
-    A name written into this module is therefore found by the same scan, which
-    is what the second assertion shows: `SURVIVING_NAME` is spelled here, and
-    the scan reports this file for it.
-    """
-    scanned = {str(path.relative_to(REPO_ROOT)) for path in _scanned_sources()}
-    here = str(Path(__file__).resolve().relative_to(REPO_ROOT))
-    assert here in scanned, sorted(name for name in scanned
-                                   if name.startswith("tests/"))
-    assert here in _files_mentioning(SURVIVING_NAME)
 
 
 def test_no_retirement_mapping_survives_on_harness_config():
@@ -949,38 +853,6 @@ def test_the_same_scan_reports_a_tie_planted_under_orchestration(tmp_path):
     findings = harness_source.scan(root)
 
     assert [f.path for f in findings] == ["orchestration/planted.py"]
-
-
-def test_permanent_mentions_holds_fourteen_and_none_is_harness_config():
-    """Read off the list the other module owns, because this story's edit to
-    it is one of its acceptance criteria.
-
-    The length is held here rather than left to prose because the list lives in
-    another module: a reader of this assertion cannot see what it counts. It is
-    meant to go red when the list grows, so that an entry joins a burn-down of
-    known ties deliberately rather than in passing — the Inspector's own
-    `scripts/l5-inspect` is the growth that last moved it, and story-089's
-    `scripts/l5-sync` moved it before that, and the brief-filing entry point an
-    assist session invokes moved it last. All three are the same growth: an
-    entry point this harness ships is a Python program and says so to the
-    kernel. The last of them sits under `orchestration/` rather than under
-    `scripts/`, which changes where it is and not what it is.
-
-    a-stage-can-check-its-own-outputs moved it by two, and one of those is the
-    first `hooks/` entry since the Bash guard: the turn-end check is a hook
-    rather than an entry point, and the entry point it shares a checker with is
-    the other. Both are the same growth as the four before them, and story-168's
-    `scripts/l5-prune` — the whole-store prune moved out of the run and onto the
-    default branch — is the same growth once more.
-    """
-    mentions = stack_module.PERMANENT_MENTIONS
-    assert len(mentions) == 14, sorted(mentions)
-    assert not [path for path, _ in mentions
-                if path == "orchestration/harness_config.py"]
-    # The control for that absence: the same comprehension over the same list
-    # finds the orchestration path that is still there.
-    assert [path for path, _ in mentions
-            if path == "orchestration/story_parser.py"]
 
 
 def test_harness_config_no_longer_spells_any_stack_token():

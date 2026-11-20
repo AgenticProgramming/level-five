@@ -58,8 +58,7 @@ control run that differs from it in the one thing the case is about:
   * **what this harness ships** — both verifier prompts, in the same words as
     each other, the verdict, correction-pass and self-route schemas, the two
     shipped workflows' budgets and reasons, and the testing standard — read as
-    the subject they are, with no configured value held to a number;
-  * **what the story left alone**, across this module's own story range.
+    the subject they are, with no configured value held to a number.
 
 Every absence asserted here sits beside the run, the copy or the constructed
 history that shows the same reading can see the thing it says is absent:
@@ -71,12 +70,7 @@ history that shows the same reading can see the thing it says is absent:
     beside the run that leaves one, where the same readers find it;
   * "a later check that changes nothing writes nothing" beside the same call
     with a verdict that moves a finding, which rewrites the artifact and says
-    so;
-  * "no shipped text says the superseded rule" beside a shipped text with the
-    superseded sentence planted back into it, which the same reading reports;
-  * "the story left these paths alone" and "the history schemas declare the
-    kinds and fields they declared" beside constructed histories and a copy
-    with a kind added, which the same comparisons tell apart.
+    so.
 
 Nothing here reaches a model: the sibling module's guard on
 `agent_runner.run_agent` is installed for every test, and every stage runs
@@ -98,7 +92,6 @@ import inspection
 import schema_validator
 import story_coordinator
 import story_inspection
-from conftest import BASELINE, ENDPOINT
 
 import test_a_completed_run_says_what_became_of_its_findings as reported
 import test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision as decided
@@ -127,7 +120,6 @@ from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures 
 )
 from test_shipped_workflow_is_valid import REASON_SUFFIX, states_the_number
 
-THIS_MODULE = Path(__file__)
 REPO_ROOT = conftest.HARNESS_ROOT
 
 STORY_ID = inspected.STORY_ID
@@ -1695,29 +1687,6 @@ def test_the_self_route_record_declares_the_new_cause_and_what_it_is():
     assert "sent back once and never escalates" in said
 
 
-#: Sentences each shipped text said before this story and none may say now,
-#: each a rule stated without the exception this story made: that every
-#: finding the first verdict left is filed, that a postponed repair cannot be
-#: lost, that a rejected or a refused decision's finding is filed whatever a
-#: later verification does, and that a finding the checking stage raised
-#: itself reaches no brief. Carried as literals, so the reading needs nothing
-#: resolved out of history to know what it is looking for.
-SUPERSEDED = (
-    "every finding here whose slug no entry names is filed as a brief",
-    "every routed finding whose slug no blocking issue, correctable finding "
-    "or repairable finding names",
-    "the repairable findings are deferred rather than lost",
-    "sends a routed finding to the backlog with the rejection as its ground",
-    "a routed finding whose decision is rejected is left by the run with the "
-    "rejection as its ground and filed at the run's completion",
-    "a routed finding is declined with the refusal as its ground and filed at "
-    "the run's completion",
-    "is refused by the coordinator and its finding filed, so",
-    "no brief is filed for it",
-    "no brief filed for it",
-)
-
-
 def shipped_texts() -> dict[str, str]:
     """Every prompt template and every schema this repository ships, by
     path, flowed — the texts a stage, a schema's reader or a developer meets
@@ -1726,39 +1695,6 @@ def shipped_texts() -> dict[str, str]:
         + sorted((REPO_ROOT / "schemas").glob("*.json"))
     return {path.relative_to(REPO_ROOT).as_posix():
             flowed(path.read_text(encoding="utf-8")) for path in found}
-
-
-def superseded_in(text: str) -> list[str]:
-    return [sentence for sentence in SUPERSEDED if sentence in text]
-
-
-@pytest.mark.parametrize("path", sorted(shipped_texts()))
-def test_no_shipped_text_states_the_superseded_rule(path):
-    """No prompt and no schema still says, without the exception this story
-    made, that a finding is filed whatever a later verification did, that a
-    postponed repair cannot be lost, or that a finding the checking stage
-    raised itself reaches no brief.
-
-    The two history schemas are read like every other schema. Their
-    descriptions of the abandonment count said the last of these — that a
-    finding the verifier raised itself has no brief filed for it — which
-    this story makes untrue. The story's scope names both files to be left
-    alone, for a reason saying what that protects: the kinds and fields the
-    history records carry. That is held below, by a comparison of what each
-    declares that a rewritten description leaves equal, so correcting the
-    sentence is open to the run without touching what the entry protects."""
-    assert superseded_in(shipped_texts()[path]) == []
-
-
-def test_the_reading_reports_each_superseded_sentence_planted_back():
-    """Control for the absences above: each sentence written back into a
-    shipped text is reported by the same reading, so an empty result is the
-    sentence being absent rather than a reading that finds nothing."""
-    texts = shipped_texts()
-    assert texts
-    host = texts[sorted(texts)[0]]
-    for sentence in SUPERSEDED:
-        assert superseded_in(f"{host} {sentence}.") == [sentence]
 
 
 # ==========================================================================
@@ -1837,139 +1773,3 @@ def test_the_testing_standard_says_no_test_pins_a_configurable_value():
         carrying = sentence_carrying(standard, opening)
         for claim in claims:
             assert claim in carrying, (opening, claim, carrying)
-
-
-# ==========================================================================
-# What this story left alone
-# ==========================================================================
-
-#: The paths the story's own scope.do_not_modify names that no fix of this
-#: story's may touch, resolved through the shared story range so the
-#: comparison stays honest once the story commits. The two history schemas the
-#: same list names are held below by what their entry's reason says it
-#: protects — the kinds and fields they declare — rather than by an empty
-#: diff, because a description there stating the superseded rule is a text
-#: this story makes untrue.
-LEFT_ALONE = [
-    "prompts/assist.md",
-    "prompts/story-implementer.md",
-    "prompts/story-tester.md",
-    "prompts/documenter.md",
-    "prompts/refactor-implementer.md",
-    "prompts/inspector.md",
-    "rules/execution-rules.json",
-    "orchestration/inspection.py",
-    "schemas/story-brief.schema.json",
-    "tests/test_the_decisions_a_run_made_are_read_riskiest_first.py",
-]
-
-
-def test_the_prompts_the_rules_the_filing_and_the_brief_are_untouched():
-    assert conftest.story_diff(LEFT_ALONE, validation_file=THIS_MODULE) == ""
-
-
-def test_the_same_comparison_tells_an_edited_path_apart(tmp_path):
-    """Control for the absence above, over histories built here: one story
-    leaves those paths alone and one edits them, and the identical call is
-    empty for the first and names every path for the second."""
-    respecting = conftest.constructed_story(tmp_path, respected=LEFT_ALONE,
-                                            name="left-alone")
-    assert conftest.constructed_story_diff(respecting, LEFT_ALONE) == ""
-    violating = conftest.constructed_story(tmp_path, violated=LEFT_ALONE,
-                                           name="edited")
-    reported_paths = conftest.constructed_story_diff(violating, LEFT_ALONE)
-    for path in LEFT_ALONE:
-        assert path in reported_paths, path
-
-
-#: The two history schemas, and the shape of what each declares: every event
-#: kind, and every field a record may carry.
-HISTORY_SCHEMAS = ("schemas/execution-history.schema.json",
-                   "schemas/cross-run-history.schema.json")
-
-
-def declared_shape(schema: dict) -> dict:
-    """Every property set and enum a schema declares, by where it sits,
-    descriptions left out — the kinds and fields its records may carry."""
-    shape: dict = {}
-
-    def walk(node, where: str) -> None:
-        if isinstance(node, dict):
-            if "properties" in node:
-                shape[f"{where}/properties"] = sorted(node["properties"])
-            if "enum" in node:
-                shape[f"{where}/enum"] = list(node["enum"])
-            if "required" in node:
-                shape[f"{where}/required"] = sorted(node["required"])
-            for key, value in node.items():
-                if key != "description":
-                    walk(value, f"{where}/{key}")
-        elif isinstance(node, list):
-            for index, value in enumerate(node):
-                walk(value, f"{where}/{index}")
-
-    walk(schema, "")
-    return shape
-
-
-@pytest.mark.parametrize("relative", HISTORY_SCHEMAS)
-def test_the_history_schemas_declare_the_kinds_and_fields_they_declared(relative):
-    """No event kind and no history field is added or removed across this
-    story's own range: every move is reported in the accounting and
-    self-route kinds already declared."""
-    before = json.loads(conftest.repository_file_at(
-        relative, validation_file=THIS_MODULE, bound=BASELINE))
-    after = json.loads(conftest.repository_file_at(
-        relative, validation_file=THIS_MODULE, bound=ENDPOINT))
-    assert declared_shape(before) == declared_shape(after)
-
-
-def test_the_shape_comparison_reports_a_kind_added():
-    """Control for the equality above: the baseline execution history with
-    one kind added, and with one field added, each reads differently by the
-    same comparison — while a description rewritten reads the same."""
-    relative = HISTORY_SCHEMAS[0]
-    before = json.loads(conftest.repository_file_at(
-        relative, validation_file=THIS_MODULE, bound=BASELINE))
-    grown = json.loads(json.dumps(before))
-    grown["items"]["properties"]["event"]["enum"].append("a-kind-no-run-writes")
-    assert declared_shape(grown) != declared_shape(before)
-    widened = json.loads(json.dumps(before))
-    widened["items"]["properties"]["a-field-no-run-writes"] = {"type": "string"}
-    assert declared_shape(widened) != declared_shape(before)
-    reworded = json.loads(json.dumps(before))
-    reworded["description"] = "a description written again"
-    assert declared_shape(reworded) == declared_shape(before)
-
-
-#: The completion report's layout and its decisions part, by the function that
-#: renders each.
-RENDERING = ("_findings_account_section", "_named_findings", "_named_decisions")
-
-
-@pytest.mark.parametrize("name", RENDERING)
-def test_the_completion_reports_layout_and_decisions_are_what_they_were(name):
-    """Compared across this module's own story range: the account a report
-    renders, and how it renders the decisions, read as they did before."""
-    relative = "orchestration/story_coordinator.py"
-    before = conftest.function_source_at(relative, name,
-                                         validation_file=THIS_MODULE,
-                                         bound=BASELINE)
-    after = conftest.function_source_at(relative, name,
-                                        validation_file=THIS_MODULE,
-                                        bound=ENDPOINT)
-    assert before == after
-
-
-def test_the_rendering_comparison_reports_a_function_that_moved():
-    """Control for the comparison above: the baseline text with one word of
-    a clause changed reads differently from the endpoint."""
-    relative = "orchestration/story_coordinator.py"
-    before = conftest.repository_file_at(relative, validation_file=THIS_MODULE,
-                                         bound=BASELINE)
-    after = conftest.repository_file_at(relative, validation_file=THIS_MODULE,
-                                        bound=ENDPOINT)
-    moved = before.replace("Sent to the backlog: ", "Filed for later: ", 1)
-    assert moved != before
-    assert conftest.function_source(moved, RENDERING[0]) != \
-        conftest.function_source(after, RENDERING[0])

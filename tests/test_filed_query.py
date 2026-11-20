@@ -388,7 +388,15 @@ def axis(payload_field: str, constant: str, values: tuple[str, ...]) -> Axis:
     them would otherwise have to edit this module. The values are not written
     here either, for a different reason: they are the schema's and the
     harness's, and restating them would be a second list beside them.
+
+    Refused unless the values are at least two non-empty strings: the sweep
+    over the classification drives each value, so an axis resolving to none
+    drives nothing, and one resolving to a single value makes a filing that
+    writes it no choice at all.
     """
+    assert len(values) >= 2 and all(
+        isinstance(value, str) and value for value in values), (
+        f"the {payload_field} axis resolves to {values!r}")
     return Axis(payload_field, constant, this_targets(constant), values)
 
 
@@ -502,24 +510,6 @@ CHILD_SLEEP_SECONDS = 8
 PATIENCE_SECONDS = 20.0
 
 
-def test_the_bounds_the_process_group_tests_rest_on_are_ordered():
-    """The ordering the separately declared bounds above have to keep.
-
-    The process-group pair is decided by where the kill lands between the two
-    sleeps, and nothing else states that arrangement: the child's sleep has to
-    outlast the spawn bound or a child that finished would be indistinguishable
-    from one that was killed, and the leader's has to outlast both or the
-    command would finish rather than be killed. Written here so that retuning
-    one of them reddens this rather than quietly turning the kill case into
-    one that fails for another reason.
-    """
-    assert KILL_BOUND_SECONDS < SPAWN_BOUND_SECONDS
-    assert SPAWN_BOUND_SECONDS < CHILD_SLEEP_SECONDS < LONGER_THAN_ANY_BOUND
-    # And the control waits for a marker the child writes after that sleep,
-    # so its patience has to outlast the sleep it is waiting through.
-    assert CHILD_SLEEP_SECONDS < PATIENCE_SECONDS
-
-
 # --------------------------------------------------------------------------
 # Every command this module drives as a query command is a file it wrote
 # --------------------------------------------------------------------------
@@ -559,19 +549,6 @@ def fixture_file(directory: Path, name: str, text: str, *,
 def fixture_command(directory: Path, name: str, body: str) -> Path:
     """A shell script this module wrote, ready to be a `filed_query_command`."""
     return fixture_file(directory, name, "#!/bin/sh\n" + body)
-
-
-def test_the_fixture_check_reports_a_command_this_module_did_not_write():
-    """The control for the property every fixture command above rests on.
-
-    Silence from the check means nothing until it has been shown to speak, so
-    it is pointed at a shipped entry point — which exists, and lives inside
-    this repository — and must report both.
-    """
-    problems = fixture_command_problems(SCRIPTS / "l5-init")
-    assert len(problems) == 2, problems
-    assert any("already exists" in problem for problem in problems)
-    assert any(str(REPO_ROOT) in problem for problem in problems)
 
 
 # --------------------------------------------------------------------------
@@ -1116,7 +1093,14 @@ def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None
     the whole call, including whatever it did before launching the command,
     which can only make the report more frequent and never lets a late kill
     be read as one that landed in time.
+
+    What it decides by rests on the bounds' order, which is checked before it
+    decides: the call is killed at the spawn bound before the child's sleep
+    could end, and the leader is still sleeping when the bound kills it.
     """
+    assert SPAWN_BOUND_SECONDS < CHILD_SLEEP_SECONDS < LONGER_THAN_ANY_BOUND, (
+        "the spawn bound, the child's sleep and the leader's sleep are out of "
+        "order, so a marker's absence no longer says the kill landed in time")
     if came_back_after >= CHILD_SLEEP_SECONDS:
         machine_load.inconclusive(
             f"the call came back {came_back_after:.1f}s after it was made, not "
@@ -1416,28 +1400,6 @@ def test_the_import_scan_reports_a_caller_when_there_is_one(tmp_path):
         {str(Path("orchestration") / "another_caller.py")}
 
 
-UNCHANGED =("orchestration/outbox.py", "orchestration/command_transport.py")
-
-
-@pytest.mark.parametrize("relative", UNCHANGED)
-def test_this_story_left_the_filing_path_alone(relative, tmp_path):
-    """Restated over a story this test builds rather than recalled out of this
-    repository's own commit graph.
-
-    The claim is the story's: the read side is written beside the filing path
-    rather than through it. The predicate is the shared resolution's, and the
-    control beside it shows the same call reporting the violation — so an
-    empty diff here is a fact about a story that respected the path rather
-    than about a comparison bounded at commits where nothing could differ.
-    """
-    respecting = conftest.constructed_story(tmp_path, respected=[relative],
-                                            name="scope-respected")
-    assert conftest.constructed_story_diff(respecting, [relative]) == ""
-    violating = conftest.constructed_story(tmp_path, violated=[relative],
-                                           name="scope-violated")
-    assert conftest.constructed_story_diff(violating, [relative]) != ""
-
-
 # --------------------------------------------------------------------------
 # The reference commands
 # --------------------------------------------------------------------------
@@ -1677,14 +1639,6 @@ def test_this_repository_carries_the_installed_tracker_script():
         installed = REPO_ROOT / ".harness" / SCRIPTS_DIR / template.name
         assert installed.is_file()
         assert os.access(installed, os.X_OK)
-
-
-def test_this_repository_holds_none_of_the_three_old_directories():
-    """The six files the merge removed, and the directories that held them, are
-    gone from what this repository ships and from what it runs."""
-    for gone in ("sync", "query", "item"):
-        assert not (TEMPLATES / gone).exists(), gone
-        assert not (REPO_ROOT / ".harness" / gone).exists(), gone
 
 
 # --------------------------------------------------------------------------
@@ -2674,17 +2628,14 @@ BOTH_SYNC_COPIES = [
 #: list would be a claim quietly narrowed.
 PROJECT_SUBCOMMANDS = sorted(set(re.findall(
     r"gh project ([a-z-]+)", TEMPLATE_SCRIPT.read_text(encoding="utf-8"))))
-
-#: How the script asks for one item's own field values, read off the script for
-#: the same reason. The read is not a project subcommand, so it is not among the
-#: names above and would otherwise drop out of the sweep of every call made
-#: after the issue exists.
-GRAPHQL_INVOCATIONS = re.findall(
-    r"gh api graphql", TEMPLATE_SCRIPT.read_text(encoding="utf-8"))
+# Refused when empty: the sweep over every call made after the issue exists
+# would then hold only the item read and claim every call quietly.
+assert PROJECT_SUBCOMMANDS, "the shipped template invokes no project subcommand"
 
 #: Every board call the script makes, under the names the ledger records them
-#: by. The project subcommands answer to their own names and the item read
-#: answers to the stub's.
+#: by. The project subcommands answer to their own names and the item read —
+#: how the script asks for one item's own field values, which is not a project
+#: subcommand — answers to the stub's.
 BOARD_CALLS = tuple(PROJECT_SUBCOMMANDS) + (GRAPHQL_CALL,)
 
 #: What the transport reads as "the entry stays pending and a later sweep
@@ -2735,13 +2686,6 @@ def board_environment_for(script: Path) -> dict:
         **{TEMPLATE_CONSTANTS[axis.constant][0]: axis.field_name
            for axis in CLASSIFICATION},
     }
-
-
-#: Every constant `board_environment_for` overrides, so the assertion that they
-#: are declared is made of the names the overriding uses rather than of a
-#: second list beside it.
-OVERRIDDEN_CONSTANTS = (PROJECT_CONSTANT, STATUS_OPTION_CONSTANT) + tuple(
-    axis.constant for axis in CLASSIFICATION)
 
 
 def a_copy_declaring(values: dict[str, str]) -> str:
@@ -2798,45 +2742,6 @@ def sync_to_the_board(script: Path, tmp_path: Path, environment: dict, *,
     return run_the_sync(
         script, tmp_path, environment, key=key, payload=payload or AN_ENTRY,
         extra={**board_environment_for(script), **(breaking or {})})
-
-
-def test_the_template_declares_the_constants_the_board_tests_override():
-    """What `board_environment_for` rests on, asserted rather than assumed.
-
-    A shipped artifact and the subject: the template's whole design is that its
-    board values are set from outside it, so the constants it is handed must
-    exist and must be spelled with the prefix the stripping in `stub_tracker`
-    uses. A rename would otherwise leave the template driven with no project at
-    all, and every board assertion about it passing on a board it never
-    touched.
-    """
-    assert set(TEMPLATE_CONSTANTS) >= set(OVERRIDDEN_CONSTANTS), \
-        sorted(TEMPLATE_CONSTANTS)
-    assert SYNC_VARIABLE_PREFIX.startswith("L5_")
-    for name in OVERRIDDEN_CONSTANTS:
-        assert TEMPLATE_CONSTANTS[name][0].startswith(SYNC_VARIABLE_PREFIX), name
-    assert PROJECT_SUBCOMMANDS, "the script invokes no project subcommand"
-    assert GRAPHQL_INVOCATIONS, \
-        "the script asks for no item's field values, so the sweep over the " \
-        "calls it makes after the issue exists would not cover that read"
-
-
-def test_every_axis_the_classification_is_written_over_carries_values():
-    """The sweep below drives what these tuples hold, so an axis that resolved
-    to nothing would be a sweep that asserts nothing and passes.
-
-    The brief schema's enums and the harness's workflow listing are live
-    artifacts and are the subject here: what is asserted is that each axis
-    resolved to more than one value, so that a filing writing one of them is a
-    choice rather than the only thing there was, and that each axis names a
-    field the schema requires a brief to carry.
-    """
-    for axis in CLASSIFICATION:
-        assert len(axis.values) >= 2, axis
-        assert all(isinstance(value, str) and value for value in axis.values), \
-            axis
-    assert {axis.payload_field for axis in CLASSIFICATION} <= \
-        set(BRIEF_SHAPE["required"])
 
 
 @needs_jq
@@ -3066,55 +2971,6 @@ def test_the_transient_answer_names_the_item_and_the_project_and_no_count(
                   f"{THIS_TARGETS_PROJECT}, so its fields are unknown")
     assert digits_beside(superseded, item_id, THIS_TARGETS_PROJECT) != "", \
         "the reduction reports no number in a message that names a bound"
-
-
-#: A name no tracker script declares and nothing reads, for the control below.
-A_VARIABLE_THE_FIXTURE_DOES_NOT_SET = "L5_STUB_A_VARIABLE_NOTHING_READS"
-
-
-def names_added_to(base, environment: dict) -> set[str]:
-    """Every name `environment` carries that `base` does not, or carries
-    differently: what a drive is given over what it started from."""
-    return {name for name, value in environment.items()
-            if base.get(name) != value}
-
-
-def test_the_stub_fixture_and_the_in_process_drives_set_the_same_names(
-        monkeypatch, tmp_path):
-    """One statement of what a drive against the stub needs, rather than two.
-
-    `STUB_ENVIRONMENT` is what the readers that drive a script from inside this
-    process set into their own environment; `stub_tracker` is what a subprocess
-    drive is handed. The two named the same fact a few hundred lines apart, so
-    a variable added to the fixture reached every subprocess drive and none of
-    the others — which for the retry wait means a drive that refuses a read
-    waiting for real between attempts, with nothing going red. The tuple is
-    derived from the fixture's own overrides now, and this holds that
-    derivation to what the fixture hands back, so a name set past them is
-    reported here rather than reaching one kind of drive alone.
-
-    That the wait is off at all is asserted here too, because it is what the
-    tuple is carrying: every drive against this stub inherits a wait of zero,
-    and no test anywhere measures one.
-
-    The script's own variables are taken out of the ambient environment first,
-    so a developer who exports one is not what decides this.
-
-    The control is the last assertion: a name present in the environment and
-    absent from the tuple is reported, so the comparison above is a comparison
-    rather than one that would agree with anything.
-    """
-    for name in [name for name in os.environ
-                 if name.startswith(SYNC_VARIABLE_PREFIX)]:
-        monkeypatch.delenv(name)
-    environment, _ledger = stub_tracker(tmp_path)
-
-    assert names_added_to(os.environ, environment) == set(STUB_ENVIRONMENT)
-    assert environment[RETRY_WAIT_VARIABLE] == "0"
-
-    planted = {**environment, A_VARIABLE_THE_FIXTURE_DOES_NOT_SET: "1"}
-    assert names_added_to(os.environ, planted) - set(STUB_ENVIRONMENT) == \
-        {A_VARIABLE_THE_FIXTURE_DOES_NOT_SET}
 
 
 @needs_jq
@@ -4067,6 +3923,31 @@ ROUTED = [
                  id="an-entry-that-is-not-a-brief"),
 ]
 
+# Each case is built out of the two lists and the two columns the installed
+# copy declares, so a case that resolved to nothing — a deferring list naming
+# no category the schema allows, a prefix list that is empty, two columns that
+# are one column — would be a sweep driving something other than the rule
+# while going on passing. Refused here, before anything is collected.
+assert A_DEFERRED_CATEGORY and A_REVIEWED_CATEGORY, DEFERRING_CATEGORIES
+assert A_DEFERRED_CATEGORY != A_REVIEWED_CATEGORY
+assert OVERRIDING_PREFIXES, "the installed copy declares no overriding prefix"
+assert any(A_PATH_UNDER_AN_OVERRIDING_PREFIX.startswith(prefix)
+           for prefix in OVERRIDING_PREFIXES)
+# The near miss and the paths every other filing here carries begin with no
+# declared prefix, so the override is a prefix match rather than a substring
+# one and the rest of this module is unaffected by it.
+assert not [path for path in (A_PATH_MERELY_BEGINNING_LIKE_ONE,) + ASKED
+            if any(path.startswith(prefix) for prefix in OVERRIDING_PREFIXES)]
+assert THIS_TARGETS_REVIEW_COLUMN != THIS_TARGETS_DEFERRED_COLUMN
+assert THIS_TARGETS_DEFERRED_COLUMN != THIS_TARGETS_STATUS_OPTION, (
+    "the column a deferred brief lands in is the one a copy that routes "
+    "nothing files at, so nothing below could tell the two apart")
+assert {THIS_TARGETS_REVIEW_COLUMN, THIS_TARGETS_DEFERRED_COLUMN} <= {
+    one["name"] for one in status_options()}
+# The table expects both columns, so a rule that answered one of them for
+# everything would fail rather than satisfy every case.
+assert len({case.values[2] for case in ROUTED}) == 2
+
 
 def a_brief_routed_by(category: str | None,
                       paths: tuple[str, ...]) -> dict:
@@ -4083,41 +3964,6 @@ def a_brief_routed_by(category: str | None,
     if paths:
         payload["paths"] = list(paths)
     return payload
-
-
-def test_the_routing_cases_are_drawn_from_what_the_installed_copy_declares():
-    """What the drives below rest on, asserted rather than assumed.
-
-    Each case is built out of the two lists and the two columns the installed
-    copy declares, so a case that resolved to nothing — a deferring list naming
-    no category the schema allows, a prefix list that is empty, two columns
-    that are one column — would be a sweep driving something other than the
-    rule while going on passing.
-    """
-    assert A_DEFERRED_CATEGORY, DEFERRING_CATEGORIES
-    assert A_REVIEWED_CATEGORY, DEFERRING_CATEGORIES
-    assert A_DEFERRED_CATEGORY != A_REVIEWED_CATEGORY
-
-    assert OVERRIDING_PREFIXES
-    assert any(A_PATH_UNDER_AN_OVERRIDING_PREFIX.startswith(prefix)
-               for prefix in OVERRIDING_PREFIXES)
-    # The near miss and the paths every other filing here carries begin with
-    # no declared prefix, so the override is a prefix match rather than a
-    # substring one and the rest of this module is unaffected by it.
-    for path in (A_PATH_MERELY_BEGINNING_LIKE_ONE,) + ASKED:
-        assert not any(path.startswith(prefix)
-                       for prefix in OVERRIDING_PREFIXES), path
-
-    assert THIS_TARGETS_REVIEW_COLUMN != THIS_TARGETS_DEFERRED_COLUMN
-    assert THIS_TARGETS_DEFERRED_COLUMN != THIS_TARGETS_STATUS_OPTION, \
-        "the column a deferred brief lands in is the one a copy that routes " \
-        "nothing files at, so nothing below could tell the two apart"
-    offered = {one["name"] for one in status_options()}
-    assert {THIS_TARGETS_REVIEW_COLUMN,
-            THIS_TARGETS_DEFERRED_COLUMN} <= offered, offered
-    # The table expects both columns, so a rule that answered one of them for
-    # everything would fail rather than satisfy every case.
-    assert len({case.values[2] for case in ROUTED}) == 2
 
 
 @needs_jq

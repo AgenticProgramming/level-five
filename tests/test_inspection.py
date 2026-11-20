@@ -80,19 +80,10 @@ Every absence asserted here carries a demonstration that it can fail:
     scans report;
   * "the shipped prompt names no workflow" sits beside the prompt rendered
     against a harness root, which names both of that root's workflows;
-  * "`prompts/assist.md` no longer asks for a story request" sits beside a
-    rendering of that file with the superseded sentence restored in the
-    hard-wrapped form the file carried it in, which the same whitespace-
-    collapsing comparison reports;
-  * "every enqueue in this suite went to a queue the test owns" sits beside
-    the same predicate pointed at this repository, which it reports;
   * "a failed entry suppresses nothing" sits beside the same finding planted
     landed, which is dropped, and rests on a fixture that reads every entry it
     plants back through the queue's own reader — an entry the queue called
     poisoned would contribute no key and pass for the wrong reason;
-  * "an unlistable queue costs tier one and nothing else" sits beside a
-    control that the directory really refuses to be listed, which skips by
-    name where the process can read it anyway;
   * "the poisoned file is noted" sits beside the same queue without it, where
     the note is absent and the index holds the same key;
   * "reading the local index does not make dedupe complete" sits beside the
@@ -104,9 +95,7 @@ Every absence asserted here carries a demonstration that it can fail:
     source naming that directory, which the same search reports.
 
 Nothing here invokes a model: every invocation goes through a fake runner
-this module wrote, and `test_no_inspection_in_this_module_runs_without_a_fake
-_runner` holds that to a scan of this module's own source rather than to a
-habit. Nothing here reaches a network or a tracker: every command driven as a
+this module wrote. Nothing here reaches a network or a tracker: every command driven as a
 filed-query command is a file this module wrote, outside this repository,
 which `fixture_command_problems` makes a checked property.
 """
@@ -580,19 +569,6 @@ def fixture_command(tmp_path: Path, name: str, body: str) -> Path:
     return path
 
 
-def test_the_fixture_check_reports_a_command_this_module_did_not_write():
-    """The control for the property every fixture command rests on.
-
-    Silence from the check means nothing until it has been shown to speak, so
-    it is pointed at a shipped entry point — which exists, and lives inside
-    this repository — and must report both.
-    """
-    problems = fixture_command_problems(SCRIPTS / "l5-inspect")
-    assert len(problems) == 2, problems
-    assert any("already exists" in problem for problem in problems)
-    assert any(str(REPO_ROOT) in problem for problem in problems)
-
-
 def answering_query(tmp_path: Path, *items: dict, name: str = "answers.sh"
                     ) -> str:
     """A command that answers with `items` and exits zero."""
@@ -914,14 +890,6 @@ def test_an_artifact_left_by_an_earlier_invocation_is_not_read_as_this_ones(
 SUPPLIED_WHEN_ABSENT = "workflow"
 DROPPED_WHEN_ABSENT = [name for name in sorted(BRIEF_REQUIRED)
                        if name != SUPPLIED_WHEN_ABSENT]
-
-
-def test_the_field_a_value_is_supplied_for_is_one_the_shape_requires():
-    """What the exclusion above rests on, so a rename is a failing assertion
-    rather than a parametrization that quietly stops excluding anything."""
-    assert SUPPLIED_WHEN_ABSENT in BRIEF_REQUIRED
-    assert SUPPLIED_WHEN_ABSENT not in DROPPED_WHEN_ABSENT
-    assert len(DROPPED_WHEN_ABSENT) == len(BRIEF_REQUIRED) - 1
 
 
 @pytest.mark.parametrize("missing", DROPPED_WHEN_ABSENT)
@@ -1611,15 +1579,6 @@ def refuses_to_be_listed(target: Path) -> None:
     pytest.skip("this process can list a directory with no read permission")
 
 
-def test_the_unlistable_queue_really_cannot_be_listed(unlistable_queue_target):
-    """The control for the assertion below: the directory refuses to be listed,
-    so a report saying the index could not be read is the guard working rather
-    than a path that quietly succeeded."""
-    refuses_to_be_listed(unlistable_queue_target)
-    with pytest.raises(OSError):
-        outbox.entry_files(outbox.queue_dir(unlistable_queue_target))
-
-
 def test_a_queue_that_cannot_be_listed_costs_tier_one_and_nothing_else(
         unlistable_queue_target, tmp_path):
     """The inspection runs, invokes, files what it found, and says what it lost.
@@ -2277,7 +2236,7 @@ def test_the_script_refuses_an_argument_that_is_not_a_scope(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# The model is reached through one module, and this suite reaches none
+# The model is reached through one module
 # --------------------------------------------------------------------------
 
 
@@ -2295,59 +2254,6 @@ def test_the_runner_is_injected_and_defaults_to_the_one_module_that_runs_agents(
     source = (REPO_ROOT / "orchestration" / "inspection.py").read_text(
         encoding="utf-8")
     assert script_attributes(source, "agent_runner") == {"run_agent"}
-
-
-def inspections_without_a_fake_runner(source: str) -> list[int]:
-    """Line numbers of calls to `inspection.inspect` with no runner named.
-
-    A scan rather than a habit: a call that fell back to the default would
-    invoke a model, and the whole of this module's claim to reach none rests
-    on there being no such call.
-    """
-    found = []
-    for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, ast.Call):
-            continue
-        target = node.func
-        if not (isinstance(target, ast.Attribute) and target.attr == "inspect"
-                and isinstance(target.value, ast.Name)
-                and target.value.id == "inspection"):
-            continue
-        if not any(keyword.arg == "runner" for keyword in node.keywords):
-            found.append(node.lineno)
-    return found
-
-
-def test_no_inspection_in_this_module_runs_without_a_fake_runner():
-    assert inspections_without_a_fake_runner(
-        Path(__file__).read_text(encoding="utf-8")) == []
-
-
-def test_that_scan_reports_a_call_that_would_have_invoked_a_model():
-    """The control for the absence above."""
-    planted = ("import inspection\n\n\n"
-               "def go(target, config, harness):\n"
-               "    return inspection.inspect(target, config, harness)\n")
-    assert inspections_without_a_fake_runner(planted) == [5]
-
-
-def test_every_entry_this_suite_filed_went_to_a_queue_the_test_owns(tmp_path):
-    """Nothing here touches a tracker, and nothing here writes into this
-    repository's own queue.
-
-    The control is the same predicate pointed at this repository, which it
-    reports — so the silence for the fixture target is a fact about where the
-    queue is rather than about a comparison that cannot fail. Since story-118
-    the queue of a repository sits beneath the repository's *primary* working
-    tree rather than beneath whichever tree asked for it, and the suite is run
-    from a worktree, so the control names that tree — which is the tree this
-    repository's queue actually belongs to, with the predicate unchanged.
-    """
-    found = inspecting(tmp_path, act=writes(brief()))
-    assert found.entries
-    assert REPO_ROOT not in found.queue.parents
-    assert Path(tmp_path) in found.queue.parents
-    assert worktrees.primary_root(REPO_ROOT) in outbox.queue_dir(REPO_ROOT).parents
 
 
 # --------------------------------------------------------------------------
@@ -2624,30 +2530,6 @@ def test_the_standards_body_is_globbed_and_no_filename_is_interpreted(tmp_path):
 # prompts/assist.md, the harness's other producer of briefs
 # --------------------------------------------------------------------------
 
-#: The sentence the assist prompt used to close with, which named an artifact
-#: shape that no longer exists. Carried here so the absence below can be shown
-#: to be detectable rather than merely observed.
-SUPERSEDED_CLOSING = ("When you propose a harness improvement, express it as a "
-                      "story request the developer can hand to l5-plan.")
-
-#: The same sentence as the prompt file actually carried it: hard-wrapped, so
-#: the sentence spans a line break. A search for the one-line form over the raw
-#: file would miss this, which is why the comparison below collapses runs of
-#: whitespace on both sides before asking.
-SUPERSEDED_CLOSING_AS_WRAPPED = (
-    "When you propose a harness improvement, express it as a story request the\n"
-    "developer can hand to l5-plan.\n")
-
-
-def collapsed(text: str) -> str:
-    """`text` with every run of whitespace reduced to one space.
-
-    Prose in these prompts is hard-wrapped, so a sentence is a sentence
-    regardless of where the wrapping put its line breaks.
-    """
-    return " ".join(text.split())
-
-
 def assist_prompt() -> str:
     return (PROMPTS / "assist.md").read_text(encoding="utf-8")
 
@@ -2662,23 +2544,6 @@ def test_the_assist_prompt_says_what_a_brief_contains():
     assert "confidence" in text
     assert f"schemas/{inspection.BRIEF_SCHEMA}.schema.json" in text
     assert "mandate" in text
-
-
-def test_the_assist_prompt_no_longer_asks_for_a_story_request():
-    """The absence, with the same search shown reporting the sentence.
-
-    The control is the shipped prompt with the superseded closing restored in
-    the hard-wrapped form the file actually carried it in — not the one-line
-    constant appended to itself — so what is demonstrated is that this
-    comparison finds the sentence as it was written, line break and all. The
-    silence above is then a fact about the text rather than about a search
-    looking for something the file could never have matched.
-    """
-    text = assist_prompt()
-    assert collapsed(SUPERSEDED_CLOSING) not in collapsed(text)
-
-    restored = text + "\n" + SUPERSEDED_CLOSING_AS_WRAPPED
-    assert collapsed(SUPERSEDED_CLOSING) in collapsed(restored)
 
 
 # --------------------------------------------------------------------------
@@ -2755,39 +2620,6 @@ def test_the_import_scan_reports_a_second_caller_when_there_is_one(tmp_path):
                          "from inspection import inspect\n")
     assert sources_importing("inspection", other) == \
         {str(Path("orchestration") / "another_caller.py")}
-
-
-#: What this story states it widens none of, and the request directory it
-#: states it leaves exactly as it is.
-UNCHANGED = (
-    "orchestration/outbox.py",
-    "orchestration/outbox_sweep.py",
-    "orchestration/command_transport.py",
-    "orchestration/filed_query.py",
-    "orchestration/agent_runner.py",
-    "orchestration/story_coordinator.py",
-    ".harness/requests/",
-)
-
-
-@pytest.mark.parametrize("relative", UNCHANGED)
-def test_this_story_left_these_paths_alone(relative, tmp_path):
-    """Restated over a story this test builds rather than recalled out of this
-    repository's own commit graph.
-
-    The claim is the story's: it is a caller of four seams and widens none of
-    them, it reaches the coordinator not at all, and it leaves the request
-    directory exactly as it is. The predicate is the shared resolution's, and
-    the control beside it shows the same call reporting the violation — so an
-    empty diff here is a fact about a story that respected the path rather
-    than about a comparison bounded at commits where nothing could differ.
-    """
-    respecting = conftest.constructed_story(tmp_path, respected=[relative],
-                                            name="scope-respected")
-    assert conftest.constructed_story_diff(respecting, [relative]) == ""
-    violating = conftest.constructed_story(tmp_path, violated=[relative],
-                                           name="scope-violated")
-    assert conftest.constructed_story_diff(violating, [relative]) != ""
 
 
 def test_nothing_in_this_story_reads_the_request_directory():

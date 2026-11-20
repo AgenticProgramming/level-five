@@ -23,9 +23,9 @@ What this module holds the producers to, in the story's own terms:
     naming no area beside a refused suggestion gets its "no area was named
     for" line at completion — while one beside neither a suggestion nor a
     refusal gets none, and the refusal reaches no queue entry and no count;
-  * `_summary` names no drop-reason constant, counts every reason the
-    inspection module defines with the clause it always used, and counts a
-    reason no constant defines the same way;
+  * `_summary` counts every reason the inspection module defines with the
+    clause it always used, and counts a reason no constant defines the same
+    way;
   * a record that was never written is reported as not written with the
     cause, in the shape `scripts/l5-inspect` prints for the same outcome;
     a record git ignores is told so by git rather than inferred; and a
@@ -58,7 +58,6 @@ from __future__ import annotations
 import ast
 import builtins
 import contextlib
-import inspect as introspection
 import json
 import os
 import shutil
@@ -638,7 +637,11 @@ def drop_reason_names() -> set[str]:
     """Every constant the inspection module builds a `Drop` under, by name,
     read off the module's source: the first argument of each `Drop(...)`
     call that is a bare name. This is the vocabulary a hand-written list in
-    the summary would have had to keep up with."""
+    the summary would have had to keep up with.
+
+    It finds some, and each resolves to a string on the module: a reading that
+    found none would leave the case summarising every reason with nothing to
+    summarise."""
     source = Path(inspection.__file__).read_text(encoding="utf-8")
     found: set[str] = set()
     for node in ast.walk(ast.parse(source)):
@@ -646,45 +649,10 @@ def drop_reason_names() -> set[str]:
                 and node.func.id == inspection.Drop.__name__
                 and node.args and isinstance(node.args[0], ast.Name)):
             found.add(node.args[0].id)
+    assert found, "no Drop is built under a bare name"
+    assert all(isinstance(getattr(inspection, name, None), str)
+               for name in found), sorted(found)
     return found
-
-
-def reason_names_in(source: str, names: set[str]) -> list[str]:
-    """Which of `names` a source names, as a bare name or as an attribute."""
-    named = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Name) and node.id in names:
-            named.append(node.id)
-        elif isinstance(node, ast.Attribute) and node.attr in names:
-            named.append(node.attr)
-    return sorted(named)
-
-
-def test_the_drop_reasons_are_read_off_the_module_and_are_strings():
-    """The premise: the derivation finds the vocabulary, and each name it
-    finds resolves to a string on the module."""
-    names = drop_reason_names()
-    assert names, "no Drop is built under a bare name"
-    assert {inspection.MALFORMED, inspection.PAST_THE_CAP,
-            inspection.UNUSABLE_SUGGESTION} <= {
-        getattr(inspection, name) for name in names}
-    for name in names:
-        assert isinstance(getattr(inspection, name), str), name
-
-
-def test_the_summary_names_no_drop_reason_constant():
-    """The source of `_summary`, read as the subject: none of the names the
-    inspection module builds drops under appears in it. The control is a
-    planted source holding the hand-written list, which the same scan
-    reports."""
-    names = drop_reason_names()
-    source = introspection.getsource(story_inspection._summary)
-    assert reason_names_in(source, names) == []
-
-    planted = ("def _summary(report):\n"
-               "    reasons = [inspection.MALFORMED, PAST_THE_CAP]\n"
-               "    return len(report.dropped_for(reasons[0]))\n")
-    assert reason_names_in(planted, names) == ["MALFORMED", "PAST_THE_CAP"]
 
 
 def summary_of(report) -> str:
@@ -716,14 +684,10 @@ def reasons_that_mean_no_report(names: set[str]) -> list[str]:
 #: exception and the case that covers it beside it.
 NOT_MADE = reasons_that_mean_no_report(drop_reason_names())
 
-
-def test_exactly_one_defined_reason_means_the_inspection_produced_no_report():
-    """The premise the split below rests on. If no reason meant it the case
-    that holds one out would be holding out nothing and the case beside it
-    would be asserting about a line the summary never writes; if two did, the
-    second would be summarised by neither."""
-    assert len(NOT_MADE) == 1, NOT_MADE
-    assert NOT_MADE[0] in drop_reason_names(), NOT_MADE
+# The split below rests on exactly one: with none, the case holding it out
+# holds out nothing and the case beside it asserts about a line the summary
+# never writes; with two, the second is summarised by neither.
+assert len(NOT_MADE) == 1, NOT_MADE
 
 
 def drops_under(names: list[str]) -> tuple:

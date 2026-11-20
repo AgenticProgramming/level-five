@@ -288,10 +288,6 @@ def test_read_story_loads_the_schema_from_the_given_harness_root(tmp_path):
     assert reading.parsed["acceptance_criteria"] == EXPECTED_CRITERIA
 
 
-def test_story_problems_is_gone_from_the_module():
-    assert not hasattr(story_coordinator, "story_problems")
-
-
 # ---------------------------------------------------------------------------
 # The run reads the artifact once, before anything exists
 # ---------------------------------------------------------------------------
@@ -591,12 +587,6 @@ def test_a_title_shaped_line_in_the_description_does_not_become_the_title(
 # ---------------------------------------------------------------------------
 
 
-def test_extract_section_is_gone_from_context_assembler():
-    assert not hasattr(context_assembler, "extract_section")
-    source = Path(context_assembler.__file__).read_text(encoding="utf-8")
-    assert "extract_section" not in source
-
-
 def test_no_module_in_orchestration_scans_story_text_by_line(harness_root):
     """Look for the scanning *patterns*, not for the words being scanned for.
 
@@ -631,20 +621,6 @@ def test_story_parser_parse_is_the_only_entry_point_into_a_story(harness_root):
     assert callers == ["story_coordinator.py"]
     source = Path(story_coordinator.__file__).read_text(encoding="utf-8")
     assert source.count("story_parser.parse(") == 1
-
-
-def test_the_single_mechanism_test_was_retargeted_not_removed(harness_root):
-    """The story requires the existing assertion to survive, retargeted."""
-    source = (REPO_ROOT / "tests" / "test_story_coordinator.py").read_text(
-        encoding="utf-8"
-    )
-    marker = "def test_exactly_one_mechanism_reads_a_story_artifact("
-    assert marker in source, "the single-mechanism test is missing"
-    body = source[source.index(marker):]
-    body = body[: body.index("\nclass ") if "\nclass " in body else len(body)]
-    assert 'source.count("read_story(") == 2' in body
-    assert "extract_section" in body
-    assert 'startswith("title:")' in body
 
 
 def test_no_conforming_yaml_library_reads_a_story(harness_root):

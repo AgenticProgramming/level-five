@@ -35,12 +35,6 @@ The subjects, in the order the criteria state them:
   * **the other shipped verifier prompt** carries no such instruction, because
     its workflow declares no stage that could be sent to write the assertion.
 
-  * **every rule the repairable paragraph already stated** is still stated in
-    both prompts, compared sentence by sentence between the paragraph as it
-    stood at this story's own baseline and the paragraph at this story's own
-    endpoint — both ends at this module's range, so the claim is about what this
-    story did and stays that after the story commits.
-
   * **the routing this repository ships**: in the workflow declaring a stage
     confined to the tests directory, a category resolves to that stage and the
     category that owns a defect in the code resolves to a stage earlier in
@@ -96,9 +90,6 @@ string would prove only that `str.replace` works:
     which the same reading does find;
   * "the instruction names no stage and no category" sits beside a copy whose
     instruction names one, which the same reading reports;
-  * "every rule already stated is still stated" sits beside a copy of the
-    shipped prompt with one of those sentences cut out, which the comparison
-    against the baseline reports;
   * "the parity walk reports nothing today" sits beside copies with the
     statement removed and with it planted in the other prompt, each of which the
     same walk reports;
@@ -118,24 +109,16 @@ import pytest
 import conftest
 import story_coordinator
 from agent_runner import AgentResult
-from conftest import (
-    BASELINE,
-    ENDPOINT,
-    StageRef,
-    repository_file_at,
-    workflow_stage,
-)
+from conftest import StageRef, workflow_stage
 from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
     ASSERTION_REQUEST_PHRASE,
     REPAIRABLE_PHRASE,
-    REPO_ROOT,
     flowed,
     paragraph_containing,
     parity_problems,
     prompts_that_may_carry_the_divergence,
     sentences,
     shipped_prompt_texts,
-    verifier_prompts,
 )
 from test_a_verdict_repairs_a_finding_needing_new_validation import (
     the_carrying_prompt,
@@ -155,9 +138,6 @@ from test_repair_pass import (
     write,
     write_json,
 )
-
-THIS_MODULE = Path(__file__)
-
 
 # ==========================================================================
 # Reading the instruction out of a prompt
@@ -286,19 +266,6 @@ def with_the_instruction_planted(text: str, statement: str) -> str:
 # ==========================================================================
 
 
-def test_the_two_prompts_are_told_apart_by_a_declaration_and_not_by_a_name():
-    """The premise everything below rests on: which prompt carries the
-    instruction is read off the workflows, where one declares a stage confined
-    to the tests directory and the other declares none. Both prompts exist and
-    are different files, so "one of them and not the other" is a claim about two
-    texts rather than about one text compared with itself."""
-    assert len(prompts_that_may_carry_the_divergence()) == 1
-    assert prompts_that_may_carry_the_divergence() < set(shipped_prompt_texts())
-    assert the_carrying_prompt() != the_other_prompt()
-    for prompt in verifier_prompts():
-        assert prompt.is_file(), prompt
-
-
 def test_the_repairable_paragraph_asks_for_the_assertion_by_its_file():
     """The first two criteria: the paragraph where a repairable finding is
     composed instructs that where a fix needs standing validation that does not
@@ -358,8 +325,9 @@ def test_the_reading_reports_the_bound_dropped_from_the_instruction():
 #: The phrases the instruction borrows from the prompt to say what it means
 #: without naming a route, each of which carries a word the routing table also
 #: uses. They are set aside by the reading below, and what makes setting them
-#: aside legitimate rather than a judgement written here is pinned beneath: each
-#: is a phrase this prompt already uses outside the instruction.
+#: aside legitimate rather than a judgement written here is asserted by the test
+#: that sets them aside: each is a phrase this prompt already uses outside the
+#: instruction.
 BORROWED = ("the stage whose work is validation", "standing validation")
 
 
@@ -387,19 +355,6 @@ def routes_named_in(statement: str) -> list[str]:
                   if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", remaining))
 
 
-def test_the_borrowed_periphrases_are_the_prompts_own_vocabulary():
-    """What makes setting them aside legitimate: each phrase is one this prompt
-    already uses outside the instruction, so the instruction says what it means
-    in the words the prompt had already settled on for saying it without naming
-    a route, rather than in a second way of saying the same thing that a reader
-    would have to reconcile with the first."""
-    text = shipped_prompt_texts()[the_carrying_prompt()]
-    elsewhere = flowed(text).replace(the_instruction(text), " ")
-    assert elsewhere != flowed(text)
-    for phrase in BORROWED:
-        assert phrase in elsewhere, phrase
-
-
 def test_the_instruction_names_no_stage_and_no_category():
     """The third criterion: the routing vocabulary still reaches this prompt
     only through the rendered routes. Every stage name and every category the
@@ -407,6 +362,11 @@ def test_the_instruction_names_no_stage_and_no_category():
     borrowed periphrases set aside, and none is found."""
     text = shipped_prompt_texts()[the_carrying_prompt()]
     assert routing_vocabulary()
+    # Setting the borrowed phrases aside cannot hide a route the instruction
+    # names: each is one this prompt already uses outside the instruction.
+    elsewhere = flowed(text).replace(the_instruction(text), " ")
+    assert elsewhere != flowed(text)
+    assert all(phrase in elsewhere for phrase in BORROWED), BORROWED
     assert routes_named_in(the_instruction(text)) == []
 
 
@@ -448,87 +408,6 @@ def test_the_instruction_is_found_when_it_is_planted_in_the_other_prompt():
         texts[the_other_prompt()],
         the_instruction(texts[the_carrying_prompt()]))
     assert instruction_problems(planted) == [], planted
-
-
-# ==========================================================================
-# Every rule the paragraph already stated
-# ==========================================================================
-
-
-def shipped_prompt(name: str) -> Path:
-    """The shipped verifier prompt of that file name, through the sibling's own
-    derivation rather than by joining a path here."""
-    (found,) = [prompt for prompt in verifier_prompts() if prompt.name == name]
-    return found
-
-
-def relative_to_repo(path: Path) -> str:
-    return str(path.relative_to(REPO_ROOT))
-
-
-def rules_lost(before: str, after: str) -> list[str]:
-    """Every sentence the repairable paragraph carried in `before` and no longer
-    carries in `after`, compared flowed — so rewrapping a line, which is what
-    inserting a sentence does to the lines around it, is invisible here and only
-    a rule that stopped being stated is reported."""
-    kept = set(sentences(paragraph_containing(after, REPAIRABLE_PHRASE)))
-    return [one for one in sentences(paragraph_containing(before,
-                                                          REPAIRABLE_PHRASE))
-            if one not in kept]
-
-
-@pytest.mark.parametrize("name", sorted(shipped_prompt_texts()))
-def test_every_rule_the_repairable_paragraph_already_stated_is_still_stated(
-        name: str):
-    """The fifth criterion, over both shipped prompts: adding the instruction
-    displaced nothing. Every sentence the paragraph carried at this story's own
-    baseline is still a sentence of it.
-
-    Both ends are bounded at this module's own story range, and neither is the
-    working tree read against the repository root. The earlier end is BASELINE
-    rather than HEAD because the coordinator commits the tree at the end of a
-    successful run, so a HEAD baseline would compare the paragraph with itself
-    and go vacuously green. The later end is ENDPOINT rather than the working
-    tree for the mirror-image reason: a story after this one may legitimately
-    reword a sentence of that paragraph — brief key 344 asks for exactly that,
-    over the sentence stating what happens on `speaks_to_another_concern` — and
-    an after side read from the working tree would turn this assertion into a
-    standing prohibition on whoever edits the prompt next, reddening here and
-    blaming this story for a rule it was never asserting anything about. That is
-    the trap the architecture document records under its HEAD-baseline bullets
-    and the shared reader declares against in its own words."""
-    before = repository_file_at(relative_to_repo(shipped_prompt(name)),
-                                validation_file=THIS_MODULE, bound=BASELINE)
-    after = repository_file_at(relative_to_repo(shipped_prompt(name)),
-                               validation_file=THIS_MODULE, bound=ENDPOINT)
-    assert rules_lost(before, after) == []
-
-
-#: A rule the paragraph states in both prompts, in a sentence neither is
-#: permitted to diverge on. Cutting it is the loss the comparison above must
-#: report.
-A_RULE = "A category this workflow does not define escalates the run."
-
-
-def test_the_comparison_reports_a_rule_that_stopped_being_stated():
-    """Control for the comparison above: the same baseline against a copy of the
-    prompt at this story's endpoint with one sentence of that paragraph cut out
-    reports it. Green above therefore says the paragraph kept its rules rather
-    than that the comparison cannot go red.
-
-    Both ends go through the same bounds the comparison above uses, and the cut
-    sentence is planted into the endpoint text rather than into the working tree,
-    so the control stays a control after this story commits for the reason
-    recorded there."""
-    name = the_carrying_prompt()
-    before = repository_file_at(relative_to_repo(shipped_prompt(name)),
-                                validation_file=THIS_MODULE, bound=BASELINE)
-    after = repository_file_at(relative_to_repo(shipped_prompt(name)),
-                               validation_file=THIS_MODULE, bound=ENDPOINT)
-    assert rules_lost(before, after) == []
-    dropped, replaced = _as_the_file_wraps_it(A_RULE).subn("", after, count=1)
-    assert replaced == 1 and dropped != after
-    assert rules_lost(before, dropped) == [A_RULE]
 
 
 # ==========================================================================
@@ -605,18 +484,6 @@ def shipped_routes(definition: dict) -> dict:
     (stage,) = [stage for stage in definition["stages"]
                 if (stage.get("on_failure") or {}).get("retry_routing")]
     return stage["on_failure"]["retry_routing"]
-
-
-def test_the_definition_declaring_that_stage_is_the_one_whose_prompt_carries_it():
-    """What ties the routing claims below to the text claims above: the
-    definition read here is the one whose verifier prompt carries the
-    instruction. Two derivations of "the workflow that declares a stage whose
-    work is validation" — one off `may_only_change`, one off the prompt the
-    parity walk permits the statement in — and they answer the same."""
-    definition = the_shipped_workflow_declaring_a_confined_validating_stage()
-    (judging,) = [stage for stage in definition["stages"]
-                  if stage.get("inspection")]
-    assert judging["prompt"] == the_carrying_prompt()
 
 
 def the_code_owning_route(order: list[str], confined: str,
@@ -974,31 +841,6 @@ def the_fix_alone(target_root, harness_root) -> Run:
     """The control every run-level claim below is read against: the same run,
     the same verdict, with the second finding dropped."""
     return drive(target_root, harness_root, [repairing(THE_FIX), PASS])
-
-
-# ==========================================================================
-# The fixture is what it claims to be
-# ==========================================================================
-
-
-def test_the_built_workflow_is_the_arrangement_these_claims_need():
-    """Every premise the runs rest on, asserted rather than assumed: one stage
-    confined to the tests directory, a stage before it that may not create
-    there, a category resolving to each of the two, and the files the findings
-    name on the right side of that confinement."""
-    stages = WORKFLOW["stages"]
-    (confinement,) = story_coordinator.restrictions_on(stages[1])
-    assert confinement.sense == story_coordinator.CONFINEMENT
-    assert confinement.governs(THE_CODE)
-    assert not confinement.governs(THE_ASSERTION)
-    assert not confinement.governs(ORDINARY_VALIDATION)
-    assert CONFINED_TO in stages[0]["may_not_create"]
-
-    assert ROUTES[CODE_CATEGORY]["stage"] == WRITING
-    assert ROUTES[ASSERTION_CATEGORY]["stage"] == VALIDATING
-    assert STAGE_NAMES.index(WRITING) < STAGE_NAMES.index(VALIDATING)
-    assert THE_FIX["location"] == THE_ASSERTION_ASKED_FOR["location"]
-    assert THE_FIX["path"] != THE_ASSERTION_ASKED_FOR["path"]
 
 
 # ==========================================================================

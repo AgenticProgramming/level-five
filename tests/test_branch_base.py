@@ -39,9 +39,6 @@ check reporting the violation it exists to catch:
     session on the base, where HEAD moves and the remote's refs move;
   * "orchestration/ holds exactly one literal branch name" sits beside the
     same scanner over a copy of the module with a second literal planted;
-  * "story_branch no longer promises that no default base branch is written
-    into orchestration" sits beside the same substring read out of that
-    function's pre-story source, which does promise it;
   * "the check has nothing to say about a base whose tracking ref is stale"
     is asserted before the refresh and is the demonstration that the refusal
     beside it is the refresh's doing rather than something that held anyway;
@@ -2626,12 +2623,6 @@ def test_the_same_scan_stays_silent_about_prose(planted):
 # --------------------------------------------------------------------------
 
 
-PROMISE = "no default base branch"
-#: What distinguishes a promise being *made* from the same words being quoted
-#: in the sentence that retires them.
-RETIRING = ("used to read", "revis")
-
-
 def story_branch_source(bound: str) -> str:
     """`story_branch`'s own text at one end of this story's range.
 
@@ -2650,40 +2641,9 @@ def story_branch_source(bound: str) -> str:
                            "story_branch")
 
 
-def promising_paragraphs(bound: str) -> list[str]:
-    """Every paragraph of story_branch's docstring that *asserts* the promise.
-
-    A paragraph that quotes the old sentence while saying it was revised is
-    not the docstring claiming it — that is precisely the amendment the story
-    asked for — so a paragraph naming the retirement is not counted. The
-    baseline below is the control: there, the same reader finds the paragraph
-    that makes the claim outright.
-    """
-    docstring = story_branch_source(bound).split('"""')[1]
-    return [paragraph for paragraph in docstring.split("\n\n")
-            if PROMISE in paragraph
-            and not any(word in paragraph.lower() for word in RETIRING)]
-
-
-def test_story_branch_no_longer_promises_no_default_base_branch():
-    """The absence, and beside it the same reader over that same function's
-    pre-story source, where the promise is asserted outright."""
-    assert promising_paragraphs(BASELINE), \
-        "the promise this story revises was not there to revise"
-    assert promising_paragraphs(ENDPOINT) == []
-
-
 def test_the_docstring_says_why_the_promise_was_revised():
     """A promise removed silently is a promise nobody can audit."""
     docstring = story_branch_source(ENDPOINT).split('"""')[1]
     assert "resolve_base" in docstring
     assert "revis" in docstring.lower()
     assert "story-030" in docstring
-
-
-def test_the_prefix_half_of_the_promise_still_holds():
-    """The half that was kept is the half worth keeping true: the branch name
-    still comes from config, and story_branch itself writes none."""
-    source = story_branch_source(ENDPOINT)
-    body = source.split('"""')[2]
-    assert literal_branch_names("def story_branch(config, story_id):" + body) == []

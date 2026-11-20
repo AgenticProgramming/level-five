@@ -39,13 +39,6 @@ report the violation it exists to catch:
     resume with the story amended and beside the same resume with a commit on
     the branch, each of which does invoke an agent — so the refusal is about
     nothing having changed rather than about resuming;
-  * "the separate-root deployment behaves exactly as it did" is asserted at
-    both ends of this story's own range: the pre-story guard is reconstructed
-    by removing the shared-root leg from today's source, shown to be the
-    pre-story text once docstrings and comments are stripped, and run beside
-    today's guard on the same escalated repository. Its control is the *shared*
-    root, where the two disagree — which is the whole of what this story
-    changed;
   * "no fourth comparison was added" is a length assertion whose control is a
     mutant that appends a fourth evidence line, which the same assertion
     reports;
@@ -926,26 +919,6 @@ def test_removing_the_shared_root_leg_reproduces_the_pre_story_guard(tmp_path):
     assert today != before                                  # the control
 
 
-def test_the_separate_root_leg_is_unchanged_character_for_character(tmp_path):
-    """The revision comparison and its evidence line, sliced out of the
-    function's own text at both ends of this story's range.
-
-    The control is the whole function at the same two ends, which differs —
-    so this is the separate-root tail being untouched rather than two readings
-    of one unchanged file.
-    """
-    def tail(bound: str) -> str:
-        body = coordinator_function("unchanged_since_escalation", bound)
-        return body[body.index("    if not state.harness_revision"):]
-
-    whole_before = coordinator_function("unchanged_since_escalation",
-                                        BASELINE_BOUND)
-    whole_after = coordinator_function("unchanged_since_escalation", ENDPOINT)
-
-    assert tail(ENDPOINT) == tail(BASELINE_BOUND)
-    assert whole_after != whole_before                      # the control
-
-
 def test_a_separate_root_deployment_behaves_at_both_ends_as_it_did(
     separate_root, separate_harness, tmp_path,
 ):
@@ -1068,28 +1041,6 @@ def test_the_guards_only_inputs_are_its_arguments(tmp_path):
 
     assert "_git" in called                                 # the control
     assert called <= {"_git"}
-
-
-def test_the_story_did_not_move_where_the_harness_revision_is_recorded():
-    """The constraint the story states it does not attempt: `_escalate`'s
-    assignment stays where it is, as do the two escalation commits.
-
-    Asserted at both ends of this story's range, so "unchanged" is bounded
-    rather than read off today's working tree. The control is
-    `unchanged_since_escalation`, compared the same way at the same two ends,
-    which did change.
-    """
-    def escalate_source(bound: str) -> str:
-        return coordinator_function("_escalate", bound)
-
-    assert escalate_source(ENDPOINT) == escalate_source(BASELINE_BOUND)
-    assert "state.harness_revision = _revision(harness_root)" \
-        in escalate_source(ENDPOINT)
-
-    guard_before = coordinator_function("unchanged_since_escalation",
-                                        BASELINE_BOUND)
-    guard_after = coordinator_function("unchanged_since_escalation", ENDPOINT)
-    assert guard_after != guard_before                      # the control
 
 
 def test_the_rejected_alternative_is_recorded_at_the_comparison():

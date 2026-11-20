@@ -168,8 +168,15 @@ BUDGET = REPAIR["budget"]
 CORRECTION = VERIFIER_STAGE["correction_pass"]
 CORRECTION_ENTRY = CORRECTION["stage"]
 
+# The premise the budget case rests on: a repair declaration naming a stage of
+# its own would be the correction pass under another name, and a budget of one
+# could not show a second pass being read off it.
+assert "stage" not in REPAIR, (
+    f"the repair declaration names an entry stage of its own: {REPAIR}")
+assert BUDGET > 1, f"the repair budget is {BUDGET}, which leaves no second pass"
+
 #: A category the fixture deliberately does not declare, which is the whole of
-#: what makes it undeclared. Asserted rather than assumed below.
+#: what makes it undeclared; the escalation cases fail if it were declared.
 UNDECLARED_CATEGORY = "a-category-this-workflow-does-not-declare"
 
 MAX_RETRIES = json.loads(
@@ -594,50 +601,6 @@ def retry_run(target_root, harness_root):
 def unrepaired_run(target_root, harness_root):
     """A passing verdict carrying no findings, under the declaring workflow."""
     return drive(target_root, harness_root, [PASS])
-
-
-# --------------------------------------------------------------------------
-# The fixture is what it claims to be
-# --------------------------------------------------------------------------
-
-
-def test_the_undeclared_category_really_is_undeclared():
-    assert UNDECLARED_CATEGORY not in ROUTES
-    assert set(ROUTES) == {BEHAVIOUR_CATEGORY, CHECKS_CATEGORY, RECORD_CATEGORY}
-    assert set(FINDING_FOR) == set(ROUTES)
-
-
-def test_the_declaration_names_no_entry_stage_of_its_own():
-    """The premise "the stage comes off the routing table" rests on: the
-    declaration carries a result and a budget and nothing that chooses a
-    stage, where the correction pass beside it does."""
-    assert "stage" not in REPAIR
-    assert "stage" in CORRECTION
-    assert BUDGET >= 2, "the budget cases need more than one pass"
-
-
-def test_the_categories_route_to_more_than_one_stage_and_none_to_the_verifier():
-    """The premise "earliest in workflow order" rests on: if every category
-    routed to one stage there would be nothing to order, and a category
-    routing to the verifier would re-enter a pass that runs nothing before
-    judging itself."""
-    destinations = {destination_of(category) for category in ROUTES}
-    assert len(destinations) >= 2
-    assert VERIFYING not in destinations
-    for destination in destinations:
-        assert destination in STAGE_NAMES
-
-
-def test_the_granted_files_are_outside_the_writing_stages_confinement():
-    """What makes the grant observable: the files the findings name are
-    governed for the stage they resolve to, and the ordinary edit is not."""
-    (confinement,) = story_coordinator.restrictions_on(WORKFLOW["stages"][0])
-    assert confinement.sense == story_coordinator.CONFINEMENT
-    assert confinement.governs(NOTES)
-    assert confinement.governs(OTHER_NOTES)
-    assert confinement.governs(NEW_FILE)
-    assert not confinement.governs("src/app.py")
-    assert destination_of(BEHAVIOUR_FINDING["category"]) == WRITING
 
 
 # --------------------------------------------------------------------------

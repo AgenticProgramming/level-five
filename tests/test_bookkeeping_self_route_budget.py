@@ -194,21 +194,6 @@ UNSPLIT = build("unsplit-budget-workflow", bookkeeping=None)
 DECLARING, VERIFYING = [stage["name"] for stage in SPLIT["stages"]]
 
 
-def test_the_two_definitions_differ_by_exactly_the_bookkeeping_budget():
-    """The premise every subject-and-control pair below rests on, stated so a
-    change to the builder reddens here rather than quietly making the control
-    differ by something else as well. Held for both stages, because since
-    story-221 a cause the verifier alone can meet is driven here too."""
-    for split, unsplit in zip(SPLIT["stages"], UNSPLIT["stages"]):
-        assert split[BOOKKEEPING_KEY] == BOOKKEEPING_BUDGET
-        assert BOOKKEEPING_KEY not in unsplit
-        assert {k: v for k, v in split.items() if k != BOOKKEEPING_KEY} \
-            == unsplit
-        assert split[BUDGET_KEY] == unsplit[BUDGET_KEY] == FAILURE_BUDGET
-        # The keys this module builds with are the keys the coordinator reads.
-        assert BUDGET_KEY in split and BOOKKEEPING_KEY in split
-
-
 # --------------------------------------------------------------------------
 # No model, for every test in this file
 # --------------------------------------------------------------------------
@@ -477,6 +462,10 @@ def unanswered_then_dead() -> dict:
             "verdicts": [BOTH_KINDS, PASS]}
 
 
+#: The sequence driving each bookkeeping cause to a failure, by cause. The pair
+#: tests below run over the causes the coordinator classifies as bookkeeping and
+#: look each one up here, so a cause classified as bookkeeping and left without
+#: a sequence fails as a missing entry rather than dropping out untested.
 SEQUENCES = {
     story_coordinator.MISSING_REQUIRED_ARTIFACTS: missing_then_dead,
     story_coordinator.STALE_REQUIRED_ARTIFACTS: stale_then_dead,
@@ -495,16 +484,8 @@ def re_entered(cause: str) -> str:
     return RE_ENTERED.get(cause, DECLARING)
 
 
-def test_every_bookkeeping_cause_is_driven_to_a_failure():
-    """The companion the parametrization needs, against the declared subset
-    rather than a list written here: a cause classified as bookkeeping and left
-    without a sequence would leave the pair below silently untested."""
-    assert set(SEQUENCES) == set(
-        story_coordinator.BOOKKEEPING_SELF_ROUTE_FAILURES)
-    assert set(RE_ENTERED) <= set(SEQUENCES)
-
-
-@pytest.mark.parametrize("cause", sorted(SEQUENCES), ids=sorted(SEQUENCES))
+@pytest.mark.parametrize(
+    "cause", sorted(story_coordinator.BOOKKEEPING_SELF_ROUTE_FAILURES))
 def test_a_bookkeeping_re_entry_leaves_the_failure_budget_whole(
     make_target, harness_root, cause,
 ):
@@ -544,7 +525,8 @@ def test_a_bookkeeping_re_entry_leaves_the_failure_budget_whole(
         f"{FAILURE_BUDGET}" in reason_of(run_dir)
 
 
-@pytest.mark.parametrize("cause", sorted(SEQUENCES), ids=sorted(SEQUENCES))
+@pytest.mark.parametrize(
+    "cause", sorted(story_coordinator.BOOKKEEPING_SELF_ROUTE_FAILURES))
 def test_the_same_sequence_under_an_unsplit_budget_stops_one_failure_early(
     make_target, harness_root, cause,
 ):
@@ -579,7 +561,8 @@ def test_the_same_sequence_under_an_unsplit_budget_stops_one_failure_early(
     assert BOOKKEEPING_KEY not in reason
 
 
-@pytest.mark.parametrize("cause", sorted(SEQUENCES), ids=sorted(SEQUENCES))
+@pytest.mark.parametrize(
+    "cause", sorted(story_coordinator.BOOKKEEPING_SELF_ROUTE_FAILURES))
 def test_the_split_run_reached_a_failure_the_unsplit_one_never_saw(
     make_target, harness_root, cause,
 ):

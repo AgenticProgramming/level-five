@@ -19,8 +19,8 @@ Where each claim is made, and against what:
     this repository does not ship, so the target is configured with one of them
     and the finding beside the supplied one names the *other*. A supplied value
     is therefore traceable to the configuration rather than to "whichever
-    workflow was lying about" — the two names differ, and the test that rests
-    on it says so first.
+    workflow was lying about" — the two names differ, which the module
+    asserts where it names them.
 
   * **the value, spelled once.** `harness_config.configured_workflow` is driven
     directly, and the spelling of the fallback it carries is searched for over
@@ -162,10 +162,12 @@ SENTENCE = inspection.SUPPLIED_WORKFLOW_SENTENCE
 #: a supply must produce, the other is what the finding beside it names. They
 #: are different names, which is what makes a supplied value traceable to the
 #: configuration rather than to whichever definition the mirror happened to
-#: sort first — and `test_the_fixture_names_two_different_workflows` says so
-#: before anything rests on it.
+#: sort first, so it is asserted here before anything rests on it.
 CONFIGURED = OTHER_MIRROR_WORKFLOW
 NAMED_BY_THE_FINDING = MIRROR_WORKFLOW
+assert CONFIGURED != NAMED_BY_THE_FINDING, (
+    "the configured workflow and the one the finding names must differ, or a "
+    "supplied value could have come from the finding beside it", CONFIGURED)
 
 #: The slugs the two findings of most cases carry, so a queue entry, a filed
 #: record and a printed line can each be traced to the finding that produced it.
@@ -192,24 +194,6 @@ def flattened(text: str) -> str:
     rather than about where the line broke.
     """
     return " ".join(text.replace("*", "").replace("`", "").split()).lower()
-
-
-# ==========================================================================
-# The fixture, shown discriminating before anything rests on it
-# ==========================================================================
-
-
-def test_the_fixture_names_two_different_workflows_the_harness_defines():
-    """What every "the supplied value is the configured one" claim below rests
-    on: the name the target configures and the name the finding beside it
-    carries are two different names, and the mirrored harness root defines both
-    — so a brief filed under the configured name was filled in from the
-    configuration and could not have arrived there by carrying the other."""
-    assert CONFIGURED != NAMED_BY_THE_FINDING
-    assert CONFIGURED in MIRROR_WORKFLOWS
-    assert NAMED_BY_THE_FINDING in MIRROR_WORKFLOWS
-    assert UNDEFINED_WORKFLOW not in MIRROR_WORKFLOWS
-    assert WORKFLOW in BRIEF_REQUIRED
 
 
 # ==========================================================================

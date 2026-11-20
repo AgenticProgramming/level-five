@@ -144,30 +144,25 @@ def shipped() -> dict[str, set[str]]:
     Read as JSON rather than through `load_workflow` because the only values
     wanted are the `prompt` strings, which carry no configuration reference,
     so nothing here needs a target's config to resolve.
+
+    The rules discriminate only where there is something to discriminate: a
+    prompt exactly one workflow names, and a prompt more than one names. With
+    neither, the shipped assertion would pass by having no case to look at, so
+    the arrangement is refused here unless it holds both.
     """
     names = harness_config.workflow_names(REPO_ROOT)
     assert names, "this repository ships no workflow definition to read"
-    return {
+    named = {
         name: prompts_named_by(
             json.loads((WORKFLOWS / f"{name}.json").read_text(encoding="utf-8")))
         for name in names
     }
-
-
-def test_the_shipped_arrangement_is_worth_checking(shipped):
-    """The non-vacuity guard for every assertion below.
-
-    The rules discriminate only where there is something to discriminate: a
-    prompt exactly one workflow names, and a prompt more than one names. If
-    this repository ever held neither, three of the four checks would pass by
-    having no case to look at, and the shipped assertions would say nothing.
-    """
-    assert len(shipped) > 1, "one workflow cannot demonstrate shared ownership"
-    counted = owners(shipped)
+    counted = owners(named)
     assert [p for p, w in counted.items() if len(w) == 1], \
         "no prompt is named by exactly one workflow"
     assert [p for p, w in counted.items() if len(w) > 1], \
         "no prompt is named by more than one workflow"
+    return named
 
 
 def test_every_shipped_prompt_a_workflow_names_is_named_as_the_convention_says(
@@ -210,14 +205,6 @@ def arrangement(tmp_path: Path, named: dict[str, set[str]],
     for prompt in sorted(present if present is not None else set(owners(named))):
         (prompts / prompt).write_text("a template\n", encoding="utf-8")
     return prompts
-
-
-def test_an_arrangement_that_respects_the_convention_reports_nothing(tmp_path):
-    """The control's own control: the constructed shape is one the rule
-    accepts, so each violation below differs from it in one thing."""
-    named = {"alpha-workflow": {"alpha-writer.md", "shared.md"},
-             "beta-workflow": {"beta-writer.md", "shared.md"}}
-    assert ownership_problems(arrangement(tmp_path, named), named) == []
 
 
 def test_a_single_workflow_prompt_with_no_prefix_is_reported(tmp_path):
@@ -277,51 +264,3 @@ def test_an_absent_prompt_is_reported_once_and_not_also_as_a_naming_fault(
     problems = ownership_problems(prompts, named)
 
     assert kinds(problems) == [ABSENT]
-
-
-# --------------------------------------------------------------------------
-# The mapping is derived, not restated
-# --------------------------------------------------------------------------
-
-
-def test_the_rules_name_no_prompt_no_stage_and_no_workflow(shipped):
-    """Grep the rule's own source for the names it is about.
-
-    `ownership_problems`, `workflow_prefix`, `prompts_named_by` and `owners`
-    are what a third workflow's arrival would otherwise force an edit to, so
-    they must contain no shipped prompt filename, no shipped stage name and
-    no shipped workflow name. The assertions and controls above are free to
-    name whatever they are about; these four functions are not.
-
-    Docstrings are stripped before the search: an explanation naming an
-    example is prose about the rule, and a rule that could not illustrate
-    itself would be the worse outcome. What must not name a shipped file is
-    the code that decides.
-    """
-    import ast
-    import inspect
-
-    source = ""
-    for function in (workflow_prefix, prompts_named_by, owners,
-                     ownership_problems):
-        tree = ast.parse(inspect.getsource(function))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef):
-                continue
-            if (node.body and isinstance(node.body[0], ast.Expr)
-                    and isinstance(node.body[0].value, ast.Constant)
-                    and isinstance(node.body[0].value.value, str)):
-                node.body.pop(0)
-        source += ast.unparse(tree)
-
-    for prompt in sorted(owners(shipped)):
-        assert prompt not in source, prompt
-    for workflow in sorted(shipped):
-        assert workflow not in source, workflow
-        assert f"{workflow_prefix(workflow)}-" not in source, workflow
-
-    definitions = [json.loads((WORKFLOWS / f"{name}.json").read_text(
-        encoding="utf-8")) for name in sorted(shipped)]
-    for definition in definitions:
-        for stage in definition["stages"]:
-            assert f'"{stage["name"]}"' not in source, stage["name"]

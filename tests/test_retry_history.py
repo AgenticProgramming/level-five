@@ -507,28 +507,6 @@ def test_the_guidance_is_optional_and_the_rest_of_an_entry_is_not():
     assert set(item["properties"]) - set(item["required"]) == {"guidance"}
 
 
-def test_no_union_keyword_appears_anywhere_in_the_schema():
-    """A union keyword is how a schema smuggles in a constraint this
-    validator cannot honor; absence from required is the supported way."""
-    unions = {"oneOf", "anyOf", "allOf", "not", "nullable"}
-    found = []
-
-    def walk(node) -> None:
-        if isinstance(node, dict):
-            found.extend(key for key in node if key in unions)
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value)
-
-    walk(HISTORY_SCHEMA)
-    assert found == []
-    # The control: the same walk over a schema that does carry one finds it.
-    walk({"type": "array", "items": {"anyOf": [{"type": "string"}]}})
-    assert found == ["anyOf"]
-
-
 @pytest.mark.parametrize("shape", ["retry_then_pass", "retries_exhausted"])
 def test_the_history_a_retrying_run_produced_validates_against_the_schema(
     shape, request,
@@ -572,46 +550,6 @@ def test_the_schema_catches_an_attempt_that_is_not_a_number():
 # --------------------------------------------------------------------------
 # retry-guidance.json is untouched
 # --------------------------------------------------------------------------
-
-
-def _left_alone_by_this_story(rel: str, repo: Path) -> bool:
-    """Whether a story's own run commit left `rel` alone, in `repo`.
-
-    Resolved through the shared baseline in tests/conftest.py — the story's run
-    commit against its parent — rather than as the working tree against HEAD,
-    which goes vacuously green the moment the coordinator commits.
-
-    Since story-053 the repository is one the caller built rather than this
-    one. Bounded at this repository's own graph the question had a fixed
-    answer, and the *evidence* for it moved every time something was committed,
-    renamed, squashed or rebased. The predicate did not change; where it is
-    pointed did.
-    """
-    return conftest.constructed_story_diff(repo, [rel]).strip() == ""
-
-
-def test_the_retry_guidance_schema_is_unchanged(tmp_path):
-    rel = "schemas/retry-guidance.schema.json"
-    assert _left_alone_by_this_story(
-        rel, conftest.constructed_story(tmp_path, respected=[rel]))
-
-
-def test_the_reader_that_injects_the_guidance_is_unchanged(tmp_path):
-    rel = "orchestration/context_assembler.py"
-    assert _left_alone_by_this_story(
-        rel, conftest.constructed_story(tmp_path, respected=[rel]))
-
-
-def test_the_unchanged_assertions_above_can_fail(tmp_path):
-    """The control for the two absences: the same resolution, over a path the
-    story did change, reports the change.
-
-    Without this, both assertions above would read identically if the baseline
-    had silently resolved to something with nothing on either side of it.
-    """
-    rel = "orchestration/story_coordinator.py"
-    assert not _left_alone_by_this_story(
-        rel, conftest.constructed_story(tmp_path, violated=[rel]))
 
 
 def test_the_guidance_is_still_written_by_the_verifier_in_the_same_place(

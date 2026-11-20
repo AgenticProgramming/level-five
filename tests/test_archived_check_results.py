@@ -154,6 +154,13 @@ CORRECTION_ARTIFACT = "correction-probe.json"
 PARITY_KEY = "parity_check"
 PARITY_ARTIFACT = "parity-probe-result.json"
 
+assert [artifact for artifact in (REVERT_ARTIFACT, SUITE_ARTIFACT,
+                                  CLAIM_ARTIFACT, CLEAN_CLONE_ARTIFACT,
+                                  CORRECTION_ARTIFACT, PARITY_ARTIFACT)
+        if artifact in COORDINATOR_SOURCE] == [], (
+    "a probe name occurs in the coordinator, so a record found under it in a "
+    "run directory need not have got there off the declaration")
+
 RETRY_CATEGORY = "the-behaviour"
 
 WORKFLOW = conftest.build_workflow(
@@ -193,7 +200,7 @@ WORKFLOW = conftest.build_workflow(
 
 STAGES = WORKFLOW["stages"]
 STAGE_NAMES = [stage["name"] for stage in STAGES]
-WRITING, VALIDATING, DOCUMENTING, VERIFYING = STAGE_NAMES
+WRITING, VALIDATING, _, VERIFYING = STAGE_NAMES
 
 VERIFIER_STAGE = next(s for s in STAGES if "correction_pass" in s)
 CORRECTION = VERIFIER_STAGE["correction_pass"]
@@ -215,28 +222,6 @@ CHECKS_A_FAILED_ATTEMPT_RUNS = [
 #: of it here.
 REVERT_OUTPUT = story_coordinator.suite_output_file(REVERT_ARTIFACT)
 SUITE_OUTPUT = story_coordinator.suite_output_file(SUITE_ARTIFACT)
-
-
-def test_the_fixture_declares_a_check_on_every_stage_that_runs_one():
-    """The premises every case below rests on, stated so a change to the
-    fixture reddens here rather than quietly emptying the assertions."""
-    assert [s["name"] for s in STAGES if "revert_check" in s] == [WRITING]
-    assert [s["name"] for s in STAGES if "suite_run" in s] == [VALIDATING]
-    assert [s["name"] for s in STAGES if "claim_support" in s] == [DOCUMENTING]
-    assert [s["name"] for s in STAGES if "clean_clone" in s] == [VERIFYING]
-    assert STAGES[0]["may_not_create"] == [GOVERNED_PREFIX]
-    assert CORRECTION_ENTRY == DOCUMENTING
-
-
-@pytest.mark.parametrize("artifact", [
-    REVERT_ARTIFACT, SUITE_ARTIFACT, CLAIM_ARTIFACT, CLEAN_CLONE_ARTIFACT,
-    CORRECTION_ARTIFACT, PARITY_ARTIFACT,
-])
-def test_every_declared_check_name_is_one_the_harness_does_not_carry(artifact):
-    """What makes "the name comes off the declaration" checkable: none of these
-    appears in the coordinator, so a record found under one of them in a run
-    directory got there from the workflow."""
-    assert artifact not in COORDINATOR_SOURCE
 
 
 # --------------------------------------------------------------------------

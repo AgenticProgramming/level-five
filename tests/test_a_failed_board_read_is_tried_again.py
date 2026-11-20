@@ -45,12 +45,6 @@ The subjects are kept apart deliberately:
     the helper that reads them — so no call site carries either, and a target
     that wants one attempt gets one attempt.
 
-  * **the text the reads are written in.** The two project reads moved into
-    functions of their own and are still literal `gh project <subcommand>`
-    invocations, which is what the suite's own sweep of board calls is built
-    by reading off the script: a subcommand moved behind a variable would
-    shrink that sweep without reddening anything.
-
 Every absence asserted here carries a demonstration that it can fail:
 
   * "a refused read is answered on a later attempt" sits beside the same drive
@@ -82,7 +76,7 @@ import pytest
 
 import item_update
 
-from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
+from test_filed_query import (
     A_COLUMN_A_HUMAN_MOVED_IT_TO,
     BOTH_SYNC_COPIES,
     EMPTY_VARIABLE,
@@ -96,7 +90,6 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     LABEL_ADD_CALL,
     LABEL_CREATE_CALL,
     LEDGER_VARIABLE,
-    PROJECT_SUBCOMMANDS,
     QUERY_JOB,
     READ_ATTEMPTS,
     READ_ATTEMPTS_VARIABLE,
@@ -114,7 +107,6 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     fixture_file,
     named_outside,
     needs_jq,
-    reference_script,
     stub_tracker,
     sync_constants,
     sync_to_the_board,
@@ -154,12 +146,6 @@ THE_WRITES = (
     "item-add",
     "item-edit",
 )
-
-#: The board calls the suite's own sweep is built out of, by reading them off
-#: the shipped script. Written here because what is asserted is that the sweep
-#: still finds them: a list derived from the same text it is compared against
-#: would agree with it whatever either of them said.
-THE_BOARD_SUBCOMMANDS = ("field-list", "item-add", "item-edit", "view")
 
 #: The three reads whose answer can be empty without the call having failed,
 #: and the words the script gives up with when it is. Each is reached by the
@@ -231,14 +217,6 @@ def a_copy_with_no_retry(root: Path) -> Path:
 def a_command_line(script: Path, job: str) -> str:
     """One copy of the script launched at one job, as a configured command."""
     return f"{INTERPRETER} {shlex.quote(str(script))} {job}"
-
-
-def test_this_module_launches_a_copy_the_way_the_suite_launches_the_shipped_one():
-    """The rendering is driven by the sentence the shared helper already says
-    about the shipped template, so a control that ran something else — or ran
-    it differently — is a failure here rather than a passing control."""
-    assert a_command_line(TEMPLATE_SCRIPT, QUERY_JOB) == \
-        reference_script(QUERY_JOB)
 
 
 # --------------------------------------------------------------------------
@@ -620,25 +598,6 @@ def test_both_copies_declare_the_count_and_the_wait_at_the_top(script):
         assert default, name
         assert name in branch_source(text, RETRY_HELPER), name
         assert named_away_from_the_helper(text, name) == [], name
-
-
-def test_the_sweep_of_board_calls_still_finds_every_subcommand():
-    """The two project reads are still written as literal invocations.
-
-    The suite builds its sweep of board calls by reading `gh project
-    <subcommand>` out of the shipped template, and this story moved both of
-    those reads into functions of their own. A subcommand that went behind a
-    variable in the moving would shrink that sweep silently — the
-    parametrized board-failure cases in `tests/test_filed_query.py` would go
-    on passing over fewer calls — so what the sweep finds is asserted here
-    rather than left to be noticed.
-    """
-    assert set(PROJECT_SUBCOMMANDS) >= set(THE_BOARD_SUBCOMMANDS), \
-        PROJECT_SUBCOMMANDS
-    for script in (TEMPLATE_SCRIPT, INSTALLED_SCRIPT):
-        text = script.read_text(encoding="utf-8")
-        for subcommand in THE_BOARD_SUBCOMMANDS:
-            assert f"gh project {subcommand}" in text, (script.name, subcommand)
 
 
 def test_the_two_copies_declare_the_same_count_and_the_same_wait():

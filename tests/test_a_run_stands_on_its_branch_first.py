@@ -322,20 +322,6 @@ def run_root_of(target_root: Path) -> Path:
     return conftest.run_root_for(Path(target_root), STORY_ID)
 
 
-def released_from_its_worktree(target_root: Path) -> None:
-    """Give the story branch back to the invoked checkout.
-
-    Since story-117 a run works in a worktree standing on the story branch, and
-    git refuses to check out a branch another working tree already holds — a
-    refusal about worktrees rather than about the divergence between two
-    branches. Removing that worktree is what leaves the checkout facing the
-    divergence and nothing else, which is what the two cases below are about.
-    """
-    tree = run_root_of(target_root)
-    if tree != Path(target_root) and tree.exists():
-        git(target_root, "worktree", "remove", "--force", str(tree))
-
-
 def unregistered_worktree(target_root: Path) -> Path:
     """Take the run's worktree off git's books, leaving its contents alone.
 
@@ -457,7 +443,17 @@ def escalated_and_fixed(target_root: Path, harness: Path) -> str:
     escalate(target_root, harness)
     commit_a_fix_on_the_branch(target_root)
     git(target_root, "checkout", "-q", DEFAULT_BRANCH)
-    return current_branch(target_root)
+    standing = current_branch(target_root)
+    # The premise every resume built on this rests on: standing on the base,
+    # with history the story branch tracks and the base carries none of.
+    # Without it, a resume that reaches its stage would be evidence of nothing.
+    assert standing == DEFAULT_BRANCH, standing
+    committed = committed_history(target_root)
+    assert committed, "the escalation committed no cross-run history"
+    for relative in committed:
+        assert tracked_at(target_root, STORY_BRANCH, relative) is not None, relative
+        assert tracked_at(target_root, DEFAULT_BRANCH, relative) is None, relative
+    return standing
 
 
 # --------------------------------------------------------------------------
@@ -465,44 +461,13 @@ def escalated_and_fixed(target_root: Path, harness: Path) -> str:
 # --------------------------------------------------------------------------
 
 
-def test_the_history_the_branches_disagree_about_is_what_git_refuses_over(
-    target, harness_root,
-):
-    """The fixture's own premise, demonstrated with git alone.
-
-    Not an assertion about the coordinator: it establishes that this repository
-    shape really is one where writing the history file and *then* checking out
-    the story branch is refused, which is what the old ordering did and what
-    every case below is built on. Without it, a resume that reaches its stage
-    would be evidence of nothing.
-    """
-    standing = escalated_and_fixed(target, harness_root)
-    assert standing == DEFAULT_BRANCH
-    released_from_its_worktree(target)
-    committed = committed_history(target)
-
-    assert committed, "the escalation committed no cross-run history"
-    for relative in committed:
-        # Tracked on the story branch, carried by no commit on the base: the
-        # divergence a run writing above the checkout walks into.
-        assert tracked_at(target, STORY_BRANCH, relative) is not None
-        assert tracked_at(target, DEFAULT_BRANCH, relative) is None
-        write(target / relative, "a record written while standing on the base\n")
-
-    refused = git(target, "checkout", STORY_BRANCH, check=False)
-
-    assert refused.returncode != 0
-    for relative in committed:
-        assert relative in refused.stderr
-    assert current_branch(target) == DEFAULT_BRANCH
-
-
 def test_a_resume_from_another_branch_reaches_its_stage(target, harness_root):
     """The acceptance criterion the story exists for.
 
     Invoked from the base while the story branch's tracked cross-run history
-    differs from it — the configuration the test above shows git refuses a
-    write-then-checkout in — and it runs to completion rather than raising.
+    differs from it — the divergence git refuses a write-then-checkout over,
+    which `escalated_and_fixed` checks it built — and it runs to completion
+    rather than raising.
     """
     escalated_and_fixed(target, harness_root)
 

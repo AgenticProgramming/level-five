@@ -51,15 +51,16 @@ workflow having been told something its sibling was not — so a check written p
 workflow would reproduce the failure mode it exists to prevent. The mapping is
 therefore derived: which prompts are read, and which of them are held to the
 judging rule, come off the definitions. No prompt filename, no stage name and no
-workflow name is written into the rules, which
-`test_the_rules_name_no_prompt_no_stage_and_no_workflow` asserts by reading
-their own source — so a third workflow shipping a judging prompt without the
-paragraph is reported with no edit here.
+workflow name is written into the rules, so a third workflow shipping a judging
+prompt without the paragraph is reported with no edit here.
 
 Every rule is asserted twice, following `tests/test_prompt_workflow_ownership.py`:
 once over the shipped arrangement, where it must report nothing, and once over
 an arrangement constructed under a temporary directory that breaks exactly that
-rule, where it must report. Two of those controls are the superseded wordings
+rule, where it must report. The fixtures reading the shipped arrangement refuse
+one that gives a rule nothing to hold — no judging prompt, no authoring prompt,
+an empty prompt, fewer than two slots — so a shipped assertion cannot pass by
+having nothing to look at. Two of those controls are the superseded wordings
 themselves, written out in this module rather than read out of history, so
 "the corrections are in place" is held by the assertions rather than by the
 edits alone.
@@ -453,38 +454,26 @@ def definitions() -> dict[str, dict]:
 
 @pytest.fixture(scope="module")
 def held(definitions) -> dict[str, Role]:
-    return roles(definitions)
+    positions = roles(definitions)
+    assert any(role.judges for role in positions.values()), \
+        "no shipped prompt judges a run that declares a suite run, so the " \
+        "judging rule would hold nothing"
+    assert any(role.authors for role in positions.values()), \
+        "no shipped stage declares the suite run, so the carry-forward rule " \
+        "would hold nothing"
+    return positions
 
 
 @pytest.fixture(scope="module")
 def shipped(held) -> dict[str, str]:
-    return read_prompts(PROMPTS, held)
-
-
-def test_the_shipped_arrangement_is_worth_checking(definitions, held, shipped):
-    """The non-vacuity guard for the shipped assertions below.
-
-    Each rule discriminates only where there is something to discriminate: a
-    prompt held to the judging rule and a prompt not held to it, a prompt held
-    to the carry-forward rule and a prompt not held to it, and more than one
-    slot to compare. If this repository ever held none of those, the shipped
-    assertions would pass by having nothing to look at.
-    """
-    assert len(definitions) > 1, \
-        "one definition cannot show two workflows being told the same thing"
-    assert [prompt for prompt, role in held.items() if role.judges]
-    assert [prompt for prompt, role in held.items() if not role.judges]
-    assert [prompt for prompt, role in held.items() if role.authors], \
-        "no shipped stage declares the suite run, so the rule holds nothing"
-    assert [prompt for prompt, role in held.items() if not role.authors], \
-        "every shipped prompt authors, so the rule cannot be shown to exclude"
-    assert all(text.strip() for text in shipped.values())
-    assert len([text for text in shipped.values()
-                if slot_wording(text) is not None]) > 1
-    # And every definition really does declare a suite run somewhere, which is
-    # what puts its judging stage in the position rule two is about.
-    assert all(any(declares(stage, SUITE_RUN) for stage in d["stages"])
-               for d in definitions.values())
+    texts = read_prompts(PROMPTS, held)
+    assert all(text.strip() for text in texts.values()), \
+        "a shipped prompt is empty, so every rule would pass over it unread"
+    assert len([text for text in texts.values()
+                if slot_wording(text) is not None]) > 1, \
+        "fewer than two shipped prompts carry the self-route slot, so there " \
+        "is nothing for the slots to disagree with"
+    return texts
 
 
 def test_no_shipped_prompt_says_a_red_suite_returns_that_stage_to_itself(
@@ -636,34 +625,8 @@ def arrangement(tmp_path: Path, **overrides: str):
     return read_prompts(built_prompts(tmp_path, texts), held), held
 
 
-def test_an_arrangement_that_says_the_right_things_reports_nothing(tmp_path):
-    """The controls' own control: the constructed shape passes every rule, so
-    each violation below differs from it in one thing."""
-    prompts, held = arrangement(tmp_path)
+# -- rule one ---------------------------------------------------------------
 
-    assert a_red_suite_returning_a_stage_to_itself(prompts) == []
-    assert a_judging_prompt_not_stating_the_failing_verdict(prompts, held) == []
-    assert an_authoring_prompt_not_saying_what_follows_a_red_suite(
-        prompts, held) == []
-    assert slots_that_disagree(prompts) == []
-
-
-# -- the passage reader -----------------------------------------------------
-
-
-def test_a_passage_is_a_block_between_blank_lines_with_its_wrapping_collapsed():
-    """What the two passage-wise rules are given to weigh.
-
-    A blank line separates passages and a line break inside one does not, so a
-    claim made across two wrapped lines is one claim and a claim made in the
-    next paragraph is a different passage. Blank blocks are dropped, because a
-    run of blank lines is not a passage a prompt can be said to carry.
-    """
-    text = "One claim\nwrapped over lines.\n\n\nA second\tpassage.\n\n"
-
-    assert paragraphs(text) == ["One claim wrapped over lines.",
-                                "A second passage."]
-    assert paragraphs("\n  \n\n") == []
 
 #: The two superseded wordings this story removed, written out here rather than
 #: read out of the commit graph: history is not the subject of this module, and
@@ -701,35 +664,6 @@ def test_a_slot_offered_over_a_red_suite_is_reported(tmp_path):
 
     assert kinds(problems) == [SELF_ROUTED]
     assert "alpha-writer.md" in problems[0]
-
-
-def test_saying_a_red_suite_does_not_hand_the_turn_back_is_not_reported(
-    tmp_path,
-):
-    """The rule reads a claim rather than a pair of words: a prompt that denies
-    the removed behaviour is describing it correctly and is left alone. Beside
-    the two controls above, this is what separates the rule from a search for
-    'red' and 'in place' in one sentence."""
-    denial = ("A red suite does not bring this stage back in place on the same "
-              "attempt.\nThe run advances and the stage that judges it decides "
-              "where the work goes.\n")
-    prompts, _ = arrangement(
-        tmp_path, alpha_writer=f"A template.\n\n{denial}\n{BUILT_SLOT}")
-
-    assert a_red_suite_returning_a_stage_to_itself(prompts) == []
-
-
-def test_the_rule_reads_each_sentence_on_its_own(tmp_path):
-    """A prompt mentioning a red suite in one paragraph and a stage running
-    again in place in another says nothing about the two together, and is not
-    reported for having both somewhere in it."""
-    apart = ("The coordinator records the outstanding failure when the suite "
-             "comes back red.\n\nThis stage may be asked to run again in place "
-             "after failing mechanically.\n")
-    prompts, _ = arrangement(
-        tmp_path, alpha_writer=f"A template.\n\n{apart}\n{BUILT_SLOT}")
-
-    assert a_red_suite_returning_a_stage_to_itself(prompts) == []
 
 
 # -- rule two ---------------------------------------------------------------
@@ -821,49 +755,6 @@ def test_a_judging_prompt_splitting_the_rule_across_paragraphs_is_reported(
     assert "'a retry is recommended'" in unmet_half(problems[0])
     assert "'routing table'" in unmet_half(problems[0])
     assert "'not a finding'" not in unmet_half(problems[0])
-
-
-def test_a_judging_prompt_stating_the_rule_in_one_paragraph_is_not_reported(
-    tmp_path,
-):
-    """The other side of the reading, for this rule: the same phrases that are
-    reported when split are not reported when one passage carries them all."""
-    together = re.sub(r"\s+", " ",
-                      BUILT_VERDICT_OPENING + BUILT_VERDICT_REMAINDER).strip()
-    prompts, held = arrangement(
-        tmp_path, beta_judge=f"A template.\n\n{together}\n\n{BUILT_SLOT}")
-
-    assert any(all(phrase in passage for phrase in FAILING_VERDICT)
-               for passage in paragraphs(prompts["beta-judge.md"])), \
-        "the control has to put one paragraph carrying the whole rule"
-    assert a_judging_prompt_not_stating_the_failing_verdict(prompts, held) == []
-
-
-def test_a_prompt_that_judges_nothing_is_outside_the_rule(tmp_path):
-    """The rule keys on the role the definition gives the stage, so the same
-    text that is reported in a judging prompt is not reported in a writing one.
-    Without this, the rule would be "every prompt carries the paragraph", which
-    is not what any workflow needs."""
-    prompts, held = arrangement(
-        tmp_path, alpha_writer=f"A template.\n\n{BUILT_SLOT}")
-
-    assert a_judging_prompt_not_stating_the_failing_verdict(prompts, held) == []
-
-
-def test_a_workflow_declaring_no_suite_run_puts_its_judge_outside_the_rule():
-    """Derived all the way down: a definition whose stages declare no suite run
-    has no red suite to carry anywhere, so its judging stage is not held to a
-    paragraph about one — and the same definition with a suite run declared is.
-    """
-    definitions = built_definitions()
-    stage = definitions["alpha-workflow"]["stages"][0]
-
-    assert roles(definitions)["alpha-judge.md"].judges is True
-    without = json.loads(json.dumps(definitions))
-    without["alpha-workflow"]["stages"][0].pop(SUITE_RUN)
-    assert roles({"alpha-workflow": without["alpha-workflow"]})[
-        "alpha-judge.md"].judges is False
-    assert SUITE_RUN in stage  # the arrangement above really declared one
 
 
 # -- rule three -------------------------------------------------------------
@@ -971,52 +862,6 @@ def test_an_authoring_prompt_splitting_the_claims_across_paragraphs_is_reported(
     assert "the run advances past this stage" in unmet_half(problems[0])
 
 
-def test_an_authoring_prompt_making_the_claims_in_one_paragraph_is_not_reported(
-    tmp_path,
-):
-    """The other side of the reading, for this rule: the same claims that are
-    reported when split are not reported when one passage makes them all."""
-    prompts, held = arrangement(tmp_path)
-
-    def makes_every_claim(passage: str) -> bool:
-        lowered = passage.lower()
-        return all(any(phrasing in lowered for phrasing in phrasings)
-                   for _, phrasings in CARRY_FORWARD)
-
-    assert any(makes_every_claim(passage)
-               for passage in paragraphs(prompts["alpha-writer.md"])), \
-        "the control has to put one paragraph making every claim"
-    assert an_authoring_prompt_not_saying_what_follows_a_red_suite(
-        prompts, held) == []
-
-
-def test_a_prompt_that_declares_no_suite_run_is_outside_the_rule(tmp_path):
-    """The rule keys on the position the definition gives the stage, so the same
-    silence reported in a prompt whose stage declares the suite run is not
-    reported in one whose stage does not. Without this the rule would be "every
-    prompt carries the paragraph", which is not what any workflow needs."""
-    prompts, held = arrangement(
-        tmp_path, alpha_judge=f"A template.\n\n{BUILT_VERDICT}\n{BUILT_SLOT}")
-
-    assert held["alpha-judge.md"].authors is False
-    assert an_authoring_prompt_not_saying_what_follows_a_red_suite(
-        prompts, held) == []
-
-
-def test_a_stage_that_stops_declaring_the_suite_run_stops_being_held():
-    """Derived all the way down, and the counterpart of the judging rule's own
-    derivation test: the authoring position is the suite-run declaration and
-    nothing else, so removing that declaration takes the prompt out of the rule
-    and a workflow arriving with one puts its prompt in with no edit here."""
-    definitions = built_definitions()
-
-    assert roles(definitions)["alpha-writer.md"].authors is True
-    without = json.loads(json.dumps(definitions))
-    without["alpha-workflow"]["stages"][0].pop(SUITE_RUN)
-    assert roles({"alpha-workflow": without["alpha-workflow"]})[
-        "alpha-writer.md"].authors is False
-
-
 # -- rule four --------------------------------------------------------------
 
 
@@ -1032,62 +877,3 @@ def test_a_slot_worded_unlike_every_other_is_reported(tmp_path):
     assert kinds(problems) == [DIVERGED]
     assert "beta-writer.md" in problems[0]
     assert "came back red" in problems[0]
-
-
-def test_a_prompt_carrying_no_slot_is_not_reported_as_disagreeing(tmp_path):
-    """A stage with no budget to run again in place is handed no record, so the
-    absence of a slot is not a disagreement about its wording."""
-    prompts, _ = arrangement(tmp_path, beta_writer="A template.\n")
-
-    assert slot_wording(prompts["beta-writer.md"]) is None
-    assert slots_that_disagree(prompts) == []
-
-
-# --------------------------------------------------------------------------
-# The rules are derived, not restated
-# --------------------------------------------------------------------------
-
-
-def test_the_rules_name_no_prompt_no_stage_and_no_workflow(definitions, held):
-    """Grep the deciding code for the names it is about.
-
-    `declares`, `roles`, `sentences`, `paragraphs`, `closest_passage`,
-    `slot_wording` and the rules themselves are what a third workflow's arrival
-    would otherwise force an edit to, so none of them may contain a shipped
-    prompt filename, a shipped stage name or a shipped workflow name. The
-    readers are held to this alongside the rules because a reader is where a
-    rule's decision is made as much as the rule is. The assertions and controls
-    above are free to name what they are about; these are not.
-
-    Docstrings are stripped first: an explanation naming an example is prose
-    about the rule, and a rule that could not illustrate itself would be the
-    worse outcome.
-    """
-    import ast
-    import inspect
-
-    source = ""
-    for function in (declares, roles, sentences, paragraphs, closest_passage,
-                     slot_wording,
-                     a_red_suite_returning_a_stage_to_itself,
-                     a_judging_prompt_not_stating_the_failing_verdict,
-                     an_authoring_prompt_not_saying_what_follows_a_red_suite,
-                     slots_that_disagree):
-        tree = ast.parse(inspect.getsource(function))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef):
-                continue
-            if (node.body and isinstance(node.body[0], ast.Expr)
-                    and isinstance(node.body[0].value, ast.Constant)
-                    and isinstance(node.body[0].value.value, str)):
-                node.body.pop(0)
-        source += ast.unparse(tree)
-
-    for prompt in sorted(held):
-        assert prompt not in source, prompt
-        assert prompt.removesuffix(".md") not in source, prompt
-    for workflow, definition in sorted(definitions.items()):
-        assert workflow not in source, workflow
-        for stage in definition["stages"]:
-            assert f'"{stage["name"]}"' not in source, stage["name"]
-            assert f"'{stage['name']}'" not in source, stage["name"]

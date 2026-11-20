@@ -36,9 +36,7 @@ Every absence asserted here carries a demonstration that it can fail:
   * "this brief carries no refile note" sits beside the brief in the same
     printed report that does carry one;
   * "no filed brief is marked" sits beside the inspection over the same finding
-    whose entry is failed instead, where one is;
-  * "no inspection here runs without a fake runner" sits beside a planted
-    source the same scan reports.
+    whose entry is failed instead, where one is.
 
 Since story-242 the same is held of the other routes that file. The
 post-story inspection and the filing a run makes at its completion are driven
@@ -74,7 +72,6 @@ import inspection
 import outbox
 import story_coordinator
 import story_inspection
-import worktrees
 
 import test_inspection as producer
 import test_outbox as queue_tests
@@ -979,70 +976,3 @@ def test_one_function_writes_the_per_brief_notes_and_both_routes_call_it():
         "        _note(run_dir, brief.slug)\n")
     assert functions_reading(planted, PER_BRIEF_DERIVATIONS)[
         PER_BRIEF_DERIVATIONS[-1]] == {writer, "a_second_copy"}
-
-
-# ==========================================================================
-# Nothing here invokes a model, reaches a network or touches a tracker
-# ==========================================================================
-
-
-def test_no_inspection_in_this_module_runs_without_a_fake_runner():
-    """Every inspection here is driven through the producer module's fake
-    runner, which reaches no model, no network and no tracker.
-
-    The control is below: the same scan, over a planted source that would have
-    invoked one, reports it.
-    """
-    assert producer.inspections_without_a_fake_runner(
-        Path(__file__).read_text(encoding="utf-8")) == []
-
-
-def test_that_scan_reports_a_call_that_would_have_invoked_a_model():
-    planted = ("import inspection\n\n\n"
-               "def go(target, config, harness):\n"
-               "    return inspection.inspect(target, config, harness)\n")
-    assert producer.inspections_without_a_fake_runner(planted) == [5]
-
-
-def test_the_transport_that_plants_a_failed_entry_refuses_rather_than_raises():
-    """The terminal state here is reached by a provider refusing on its own
-    terms, which is the only answer that reaches it.
-
-    A transport that raises has established nothing and leaves the entry
-    pending, so a failed entry planted that way would not exist and every
-    assertion about the third set would hold nothing. What the fixture answers
-    with is read off the queue's own contract rather than taken from prose.
-    """
-    transport = split.refuses()
-    assert transport.raises is None
-    assert isinstance(transport.answer, outbox.Filing)
-    assert transport.answer.terminal is True
-    assert transport.answer.reference == ""
-    # The other two answers, so "terminal" is a distinction rather than a
-    # property every answer happens to have.
-    assert queue_tests.transient().terminal is False
-    assert queue_tests.filing().terminal is False
-
-
-def test_every_queue_this_module_drives_is_one_the_test_built(tmp_path):
-    """Nothing here reaches a tracker, and nothing here writes into this
-    repository's own queue: every entry goes beneath a temporary directory.
-
-    The control is the same predicate pointed at this repository's own root,
-    which it reports — so silence for the fixture target is a fact about where
-    the entry went rather than about a check that answers nothing. Since
-    story-118 a repository's queue sits beneath its *primary* working tree
-    rather than beneath whichever tree asked for it, and this suite is run from
-    a worktree, so the control names that tree — the one this repository's
-    queue actually belongs to — with the predicate and its strictness
-    unchanged.
-    """
-    repository = Path(outbox.__file__).resolve().parents[1]
-    owned = tmp_path / "a-queue-this-test-owns"
-    key = refused_entry(owned, FAILED_IDENTITY)
-
-    assert repository not in outbox.queue_dir(owned).parents
-    assert worktrees.primary_root(repository) in outbox.queue_dir(repository).parents
-    assert outbox.local_index(owned).failed == frozenset({key})
-    assert json.loads(outbox.entry_path(outbox.queue_dir(owned), key)
-                      .read_text(encoding="utf-8"))["state"] == FAILED
