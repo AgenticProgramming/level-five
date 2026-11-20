@@ -55,6 +55,12 @@ The subjects, in the order the criteria state them:
   * **a drop on an attempt before the last** keeps the finding as the
     Inspector wrote it, and where two attempts drop one finding the latest
     drop is the one counted, named and kept;
+  * **a drop a later attempt's fix outranks** — since story-251, a finding
+    one attempt's verdict dropped and the next attempt's fixed, routed or of
+    the checking stage's own, is named among the repaired, keeps no drop
+    record and is counted as no drop, and so is a routed finding one stretch
+    of a resumed run dropped and the stretch after the resume fixed, while a
+    drop made after every fix of a finding still stands;
   * **one derivation of the dropped set**, read alike by the accounting
     artifact, the inspection-accounted line and the filing;
   * **one classification of every left finding**: the filing line, the
@@ -92,6 +98,11 @@ Every absence asserted here carries a demonstration that it can fail:
   * "the later drop's record carries none of the earlier drop's words" sits
     beside the run whose earlier drop is the only one, where those words are
     the record's;
+  * "a finding dropped and then fixed is named as no drop, keeps no record
+    and is filed nowhere", across two attempts or across a resume, sits
+    beside the same finding fixed and then dropped, which the same readings
+    find dropped, recorded and still filed nowhere, and beside the third
+    finding each run files;
   * "a later decline saying the same again writes nothing" sits beside later
     declines that move the drop, or newly ask for one without words, which
     each write a line;
@@ -1800,6 +1811,209 @@ def test_where_two_attempts_drop_one_finding_the_latest_drop_is_counted_named_an
         assert THIRD["slug"] in queued(run)
     assert inspected.filings_of(filings, FOUND) == 0
     assert inspected.filings_of(filings, THIRD) == 2
+
+
+#: Two runs of two attempts for each kind of finding, the routed one and one
+#: of the checking stage's own: in the first, an attempt's verdict judges the
+#: finding not worth filing and fails into a retry, and the next attempt's
+#: verdict repairs it and the pass runs; in the second — the control — the
+#: same two the other way round. The second attempt's inspection finds the
+#: routed finding again and a third finding it leaves, so each run files
+#: something. Each entry is the key the finding is accounted under and the
+#: two runs' inspections and verdicts.
+DROP_AND_FIX = {
+    "routed": (SLUG, {
+        "dropped then fixed": ([[FOUND], [FOUND, THIRD]], [
+            failing(decline=[declining(SLUG, small=SMALL)]),
+            verdict(repair=[repair_of(FOUND)]), PASS]),
+        "fixed then dropped": ([[FOUND], [FOUND, THIRD]], [
+            verdict(repair=[repair_of(FOUND)]), failing(),
+            verdict(decline=[declining(SLUG, small=SMALL)])]),
+    }),
+    "of its own": (OWN_SLUG, {
+        "dropped then fixed": ([[FOUND], [FOUND, THIRD]], [
+            verdict(repair=[repair_of(FOUND), OWN]),
+            failing(decline=[declining(OWN_SLUG, small=SMALL)]),
+            verdict(repair=[repair_of(FOUND), OWN]), PASS]),
+        "fixed then dropped": ([[FOUND], [FOUND, THIRD]], [
+            verdict(repair=[repair_of(FOUND), OWN]), failing(),
+            verdict(repair=[repair_of(FOUND), OWN]),
+            verdict(decline=[declining(OWN_SLUG, small=SMALL)])]),
+    }),
+}
+
+
+def dropped_in(recorded: dict, key: str) -> bool:
+    """Whether an accounting records the finding under `key` as dropped —
+    among the routed findings' drops or its own findings' left."""
+    return key in recorded[DROPPED_SLUGS] or any(
+        one.get("slug") == key and one.get(DROPPED)
+        for one in recorded.get("own_left", ()))
+
+
+def fixed_in(recorded: dict, key: str) -> bool:
+    """Whether an accounting records a verdict acting on the finding under
+    `key` — a routed slug or a key of its own."""
+    return key in recorded["acted_on_slugs"] or \
+        key in every_path.own_acted(recorded)
+
+
+def dropped_on(run, attempt: int, key: str) -> bool:
+    return dropped_in(inspected.accounting(run, attempt), key)
+
+
+def fixed_on(run, attempt: int, key: str) -> bool:
+    return fixed_in(inspected.accounting(run, attempt), key)
+
+
+@pytest.mark.parametrize("kind", sorted(DROP_AND_FIX))
+def test_a_finding_dropped_on_one_attempt_and_fixed_on_the_next_is_reported_fixed(
+        tmp_path, filings, kind):
+    """The run fixed it, so it was not dropped: the completion report names
+    it among the findings repaired within the run and not among those
+    discarded, the judgement log keeps no record of a drop for it, and the
+    filing line counts no drop for it — and it reaches no queue, being fixed.
+    For a routed finding this is what story-251 changed; for one of the
+    checking stage's own it was already so, and is held beside the routed one
+    so the two kinds cannot part.
+
+    The control runs the same attempts the other way round, so the drop is
+    made after every fix of the finding: it stands, and the same readings
+    find it discarded in its words, recorded as a drop, counted once on the
+    filing line, and still filed nowhere. Each run files the third finding
+    its last attempt left, so the queue being read is one that holds what
+    the run filed."""
+    key, runs = DROP_AND_FIX[kind]
+    name = kind.replace(" ", "-")
+    fixed_last = run_across(tmp_path, f"{name}-dropped-then-fixed",
+                            *runs["dropped then fixed"])
+    dropped_last = run_across(tmp_path, f"{name}-fixed-then-dropped",
+                              *runs["fixed then dropped"])
+
+    for run in (fixed_last, dropped_last):
+        assert run.state["retry_count"] == 1
+    assert dropped_on(fixed_last, 1, key) and fixed_on(fixed_last, 2, key)
+    assert fixed_on(dropped_last, 1, key) and dropped_on(dropped_last, 2, key)
+
+    assert key in named(fixed_last, "repaired")
+    assert key not in named(fixed_last, "discarded")
+    assert key not in judged(fixed_last)
+    (line,) = inspected.filed_events(fixed_last)
+    assert f"{inspection.NOT_WORTH_FILING}:" not in line["message"], line
+    assert line["dropped"] == 0, line
+
+    assert named(dropped_last, "discarded") == {key: SMALL}
+    assert key not in named(dropped_last, "repaired")
+    assert judged(dropped_last)[key][JUDGEMENT] == \
+        story_inspection.DROPPED_NOT_WORTH
+    (line,) = inspected.filed_events(dropped_last)
+    assert f"{inspection.NOT_WORTH_FILING}: 1" in line["message"], line
+    assert line["dropped"] == 1, line
+
+    for run in (fixed_last, dropped_last):
+        assert key not in queued(run)
+        assert THIRD["slug"] in queued(run)
+    assert fixed.filed_once(filings, key) == 0
+    assert fixed.filed_once(filings, THIRD["slug"]) == 2
+
+
+#: Two runs of the routed finding, each stopped and resumed, differing in the
+#: order of its drop and its fix across the run's two stretches. In the
+#: first, the stretch that stops has one verdict, which judges the finding
+#: not worth filing and fails with no retry left; the resumed stretch's
+#: inspection routes the same finding again under the same slug, and its
+#: verdict repairs it and the pass runs. In the second — the control — the
+#: stretch that stops repairs it, its pass runs and the verification the pass
+#: returns to fails with no retry left; the resumed stretch's verdict drops
+#: it. Each resumed stretch's inspection also finds the third finding and
+#: leaves it, so each run files something. Each entry is the stopped
+#: stretch's inspections and verdicts, then the resumed stretch's.
+ACROSS_A_RESUME = {
+    "dropped then fixed": (
+        ([[FOUND]], [failing(decline=[declining(SLUG, small=SMALL)])]),
+        ([[FOUND, THIRD]], [verdict(repair=[repair_of(FOUND)]), PASS])),
+    "fixed then dropped": (
+        ([[FOUND]], [verdict(repair=[repair_of(FOUND)]), failing()]),
+        ([[FOUND, THIRD]], [verdict(decline=[declining(SLUG, small=SMALL)])])),
+}
+
+
+def stopped_and_resumed(tmp_path: Path, name: str, stopped, resumed):
+    """One run of the sibling's checking workflow allowed no retry, so the
+    first failing verdict escalates it, then resumed after a developer's
+    change and completed — the every-path module's target, harness and
+    driver, and the filed-once module's resume. Each of `stopped` and
+    `resumed` is that stretch's inspections and verdicts. Answers the
+    resumed run."""
+    target, harness = every_path.fresh(tmp_path, name, max_retries=0)
+
+    def stretch(which: str, per_attempt, verdicts):
+        return every_path.drive(
+            target, harness, tmp_path,
+            per_attempt=[[copied(one) for one in found] for found in per_attempt],
+            verdicts=verdicts, name=f"{name}-{which}")
+
+    escalated = stretch("stopped", *stopped)
+    assert escalated.state["status"] == "escalated", escalated.messages
+    filed_once.ready_to_resume(escalated, f"{MARKER}RESUMED {name}")
+    run = stretch("resumed", *resumed)
+    assert run.code == 0, run.messages
+    assert run.state["status"] == "completed"
+    assert run.state["resume_count"] == 1
+    return run
+
+
+def test_a_finding_dropped_in_one_stretch_and_fixed_in_a_later_one_is_reported_fixed(
+        tmp_path, filings):
+    """The case above, across the stretches of a resumed run rather than the
+    attempts of one: the stretch that stopped dropped the routed finding as
+    not worth filing, and the stretch after the resume fixed it, so it was
+    not dropped. The completion report names it among the findings repaired
+    within the run and not among those discarded, the judgement log keeps no
+    record of a drop for it, and the filing line counts no drop for it — and
+    it reaches no queue, being fixed.
+
+    The control fixes the finding in the stretch that stopped and drops it in
+    the stretch after the resume, so the drop is made after every fix of the
+    finding: it stands, and the same readings find it discarded in its words,
+    recorded as a drop, counted once on the filing line, and still filed
+    nowhere. Each run files the third finding its resumed stretch left, so
+    the queue being read is one that holds what the run filed."""
+    fixed_last = stopped_and_resumed(
+        tmp_path, "dropped-then-fixed-across-a-resume",
+        *ACROSS_A_RESUME["dropped then fixed"])
+    dropped_last = stopped_and_resumed(
+        tmp_path, "fixed-then-dropped-across-a-resume",
+        *ACROSS_A_RESUME["fixed then dropped"])
+
+    def earlier(run) -> dict:
+        return every_path.accounting_in(every_path.earlier_entry(run))
+
+    assert dropped_in(earlier(fixed_last), SLUG)
+    assert fixed_in(inspected.accounting(fixed_last), SLUG)
+    assert fixed_in(earlier(dropped_last), SLUG)
+    assert dropped_in(inspected.accounting(dropped_last), SLUG)
+
+    assert SLUG in named(fixed_last, "repaired")
+    assert SLUG not in named(fixed_last, "discarded")
+    assert SLUG not in judged(fixed_last)
+    (line,) = inspected.filed_events(fixed_last)
+    assert f"{inspection.NOT_WORTH_FILING}:" not in line["message"], line
+    assert line["dropped"] == 0, line
+
+    assert named(dropped_last, "discarded") == {SLUG: SMALL}
+    assert SLUG not in named(dropped_last, "repaired")
+    assert judged(dropped_last)[SLUG][JUDGEMENT] == \
+        story_inspection.DROPPED_NOT_WORTH
+    (line,) = inspected.filed_events(dropped_last)
+    assert f"{inspection.NOT_WORTH_FILING}: 1" in line["message"], line
+    assert line["dropped"] == 1, line
+
+    for run in (fixed_last, dropped_last):
+        assert SLUG not in queued(run)
+        assert THIRD["slug"] in queued(run)
+    assert fixed.filed_once(filings, SLUG) == 0
+    assert fixed.filed_once(filings, THIRD["slug"]) == 2
 
 
 # ==========================================================================

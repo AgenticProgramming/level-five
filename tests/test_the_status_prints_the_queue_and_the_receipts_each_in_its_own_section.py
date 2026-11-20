@@ -22,6 +22,15 @@ So:
     module, over summaries that reach every branch of it. The coordinator's
     sweeps write their line through that one function, so its lines are their
     lines.
+
+Since story-251 the queue section reads the entries a sweep holds as well,
+from the in-flight directory beneath the queue, on the queue's terms: such an
+entry is counted among the pending, which the module about a sweep's claim
+holds beside the claim itself; a file there that cannot be read is named as a
+poisoned queue file is; and a
+directory there that cannot be listed is reported in the section while the
+receipt section beside it is still printed — the control being, as above,
+that the refused section does change.
 """
 from pathlib import Path
 
@@ -31,8 +40,15 @@ import outbox
 import outbox_sweep
 import run_status
 
+from test_outbox import OTHER_IDENTITY, seeded_pending
+from test_an_entry_one_sweep_is_filing_is_not_offered_to_another import stranded
 from test_the_status_lists_every_story_in_flight_wherever_its_work_lives import (
     STORY, a_run, listing_from, repository, says_the_run_recorded, row)
+
+#: How the listing opens the line naming a file it judged poisoned, read off
+#: the module that already reads the listing by it.
+from test_a_filing_reader_answers_when_its_shape_cannot_be_loaded import (
+    POISONED_LINE)
 
 OUTBOX_SWEEP_PATH = Path(outbox_sweep.__file__).resolve()
 
@@ -84,6 +100,52 @@ def test_a_receipt_index_that_cannot_be_listed_leaves_the_queue_section_printed(
     for line in queue:
         assert line in listing.splitlines(), listing
     assert says_the_run_recorded(row(listing, STORY))
+
+
+def test_an_in_flight_directory_that_cannot_be_listed_leaves_the_receipt_section_printed(
+        repository, monkeypatch):
+    """The entries a sweep holds are read on the queue's terms, so a
+    directory of them that cannot be listed is reported in the queue's
+    section, naming it, and the receipt section is still printed."""
+    a_run(repository, STORY)
+    receipts = run_status.format_receipts(repository)
+    queue = run_status.format_queue(repository)
+    in_flight = outbox.in_flight_beside(outbox.queue_dir(repository))
+
+    refusing_to_list(monkeypatch, in_flight)
+    listing = listing_from(repository)
+    refused = run_status.format_queue(repository)
+
+    assert refused != queue, \
+        "the control: the refusal reached the queue section"
+    assert str(in_flight) in "\n".join(refused), refused
+    for line in refused:
+        assert line in listing.splitlines(), listing
+    for line in receipts:
+        assert line in listing.splitlines(), listing
+    assert says_the_run_recorded(row(listing, STORY))
+
+
+def test_an_in_flight_file_that_cannot_be_read_is_named_as_a_poisoned_one_is(
+        tmp_path):
+    """Named on the poisoned line and counted with the poisoned, while the
+    entry a sweep holds beside it and the one waiting in the queue are both
+    counted pending."""
+    target = tmp_path / "a-sweep-holds-a-poisoned-file"
+    target.mkdir()
+    queue = outbox.queue_dir(target)
+    stranded(queue)
+    seeded_pending(queue, OTHER_IDENTITY)
+    garbage = outbox.in_flight_beside(queue) / f"garbage{outbox.ENTRY_SUFFIX}"
+    garbage.write_bytes(b"{not an entry")
+
+    listing = run_status.format_queue(target)
+
+    poisoned = [line for line in listing if line.startswith(POISONED_LINE)]
+    assert len(poisoned) == 1, listing
+    assert garbage.name in poisoned[0], poisoned
+    assert listing[0] == outbox_sweep.counts(outbox.Summary(
+        pending=2, poisoned=1, transport=False)), listing
 
 
 def test_the_status_queue_line_says_what_the_queue_holds_and_nothing_about_filing(

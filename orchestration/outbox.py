@@ -53,6 +53,11 @@ directory beneath it, so of two sweeps reaching one entry exactly one holds it
 and the other finds the file gone and moves on. The queue listing lists files
 only, so a claimed entry stops being offered the moment it is claimed. The
 entry's state stays pending; the location is the claim, and no state is added.
+Only a sweep's own listing leaves a claimed entry out: every reader asking what
+this harness already holds — `local_index`, `local_state` and the status
+listing — reads the in-flight directory beside the queue's own files, so an
+entry a sweep holds is counted as the pending entry it is rather than looking,
+for the length of a filing, as if it had never been written down.
 After the transport answers the outcome is written and the in-flight copy
 removed, write first and unlink second, and a filing that exits without
 settling the entry returns it to the queue with its attempt counted. What no
@@ -176,6 +181,18 @@ ENTRY_SCHEMA = "outbox-entry"
 PENDING = "pending"
 LANDED = "landed"
 FAILED = "failed"
+
+#: What the already-filed-by-this-harness outcome says, worded once, for both
+#: routes that state it: an inspection's drop and a brief filed by hand. It
+#: says what the local record establishes — this harness filed the item and a
+#: provider named what it holds — and names no directory, because which one
+#: answered is an implementation detail and has moved before: a landed entry
+#: lives in the receipt index, and one written before the split still sits in
+#: the queue until a sweep relocates it.
+ALREADY_FILED_LOCALLY_WORDING = (
+    "this harness's own record holds it landed, so this harness filed it and "
+    "a provider named what it holds"
+)
 
 # Not a state an entry is ever written in: what `local_state` answers where an
 # entry file is there and the harness's own entry shape could not be loaded,
@@ -636,12 +653,15 @@ def read_entry(path: Path, harness_root: Path | None = None):
 # --------------------------------------------------------------------------
 #
 # One derivation, two readers. After the split the question has three answers
-# coming from two places — landed from the index and from the queue, pending
-# and failed from the queue alone — and that rule is written once here rather
-# than reached for separately by an Inspector and a filing path, which would
-# then have two chances to disagree about it. The queue is read for landed
-# entries because a pre-split landed entry sits there until a sweep relocates
-# it, and a reader that missed it would let the Inspector overwrite a receipt.
+# coming from three places — landed from the index and from the queue, pending
+# and failed from the queue and from the in-flight directory beneath it — and
+# that rule is written once here rather than reached for separately by an
+# Inspector and a filing path, which would then have two chances to disagree
+# about it. The queue is read for landed entries because a pre-split landed
+# entry sits there until a sweep relocates it, and a reader that missed it
+# would let the Inspector overwrite a receipt. The in-flight directory is read
+# because an entry a sweep is filing sits there for the length of the filing,
+# still pending, and a reader that missed it would queue a second copy of it.
 
 
 @dataclass(frozen=True)
@@ -663,17 +683,21 @@ class LocalIndex:
     gitignored it does not survive a fresh clone either, so a clone knows
     nothing here until it files again.
 
-    `landed` is every key held landed in either directory: the receipt index,
-    where a landed entry now lives, and the queue, where a landed entry the
-    sweep has not yet relocated still sits and counts as landed. `queued` and
-    `failed` come from the queue alone.
+    `landed` is every key held landed in any of the three places: the receipt
+    index, where a landed entry now lives; the queue, where a landed entry the
+    sweep has not yet relocated still sits and counts as landed; and the
+    in-flight directory, read for every state on the queue's terms, though a
+    sweep claims only pending entries, so in practice it adds none. `queued`
+    and `failed` come from the queue and from the in-flight directory beneath
+    it: an entry a sweep holds is a pending entry wherever it is held, so it is
+    in `queued` exactly as it was before the sweep claimed it.
 
-    `read` false is a directory that could not be listed, with `reason` saying
-    which one and why; that costs this tier and costs nothing else.
-    `unreadable` counts the files in either directory that could not be read as
-    entries — each contributes no key and stops nothing. The default is an index
-    that was read and held nothing, which suppresses nothing and claims no
-    failure.
+    `read` false is a directory that could not be listed — the receipt index,
+    the queue or the in-flight directory — with `reason` saying which one and
+    why; that costs this tier and costs nothing else. `unreadable` counts the
+    files in any of them that could not be read as entries — each contributes
+    no key and stops nothing. The default is an index that was read and held
+    nothing, which suppresses nothing and claims no failure.
 
     `failed` is evidence and never a suppression source. Nothing that decides
     whether a finding is filed reads it: it is here so a report can say a brief
@@ -748,6 +772,17 @@ def local_index(target_root: Path,
     the landed entry, reference and all, with a pending one the next sweep
     files a second time. So the two readers read every state in both places.
 
+    The in-flight directory beneath the queue is read on the queue's terms, for
+    the same states, because an entry a sweep is filing sits there for the
+    length of the filing and is still the pending entry it was: missed, it
+    would read as never written down, and a check would queue a second copy of
+    it while the first is being sent. A file there that cannot be read as an
+    entry contributes no key and is counted with the queue's, and a directory
+    that cannot be listed makes the index not read with the reason naming it,
+    as the queue's own would. What a sweep lists and offers is unchanged: the
+    sweep lists the queue's files alone, so it is still never offered an entry
+    another sweep holds.
+
     A failed entry suppresses nothing, deliberately, and that rule is unchanged
     by its keys being reported. It is terminal: no later sync will file it, so
     it is a finding that reached nobody, and suppressing on it would lose that
@@ -758,31 +793,36 @@ def local_index(target_root: Path,
     that third set, held as evidence so a report can say so; nothing that
     decides whether a finding is filed reads it.
 
-    The queue is listed once for the pending, failed and landed keys, so a file
-    in it that cannot be read as an entry contributes no key to any of them and
-    is counted once.
+    The queue is listed once for the pending, failed and landed keys, and the
+    in-flight directory once for the same, so a file in either that cannot be
+    read as an entry contributes no key to any of them and is counted once.
 
     Read once for a whole inspection rather than once per scope, because
-    neither directory is scoped: they record what this harness filed, and every
+    none of the three is scoped: they record what this harness filed, and every
     scope asks them the same question.
     """
+    queued_at = queue_dir(target_root)
     receipts, landed_unreadable, landed_problem = _keys_in(
         receipts_dir(target_root), "receipt index", {LANDED}, harness_root)
     queue, queued_unreadable, queued_problem = _keys_in(
-        queue_dir(target_root), "queue", {PENDING, FAILED, LANDED},
-        harness_root)
+        queued_at, "queue", {PENDING, FAILED, LANDED}, harness_root)
+    held, held_unreadable, held_problem = _keys_in(
+        in_flight_beside(queued_at), "in-flight directory",
+        {PENDING, FAILED, LANDED}, harness_root)
 
-    problems = [problem for problem in (landed_problem, queued_problem)
+    problems = [problem
+                for problem in (landed_problem, queued_problem, held_problem)
                 if problem]
     if problems:
         return LocalIndex(read=False, reason="; ".join(problems))
 
     return LocalIndex(
         read=True,
-        landed=frozenset(receipts[LANDED] | queue[LANDED]),
-        queued=frozenset(queue[PENDING]),
-        failed=frozenset(queue[FAILED]),
-        unreadable=landed_unreadable + queued_unreadable,
+        landed=frozenset(receipts[LANDED] | queue[LANDED] | held[LANDED]),
+        # A claimed entry is pending, so it is queued wherever a sweep holds it.
+        queued=frozenset(queue[PENDING] | held[PENDING]),
+        failed=frozenset(queue[FAILED] | held[FAILED]),
+        unreadable=landed_unreadable + queued_unreadable + held_unreadable,
     )
 
 
@@ -791,22 +831,26 @@ def local_state(target_root: Path, key: str,
     """The state this harness holds one key in, or "" where it holds none.
 
     The same rule `local_index` applies, asked about a single key: the index
-    first, where a landed entry now is, and the queue second. A key names its
-    own file in each, so this is two reads rather than an index of everything —
-    the question a single filing asks is about a single key.
+    first, where a landed entry now is, the queue second, and the in-flight
+    directory beneath it third, where an entry a sweep is filing sits for the
+    length of the filing and is still pending. A key names its own file in
+    each, so this is three reads rather than an index of everything — the
+    question a single filing asks is about a single key.
 
     A file that is not there is a key that location does not hold, and one that
     cannot be read as an entry is that same answer rather than an error — a
     poisoned entry stops nothing here, exactly as it stops nothing when the
-    Inspector indexes the two directories, and the brief is filed and replaces
-    it.
+    Inspector indexes the three places, and the brief is filed and replaces it.
 
     Where an entry file is there and the harness's own entry shape cannot be
     loaded, the entry could not be judged: the answer is `UNJUDGED` rather
     than "", because "" would let a caller file over an entry that may really
-    be pending. `entry_shape_problem` names the file for a caller reporting it.
+    be pending. That holds of an entry a sweep holds as of one in the queue.
+    `entry_shape_problem` names the file for a caller reporting it.
     """
-    for directory in (receipts_dir(target_root), queue_dir(target_root)):
+    queue = queue_dir(target_root)
+    for directory in (receipts_dir(target_root), queue,
+                      in_flight_beside(queue)):
         path = entry_path(directory, key)
         if not path.is_file():
             continue

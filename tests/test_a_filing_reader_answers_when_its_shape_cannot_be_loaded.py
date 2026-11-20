@@ -21,7 +21,8 @@ and a directory where the file belongs — and holds what each reader says:
   * **the single-key read** says the entry could not be judged rather than
     that there is none, and **hand filing** then refuses with a status naming
     the file rather than filing over an entry that may really be pending,
-    leaving that entry byte for byte as it was.
+    leaving that entry byte for byte as it was — in the queue, or, since
+    story-251, held by a sweep that is filing it.
 
 Each case is paired with the same reader over the same root with the shape
 intact, which answers — so what changed the answer is the shape and nothing
@@ -325,6 +326,33 @@ def test_hand_filing_refuses_rather_than_file_over_an_entry_it_cannot_judge(
     assert str(shape) in status_text(outcome)
     assert path.read_text(encoding="utf-8") == before
     assert [entry["key"] for entry in entries(target)] == [key_of(brief)]
+
+
+@BROKEN_WAYS
+def test_hand_filing_refuses_rather_than_file_over_an_entry_a_sweep_holds(
+        how, tmp_path):
+    """Since story-251 the single-key read looks where a sweep holds an entry
+    it is filing too, so an entry there it cannot judge refuses the filing as
+    one in the queue does, and is left as it was. With the shape intact the
+    same second filing is reported as already queued, which is the control."""
+    root = a_root(tmp_path)
+    target = target_repository(tmp_path, name="a-sweep-holds-a-brief")
+    brief = a_brief()
+    assert filing(brief, target, root).outcome == brief_filing.FILED
+    queue = outbox.queue_dir(target)
+    assert outbox.claim_entry(queue, key_of(brief)).held
+    path = outbox.entry_path(outbox.in_flight_beside(queue), key_of(brief))
+    before = path.read_text(encoding="utf-8")
+    assert filing(brief, target, root).outcome == brief_filing.ALREADY_QUEUED
+
+    shape = broken(root, ENTRY_SHAPE, how)
+    outcome = filing(brief, target, root)
+
+    assert outcome.outcome == brief_filing.QUEUE_UNJUDGED, outcome
+    assert not outcome.filed
+    assert str(shape) in outcome.detail, outcome.detail
+    assert path.read_text(encoding="utf-8") == before
+    assert entries(target) == []
 
 
 @BROKEN_WAYS

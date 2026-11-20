@@ -1059,21 +1059,38 @@ def format_queue(target_root: Path,
     sweep's line is built on, and says what the queue holds and nothing about
     filing or a transport.
 
+    The entries a sweep holds are read too, from the in-flight directory
+    beneath the queue, on the queue's terms: a claimed entry is the pending
+    entry it was, so it is counted among the pending in the headline, and a
+    line beneath says how many of the pending a sweep holds — being filed now,
+    or left by a sweep that stopped, which a later sync returns to the queue.
+    A file there that cannot be read as an entry is named as a poisoned queue
+    file is, and counted with them. Without this an entry being filed would
+    read, for the length of the filing, as never written down, and the queue
+    as empty.
+
     A queue directory that does not exist is an empty queue rather than an
-    error, which `entry_files` already answers. One that cannot be listed is
-    reported as such, and the sections beside it are still printed. A queue
-    whose entries cannot be judged, because the harness's own entry shape
-    cannot be loaded, is reported the same way, as not read, naming the
-    shape's file — its entries are not called poisoned, since nothing about
-    them was judged.
+    error, which `entry_files` already answers, and the same holds of an
+    in-flight directory, which exists only while a sweep holds something. One
+    that cannot be listed is reported as such, naming which it was, and the
+    sections beside it are still printed. A queue whose entries cannot be
+    judged, because the harness's own entry shape cannot be loaded, is
+    reported the same way, as not read, naming the shape's file — its entries
+    are not called poisoned, since nothing about them was judged.
     """
     queue = outbox.queue_dir(target_root)
+    in_flight = outbox.in_flight_beside(queue)
     try:
         files = outbox.entry_files(queue)
     except OSError as error:
         return [f"outbox: the queue could not be read: {error}", f"  at {queue}"]
+    try:
+        held_files = outbox.entry_files(in_flight)
+    except OSError as error:
+        return [f"outbox: the entries a sweep holds could not be read: {error}",
+                f"  at {in_flight}"]
 
-    if files:
+    if files or held_files:
         reason = outbox.entry_shape_problem(harness_root)
         if reason:
             return [f"outbox: the queue was not read: {reason}", f"  at {queue}"]
@@ -1082,10 +1099,13 @@ def format_queue(target_root: Path,
     landed: list[str] = []
     failed: list[tuple[str, str]] = []
     poisoned: list[outbox.Poisoned] = []
-    for path in files:
+    held = 0
+    for path, named in ([(one, one.name) for one in files]
+                        + [(one, f"{outbox.IN_FLIGHT_DIR}/{one.name}")
+                           for one in held_files]):
         entry, problems = outbox.read_entry(path, harness_root)
         if entry is None:
-            poisoned.append(outbox.Poisoned(path.name, tuple(problems)))
+            poisoned.append(outbox.Poisoned(named, tuple(problems)))
             continue
         state = entry["state"]
         if state == outbox.LANDED:
@@ -1094,6 +1114,8 @@ def format_queue(target_root: Path,
             failed.append((entry["key"], entry.get("last_error", "")))
         else:
             pending.append(entry["key"])
+            if path.parent == in_flight:
+                held += 1
 
     summary = outbox.Summary(
         landed=len(landed),
@@ -1107,6 +1129,11 @@ def format_queue(target_root: Path,
         transport=False,
     )
     lines = [outbox_sweep.counts(summary), f"  at {queue}"]
+    if held:
+        lines.append(
+            f"  held by a sweep: {held} of the pending, being filed now or "
+            f"left by a sweep that stopped, which a later sync returns to the "
+            f"queue")
     for key, last_error in failed:
         lines.append(f"  failed: {key}")
         lines.append(f"      {last_error or 'no error was recorded'}")

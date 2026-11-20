@@ -47,15 +47,18 @@ each identity it may already be filed under — under a name the list of kinds
 records its kind as replacing, and under any kind the tracker's answer reports
 for an item about its paths that the list does not account for. The filed
 query asks a tracker what it holds against this brief's paths; the receipt
-index and the local queue are asked directly for the entry each key would be
-written to, which is a file read apiece because a key names its own file in
-each. An entry the local queue holds that cannot be judged, because the
-harness's own entry shape could not be loaded, refuses the filing with a status
-naming the shape's file rather than filing over an entry that may really be
-pending. Which state that entry is in
-decides what it is evidence of: a landed receipt means a provider named what it
-holds and suppresses; a pending queue entry
-is written down here and seen by no tracker, so it is reported as already
+index, the local queue and the in-flight directory beneath it — where an entry
+a sweep is filing sits until the filing is settled — are asked directly for
+the entry each key would be written to, which is a file read apiece because a
+key names its own file in each. An entry this harness holds that cannot be
+judged, because the harness's own entry shape could not be loaded, refuses the
+filing with a status naming the shape's file rather than filing over an entry
+that may really be pending — in the queue or held by a sweep alike. Which
+state that entry is in decides what it is evidence of: a landed entry means a
+provider named what it holds and suppresses, and the outcome says so in the
+one wording `outbox.ALREADY_FILED_LOCALLY_WORDING` declares, which names no
+directory; a pending entry, in the queue or held by a sweep, is written down
+here and seen by no tracker, so it is reported as already
 queued rather than already filed; a failed one is terminal and suppresses
 nothing, because it is a brief that reached nobody and suppressing on it would
 lose the brief permanently with no signal. A query that could not answer costs
@@ -300,8 +303,7 @@ def file_brief(brief: dict, config: dict, target_root: Path,
                        **asked)
     if outbox.LANDED in states:
         return Outcome(ALREADY_FILED_LOCALLY,
-                       "the receipt index holds it landed, so this harness "
-                       "filed it and a provider named what it holds", **asked)
+                       outbox.ALREADY_FILED_LOCALLY_WORDING, **asked)
     if outbox.PENDING in states:
         return Outcome(ALREADY_QUEUED,
                        "the local queue holds it pending, so it is written "

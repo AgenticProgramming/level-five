@@ -11,8 +11,13 @@ subjects, kept apart:
 
   * **the claim.** Where the entry file is between the claim and the answer,
     under what name, in what state, and what the readers that predate the
-    claim — the queue listing, the local index, the status listing — make of
-    a queue whose entry is in flight.
+    claim make of a queue whose entry is in flight. Since story-251 they part
+    ways on purpose: the queue's own listing, which is what a sweep is
+    offered, no longer lists the entry, while every reader asking what this
+    harness already holds — the local index, the one-key lookup, the status
+    listing, and through them an inspection and a brief filed by hand — still
+    counts it as the pending entry it is. Before that story the entry read,
+    for the length of a filing, as if it had never been written down.
 
   * **what settles a claim.** Each of the three answers a transport can give,
     and the exit that is not an answer at all, observed for what it leaves in
@@ -37,7 +42,13 @@ Every absence asserted here sits beside a demonstration that it can fail:
     same recorder caught being called once, and beside the fresh entry the
     same sync filed;
   * "the queue does not list the entry" sits beside the same listing before
-    the claim, which reported it;
+    the claim, which reported it, and beside the local index and the status
+    listing after the claim, which still count it;
+  * "an in-flight file that cannot be read contributes no key" sits beside
+    the entry claimed beside it, whose key the same read reports, and beside
+    the same read with the file removed, which counts nothing unreadable;
+  * "the index was not read" for an in-flight directory that cannot be listed
+    sits beside the same index read before the refusal, which was read;
   * "nothing is in flight afterwards" sits beside the in-flight copy the
     transport itself saw while it was being called;
   * "the lookup was not consulted" for a fresh entry sits beside the reclaimed
@@ -56,12 +67,14 @@ from pathlib import Path
 import pytest
 
 import command_transport
+import inspection
 import machine_load
 import outbox
 import outbox_sweep
 import run_status
 import schema_validator
 
+import test_inspection as producer
 import test_outbox as queue_tests
 from test_outbox import (
     FakeTransport, IDENTITY, OTHER_IDENTITY, REFERENCE, SECOND_REFERENCE,
@@ -281,14 +294,20 @@ def test_two_syncs_over_one_entry_call_the_transport_once_between_them(queue):
 
 def test_a_claimed_entry_leaves_the_queue_for_the_in_flight_directory(
         target, queue):
+    """The claim moves the entry out of what a sweep is offered and out of
+    nothing else: the queue's own listing stops listing it, while the local
+    index, the one-key lookup and the status listing still count it pending,
+    and the status listing says how many of the pending a sweep holds."""
     key = seeded_pending(queue)
     before = queue_copy(queue, key).read_bytes()
-    # The control for every "not listed" below: before the claim the queue
-    # listing, the local index and the status listing all report the entry.
+    # The control for the "not listed" below: before the claim the queue
+    # listing reports the entry. The index and the status listing read here
+    # are what the same readers are held to after the claim.
     assert [path.name for path in outbox.entry_files(queue)] == [
         queue_copy(queue, key).name]
     assert outbox.local_index(target).queued == frozenset({key})
-    assert "pending 1" in "\n".join(run_status.format_queue(target))
+    unclaimed = run_status.format_queue(target)
+    assert "pending 1" in "\n".join(unclaimed)
 
     claim = outbox.claim_entry(queue, key)
 
@@ -304,19 +323,103 @@ def test_a_claimed_entry_leaves_the_queue_for_the_in_flight_directory(
     assert problems == []
     assert entry["state"] == outbox.PENDING
     assert entry["attempts"] == 0
-    # The queue no longer lists it, and the readers that predate the claim
-    # read the queue exactly as before: no error, nothing unreadable, and the
-    # in-flight directory beneath the queue is not mistaken for an entry.
+    # The queue's own listing no longer lists it, so no sweep is offered it.
     assert not queue_copy(queue, key).exists()
     assert outbox.entry_files(queue) == []
+    # Every reader asking what this harness already holds still counts it as
+    # the pending entry it is: no error, nothing unreadable, and the in-flight
+    # directory beneath the queue is not mistaken for an entry of its own.
     index = outbox.local_index(target)
     assert index.read, index.reason
-    assert index.queued == frozenset()
+    assert index.queued == frozenset({key})
     assert index.unreadable == 0
-    listing = "\n".join(run_status.format_queue(target))
-    assert "could not be read" not in listing
-    assert "pending 0" in listing
-    assert "poisoned 0" in listing
+    assert outbox.local_state(target, key) == outbox.PENDING
+    listing = run_status.format_queue(target)
+    assert "could not be read" not in "\n".join(listing)
+    # The counts are the counts before the claim, and one line more says a
+    # sweep holds one of the pending.
+    assert listing[0] == unclaimed[0], (listing, unclaimed)
+    added = [line for line in listing if line not in unclaimed]
+    assert len(added) == 1, (listing, unclaimed)
+    assert "sweep" in added[0] and "1" in added[0], added
+
+
+def test_an_in_flight_file_that_cannot_be_read_contributes_no_key_and_is_counted(
+        target, queue):
+    """Read on the queue's own terms: a file there that is not an entry stops
+    nothing and is counted, and the claimed entry beside it is indexed as it
+    would have been. The control is the same read with the file removed,
+    which counts nothing unreadable and reports the same key."""
+    key = stranded(queue)
+    garbage = outbox.in_flight_beside(queue) / f"garbage{outbox.ENTRY_SUFFIX}"
+    garbage.write_bytes(b"{not an entry")
+
+    index = outbox.local_index(target)
+
+    assert index.read, index.reason
+    assert index.unreadable == 1
+    assert index.queued == frozenset({key})
+    assert garbage.read_bytes() == b"{not an entry"
+
+    garbage.unlink()
+    without = outbox.local_index(target)
+    assert without.unreadable == 0
+    assert without.queued == index.queued
+
+
+def test_an_in_flight_directory_that_cannot_be_listed_reads_the_index_as_not_read(
+        target, queue, monkeypatch):
+    """Nothing known rather than an error, naming the directory, exactly as a
+    queue that cannot be listed reads — which costs the local half of a
+    duplicate check and nothing else. The control is the same index read
+    before the refusal, which was read and held the claimed key."""
+    key = stranded(queue)
+    in_flight = outbox.in_flight_beside(queue)
+    assert outbox.local_index(target).queued == frozenset({key})
+    real_entry_files = outbox.entry_files
+
+    def failing_on_in_flight(directory):
+        if Path(directory) == in_flight:
+            raise PermissionError("the in-flight directory is off limits")
+        return real_entry_files(directory)
+
+    monkeypatch.setattr(outbox, "entry_files", failing_on_in_flight)
+    index = outbox.local_index(target)
+
+    assert index.read is False
+    assert str(in_flight) in index.reason, index.reason
+    assert "off limits" in index.reason, index.reason
+    assert index.queued == frozenset()
+
+
+def test_an_inspection_drops_a_finding_whose_entry_a_sweep_holds_as_queued(
+        tmp_path):
+    """The inspections read the local index, so a finding whose key a sweep
+    holds is dropped under the reason a pending entry is dropped under, and
+    no second copy of it is queued while the first is being sent. The
+    control is the same finding inspected over a queue holding nothing,
+    which the same inspection files and the same listing finds queued."""
+    finding = producer.brief(slug="the-one-a-sweep-is-sending")
+    held_target = producer.target_repository(tmp_path, name="a-sweep-holds-it")
+    held_queue = outbox.queue_dir(held_target)
+    key = stranded(held_queue, inspection.identity(finding))
+    claimed = in_flight_copy(held_queue, key).read_bytes()
+
+    found = producer.inspecting(tmp_path, target=held_target,
+                                act=producer.writes(finding))
+
+    assert found.report.local_index.queued == frozenset({key})
+    assert found.filed_slugs == []
+    assert finding["slug"] in found.detail(inspection.ALREADY_QUEUED)
+    assert outbox.entry_files(held_queue) == []
+    assert in_flight_copy(held_queue, key).read_bytes() == claimed
+
+    empty_target = producer.target_repository(tmp_path, name="nothing-holds-it")
+    control = producer.inspecting(tmp_path, target=empty_target,
+                                  act=producer.writes(finding))
+    assert control.filed_slugs == [finding["slug"]]
+    assert [path.name for path in outbox.entry_files(
+        outbox.queue_dir(empty_target))] == [in_flight_copy(held_queue, key).name]
 
 
 def test_a_second_claim_on_the_same_key_finds_it_gone(queue):

@@ -159,9 +159,10 @@ from what the system does instead.
 
    - filed, with the key it was filed under;
    - already filed — a tracker reported it;
-   - already filed by this harness — the local queue holds it landed;
-   - already queued — the local queue holds it written down and no tracker
-     has seen it yet;
+   - already filed by this harness — this harness's own record holds it
+     landed, so this harness filed it and a provider named what it holds;
+   - already queued — this harness holds it written down, waiting or being
+     sent by a sweep, and no tracker has seen it yet;
    - malformed, naming the field that failed;
    - the brief shape, or the list of kinds it is held to, could not be read,
      naming the file — the brief itself was not judged;

@@ -1579,10 +1579,10 @@ def note_unreadable_queue(run_dir: Path, label: str, index, *,
     `refile` where the route files and so reads the queue for the keys it held
     failed — the post-story inspection and the completion filing — and
     `dedupe` where the route checks the queue for what is already queued or
-    landed — the post-story and pre-stage inspections. The pre-stage
-    inspection files nothing, and the completion filing makes no queue-based
-    duplicate check, so neither is told a cost it does not have. Silent where
-    the queue was read.
+    landed — both inspections and the completion filing, which puts every
+    brief it files to the same already-filed check. The pre-stage inspection
+    files nothing, so it is not told a cost it does not have. Silent where the
+    queue was read.
     """
     if index is None or index.read:
         return
@@ -3145,11 +3145,14 @@ def declined_grounds(directory: Path, artifact: str, attempt: int) -> dict:
 
 
 def _gather_drops(into: dict, directory: Path, artifact: str,
-                  attempt: int) -> None:
+                  attempt: int, *, at=None, when: dict | None = None) -> None:
     """Add to `into`, keyed by slug, the `Dropped` record of each finding one
     attempt's accounting records as dropped, by either drop, a slug already
     there winning — so a caller gathering the newest attempt first keeps the
-    latest drop of a finding several attempts dropped.
+    latest drop of a finding several attempts dropped. Where `when` is given,
+    each slug added is recorded there against `at`, the caller's word for
+    where in the run this attempt stands, so a caller can tell whether a
+    later verdict went on to fix what this one dropped.
 
     Read through `dropped_findings`, the one derivation the accounting's own
     lists and the inspection-accounted line are read through, so the exclusion,
@@ -3170,7 +3173,11 @@ def _gather_drops(into: dict, directory: Path, artifact: str,
     written = {_slug_of(one): one for one in _findings_in(
         _read_findings_record(directory, artifact, attempt))}
     for one in dropped_findings(declined, written):
-        into.setdefault(one.slug, one)
+        if one.slug in into:
+            continue
+        into[one.slug] = one
+        if when is not None:
+            when[one.slug] = at
 
 
 # The same guarantee a third time, for the caller that runs after the verdict
@@ -4598,12 +4605,27 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
     named with its count, and the floor the filing applied; the same record,
     carrying that floor, reaches the cross-run inspection log.
 
-    The local queue is read immediately before the filing, and its failed
-    keys are handed over, so a brief filed under a key the queue held failed
-    gets a line in events.log naming it as filed over a terminal failure —
-    written by `note_filed_briefs`, the function the post-story inspection's
-    notes are written by too. Where the queue could not be read, events.log
-    says so with the reason.
+    **Every brief it is handed is first put to the already-filed check** the
+    inspections make — `inspection.already_filed`, the one decision — at the
+    moment it files: the final attempt's held findings and remainder, what
+    earlier entries of a resumed run left and the checking stage's own
+    leftovers alike. A brief whose key the tracker's answer reported, or that
+    the local record holds landed, or that it holds pending — in the queue or
+    held by a sweep — is not filed and is named as a drop under the reason the
+    inspections use for that case, decided before the floor and the cap so it
+    never takes one of the cap's places. A key the local queue holds failed
+    suppresses nothing, as on every route. The tracker is asked once, about the
+    paths of what is to be filed, and only where a query command is
+    configured; where none is, nothing is asked and nothing is said of the
+    tracker, and where a configured command could not answer, events.log says
+    in one line that the tracker's half of the check did not run.
+
+    The local queue is read immediately before the filing, for that check and
+    for its failed keys, which are handed over, so a brief filed under a key
+    the queue held failed gets a line in events.log naming it as filed over a
+    terminal failure — written by `note_filed_briefs`, the function the
+    post-story inspection's notes are written by too. Where the queue could
+    not be read, events.log says so with the reason and both costs.
 
     **It reads the earlier entries of the run as well.** A run that was
     interrupted and resumed moved everything the interrupted entry wrote into
@@ -4711,7 +4733,10 @@ class _Assembly:
     #: words, the left entry and the finding as written — for each finding a
     #: verdict dropped, by either drop, over every attempt of every entry.
     #: Where several attempts dropped a finding the record is the latest
-    #: one's, and its entry and finding come from that same attempt.
+    #: one's, and its entry and finding come from that same attempt. A
+    #: finding a verdict of a later attempt or a newer entry went on to act
+    #: on, with its fix started, is not among them: the later fix outranks the
+    #: earlier drop, and only a drop later than every fix of a finding stands.
     dropped_why: dict
     #: The area suggestions and the refused ones, ordered as the report's area
     #: gate reads them.
@@ -5014,7 +5039,11 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
     counted as repaired. The checking stage's own leftovers are filtered by
     the same walk the inspection's findings are: an earlier entry's leftover
     is dropped where a newer entry acted on its key, whichever kind of finding
-    the newer entry fixed it as.
+    the newer entry fixed it as. And a verdict's drop of a finding is
+    outranked by a later attempt's or a newer entry's verdict that acted on it
+    with its fix started, so a finding one check dropped and a later check
+    fixed is reported fixed rather than dropped; a drop later than every fix
+    of the finding still stands.
     """
     attempts = _attempts_holding(run_dir, artifact)
     attempt = attempts[-1] if attempts else 0
@@ -5071,12 +5100,14 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
     # entry's highest attempt alone would then find no repair, and the earlier
     # copy of a defect this run had already fixed would be filed.
     #
-    # A finding the verdict judged not worth filing is excluded on the same
-    # terms, and in both directions rather than only over the earlier entries:
-    # size is a reason to fix or to drop and never to file, so what the verdict
-    # dropped reaches no queue from this entry or from an earlier one. The set
-    # is read off the accounting through the accessor the acted-on slugs are
-    # read through, and the drops are reported below so nothing goes silently.
+    # A finding a verdict dropped — judged not worth filing, or found wrong on
+    # the evidence — is excluded on the same terms, and in both directions
+    # rather than only over the earlier entries: size is a reason to fix or to
+    # drop and never to file, so what a verdict dropped reaches no queue from
+    # this entry or from an earlier one. The set is read off the accounting
+    # through the accessor the acted-on slugs are read through, and the drops
+    # are reported below so nothing goes silently — except a drop a later
+    # verdict outranked by fixing the finding, which is not a drop at all.
     #
     # The drops are gathered over *every* entry before anything is filtered,
     # where the acted-on slugs accumulate as the walk goes, and the asymmetry
@@ -5093,19 +5124,48 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
               ((one, _attempts_holding(one, artifact))
                for one in entry_directories(run_dir))
               if found]
+    # Where in the run each attempt stands, oldest lowest: the earlier entries
+    # before the current one — `entry_directories` orders them most recent
+    # first — and within each entry its attempts in order. Two attempts are
+    # compared by entry first and attempt second, which is the order the
+    # run's stretches happened in.
+    newest = len(closed)
+    stretches = [(newest, run_dir, attempts)] + [
+        (newest - 1 - place, directory, found)
+        for place, (directory, found) in enumerate(closed)]
     #
-    # Newest first — the current entry before the earlier ones, which
-    # `entry_directories` already orders most recent first, and within each
-    # entry its latest attempt first — so where several attempts dropped a
+    # Newest first — the current entry before the earlier ones, and within
+    # each entry its latest attempt first — so where several attempts dropped a
     # finding, the latest drop is the one the filing line, the report and the
     # judgement log name, with that attempt's words and that attempt's copy of
-    # the finding: the reading that was last made of it.
+    # the finding: the reading that was last made of it. Where in the run that
+    # kept drop came from is noted beside it.
     dropped_why: dict = {}
-    for one in reversed(attempts):
-        _gather_drops(dropped_why, run_dir, artifact, one)
-    for directory, found in closed:
+    dropped_at: dict = {}
+    for stretch, directory, found in stretches:
         for one in reversed(found):
-            _gather_drops(dropped_why, directory, artifact, one)
+            _gather_drops(dropped_why, directory, artifact, one,
+                          at=(stretch, one), when=dropped_at)
+    # A verdict of a later attempt of the same entry, or of a newer entry, that
+    # acted on a finding and whose fix the run started outranks an earlier
+    # verdict's drop of it: the run went on to fix it, so it was not dropped,
+    # and the filing line, the report and the judgement log must not say it
+    # was. Read through the same two accessors the repairs are read through
+    # below — a routed slug, or a key of the checking stage's own — which leave
+    # out a fix the run never started. A drop later than every fix of the
+    # finding still stands, so the latest of the two decides; within one
+    # attempt the accounting already keeps the latest verdict's word alone.
+    acted_at: dict = {}
+    for stretch, directory, found in stretches:
+        for one in found:
+            for key in (*acted_on_slugs(directory, artifact, one),
+                        *own_acted_on_keys(directory, artifact, one)):
+                if key and (key not in acted_at
+                            or acted_at[key] < (stretch, one)):
+                    acted_at[key] = (stretch, one)
+    for slug in [slug for slug, at in dropped_at.items()
+                 if slug in acted_at and acted_at[slug] > at]:
+        del dropped_why[slug]
     dropped_by_verdict = set(dropped_why)
 
     # What the line below opens with is counted before the filter rather than
@@ -5449,17 +5509,27 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
         origin=ORIGIN.format(story_id=story_id), framing=PRE_STAGE_FRAMING,
     )
     # Through exactly the call every other producer files through — the same
-    # floor, the same cap, the same named drop reasons, the same dedupe and
-    # the same queue — with the held findings first, since they were found
-    # first, and the remainder after them.
+    # floor, the same cap, the same named drop reasons and the same queue —
+    # with the held findings first, since they were found first, and the
+    # remainder after them.
     #
-    # This filing holds no tracker answer and makes no already-filed check of
-    # its own, so it asks the tracker once, for the paths of what it is about
-    # to file, and uses the answer only to learn which kind each item was
-    # filed under: the briefs carry the keys of the identities they may
-    # already be filed under to the filing command's search. It asks nothing
-    # where it has nothing to file, and nothing where no query command is
-    # configured — and says so where it asked and got no answer.
+    # Before that call, every brief this filing was handed is put to the one
+    # already-filed decision the inspections make, at the moment it files:
+    # the final attempt's held findings and remainder, what earlier entries of
+    # a resumed run left and the checking stage's own leftovers alike. Most of
+    # them were checked when the inspection that found them ran, but that
+    # check can be hours old — days, for a run stopped and resumed — and the
+    # checking stage's own were never checked at all. So the tracker is asked
+    # once, for the paths of what this filing is about to file, and its answer
+    # is used twice: for the keys it reports a brief may already be filed
+    # under, and for the kind each item was filed under, which gives a brief
+    # the keys of the other identities it may be filed under — asked about
+    # here and carried to the filing command's search. It asks nothing where
+    # it has nothing to file, and nothing where no query command is configured
+    # — and says so where it asked and got no answer.
+    kinds_file = harness_config.brief_categories_file(
+        target_root, config, harness_root)
+    kinds = story_brief.kind_list(harness_root, kinds_file)
     answer = None
     if assembled:
         answer = inspection.ask_what_is_filed(
@@ -5468,52 +5538,71 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
             config, target_root, harness_root,
         )
     reported = answer.items if answer is not None and answer.answered else ()
-    # The local queue, read immediately before the filing it describes, so a
-    # brief this filing writes over a terminal failure is marked from what the
-    # queue held before the enqueue overwrote it. Read on every pass,
-    # including a resumed run's, and guarded beside `local_index`'s own
-    # totality: a queue that cannot be read costs the refile report and
-    # nothing else, and the note below says it could not be read.
+    known = frozenset(item.key for item in reported)
+    # The local queue, read once and immediately before the filing it
+    # describes, for both its uses: the queue's half of the already-filed
+    # check below, and the keys it held failed, so a brief this filing writes
+    # over a terminal failure is marked from what the queue held before the
+    # enqueue overwrote it. Read on every pass, including a resumed run's, and
+    # guarded beside `local_index`'s own totality: a queue that cannot be read
+    # costs those two and nothing else, and the note below says so.
     try:
         index = inspection.local_index(target_root, harness_root)
     except Exception as error:  # noqa: BLE001 - a read may not stop the filing
         index = inspection.LocalIndex(
             read=False, reason=str(error) or error.__class__.__name__)
+    # Decided before the floor and the cap, so a brief already filed never
+    # takes one of the cap's places and is never reported as beneath the floor
+    # or past the cap. A brief whose keys cannot be worked out is passed on
+    # unchecked, and the filing decides it as it always has; the briefs beside
+    # it are checked as usual.
+    already: list = []
+    unfiled: list = []
+    for one in assembled:
+        try:
+            keys = inspection.identity_keys(one, kinds, reported)
+        except Exception:  # noqa: BLE001 - a check may not stop the filing
+            unfiled.append(one)
+            continue
+        drop = inspection.already_filed(
+            keys, known, index, inspection._describe(one, "a brief"),
+            inspection._severity(one))
+        if drop is None:
+            unfiled.append(one)
+        else:
+            already.append(drop)
     filed, dropped = inspection.file_findings(
-        target_root, [_Routed(one, scope) for one in assembled],
+        target_root, [_Routed(one, scope) for one in unfiled],
         bound.max_findings,
         # The floor the bounds resolved, the one value this filing applies
         # and its line and record below state.
         min_severity=bound.min_severity,
         failed=index.failed,
         reported=reported, harness_root=harness_root,
-        kinds_file=harness_config.brief_categories_file(
-            target_root, config, harness_root),
+        kinds_file=kinds_file,
     )
-    # This filing reads the queue only for the keys it held failed, and makes
-    # no queue-based duplicate check of its own, so the read's only cost is
-    # the refile report.
-    note_unreadable_queue(run_dir, label, index, refile=True, dedupe=False)
+    # This filing reads the queue for both its uses, so a read that failed
+    # costs both, and the note names both.
+    note_unreadable_queue(run_dir, label, index, refile=True, dedupe=True)
     if answer is not None and not answer.answered:
         _note(
             run_dir,
             f"{label}: the tracker could not be asked what is already filed: "
-            f"{answer.reason}; its briefs were asked about under their own "
-            f"keys and the names their kinds are recorded as replacing alone",
+            f"{answer.reason}; the tracker's half of the already-filed check "
+            f"did not run, so a brief this filing filed may already be filed; "
+            f"its briefs were asked about under their own keys and the names "
+            f"their kinds are recorded as replacing alone",
         )
-    kinds = story_brief.kind_list(
-        harness_root,
-        harness_config.brief_categories_file(
-            target_root, config, harness_root))
     for said in story_brief.unaccounted_report(
             story_brief.unaccounted_kinds(reported, kinds), kinds):
         _note(run_dir, f"{label}: {said}")
-    # The verdict's own drops join the filing's, so the line below counts and
-    # names both and a reader meets one account of what did not reach the
-    # queue. They are ordered after the filing's for the reason the remainder
-    # is ordered after the held findings: the order is the order they were
-    # decided in.
-    dropped = list(dropped) + drops
+    # The already-filed drops and the verdict's own join the filing's, so the
+    # line below counts and names all of them and a reader meets one account
+    # of what did not reach the queue. The already-filed drops come first,
+    # since they were decided before the floor and the cap; the verdict's come
+    # after the filing's for the reason the remainder is ordered after the
+    # held findings.
+    dropped = already + list(dropped) + drops
     # A filed brief that named no area is said here, where the brief reached
     # the queue, on the terms `_report` says it: the suggestions travelled with
     # the held findings for exactly this line, and so did the suggestions the

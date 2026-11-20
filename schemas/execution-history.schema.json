@@ -119,7 +119,7 @@
       },
       "dropped": {
         "type": "integer",
-        "description": "How many were dropped, for every reason together: already filed by either dedupe source, already queued, malformed, naming a workflow the harness does not define, beneath the severity floor, past the brief cap, or lost by the queue. Which way each went is in the entry's own message, where each reason is named with how many went that way. Absent on every entry that is not an inspection, an accounting or the filing at completion; zero on an accounting entry, which files and so drops nothing."
+        "description": "How many were dropped, for every reason together. On an inspection: already filed by either dedupe source, already queued, malformed, naming a workflow the harness does not define, beneath the severity floor, past the brief cap, lost by the queue, an area suggestion the reader could not use, or no findings artifact. On the filing at completion: already filed by either source or already queued — the check the inspections make, put to every brief the filing is handed — beneath the severity floor, past the brief cap, lost by the queue, judged not worth filing or found wrong on the evidence by a verdict, or one of the checking stage's own findings left without a classification a brief can be filed from. Which way each went is in the entry's own message, where each reason is named with how many went that way. Absent on every entry that is not an inspection, an accounting or the filing at completion; zero on an accounting entry, which files and so drops nothing."
       },
       "mode": {
         "type": "string",

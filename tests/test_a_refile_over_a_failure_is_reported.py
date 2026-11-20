@@ -54,9 +54,13 @@ other outcomes. The absences those cases assert carry their controls too:
   * "only the one function writes the per-brief notes" sits beside a planted
     source where a second function writes one, which the same scan reports;
   * "the pre-stage inspection's unreadable-queue note names no terminal
-    failure" and "the completion filing's names no dedupe" each sit beside the
-    post-story inspection's note under the same unreadable queue, which the
-    same reading finds naming both.
+    failure" sits beside the post-story inspection's note under the same
+    unreadable queue, which the same reading finds naming both.
+
+Since story-251 the completion filing puts every brief it files to the
+already-filed check the inspections make, the local queue's half of it
+included, so a queue it could not read costs it that half as well as the
+refile report, and its note names both, as the post-story inspection's does.
 """
 from __future__ import annotations
 
@@ -815,13 +819,20 @@ def the_post_story_note(tmp_path: Path, harness: Path, monkeypatch,
     return target, said[0]
 
 
+@pytest.mark.parametrize("unreadable", (an_unreadable_queue,
+                                        a_raising_queue_read),
+                         ids=("answers-unread", "raises"))
 def test_the_post_story_inspection_says_its_queue_could_not_be_read(
-        tmp_path, harness, monkeypatch):
+        tmp_path, harness, monkeypatch, unreadable):
     """One line, from the inspection, with the reason and both of what the
     failed read cost it — the refile report and the queue's half of dedupe;
     and the brief it found is still filed, because the read costs those and
-    nothing else."""
-    an_unreadable_queue(monkeypatch)
+    nothing else.
+
+    Held under a read that answers it could not read and under one that
+    raises; the second is what the guard around the inspection's read of the
+    queue is for, and without that guard the inspection is never attempted."""
+    unreadable(monkeypatch)
     target, said = the_post_story_note(tmp_path, harness, monkeypatch,
                                        "post-story-unreadable")
 
@@ -840,10 +851,10 @@ def test_the_pre_stage_inspection_and_the_completion_filing_each_say_it(
 
     The pre-stage inspection checks the queue for duplicates and files
     nothing, so its note names dedupe and no terminal failure; the completion
-    filing reads the queue only for the keys it held failed, so its note names
-    a terminal failure and no dedupe. The control for both absences is the
-    post-story inspection's note under the same unreadable queue, which the
-    same reading finds naming both.
+    filing reads the queue both for its already-filed check and for the keys
+    it held failed, so its note names both. The control for the pre-stage
+    note's absence is the post-story inspection's note under the same
+    unreadable queue, which the same reading finds naming both.
     """
     an_unreadable_queue(monkeypatch)
     run = reports.pre_stage_run(tmp_path, pre_stage_harness,
@@ -863,7 +874,7 @@ def test_the_pre_stage_inspection_and_the_completion_filing_each_say_it(
     noted = {label_of(line): line for line in said}
     assert costs_named(noted[pre_stage_label]) == {DEDUPE}, \
         noted[pre_stage_label]
-    assert costs_named(noted[filing_label]) == {TERMINAL_FAILURE}, \
+    assert costs_named(noted[filing_label]) == {DEDUPE, TERMINAL_FAILURE}, \
         noted[filing_label]
     _target, control = the_post_story_note(tmp_path, harness, monkeypatch,
                                            "post-story-unreadable-control")
@@ -874,14 +885,18 @@ def test_the_pre_stage_inspection_and_the_completion_filing_each_say_it(
                                         a_raising_queue_read),
                          ids=("answers-unread", "raises"))
 def test_the_completion_filing_says_its_queue_could_not_be_read(
-        tmp_path, harness, pre_stage_harness, monkeypatch, unreadable):
+        tmp_path, pre_stage_harness, monkeypatch, unreadable):
     """Driven directly, under a read that answers it could not read and under
     one that raises: either way the filing still files and still returns
-    nothing, and its events.log carries one line with the reason, naming a
-    terminal failure and not dedupe, since the filing reads the queue only for
-    the keys it held failed. The control for that absence is the post-story
-    inspection's note under the same read, which the same reading finds naming
-    dedupe."""
+    nothing, and its events.log carries one line with the reason, naming both
+    costs — a terminal failure, and dedupe, since the filing reads the queue
+    for its already-filed check as well as for the keys it held failed. The
+    brief is still filed, because the read costs those two and nothing else.
+
+    No absence is asserted here any longer, so the post-story note this test
+    carried as the control for one, while the completion filing's note named a
+    single cost, is not needed for it: that note is held by
+    `test_the_post_story_inspection_says_its_queue_could_not_be_read`."""
     unreadable(monkeypatch)
     target_root, run_dir = reports.filing_driven(
         tmp_path, pre_stage_harness, f"completion-unreadable-{unreadable.__name__}")
@@ -890,11 +905,7 @@ def test_the_completion_filing_says_its_queue_could_not_be_read(
     assert len(said) == 1, reports.events_log_lines(run_dir)
     assert label_of(said[0]) == label_of(reports.filed_line(run_dir))
     assert reports.SIBLING_FINDING["body"] in reports.queued_text(target_root)
-    assert costs_named(said[0]) == {TERMINAL_FAILURE}, said[0]
-    _target, control = the_post_story_note(
-        tmp_path, harness, monkeypatch,
-        f"post-story-unreadable-control-{unreadable.__name__}")
-    assert costs_named(control) == {DEDUPE, TERMINAL_FAILURE}, control
+    assert costs_named(said[0]) == {DEDUPE, TERMINAL_FAILURE}, said[0]
 
 
 # ==========================================================================
