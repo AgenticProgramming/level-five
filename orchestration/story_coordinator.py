@@ -13818,7 +13818,11 @@ def _findings_account_section(account) -> str:
     since nobody judged it. A finding a verdict dropped as wrong on the
     evidence is named in a sentence of its own beside the ones judged not
     worth filing, with the evidence, and a finding filed after a drop the
-    verdict asked for and that could not be read says so in its clause.
+    verdict asked for and that could not be read says so in its clause. A
+    finding a verification left to be filed that the filing could not file,
+    because its text could not be read, is named in a sentence of its own,
+    rendered only where it names something, and never among the findings sent
+    to the backlog; which record could not be read is the filing's to say.
     Where the run leaves a finding the judgement log gets a record for, the
     section says what the verification made of each is appended to that log
     as the run completes, and that events.log says where it could not be;
@@ -13903,6 +13907,18 @@ def _findings_account_section(account) -> str:
                 "sent to the backlog because nothing can be filed for it "
                 "without a classification: "
                 + _named_findings(account.unclassified) + "."
+            )
+        # Rendered only where it names something, so a run whose records all
+        # read renders the section it rendered before. Such a finding was left
+        # to be filed by the verification, and the filing could not file it
+        # because its text could not be read: it is not among the findings sent
+        # to the backlog. Which record could not be read is the filing's to say,
+        # and this sentence does not say it.
+        if getattr(account, "unfiled", ()):
+            body.append(
+                "Left by the verification to be filed and not filed, because "
+                "its text could not be read: "
+                + _named_findings(account.unfiled) + "."
             )
         if body:
             # Where the verification's judgement of each finding outlives the
@@ -16110,7 +16126,11 @@ def run_story(
         #
         # Nothing below branches on any of this. The inspection returns nothing,
         # raises on no path, and what it wrote is read only to be rendered: the
-        # verifier decides and the inspection supplies.
+        # verifier decides and the inspection supplies. Its text is read with
+        # bytes that are not UTF-8 replaced rather than raised on, so a record
+        # damaged that way reaches the stage as text, as a record damaged any
+        # other way already does, and cannot stop the run; what it costs at the
+        # run's completion is the filing's to say.
         #
         # The inspection runs before this stage's start line and before its
         # clock starts, so its announcement and summary come first, its time is
@@ -16144,7 +16164,8 @@ def run_story(
                     effort=declaration.get("effort"),
                 )
             if record.is_file():
-                inspection_findings = record.read_text(encoding="utf-8")
+                inspection_findings = record.read_text(
+                    encoding="utf-8", errors="replace")
 
         # The stage's start line, and the start of its clock. Bare where the
         # history holds too few observations of this stage's kind of pass, and
