@@ -5,8 +5,10 @@ terminal.
 Every age here is measured against a clock the test supplies — the listing
 takes the current time as a parameter — and every source an age is read from
 is set to a known moment before it: a run's execution history written with its
-own timestamps, a planning record's and a plan's modification time set, a
-branch's tip committed at a stated date. So each assertion is an exact figure,
+own timestamps, a planning record's and a plan's modification time set --
+that time alone, through the suite's helper for it, so neither file looks
+unused to the cleaner that helper describes -- and a branch's tip committed
+at a stated date. So each assertion is an exact figure,
 and none depends on how long anything took. The one path that reads the
 machine's clock is `main`, which is asked only whether it highlights a row
 whose source is years old; no wall-clock bound appears anywhere.

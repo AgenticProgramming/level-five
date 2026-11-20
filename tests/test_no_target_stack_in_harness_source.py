@@ -69,6 +69,7 @@ from pathlib import Path
 import pytest
 
 import harness_source
+import story_coordinator
 
 REPO_ROOT = Path(harness_source.__file__).resolve().parents[1]
 DECLARING_MODULE = "orchestration/harness_source.py"
@@ -294,7 +295,8 @@ def build_throwaway(root: Path) -> Path:
     root.mkdir(parents=True)
     for name in harness_source.HARNESS_SOURCE_DIRS:
         shutil.copytree(REPO_ROOT / name, root / name,
-                        ignore=shutil.ignore_patterns("__pycache__"))
+                        ignore=shutil.ignore_patterns("__pycache__"),
+                        copy_function=story_coordinator.copy_with_current_access_time)
     plant(root, ".harness/docs/ARCHITECTURE.md",
           "# A target's own configuration lives here.\n")
     plant(root, "tests/test_placeholder.py", "def test_it():\n    assert True\n")
@@ -323,7 +325,8 @@ def pristine(tmp_path_factory) -> Path:
 def throwaway(pristine, tmp_path) -> Path:
     """A fresh vandalizable copy per test, so one plant is one failure."""
     root = tmp_path / "repo"
-    shutil.copytree(pristine, root)
+    shutil.copytree(pristine, root,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return root
 
 

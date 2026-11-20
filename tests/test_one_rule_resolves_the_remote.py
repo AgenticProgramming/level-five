@@ -572,7 +572,8 @@ def test_exactly_one_file_decides_which_remote_answers(tmp_path: Path):
     planted.mkdir()
     for directory in SCANNED_DIRS:
         shutil.copytree(HARNESS_ROOT / directory, planted / directory,
-                        ignore=shutil.ignore_patterns("__pycache__"))
+                        ignore=shutil.ignore_patterns("__pycache__"),
+                        copy_function=story_coordinator.copy_with_current_access_time)
     copy = planted / PLAN_COMMIT_REL
     copy.write_text(
         copy.read_text(encoding="utf-8")

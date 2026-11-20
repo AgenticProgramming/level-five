@@ -934,9 +934,10 @@ def target_root(tmp_path: Path, target_template: Path) -> Path:
     path spawns no process; `symlinks=True` carries `.git` faithfully, and the
     copy holds the same files and the same single commit the build wrote.
     Each file is copied by the coordinator's own copy, which keeps the
-    template's modification times, so git's index finds the tree as the build
-    left it, and gives the copy a current access time: a template built early
-    in a long session is not left looking unused in the temporary folder.
+    template's content, permission bits and modification times, as the copy it
+    replaced did, and gives each file the moment of copying as its access
+    time, so nothing a test finds in its target looks unused to the cleaner
+    `set_modification_time` below describes.
     """
     root = tmp_path / "sample-target"
     shutil.copytree(target_template, root, symlinks=True,
