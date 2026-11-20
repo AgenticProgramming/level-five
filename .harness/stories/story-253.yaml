@@ -1,0 +1,114 @@
+story:
+  id: story-253
+  title: No file the suite or a coordinator clone puts in the temporary folder looks unused to the operating system's daily cleaner, and the waiting-plan test's failure says what the lookup found for each story
+  description: |
+    One test of the status listing failed once during #466's run, at night. It has never failed by day. The cause is the operating system, not the code. macOS empties each user's temporary folder once a day, deleting every file whose creation time and last-access time are both more than three days old, and the test suite builds every repository it tests inside that folder. To check the listing's age column against exact figures, the test sets its plan files' timestamps to a fixed moment in July. On macOS that also moves a file's creation time back, and reading a file stamped that way never refreshes its access time, so each plan looks abandoned from the moment it is written. On 20 November the cleaner went through the folder from 04:35 to 04:47, while #466's suite run was in it from 04:04 to 04:41, and it deleted two plans before the lookup asked for them. The lookup answered correctly: the plans were gone.
+
+    The same can happen to any file the suite, or a check the coordinator runs, puts in that folder looking old: the second status test module, which back-dates files with the same helper; every copy a test makes of the repository's own files, because a copy keeps the checkout's timestamps and those look abandoned once the checkout is more than three days old — a plan run days after it was planned, a resumed run, the suite run by hand in an old checkout; and the files the clean-clone and revert checks copy into the clone they build there. This story gives every one of those files a current access time. Back-dating moves only the modification time, which is the one the listing reads, and every copy keeps its source's content, permissions and modification time but takes the moment it was made as its access time. The rule goes into the testing standard and a standing check holds it. And the test's failure says, for each story whose answer is wrong, what the lookup answered and whether the plan file is still on disk, without pytest cutting it short.
+
+    It leaves alone what the lookup decides — which plans it offers and why it refuses others — because the lookup was right, and the lookup's habit of reading a failed git question as "nothing there", which the brief suspected and which played no part. The coordinator's other copies, into a run's own folder inside the repository, keep their sources' timestamps, because nothing cleans the repository.
+
+    The evidence. `/System/Library/LaunchDaemons/com.apple.bsd.dirhelper.plist` runs `/usr/libexec/dirhelper` daily (calendar 3:35) with CLEAN_FILES_OLDER_THAN_DAYS=3. The system log shows it on 2026-11-20: "Cleaning T/ older than 3 days" at 04:35:05; "Cleaning /var/folders/b1/…/T" (the TMPDIR holding pytest's pytest-of-jerodw/) from 04:35:05.616; skips of pytest-of-jerodw/pytest-5451 to 5453 at 04:43 to 04:46; done at 04:46:51. `.harness/history/story-249/duration-log.jsonl` has the tester's suite run ending at 04:41:20 after 2243 s; the verifier's retry at 04:59:08 was #466's last, and the next suite run (05:00 to 05:37:41) passed on the same tree. Measured on that machine: `os.utime` to a past moment moves `st_birthtime` back with it on APFS; reading a file whose access time equals its modification time leaves the access time unchanged; after the cleaning, no file the user could delete in that folder had an access time older than three days, while one whose modification time was 17 days old but whose access time was recent survived, so the rule turns on access and creation time rather than modification time. pytest abbreviates an assertion message that is not text to 240 characters at the suite's `-q` (`_format_assertmsg` in `_pytest/assertion/rewrite.py`), and the agreement case's message was the `answers` dict. The brief's other leads are closed: no module global in the lookup's path holds anything across tests (`held_answers` holds only inside a run), and nothing else is needed to explain the evidence. The brief asked for the per-worker test order to be recorded or the cause found another way; it was found another way, so nothing new records the order.
+
+    What changes. One function in `orchestration/story_coordinator.py`, beside `restore_from_baseline`, copies a file's content, permission bits and modification time and gives the copy the moment of copying as its access time. `_build_clone` uses it for the working tree's untracked files, and `restore_from_baseline` uses it for both its callers (the clone the revert check takes its proof on, and the working tree that proof licenses reverting), so every file reaching a clone in the temporary folder by copying gets a current access time. The run-directory copies (`archive_attempt`, the discarded and story-code-undone copies, `capture_stage_baseline`) keep `shutil.copy2`. `.harness/standards/testing.md` gains the rule and names the standing check, `tests/test_no_test_makes_a_file_look_unused.py`. In the suite, `aged` in `tests/test_the_status_says_how_long_each_story_has_been_where_it_is.py` is replaced by one helper in `tests/conftest.py` that sets a file's modification time alone. Its callers go through it, and so do the two modules that set a modification time forward with `os.utime` (`tests/test_a_stage_can_check_its_own_outputs.py`, `tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py`). The helper lives in `conftest.py` itself, so the suites some tests assemble by copying `conftest.py` need no new file — the ripple `.harness/docs/ARCHITECTURE.md` describes for `machine_load.py`. Every copy a test makes into its temporary directory goes through the coordinator's copy, as `copytree`'s `copy_function` and in place of `shutil.copy2`, or through a copy that takes new times where the copy's modification time does not matter. When planned there were about fifty such calls across some thirty modules, and the standing check finds every one. The agreement case in `tests/test_the_status_says_waiting_only_where_running_the_story_offers_the_plan.py` composes its failure output as text. A behaviour test holds the coordinator's copies, and the standing check classifies its module because it gives a source an access time on purpose. `.harness/docs/ARCHITECTURE.md` records the cause, the evidence, the rule, the check and the coordinator's copies.
+
+    Consequence questions. A second implementation: the standing check must resolve how a module reaches a function through its imports and its own bindings, which `tests/test_no_test_bounds_the_machine.py` already does (`_reached`, `_is_member`, `_bindings`), so the check reuses that resolver; the copy that takes a current access time is written once, in the coordinator, and the suite's copies call it rather than a test-only twin. Nothing that back-dates a modification time alone, or copies with a current access time, exists to reuse: searched in the system, `orchestration/` and `scripts/`, whose copies are `shutil.copy2`, `write_text` and `write_bytes`; and in the validating machinery, `tests/conftest.py`, `tests/machine_load.py`, the status modules' helpers and the suite's other scans. Another path doing the same job: the clone builder and the baseline restore, folded in at the developer's word; the two modules that set a modification time forward; and the suites assembled by copying `tests/conftest.py`, which is why the helper lives there. Looked for these in every source directory, `tests/`, `.harness/docs/ARCHITECTURE.md`, `.harness/standards/`, `templates/`, `plugin/`, `README.md` and `.github/workflows/`, and outside the repository at the cleaner's launchd definition and the system log. The second time through: copies are exposed on a later entry, a run resumed or a plan run from a tree more than three days old. The coordinator rebuilds its clone on every check, so each rebuild's copies take a current access time; a re-entered stage's baseline keeps the times of its first capture, and the restore gives them a current access time wherever it puts them. Whether the validation can fail: the original failure cannot be re-created on demand, because it needs the operating system's nightly pass, so the evidence above stands in for it. The standing check fails on every route it reads that is left in place, each shown by a planted control. The coordinator's copy is held by a behaviour test whose source has an access time a time-keeping copy would carry, so it fails if the copy keeps that access time or loses the content, permission bits or modification time. The shared test helper's behaviour is established from the diff, since the testing standard says a test of a test helper is not needed. A value absent, unwritable or unreadable: setting a file's times or copying it can fail. The helper and the copy raise, naming the path, rather than leave a file looking unused, and in the clone builder that is a clone that could not be built, which every caller already reports with its cause. The failure output reports a missing plan file as missing rather than raising, and the standing check fails naming a module it cannot parse and fails if it finds no module to read. The question about a written statement found nothing: no text states what timestamps a fixture's file or a copy carries, so the docstrings, the standard and the architecture record gain sentences rather than lose true ones. Looked in every source directory, `tests/`, `.harness/docs/ARCHITECTURE.md`, `.harness/standards/`, `templates/`, `plugin/`, `README.md` and `.github/workflows/`.
+  workflow: story-workflow
+
+tasks:
+  - In `orchestration/story_coordinator.py`, add one function that copies a file's content, permission bits and modification time and gives the copy the moment of copying as its access time; use it for the untracked files `_build_clone` copies into the clone and for every file `restore_from_baseline` puts back, and say in their docstrings why.
+  - In `.harness/standards/testing.md`, state that no file a test makes under its temporary directory looks unused, how a test makes a file look old and how it copies one, and name the standing check that holds the rule.
+  - Replace `aged` with one helper in `tests/conftest.py` that sets a file's modification time alone, and route every test that sets a file's times through it.
+  - Make every copy a test makes into its temporary directory take a current access time.
+  - Make the agreement case's failure name each story whose answer is not the one expected, what the lookup answered for it, and whether each plan file the fixture wrote for it is still on disk, printed whole.
+  - Add the standing check, with a planted control for each route it reads, reusing the machine-load scan's resolver.
+  - Hold the coordinator's copies to their source's content, permission bits and modification time and a current access time with a behaviour test, classified in the standing check.
+  - Record the cause, its evidence, the rule, the check and the coordinator's copies in `.harness/docs/ARCHITECTURE.md`.
+
+acceptance_criteria:
+  - A file `_build_clone` copies into its clone from the working tree, and a file `restore_from_baseline` puts back into a clone or into the working tree, has its source's content, permission bits and modification time, and an access time no earlier than the moment it was copied, whatever access time its source had.
+  - Outside a module the standing check classifies because its subject is a copy's access time, no module under `tests/` gives a regular file under its temporary directory an access time earlier than the moment it made that file, whether by setting the file's times or by copying them from another file.
+  - A test that needs a file to look old sets its modification time alone, through one helper the suite shares.
+  - A standing check fails when a module under `tests/` sets a file's times, or copies them, by a route other than that helper or the coordinator's copy, unless the module is classified in the check with its reason; each route it reads has a planted control it fails on, and it fails if it finds no module to read.
+  - The testing standard, `.harness/standards/testing.md`, states the rule, how a test makes a file look old and how it copies one, and names the standing check.
+  - When the agreement case finds the lookup's offers or refusals are not the ones it expects, its failure output names each story whose answer differs, says what the lookup answered for it — nothing, a plan offered from a named tree, or a refusal with its reasons — and whether each plan file the fixture wrote for it is still on disk, and the suite's configured invocation prints all of it unabbreviated.
+  - The architecture document, `.harness/docs/ARCHITECTURE.md`, records the cause and the evidence for it, the rule, the standing check, and which of the coordinator's copies take a current access time and why the run-directory copies keep their sources' times.
+
+technical_plan:
+  implementation_steps:
+    - Add the coordinator's copy beside `restore_from_baseline`, and use it at the untracked-file copy in `_build_clone` and at the copy in `restore_from_baseline`; leave the run-directory copies on `shutil.copy2`.
+    - Write the rule into `.harness/standards/testing.md`, naming `tests/test_no_test_makes_a_file_look_unused.py` as the check that holds it.
+    - Put the helper that sets a modification time alone in `tests/conftest.py`, move `aged`'s callers onto it along with the two modules that set a modification time forward, and route every copy into a temporary directory through the coordinator's copy or a copy that takes new times.
+    - Rewrite the agreement case's failure output as text naming each story whose answer differs, what the lookup answered, and whether each plan file the fixture wrote for it is on disk.
+    - Write the standing check over `tests/`, reusing the resolver in `tests/test_no_test_bounds_the_machine.py`, with a planted control for each route and a classification for the module holding the coordinator's copy to its access time.
+    - Write the behaviour test of the coordinator's copies, for the clone builder's untracked files and for the baseline restore into a clone and into the working tree.
+    - Record the cause, the evidence, the rule, the check and the coordinator's copies in `.harness/docs/ARCHITECTURE.md`.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The copy that keeps a file's content, permission bits and modification time and gives it a current access time, used by `_build_clone` and `restore_from_baseline`.
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: The rule that no file a test makes under its temporary directory looks unused, and the check that holds it.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The shared helper that sets a modification time alone, and its own copies in `target_root` and `materialize_workflow`.
+    - file: tests/test_the_status_says_how_long_each_story_has_been_where_it_is.py
+      stage: tester
+      reason: The shared helper replaces `aged`.
+    - file: tests/test_the_status_says_waiting_only_where_running_the_story_offers_the_plan.py
+      stage: tester
+      reason: Its back-dating goes through the shared helper, and the agreement case's failure output names what the lookup found for each story.
+    - file: tests/test_a_stage_can_check_its_own_outputs.py
+      stage: tester
+      reason: It sets a modification time forward, which goes through the shared helper.
+    - file: tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py
+      stage: tester
+      reason: It sets a modification time forward, which goes through the shared helper, and it copies harness files with their times.
+    - file: tests/test_no_test_makes_a_file_look_unused.py
+      stage: tester
+      reason: The standing check, with its planted controls.
+    - file: tests/test_a_clone_gives_what_it_copies_a_current_access_time.py
+      stage: tester
+      reason: The behaviour test of the coordinator's copies.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The cause, its evidence, the rule, the standing check and the coordinator's copies.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - .harness/standards/testing.md
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - templates/standards/testing.md (the starter standards a new target gets stay generic, and must not carry a rule written for this repository's own helpers and checks)
+    - prompts/story-tester.md (it says nothing about file times, so it stays true; the rule reaches the tester through the standards every judged stage is handed, and what it says about building fixtures under a temporary directory must keep its meaning)
+    - schemas/clean-clone-result.schema.json (it says the clone is built under a temporary directory and removed when the run completes, which stays true; the record's shape must not change)
+    - schemas/revert-check-result.schema.json (it says the clone is built under a temporary directory and removed when the run completes, which stays true; the record's shape must not change)
+    - orchestration/plan_approval.py (the lookup was right, since the plans were gone; which plans it offers, which it refuses and why, and its reading of a failed git question as nothing there are what the test holds and must not change)
+    - orchestration/run_status.py (the listing showed what the lookup offered; what it lists and what it notes must not change)
+    - orchestration/worktrees.py (its readers of git answer a failure as nothing, the bias the lookup's questions share; that played no part here and must stay as designed)
+
+verification_requirements:
+  - Confirm from the diff that every assertion in `tests/test_the_status_says_waiting_only_where_running_the_story_offers_the_plan.py` accepts exactly what it accepted before, only what a failure prints having changed, and that no test anywhere was removed, skipped or loosened.
+  - Confirm from the diff that the shared helper leaves a file's access time where it was, and that every copy into a test's temporary directory goes through the coordinator's copy or a copy that takes new times.
+  - Confirm that the standing check passes over the shipped `tests/` and that each of its planted controls fails it.
+  - Confirm from the behaviour test's arrangement that its source's access time is one a time-keeping copy would carry, so the test fails against such a copy, and that the coordinator's copies into a run directory are unchanged.
+  - Confirm the full suite passes.
+
+constraints:
+  - Which plans the lookup offers, which it refuses and why, and what the listing shows are unchanged; the agreement case is not turned off, retried or loosened, and no time limit is touched.
+  - The ages the status modules assert are the figures they asserted before, because the modification times they are read from keep their values.
+  - A copy keeps its source's content, permission bits and modification time, so an output's freshness signature and an age read from a copy are what they were.
+  - The coordinator's copies into a run directory keep their sources' times.
+
+brief_key: 498
+brief_label: #498
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-20 09:43:03
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
