@@ -153,6 +153,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import atomic_write
 import harness_config
 import inspection
 import story_brief
@@ -1078,7 +1079,12 @@ def accounting_artifact_file(artifact: str, attempt: int) -> str:
     verdict of the same attempt — the one a correction or repair pass returns
     to — finds it and amends it by the one rule every verdict is decided by,
     and a retry, whose findings artifact is its own, accounts under the next
-    attempt's name.
+    attempt's name. A verdict that finds the file present and unable to be
+    read — text that does not parse, or a JSON value that is not a record —
+    says so, keeps the file unchanged in the next set-aside directory, and
+    then accounts as the attempt's first, by the rule a verdict that finds no
+    file already follows. Every reader of it here reads it through
+    `read_decisions`, which tells those three states apart.
 
     Its presence has a second reader, and only its presence: a paused resume
     asks whether the attempt's file is there, never what it says, and keeps
@@ -1129,28 +1135,26 @@ def write_held(run_dir: Path, artifact: str, attempt: int, story_id: str,
     none only if that evidence reaches it. They reach no brief, no payload
     and no queue entry from here, exactly as they reached none at inspection.
 
-    Guarded like everything else here.
+    Written through `atomic_write.write_json`, so a write that fails partway
+    leaves the record that was there before, or none, and never half of one.
+    Guarded like everything else here: a record that cannot be written costs
+    that record, and nothing is printed or raised.
     """
     try:
-        path = Path(run_dir) / held_artifact_file(artifact, attempt)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(
-                {
-                    "story_id": story_id,
-                    "attempt": attempt,
-                    "findings": list(findings),
-                    "area_suggestions": [
-                        {"slug": one.slug, "concerns": one.concerns}
-                        for one in area_suggestions
-                    ],
-                    "refused_area_suggestions": [
-                        str(one) for one in refused_area_suggestions
-                    ],
-                },
-                indent=2,
-            ) + "\n",
-            encoding="utf-8",
+        atomic_write.write_json(
+            Path(run_dir) / held_artifact_file(artifact, attempt),
+            {
+                "story_id": story_id,
+                "attempt": attempt,
+                "findings": list(findings),
+                "area_suggestions": [
+                    {"slug": one.slug, "concerns": one.concerns}
+                    for one in area_suggestions
+                ],
+                "refused_area_suggestions": [
+                    str(one) for one in refused_area_suggestions
+                ],
+            },
         )
     except Exception:  # noqa: BLE001 - the totality is the guarantee
         pass
@@ -1167,25 +1171,22 @@ def write_findings(run_dir: Path, artifact: str, attempt: int, story_id: str,
     failure this record exists against. `ran` says which happened and `reason`
     says why where it did not.
 
+    Written through `atomic_write.write_json`, so a write that fails partway
+    leaves the record that was there before, or none, and never half of one.
     Guarded like everything else here. A record that cannot be written costs
-    the record: the stage is then rendered the absence, and its prompt says
-    what an absence means.
+    the record, and nothing is printed or raised: the stage is then rendered
+    the absence, and its prompt says what an absence means.
     """
     try:
-        path = Path(run_dir) / findings_artifact_file(artifact, attempt)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(
-                {
-                    "story_id": story_id,
-                    "attempt": attempt,
-                    "ran": bool(ran),
-                    "reason": reason,
-                    "findings": list(findings),
-                },
-                indent=2,
-            ) + "\n",
-            encoding="utf-8",
+        atomic_write.write_json(
+            Path(run_dir) / findings_artifact_file(artifact, attempt),
+            {
+                "story_id": story_id,
+                "attempt": attempt,
+                "ran": bool(ran),
+                "reason": reason,
+                "findings": list(findings),
+            },
         )
     except Exception:  # noqa: BLE001 - the totality is the guarantee
         pass
@@ -2725,6 +2726,73 @@ def _read_findings_record(directory: Path, artifact: str, attempt: int):
     return record if isinstance(record, dict) else None
 
 
+#: How a JSON value that is not a record is named when a decisions record
+#: holds one, so the report says what was found in JSON's own words.
+_JSON_KINDS = {list: "an array", str: "a string", bool: "true or false",
+               int: "a number", float: "a number", type(None): "null"}
+
+
+@dataclass(frozen=True)
+class DecisionsReading:
+    """What one attempt's decisions record says, or why it says nothing.
+
+    Three states, told apart here and nowhere else. Absent: no file at the
+    record's name, `record` None and `problem` empty — which every reader
+    takes as no verdict of the attempt yet. Unreadable: a file is there and
+    cannot be read — its text cannot be read, does not parse, or parses to a
+    JSON value that is not a record — `record` None and `problem` saying which
+    of those it was. Readable: `record` is the record. `fields` is the record,
+    or an empty mapping in the other two states, for a reader that takes an
+    absent or unreadable record as having recorded nothing.
+    """
+
+    path: Path
+    record: dict | None = None
+    problem: str = ""
+
+    @property
+    def absent(self) -> bool:
+        return self.record is None and not self.problem
+
+    @property
+    def unreadable(self) -> bool:
+        return bool(self.problem)
+
+    @property
+    def fields(self) -> dict:
+        return self.record if self.record is not None else {}
+
+
+def read_decisions(directory: Path, artifact: str,
+                   attempt: int) -> DecisionsReading:
+    """The one reading of an attempt's decisions record, the accounting.
+
+    Every reader of the record in this module reads it through here, so none
+    can come to take a record that is present and cannot be read for one that
+    is absent: a verdict meeting such a record keeps it aside and says so, and
+    the filing at completion reads it as one that decided nothing and says
+    so, where both would otherwise have gone on as though the attempt had no
+    verdict yet. The directory is the run root or an earlier entry's, for the
+    reason `_attempts_holding` states. Raises nothing.
+    """
+    path = Path(directory) / accounting_artifact_file(artifact, attempt)
+    if not path.is_file():
+        return DecisionsReading(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        return DecisionsReading(path, problem=f"its text cannot be read: {error}")
+    try:
+        record = json.loads(text)
+    except ValueError as error:
+        return DecisionsReading(path, problem=f"it does not parse: {error}")
+    if not isinstance(record, dict):
+        kind = _JSON_KINDS.get(type(record), "a value that is not a record")
+        return DecisionsReading(
+            path, problem=f"it holds {kind}, which is not a record")
+    return DecisionsReading(path, record)
+
+
 #: The accounting's record of the fixes a verdict asked for that the run has
 #: not started: one entry per key — a routed slug, or a key of the checking
 #: stage's own carrying `own` and the finding as written — named for a fix on
@@ -2748,15 +2816,26 @@ OWN_ACTED_ON = "own_acted_on"
 #: the stage, or a stop before the routing.
 NOT_STARTED_GROUND = "the fix a check asked for was never started"
 
+#: The ground every routed finding of an attempt is left on when the filing at
+#: completion meets that attempt's decisions record present and unable to be
+#: read: nothing it recorded can be taken as repaired, dropped or abandoned,
+#: so each is filed as though no verification had decided anything about it.
+#: A verdict that kept such a record aside records the same ground, as the
+#: reason of each routed finding it leaves without naming it, so the brief and
+#: the judgement log say the same thing whichever of the two met the damage.
+UNREADABLE_DECISIONS_GROUND = (
+    "the record of what the verifications decided could not be read, so it "
+    "is filed as though they decided nothing"
+)
+
 
 def write_accounting(run_dir: Path, artifact: str, attempt: int,
                      story_id: str, *, routed, acted_on, remainder,
                      declined=None,
                      filed: int = 0, dropped: int = 0,
                      reason: str = "", own_left=None, not_started=None,
-                     own_acted_on=None) -> bool:
-    """Write the accounting artifact for one attempt, answering whether it
-    was written.
+                     own_acted_on=None) -> None:
+    """Write the accounting artifact for one attempt, raising where it cannot.
 
     It carries the slugs and not only the counts, because the re-entry events
     are worded from it: a correction pass or a retry says how many of the
@@ -2804,10 +2883,14 @@ def write_accounting(run_dir: Path, artifact: str, attempt: int,
     which is what the accounting event says; the record's readers subtract a
     fix not started, so what a fix not started means is decided once, there.
 
-    Returns False where the artifact could not be written, so a caller that
-    owes a report of that failure can make it: each caller in this module
-    raises on that answer, so the guard around it reports the failure, and the
-    accounting after a verdict stays total either way.
+    It is written through `atomic_write.write_json`, so a write that fails at
+    any point before the new record is complete leaves the record that was
+    there before exactly as it was, or none where there was none. A write that
+    fails raises an `OSError` naming the record and carrying the error the
+    operating system gave, and every caller here lets it reach the guard around
+    it, which prints it and notes it in events.log. The accounting after a
+    verdict, the record of started fixes and the record of undone repairs stay
+    total either way.
     """
     if declined is None:
         declined = declined_accounting(remainder, {})
@@ -2819,52 +2902,52 @@ def write_accounting(run_dir: Path, artifact: str, attempt: int,
     unreadable_drop, unreadable_restatement = _unreadable_slugs(declined)
     abandoned_by_allowance = [one["slug"] for one in declined
                               if one.get("abandoned") and one.get("slug")]
+    path = Path(run_dir) / accounting_artifact_file(artifact, attempt)
+    record = {
+        "story_id": story_id,
+        "attempt": attempt,
+        "routed": len(routed),
+        "routed_slugs": [_slug_of(one) for one in routed],
+        "acted_on": len(acted_on),
+        "acted_on_slugs": [_slug_of(one) for one in acted_on],
+        "remainder": len(remainder),
+        "remainder_slugs": [_slug_of(one) for one in remainder],
+        "declined": declined,
+        "declined_with_reason": with_reason,
+        "declined_without_reason": len(declined) - with_reason,
+        # A left finding a drop field asked to drop and could not be read
+        # for is filed as declined, and said here beside where the record
+        # already says a decline carried no reason.
+        "unreadable_drop_slugs": unreadable_drop,
+        "declined_with_unreadable_drop": len(unreadable_drop),
+        "dropped_slugs": dropped_by_verdict,
+        "dropped_by_verdict": len(dropped_by_verdict),
+        "dropped_as_wrong_slugs": dropped_as_wrong,
+        "dropped_as_wrong_by_verdict": len(dropped_as_wrong),
+        "abandoned_slugs": abandoned_by_allowance,
+        "abandoned_by_spent_allowance": len(abandoned_by_allowance),
+        "filed": filed,
+        "dropped": dropped,
+        "reason": reason,
+    }
+    if own_left:
+        record["own_left"] = list(own_left)
+    # A restatement given and not read is said only where there is one, so
+    # a verdict that restated nothing writes the record it wrote before.
+    if unreadable_restatement:
+        record["unreadable_restatement_slugs"] = unreadable_restatement
+        record["declined_with_unreadable_restatement"] = len(
+            unreadable_restatement)
+    if not_started:
+        record[NOT_STARTED] = list(not_started)
+    if own_acted_on:
+        record[OWN_ACTED_ON] = list(own_acted_on)
     try:
-        path = Path(run_dir) / accounting_artifact_file(artifact, attempt)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        record = {
-            "story_id": story_id,
-            "attempt": attempt,
-            "routed": len(routed),
-            "routed_slugs": [_slug_of(one) for one in routed],
-            "acted_on": len(acted_on),
-            "acted_on_slugs": [_slug_of(one) for one in acted_on],
-            "remainder": len(remainder),
-            "remainder_slugs": [_slug_of(one) for one in remainder],
-            "declined": declined,
-            "declined_with_reason": with_reason,
-            "declined_without_reason": len(declined) - with_reason,
-            # A left finding a drop field asked to drop and could not be read
-            # for is filed as declined, and said here beside where the record
-            # already says a decline carried no reason.
-            "unreadable_drop_slugs": unreadable_drop,
-            "declined_with_unreadable_drop": len(unreadable_drop),
-            "dropped_slugs": dropped_by_verdict,
-            "dropped_by_verdict": len(dropped_by_verdict),
-            "dropped_as_wrong_slugs": dropped_as_wrong,
-            "dropped_as_wrong_by_verdict": len(dropped_as_wrong),
-            "abandoned_slugs": abandoned_by_allowance,
-            "abandoned_by_spent_allowance": len(abandoned_by_allowance),
-            "filed": filed,
-            "dropped": dropped,
-            "reason": reason,
-        }
-        if own_left:
-            record["own_left"] = list(own_left)
-        # A restatement given and not read is said only where there is one, so
-        # a verdict that restated nothing writes the record it wrote before.
-        if unreadable_restatement:
-            record["unreadable_restatement_slugs"] = unreadable_restatement
-            record["declined_with_unreadable_restatement"] = len(
-                unreadable_restatement)
-        if not_started:
-            record[NOT_STARTED] = list(not_started)
-        if own_acted_on:
-            record[OWN_ACTED_ON] = list(own_acted_on)
-        path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    except Exception:  # noqa: BLE001 - the totality is the guarantee
-        return False
-    return True
+        atomic_write.write_json(path, record)
+    except Exception as error:  # noqa: BLE001 - named and raised, never swallowed
+        raise OSError(
+            f"the decisions record {path.name} could not be written: {error}"
+        ) from error
 
 
 def findings_slugs(run_dir: Path, artifact: str, attempt: int) -> tuple:
@@ -2925,15 +3008,14 @@ def _accounting_slugs(directory: Path, artifact: str, attempt: int,
     share this one rather than each spelling the read: two readings of one
     record are two answers that can come to disagree about what that record
     says. The directory is the run root or an earlier entry's, for the reason
-    `_attempts_holding` states.
+    `_attempts_holding` states. Read through `read_decisions`, so a record
+    that is absent and one that is present and cannot be read both record
+    nothing here.
     """
     try:
-        path = Path(directory) / accounting_artifact_file(artifact, attempt)
-        if not path.is_file():
-            return ()
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = read_decisions(directory, artifact, attempt).fields
         return tuple(
-            one for one in record.get(key, ())
+            one for one in record.get(key) or ()
             if isinstance(one, str) and one
         )
     except Exception:  # noqa: BLE001 - reading a record may not become a failure
@@ -2973,11 +3055,11 @@ def acted_on_slugs(directory: Path, artifact: str, attempt: int) -> tuple:
 def _not_started(directory: Path, artifact: str, attempt: int) -> dict:
     """The fixes one attempt's accounting records as asked for and never
     started, keyed by the finding's key. Empty where it records none, which
-    is every accounting written before the record existed.
+    is every accounting written before the record existed, and where the
+    record is absent or cannot be read.
     """
-    record = _read_record(
-        Path(directory) / accounting_artifact_file(artifact, attempt))
-    return _entries_by_slug((record or {}).get(NOT_STARTED))
+    return _entries_by_slug(
+        read_decisions(directory, artifact, attempt).fields.get(NOT_STARTED))
 
 
 def own_acted_on_keys(directory: Path, artifact: str, attempt: int) -> tuple:
@@ -2987,13 +3069,13 @@ def own_acted_on_keys(directory: Path, artifact: str, attempt: int) -> tuple:
     Read beside `acted_on_slugs` by a resumed run's assembly, so an earlier
     stretch's leftover a newer stretch fixed under the same key is not filed,
     and by the account, which names these among the findings repaired. Empty
-    where it records none, and read by nothing that routes.
+    where it records none, where the record is absent or cannot be read, and
+    read by nothing that routes.
     """
-    record = _read_record(
-        Path(directory) / accounting_artifact_file(artifact, attempt))
+    record = read_decisions(directory, artifact, attempt).fields
     owed = _not_started(directory, artifact, attempt)
     return tuple(key for key in _entries_by_slug(
-        (record or {}).get(OWN_ACTED_ON)) if key and key not in owed)
+        record.get(OWN_ACTED_ON)) if key and key not in owed)
 
 
 def dropped_slugs(directory: Path, artifact: str, attempt: int) -> tuple:
@@ -3035,11 +3117,22 @@ def declined_grounds(directory: Path, artifact: str, attempt: int) -> dict:
     finding whose fix was asked for and never started is read as a left entry
     carrying that ground. Empty where no attempt was accounted, and read by
     nothing that routes.
+
+    Where the record is present and cannot be read, nothing it decided can be
+    known, so every routed finding of the attempt — read off its findings
+    record — is a left entry carrying `UNREADABLE_DECISIONS_GROUND`, built by
+    `_left_entry` like every other.
     """
-    record = _read_record(
-        Path(directory) / accounting_artifact_file(artifact, attempt))
+    reading = read_decisions(directory, artifact, attempt)
+    if reading.unreadable:
+        return {
+            slug: _left_entry(slug, reason=UNREADABLE_DECISIONS_GROUND)
+            for slug in (_slug_of(one) for one in _findings_in(
+                _read_findings_record(directory, artifact, attempt)))
+            if slug
+        }
     grounds: dict = {}
-    for entry in (record or {}).get("declined") or ():
+    for entry in reading.fields.get("declined") or ():
         if not isinstance(entry, dict):
             continue
         slug = entry.get("slug")
@@ -3067,11 +3160,11 @@ def _gather_drops(into: dict, directory: Path, artifact: str,
     words. In the order the accounting recorded them rather than a set's, so
     what the completion line names is the same on every run. An accounting
     written before the drop as wrong existed reads as carrying drops of the
-    other kind alone.
+    other kind alone, and one that is absent or cannot be read as carrying
+    none.
     """
-    record = _read_record(
-        Path(directory) / accounting_artifact_file(artifact, attempt))
-    declined = (record or {}).get("declined")
+    declined = read_decisions(directory, artifact, attempt).fields.get(
+        "declined")
     if not declined:
         return
     written = {_slug_of(one): one for one in _findings_in(
@@ -3202,12 +3295,29 @@ def account_after_verdict(run_dir: Path, target_root: Path, config: dict,
     no event are written for it. That is what keeps the events.log of a run
     whose inspection was switched off byte-for-byte what it was.
 
-    A decisions record that cannot be written raises before any line says the
+    A decisions record that cannot be written raises, naming the record and
+    carrying the error the operating system gave, before any line says the
     split or the amendment was made, so the guard below prints it on stderr and
-    records it in events.log in this event kind, and no line the run writes
-    says the decisions were recorded when they were not. The verdict's
-    routing, the run's status and its exit code are what they would have been
-    had the write succeeded.
+    writes it to events.log as a note — as the record of started fixes and the
+    record of undone repairs report theirs — and never as an accounting event.
+    So no line the run writes says the decisions were recorded when they were
+    not, and the cross-run inspection log gains no record saying the attempt
+    routed and acted on nothing. The verdict's routing, the run's status and
+    its exit code are what they would have been had the write succeeded.
+
+    A decisions record that is present and cannot be read — its text does not
+    parse, or holds a JSON value that is not a record — is not taken for an
+    absent one and written over. The verdict keeps it unchanged in the next
+    set-aside directory, says so on stderr and in events.log, and then
+    accounts as the attempt's first. Each routed finding it then leaves
+    without naming it is left on `UNREADABLE_DECISIONS_GROUND`, recorded as
+    that left entry's reason as a refusal's ground is, so its brief and the
+    judgement log say the record of what the verifications decided could not
+    be read rather than that the verdict recorded no reason; a finding it
+    declines by name keeps the verdict's reason, and one a refusal, a spent
+    allowance, a rejection or a postponement leaves keeps what that cause
+    records. A move that fails raises into the guard, so nothing is written
+    over the file.
 
     No Inspector is invoked and nothing reaches the queue from here: the agent
     runner is not on this path at all.
@@ -3224,10 +3334,12 @@ def account_after_verdict(run_dir: Path, target_root: Path, config: dict,
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
         print(f"the accounting after the verdict could not run: {error}",
               file=sys.stderr)
+        # A note, as the record of started fixes and the record of undone
+        # repairs report theirs: it reaches events.log and the run's history
+        # and not the cross-run inspection log, so a failed accounting is not
+        # committed there as an attempt that routed and acted on nothing.
         try:
-            _say(run_dir, f"{label}: it could not run: {error}",
-                 kind=ACCOUNTING_EVENT, routed=0, acted_on=0,
-                 filed=0, dropped=0)
+            _note(run_dir, f"{label}: it could not run: {error}")
         except Exception:  # noqa: BLE001 - reporting may not become the failure
             pass
 
@@ -3248,8 +3360,17 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
         key: finding for key, finding in (own_findings or {}).items()
         if isinstance(key, str) and key and isinstance(finding, dict)
     }
-    path = Path(run_dir) / accounting_artifact_file(artifact, attempt)
-    accounting = _read_record(path) if path.is_file() else None
+    reading = read_decisions(run_dir, artifact, attempt)
+    path = reading.path
+    # The ground a routed finding this verdict leaves without naming it is
+    # left on: none, as a first verdict has always left one, unless the record
+    # of the attempt's earlier decisions was kept aside unread, when what is
+    # known of it is that those decisions could not be read.
+    unnamed_ground = ""
+    if reading.unreadable:
+        _keep_unreadable_decisions(run_dir, reading, label)
+        unnamed_ground = UNREADABLE_DECISIONS_GROUND
+    accounting = reading.record
     first = accounting is None
     record = _read_findings_record(run_dir, artifact, attempt)
     routed = (_findings_in(record) if record is not None and record.get("ran")
@@ -3323,7 +3444,8 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
                 prior = None if first else _left_entry(slug)
             else:
                 prior = None
-            entry, cause = _decide(slug, prior, default=first, facts=facts)
+            entry, cause = _decide(slug, prior, default=first, facts=facts,
+                                   default_ground=unnamed_ground)
             decided_here[slug] = entry
             if cause == "named":
                 named_here.append(slug)
@@ -3412,16 +3534,16 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
     if first:
         if not routed and not own_left and not own_acted:
             return
-        # A record that could not be written raises before any line says the
+        # A record that could not be written raises, naming the record and
+        # carrying the operating system's error, before any line says the
         # split was made, as a failed record of started fixes raises, so the
         # guard above reports it on stderr and in events.log and the filing at
         # completion is not left reading a split the run claimed and never kept.
-        if not write_accounting(run_dir, artifact, attempt, story_id,
-                                routed=routed, acted_on=acted,
-                                remainder=remainder, declined=declined,
-                                own_left=own_left, not_started=not_started,
-                                own_acted_on=own_acted):
-            raise OSError(f"{path.name} could not be written")
+        write_accounting(run_dir, artifact, attempt, story_id,
+                         routed=routed, acted_on=acted,
+                         remainder=remainder, declined=declined,
+                         own_left=own_left, not_started=not_started,
+                         own_acted_on=own_acted)
         if routed:
             _say_split(run_dir, label, attempt, routed, acted, remainder,
                        declined)
@@ -3440,12 +3562,11 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
         return
     # Raised before the amendment is said, for the reason the first split's
     # write raises.
-    if not write_accounting(run_dir, artifact, attempt, story_id,
-                            routed=routed, acted_on=acted,
-                            remainder=remainder, declined=declined,
-                            own_left=own_left, not_started=not_started,
-                            own_acted_on=own_acted):
-        raise OSError(f"{path.name} could not be written")
+    write_accounting(run_dir, artifact, attempt, story_id,
+                     routed=routed, acted_on=acted,
+                     remainder=remainder, declined=declined,
+                     own_left=own_left, not_started=not_started,
+                     own_acted_on=own_acted)
     if moves:
         now = (f"; now {len(acted)} acted on by the verdict, "
                f"{len(remainder)} left by it")
@@ -3460,6 +3581,51 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
              + now + "; 0 filed, 0 dropped",
              kind=ACCOUNTING_EVENT, routed=len(routed), acted_on=len(acted),
              filed=0, dropped=0)
+
+
+def _keep_unreadable_decisions(run_dir: Path, reading: DecisionsReading,
+                               label: str) -> None:
+    """Keep aside a decisions record a verdict cannot read, and say so.
+
+    The file is moved unchanged into the next unused set-aside directory,
+    through the coordinator's own `set_aside_records`, so it is named and
+    numbered by the one rule a paused resume's records are, never written
+    over, never read again and never deleted. Only then is it said, on stderr
+    and in events.log: the line names the record and what was wrong with it,
+    says the attempt's earlier decisions could not be read and are not carried
+    forward, and names where the file was kept. The verdict is then accounted
+    as the attempt's first, by the rule a verdict that finds no record follows.
+
+    That verdict leaves each routed finding it does not name on
+    `UNREADABLE_DECISIONS_GROUND`, as that left entry's reason, because what is
+    known of such a finding is that the record of the earlier decisions about
+    it could not be read — not that a verdict left it with no reason.
+
+    A move that fails raises, naming the record and carrying the error, so the
+    accounting's guard prints it and notes it and no decisions record is
+    written over the unreadable file, which stays exactly as it was.
+    """
+    from story_coordinator import set_aside_records
+
+    name = reading.path.name
+    try:
+        destination, moved = set_aside_records(Path(run_dir), [name])
+        if name not in moved:
+            raise FileNotFoundError(f"{name} was no longer there to move")
+    except Exception as error:  # noqa: BLE001 - named and raised into the guard
+        raise OSError(
+            f"the decisions record {name} cannot be read ({reading.problem}) "
+            f"and could not be moved aside: {error}; no decisions record was "
+            f"written, so it is left as it was"
+        ) from error
+    kept = (destination / name).relative_to(Path(run_dir))
+    said = (f"{label}: the decisions record {name} cannot be read "
+            f"({reading.problem}), so the attempt's earlier decisions could "
+            f"not be read and are not carried forward; it is kept unchanged "
+            f"in {kept}, which nothing reads, and this verdict is accounted "
+            f"as the attempt's first")
+    print(said, file=sys.stderr)
+    _note(run_dir, said)
 
 
 def _say_split(run_dir: Path, label: str, attempt: int, routed, acted,
@@ -3558,12 +3724,14 @@ def record_started_fixes(run_dir: Path, *, artifact: str, attempt: int,
 def _record_started_fixes(run_dir: Path, *, artifact: str, attempt: int,
                           findings) -> None:
     """The body of the above, so the guard has one thing to guard."""
-    path = Path(run_dir) / accounting_artifact_file(artifact, attempt)
-    if not path.is_file():
+    reading = read_decisions(run_dir, artifact, attempt)
+    if reading.absent:
         return
-    record = _read_record(path)
-    if record is None:
-        raise ValueError(f"{path.name} cannot be read")
+    if reading.unreadable:
+        raise ValueError(
+            f"the decisions record {reading.path.name} cannot be read: "
+            f"{reading.problem}")
+    record = reading.record
     owed = [one for one in record.get(NOT_STARTED) or ()
             if isinstance(one, dict) and isinstance(one.get("slug"), str)]
     if not owed:
@@ -3579,7 +3747,7 @@ def _record_started_fixes(run_dir: Path, *, artifact: str, attempt: int,
         return [{"slug": one} for one in record.get(key) or ()
                 if isinstance(one, str)]
 
-    if not write_accounting(
+    write_accounting(
         run_dir, artifact, attempt, str(record.get("story_id") or ""),
         routed=by_slug("routed_slugs"), acted_on=by_slug("acted_on_slugs"),
         remainder=by_slug("remainder_slugs"),
@@ -3589,8 +3757,7 @@ def _record_started_fixes(run_dir: Path, *, artifact: str, attempt: int,
         reason=str(record.get("reason") or ""),
         own_left=record.get("own_left"), not_started=remaining,
         own_acted_on=record.get(OWN_ACTED_ON),
-    ):
-        raise OSError(f"{path.name} could not be written")
+    )
 
 
 def record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
@@ -3633,12 +3800,14 @@ def _record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
                if isinstance(key, str) and key}
     if not grounds:
         return
-    path = Path(run_dir) / accounting_artifact_file(artifact, attempt)
-    if not path.is_file():
+    reading = read_decisions(run_dir, artifact, attempt)
+    if reading.absent:
         return
-    record = _read_record(path)
-    if record is None:
-        raise ValueError(f"{path.name} cannot be read")
+    if reading.unreadable:
+        raise ValueError(
+            f"the decisions record {reading.path.name} cannot be read: "
+            f"{reading.problem}")
+    record = reading.record
     acted = [one for one in record.get("acted_on_slugs") or ()
              if isinstance(one, str)]
     remainder = [one for one in record.get("remainder_slugs") or ()
@@ -3679,7 +3848,7 @@ def _record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
         return
     not_started = [one for one in not_started
                    if one.get("slug") not in grounds]
-    if not write_accounting(
+    write_accounting(
         run_dir, artifact, attempt, str(record.get("story_id") or ""),
         routed=[{"slug": one} for one in record.get("routed_slugs") or ()
                 if isinstance(one, str)],
@@ -3690,8 +3859,7 @@ def _record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
         dropped=int(record.get("dropped") or 0),
         reason=str(record.get("reason") or ""),
         own_left=own_left, not_started=not_started, own_acted_on=own_acted,
-    ):
-        raise OSError(f"{path.name} could not be written")
+    )
 
 
 def _entries_by_slug(entries) -> dict:
@@ -3858,7 +4026,8 @@ class _Facts:
                 and key not in self.decided)
 
 
-def _decide(key: str, prior, *, default: bool, facts: _Facts):
+def _decide(key: str, prior, *, default: bool, facts: _Facts,
+            default_ground: str = ""):
     """The one rule: what one verdict makes of one finding.
 
     `prior` is the finding's left entry as the accounting recorded it, or None
@@ -3867,7 +4036,11 @@ def _decide(key: str, prior, *, default: bool, facts: _Facts):
     with the cause that decided it. `default` is true on the first verdict of
     an attempt, where a routed finding the verdict says nothing about is left;
     on a later verdict a finding it says nothing about keeps what was decided
-    before. A finding already left keeps the reason it was recorded with when
+    before. `default_ground` is the reason such a finding is left on: none, as
+    a first verdict has always left one, unless the caller knows something of
+    it — that the record of the attempt's earlier decisions was kept aside
+    unread — which it then records as the coordinator's ground, as a refusal's
+    is. A finding already left keeps the reason it was recorded with when
     this verdict leaves it again for a cause the coordinator decided; what
     moves is whether it is left, the parts of its fix still owed, and whether
     its decision was rejected. A verdict that declines it by name is the
@@ -3957,7 +4130,8 @@ def _decide(key: str, prior, *, default: bool, facts: _Facts):
         ), "declined"
     if prior is None and default:
         return _left_entry(
-            key, reason=facts.reasons.get(key, ""), **facts.words(key),
+            key, reason=facts.reasons.get(key, "") or default_ground,
+            **facts.words(key),
         ), ""
     return prior, ""
 
@@ -4280,7 +4454,13 @@ def _deduped(findings) -> list:
 
 
 def _read_record(path: Path):
-    """A JSON object at `path`, or None where there is none to read."""
+    """A JSON object at `path`, or None where there is none to read.
+
+    For the held record. The decisions record is never read through here:
+    it is read through `read_decisions`, which tells a record that is absent
+    from one that is present and cannot be read, where this answers None for
+    both.
+    """
     if not path.is_file():
         return None
     try:
@@ -4367,11 +4547,16 @@ def remainder_findings(directory: Path, artifact: str, attempt: int) -> list:
     applies, keeping these words for the judgement log. A routed finding whose fix a verdict asked for
     and the run never started is among them, since it was not repaired. An
     accounting that records no remainder and no fix not started — or no
-    accounting at all — leaves nothing. The directory is the run root or an
-    earlier entry's, as above.
+    accounting at all — leaves nothing. An accounting that is present and
+    cannot be read decided nothing anyone can know, so every routed finding of
+    the attempt is returned: the worst it costs is an extra brief to close,
+    never a lost one. The directory is the run root or an earlier entry's, as
+    above.
     """
-    accounting = _read_record(
-        Path(directory) / accounting_artifact_file(artifact, attempt))
+    reading = read_decisions(directory, artifact, attempt)
+    if reading.unreadable:
+        return _findings_in(_read_findings_record(directory, artifact, attempt))
+    accounting = reading.record
     if accounting is None:
         return []
     slugs = accounting.get("remainder_slugs")
@@ -4443,6 +4628,19 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
     suggestions are assembled over the same entries as the findings, so a
     recovered brief that named no area is reported with the suggestion the
     entry that found it wrote rather than with none.
+
+    A decisions record it meets present and unable to be read is read as one
+    that decided nothing: nothing it recorded counts as repaired, dropped or
+    abandoned, and where it is the record of an attempt the filing files from —
+    the last attempt of an entry — the findings routed to that attempt are
+    filed with `UNREADABLE_DECISIONS_GROUND`, except any that a record of the
+    run counts as dropped or that a later entry of the run counts as repaired.
+    The completion line counts the final
+    attempt's apart from the ones a verdict left, and the filing says once, on
+    stderr and in events.log, which records it could not read, what it filed
+    from each, and that what they held of the checking stage's own findings is
+    lost with them. The worst that costs is an extra brief to close, never a
+    lost one.
 
     Where no attempt of any entry holds either artifact, or the ones that do
     have nothing to file, it files nothing and writes no event, so a run under
@@ -4549,6 +4747,48 @@ class _Assembly:
     #: passage; this is what they were before, which the judgement log keeps
     #: wherever nothing else will.
     as_written: dict = field(default_factory=dict)
+    #: Each decisions record the reading met present and unable to be read,
+    #: over every attempt of every entry it read. What such a record decided
+    #: cannot be known, so nothing it recorded counts as repaired, dropped or
+    #: abandoned, and where its attempt is one the filing files from — the last
+    #: of an entry — the routed findings of that attempt are sent on with
+    #: `UNREADABLE_DECISIONS_GROUND`, except any that a record of the run
+    #: counts as dropped or that a later entry of the run counts as repaired.
+    #: The filing at completion says once which
+    #: they were; the report and the judgement log read through this same
+    #: reading and say nothing of them.
+    unreadable: tuple = ()
+    #: How many routed findings of the final attempt were sent on because its
+    #: decisions record could not be read. They are not among the ones the
+    #: verdict left, and are counted apart so the completion line can say so.
+    unreadable_count: int = 0
+
+
+@dataclass(frozen=True)
+class UnreadableDecisions:
+    """One decisions record the assembly at completion could not read.
+
+    Nothing such a record recorded counts as a repair, a drop or an
+    abandonment, and whatever it held of the checking stage's own findings is
+    lost with it. What the filing does with its attempt's routed findings
+    depends on `filed_from`: from an attempt the filing files from they are
+    filed with `UNREADABLE_DECISIONS_GROUND`, except any that a record of the
+    run counts as dropped or that a later entry of the run counts as repaired;
+    from any other attempt nothing is filed.
+    """
+
+    #: The record's path, relative to the run directory.
+    record: str
+    #: What was wrong with it, as `read_decisions` said.
+    problem: str
+    #: Whether the same attempt's findings record could be read. Where it
+    #: could not, nothing of that attempt can be filed.
+    findings_readable: bool
+    #: Whether the filing at completion files routed findings from this
+    #: record's attempt: true for the last attempt of the current entry or of
+    #: an earlier entry, which are the only attempts it files from, and false
+    #: for an earlier attempt of a retried entry, from which nothing is filed.
+    filed_from: bool
 
 
 def own_left_entries(directory: Path, artifact: str, attempt: int) -> list:
@@ -4557,16 +4797,17 @@ def own_left_entries(directory: Path, artifact: str, attempt: int) -> list:
     asked for and the run never started is among them, as a left entry
     carrying that ground beside the finding as written; one whose words are
     not at hand is skipped, as a left entry without them always was. Empty
-    where it records none.
+    where it records none, and where the record is absent or cannot be read:
+    an unreadable record loses the checking stage's own findings it held, and
+    the filing at completion says so.
     """
-    record = _read_record(
-        Path(directory) / accounting_artifact_file(artifact, attempt))
-    left = [one for one in (record or {}).get("own_left") or ()
+    record = read_decisions(directory, artifact, attempt).fields
+    left = [one for one in record.get("own_left") or ()
             if isinstance(one, dict) and isinstance(one.get("slug"), str)
             and one.get("slug") and isinstance(one.get("finding"), dict)]
     named = {one["slug"] for one in left}
     for key, recorded in _entries_by_slug(
-            (record or {}).get(NOT_STARTED)).items():
+            record.get(NOT_STARTED)).items():
         if (key and recorded.get("own") and key not in named
                 and isinstance(recorded.get("finding"), dict)):
             left.append({**_left_entry(key, reason=NOT_STARTED_GROUND),
@@ -4885,8 +5126,16 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
                       if not recorded.get("own"))
             if attempts else frozenset())
     never_started_count = sum(1 for one in remainder if _slug_of(one) in owed)
+    # The routed findings of an attempt whose decisions record cannot be read
+    # are read back with the remainder, so they are sent on, but no verdict is
+    # known to have left them: they are counted apart, as the fixes never
+    # started are, so "left by the verdict" stays what a verdict left.
+    unreadable_count = (
+        len(remainder)
+        if attempts and read_decisions(run_dir, artifact, attempt).unreadable
+        else 0)
     held_count = len(held)
-    remainder_count = len(remainder) - never_started_count
+    remainder_count = len(remainder) - never_started_count - unreadable_count
 
     held = [one for one in held if _slug_of(one) not in dropped_by_verdict]
     remainder = [one for one in remainder
@@ -4996,7 +5245,79 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
         grounds=grounds,
         abandoned=frozenset(abandoned),
         as_written=as_written,
+        # Every attempt of every entry is listed, but the filing files routed
+        # findings from each entry's last attempt alone, so each record says
+        # whether it is that attempt's.
+        unreadable=tuple(
+            _unreadable_decisions(run_dir, directory, artifact, one,
+                                  filed_from=one == found[-1])
+            for directory, found in [(run_dir, attempts)] + closed
+            for one in found
+            if read_decisions(directory, artifact, one).unreadable),
+        unreadable_count=unreadable_count,
     )
+
+
+def _unreadable_decisions(run_dir: Path, directory: Path, artifact: str,
+                          attempt: int, *,
+                          filed_from: bool) -> UnreadableDecisions:
+    """What the assembly says of one decisions record it could not read.
+    `filed_from` is whether the filing files routed findings from its attempt.
+    """
+    reading = read_decisions(directory, artifact, attempt)
+    try:
+        record = str(reading.path.relative_to(Path(run_dir)))
+    except ValueError:
+        record = str(reading.path)
+    return UnreadableDecisions(
+        record=record,
+        problem=reading.problem,
+        findings_readable=_read_findings_record(
+            directory, artifact, attempt) is not None,
+        filed_from=filed_from,
+    )
+
+
+def unreadable_decisions_note(label: str, unreadable) -> str:
+    """The one line the filing at completion says of the decisions records it
+    could not read, saying of each only what the filing did with it.
+
+    Of every record: which it is and what was wrong with it, that nothing it
+    recorded is counted as a repair, a drop or an abandonment, and that
+    whatever it held of the checking stage's own findings could not be read
+    either and is lost with it. Of a record whose attempt the filing files
+    from: that its routed findings are filed with a note saying why, except
+    any that a record of the run counts as dropped or that a later entry of
+    the run counts as repaired — or, where that attempt's findings record
+    could not be read either, that nothing of that attempt can be filed. Of
+    any other record, such as an earlier attempt of a retried entry: that
+    nothing is filed from it.
+    """
+    records = "; ".join(f"{one.record} ({one.problem})" for one in unreadable)
+    said = (f"{label}: the record of what the verifications decided could not "
+            f"be read in {records}; nothing those records hold is counted as "
+            f"a repair, a drop or an abandonment, and whatever they held of "
+            f"the checking stage's own findings could not be read either and "
+            f"is lost with them")
+    filed = [one.record for one in unreadable
+             if one.filed_from and one.findings_readable]
+    if filed:
+        said += (f"; the findings routed to the attempt of "
+                 f"{', '.join(filed)} are filed with a note saying why, except "
+                 f"any that a record of the run counts as dropped or that a "
+                 f"later entry of the run counts as repaired")
+    lost = [one.record for one in unreadable
+            if one.filed_from and not one.findings_readable]
+    if lost:
+        said += (f"; the findings record of the attempt of "
+                 f"{', '.join(lost)} could not be read either, so nothing of "
+                 f"that attempt can be filed")
+    unfiled = [one.record for one in unreadable if not one.filed_from]
+    if unfiled:
+        said += (f"; nothing is filed from the attempt of "
+                 f"{', '.join(unfiled)}, because the filing files from the "
+                 f"last attempt of each entry alone")
+    return said
 
 
 def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
@@ -5066,6 +5387,14 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     # something to say, so the event is written on what there is to report
     # rather than on what there is to file. A run with neither returns having
     # written nothing, exactly as it did before.
+    # Each decisions record the reading could not read is said once, here and
+    # not by the report or the judgement log beside it, which read through the
+    # same reading; said before anything can return, so a run with nothing left
+    # to file still says which record it could not read.
+    if read.unreadable:
+        said = unreadable_decisions_note(label, read.unreadable)
+        print(said, file=sys.stderr)
+        _note(run_dir, said)
     if not assembled and not drops:
         return
 
@@ -5087,6 +5416,11 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     if read.never_started_count:
         head += (f"; {read.never_started_count} named for a fix the run never "
                  f"started")
+    # Named only where the final attempt's decisions record could not be read,
+    # so a run whose records all read writes exactly the line it wrote before.
+    if read.unreadable_count:
+        head += (f"; {read.unreadable_count} routed to an attempt whose record "
+                 f"of what the verifications decided could not be read")
     if from_earlier:
         head += f"; from earlier entries of this run: {from_earlier}"
     # Named only where the run left a finding of the checking stage's own, so

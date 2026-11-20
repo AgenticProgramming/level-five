@@ -13100,7 +13100,14 @@ def _resumed(run_dir: Path, state: RunState, *, note: str = "") -> None:
 
 
 def set_aside_dir(run_dir: Path, number: int) -> Path:
-    """Where one paused resume sets aside the inspection records it replaces.
+    """Where a run keeps records it must no longer read and may not delete.
+
+    Two things set records aside here: a paused resume, which sets aside the
+    inspection records of an attempt whose inspection it makes again, and a
+    verdict that meets a decisions record it cannot read, which keeps that
+    record here unchanged before accounting as the attempt's first. Both go
+    through `set_aside_records`, so the directory is named here and nowhere
+    else and numbered only by taking the first unused number.
 
     The one place that directory is named, in `entry_dir`'s shape. It sits
     beneath the run directory and outside both `resumes/` and `attempts/`,
@@ -13108,17 +13115,31 @@ def set_aside_dir(run_dir: Path, number: int) -> Path:
     rule and the filing at completion read the run root and each entry
     directory, and a later escalated resume carries the run root's
     counter-keyed names into an entry directory — so a record kept in either
-    place would be read again, and one kept here never is.
+    place would be read again, and one kept here never is. Nothing in it is
+    deleted.
     """
     return run_dir / "set-aside" / f"set-aside-{number}"
 
 
-def _next_set_aside_dir(run_dir: Path) -> Path:
+def next_set_aside_dir(run_dir: Path) -> Path:
     """The first set-aside directory not already holding anything."""
     number = 1
     while set_aside_dir(run_dir, number).exists():
         number += 1
     return set_aside_dir(run_dir, number)
+
+
+def set_aside_records(run_dir: Path, names: list[str]) -> tuple[Path, list[str]]:
+    """Move the named run-relative records, unchanged, into the next unused
+    set-aside directory, each keeping its position beneath the run directory.
+
+    Answers the directory and the names actually moved. A second call takes
+    the next number, so nothing set aside earlier is written over. A move
+    that fails raises, so a caller never goes on as though the record had
+    been kept.
+    """
+    destination = next_set_aside_dir(run_dir)
+    return destination, move_entry_artifacts(run_dir, names, destination)
 
 
 def _declares_an_inspection(stages: list[dict], stage_name: str) -> bool:
@@ -13158,7 +13179,10 @@ def set_aside_interrupted_inspection(
     verdicts made, because the next verdict would be taken for the attempt's
     first. Kept, the resumed look sees exactly what it would have seen without
     the pause. Where no decisions record exists, no decision is on record, so
-    setting the records aside loses nothing that was not already lost.
+    setting the records aside loses nothing that was not already lost. A
+    decisions record that is a file is kept whatever it says, even one that
+    cannot be read: the verdict the resume leads to meets it exactly as an
+    unpaused one would, says so, and keeps it aside itself.
 
     Either stage is enough, and both count for a reason. The stage it paused
     at is where the interrupted call may have been made: a run paused there
@@ -13211,8 +13235,7 @@ def set_aside_interrupted_inspection(
             stage=state.current_stage,
         )
         return []
-    destination = _next_set_aside_dir(run_dir)
-    moved = move_entry_artifacts(run_dir, names, destination)
+    destination, moved = set_aside_records(run_dir, names)
     if moved:
         append_event(
             run_dir,

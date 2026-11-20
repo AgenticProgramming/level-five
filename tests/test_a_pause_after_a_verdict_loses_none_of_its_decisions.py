@@ -30,11 +30,13 @@ off the workflow it builds:
     the inspected stage and resumed earlier with `--stage`, or paused where a
     pass re-entered and resumed at the inspected stage;
   * **what the decisions record says does not decide it** — one saying nothing
-    and one nothing can parse keep the records alike;
+    and one nothing can parse keep the records alike, and the one nothing can
+    parse is met by the resumed verdict, which keeps it aside itself;
   * **events.log says which**, kept or set aside;
   * **a decisions record that cannot be written is reported** on stderr and in
-    events.log, no line claims it was written, and the run routes, ends and
-    exits as it would have;
+    events.log as a note carrying the operating system's error, no line claims
+    it was written, the cross-run inspection log gains no accounting record
+    for it, and the run routes, ends and exits as it would have;
   * **an escalated resume after a kept pause carries every record** into the
     entry it archives.
 
@@ -63,20 +65,25 @@ reports what it exists to catch:
   * "the kept note names no set-aside" and "the set-aside note names no
     decisions record" beside each other's note, which names what the other
     does not;
-  * "no line says the decisions were recorded" beside the same run with the
-    write working, whose lines say so, and "no failure is reported" in that
-    run beside the faulted run, which reports one.
+  * "no line says the decisions were recorded" and "the inspection log gains
+    no record" beside the same run with the write working, whose lines say so
+    and whose log holds a record for each, and "no failure is reported" in
+    that run beside the faulted run, which reports one.
 
 Nothing here reaches a model and nothing here sleeps: the capacity wait is
 handed the story driver's recorder in place of a clock.
 """
 from __future__ import annotations
 
+import errno
+import inspect
 import json
+import os
 from pathlib import Path
 
 import pytest
 
+import atomic_write
 import story_coordinator
 import story_inspection
 
@@ -524,17 +531,33 @@ DECISIONS_SAYING = {
 }
 
 
+def reads_as_a_record(text: str) -> bool:
+    """Whether `text` parses to a JSON object — a record a verdict reads,
+    rather than a file it cannot."""
+    try:
+        return isinstance(json.loads(text), dict)
+    except ValueError:
+        return False
+
+
 @pytest.mark.parametrize("says", list(DECISIONS_SAYING.values()),
                          ids=list(DECISIONS_SAYING))
 def test_what_the_decisions_record_says_does_not_decide_whether_the_records_are_kept(
         story, says):
     """The decisions record is replaced between the two processes by one saying
-    something else. Whatever it says, the records are kept, nothing is set
-    aside and the inspection is not made again — so the resume asks only
-    whether the record is there, and opened nothing to decide: a resume that
-    read the record would have found no verdict in either, since one records
-    nothing decided and `_account_after_verdict` takes one it cannot parse for
-    no record at all.
+    something else. Whatever it says, the resume keeps the attempt's findings
+    record and held findings where they are and the inspection is not made
+    again — so the resume asks only whether the record is there, and opened
+    nothing to decide: a resume that read the record would have found no
+    verdict in either, since one records nothing decided and the other cannot
+    be read at all.
+
+    What the record says is met by the resumed verdict instead, which reads it
+    as every verdict does. The one recording nothing is a record, which that
+    verdict amends where it stands, so nothing at all is set aside. The one
+    nothing can parse is kept aside by that verdict, unchanged and alone, in
+    the first set-aside directory — the first, because the resume set nothing
+    aside before it.
 
     The control is the identical story whose decisions record is taken away
     instead: the same counts read a second inspection and a kept copy.
@@ -549,10 +572,17 @@ def test_what_the_decisions_record_says_does_not_decide_whether_the_records_are_
     resumed = paused_then_resumed(subject, between=replace)
 
     assert len(subject.inspector.invocations) == 1
-    assert nothing_set_aside(resumed)
+    assert paused.kept_copies(resumed, FINDINGS_RECORD) == []
+    assert paused.kept_copies(resumed, HELD_RECORD) == []
     looks = handed(subject)
     assert all(one == looks[0] for one in looks)
     assert looks[-1]["findings"] == ROUTED
+    if reads_as_a_record(says):
+        assert nothing_set_aside(resumed)
+    else:
+        kept = set_aside_dir(resumed) / DECISIONS_RECORD
+        assert paused.kept_copies(resumed, DECISIONS_RECORD) == [kept]
+        assert kept.read_text(encoding="utf-8") == says
 
     control = story("absent", stops={REPAIR_RETURN: logged_out()},
                     readings=(READING, AGAIN))
@@ -638,36 +668,61 @@ def accounting_said(run: inspected.Run, *, entry: int) -> tuple[list, list]:
     return said(history[:start]), said(history[start:])
 
 
+#: The kind a note is written under: `append_event`'s own default, read off
+#: its signature rather than written again here.
+NOTE = inspect.signature(story_coordinator.append_event).parameters["kind"].default
+
+#: The operating system's words for a full disk, which the fault below raises
+#: and which a report of it must carry.
+FULL = os.strerror(errno.ENOSPC)
+
+
+def notes_naming_the_record(run: inspected.Run, *, entry: int) -> list[str]:
+    """The notes the run wrote from the inspected stage's `entry`-th start on
+    that name the decisions record."""
+    history = story_coordinator.load_history(run.run_dir)
+    start = inspected.positions(history, inspected.STAGE_STARTED,
+                                INSPECTED)[entry - 1]
+    return [one["message"] for one in history[start:]
+            if one["event"] == NOTE and DECISIONS_RECORD in one["message"]]
+
+
 @pytest.mark.parametrize("which", list(UNWRITABLE_FROM))
 def test_a_decisions_record_that_cannot_be_written_is_reported_and_changes_no_routing(
         story, monkeypatch, capsys, which):
-    """The write answers that it could not write the record, as it does for a
-    record it cannot write, from the chosen verdict on. The failure is printed
-    on stderr and recorded among the run's accounting lines, each naming the
-    record; every accounting line from that verdict on is such a report, so no
-    line says the decisions were recorded; the lines before it are what the
-    working run wrote; and the run makes the same calls, ends in the same
-    status and retry count, and exits with the same code as the same run with
-    the write working.
+    """The write of the decisions record meets the error the operating system
+    gives for a full disk, from the chosen verdict on, and raises it as the
+    write does. The failure is printed on stderr and written to events.log as
+    a note, each naming the record and carrying the operating system's words
+    for the error. It is never written as an accounting line, so the run
+    writes no accounting line at all from that verdict on and none says the
+    decisions were recorded, and the cross-run inspection log holds a record
+    for each accounting line the run did write and for nothing else — none for
+    a failure, saying the attempt routed and acted on nothing. The lines
+    before that verdict are what the working run wrote; and the run makes the
+    same calls, ends in the same status and retry count, and exits with the
+    same code as the same run with the write working.
 
-    The working run is the control: from the same verdict on its accounting
-    lines say what was recorded and none names the record, and nothing it
-    prints names the record either. It runs first, so the fault is installed
-    once and undone by the fixture's own teardown.
+    The working run is the control: from the same verdict on it writes
+    accounting lines, its inspection log holds a record for each of them, and
+    nothing it prints or notes names the record with that error. It runs
+    first, so the fault is installed once and undone by the fixture's own
+    teardown.
     """
     entry = UNWRITABLE_FROM[which]
     working = completed(story("written"))
     working_printed = capsys.readouterr().err
 
     subject = story("unwritable")
-    real = story_inspection.write_accounting
+    real = atomic_write.write_json
 
-    def unwritable(*args, **keywords):
-        if subject.runner.calls.count(INSPECTED) >= entry:
-            return False
-        return real(*args, **keywords)
+    def unwritable(path, *args, **keywords):
+        if (Path(path).name == DECISIONS_RECORD
+                and subject.runner.calls.count(INSPECTED) >= entry):
+            raise OSError(errno.ENOSPC, FULL)
+        return real(path, *args, **keywords)
 
-    monkeypatch.setattr(story_inspection, "write_accounting", unwritable)
+    monkeypatch.setattr(atomic_write, "write_json", unwritable)
     faulted = subject.run()
     faulted_printed = capsys.readouterr().err
 
@@ -676,18 +731,29 @@ def test_a_decisions_record_that_cannot_be_written_is_reported_and_changes_no_ro
     assert faulted.state["retry_count"] == working.state["retry_count"]
     assert faulted.runner.calls == working.runner.calls
 
-    assert [line for line in faulted_printed.splitlines()
-            if DECISIONS_RECORD in line]
+    printed = [line for line in faulted_printed.splitlines()
+               if DECISIONS_RECORD in line]
+    assert printed
+    assert all(FULL in line for line in printed)
     assert [line for line in working_printed.splitlines()
             if DECISIONS_RECORD in line] == []
+
+    assert [line for line in notes_naming_the_record(faulted, entry=entry)
+            if FULL in line]
+    assert [line for line in notes_naming_the_record(working, entry=entry)
+            if FULL in line] == []
 
     before, after = accounting_said(faulted, entry=entry)
     working_before, working_after = accounting_said(working, entry=entry)
     assert before == working_before
-    assert after
-    assert all(DECISIONS_RECORD in line for line in after)
+    assert after == []
     assert working_after
-    assert all(DECISIONS_RECORD not in line for line in working_after)
+
+    logged = inspected.accounting_records(faulted)
+    assert len(logged) == len(before)
+    assert all(one["routed"] for one in logged)
+    assert len(inspected.accounting_records(working)) == \
+        len(working_before) + len(working_after)
 
 
 # --------------------------------------------------------------------------

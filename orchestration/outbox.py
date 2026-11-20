@@ -94,11 +94,11 @@ import hashlib
 import json
 import os
 import sys
-import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import atomic_write
 import schema_validator
 
 #: Where the queue lives beneath a target repository. A constant rather than a
@@ -344,27 +344,20 @@ def entry_path(queue: Path, key: str) -> Path:
 def write_entry(queue: Path, entry: dict) -> Path:
     """Write one entry so that a process killed mid-write loses nothing.
 
-    Through a temporary file in the same directory, replaced into place, so
-    what is on disk is either the previous entry or the new one and never a
-    half of either. The temporary carries a suffix the queue is not read by,
-    so even the window before the replace holds nothing a sync would meet.
+    Through `atomic_write.write_json`, the harness's one implementation of a
+    write through a temporary file in the same directory replaced into place,
+    so what is on disk is either the previous entry or the new one and never a
+    half of either. The queue hands it the entry's key as the temporary's
+    prefix, its own suffix — one the queue is not read by, so even the window
+    before the replace holds nothing a sync would meet — and its sorted key
+    order, so an entry is written byte for byte as it was before that write
+    was shared. A failure removes the temporary and is raised as it was met.
     """
     queue.mkdir(parents=True, exist_ok=True)
-    destination = entry_path(queue, entry["key"])
-    handle, temporary = tempfile.mkstemp(
-        dir=str(queue), prefix=entry["key"], suffix=PARTIAL_SUFFIX
+    return atomic_write.write_json(
+        entry_path(queue, entry["key"]), entry,
+        prefix=entry["key"], suffix=PARTIAL_SUFFIX, sort_keys=True,
     )
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as open_file:
-            json.dump(entry, open_file, indent=2, sort_keys=True)
-            open_file.write("\n")
-            open_file.flush()
-            os.fsync(open_file.fileno())
-        os.replace(temporary, destination)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
-    return destination
 
 
 def relocate_entry(queue: Path, receipts: Path, entry: dict) -> None:
