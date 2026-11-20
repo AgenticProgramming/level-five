@@ -842,10 +842,14 @@ MUTANTS = {
     ),
     # The read the guidance fix replaced: the artifacts the workflow declares
     # a stage may write, rather than the ones this attempt actually wrote.
+    # Since story-250 the clean-clone retry reads that answer through
+    # `conditional_answer`, which the clean-clone check's could-not-run block
+    # above it also calls at the same indentation; the comment the retry's
+    # call carries is what makes this anchor that site and no other.
     "the guidance read off the run root unconditionally": (
-        '                            artifacts_written_since(\n'
-        '                                run_dir, conditional, artifacts_before\n'
-        '                            ),\n',
+        '                            # stop recorded rather than a fresh snapshot.\n'
+        '                            conditional_answer(conditional),\n',
+        '                            # stop recorded rather than a fresh snapshot.\n'
         '                            conditional,\n',
     ),
 }

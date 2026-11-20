@@ -877,12 +877,18 @@ RESTATED = [
         'if state and state.status == "completed":',
         'if state and state.status != "running":',
         id="020-narrowed-refusal"),
+    # The assertion reads RunState's fields rather than a typed copy of them,
+    # so a defaulted field added to the dataclass loads from an old file and
+    # is no violation. What it still holds is that an old file loads because
+    # every later field is defaulted when it is missing, so the violation is a
+    # loader that stops defaulting them.
     pytest.param(
         "tests/test_story_020_validation.py",
         "test_a_state_file_written_before_this_story_still_loads",
-        "    artifacts: list[str] = field(default_factory=list)",
-        "    artifacts: list[str] = field(default_factory=list)\n"
-        '    invented_later: str = ""',
+        '    return RunState(**json.loads(path.read_text(encoding="utf-8")))',
+        '    loaded = json.loads(path.read_text(encoding="utf-8"))\n'
+        "    return RunState(**{name: loaded[name]\n"
+        "                       for name in RunState.__dataclass_fields__})",
         id="020-pre-story-state-shape"),
 ]
 

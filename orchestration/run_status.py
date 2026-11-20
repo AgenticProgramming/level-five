@@ -1245,7 +1245,9 @@ def format_detail(
         ("branch", state.branch),
         ("verification iterations", str(state.verification_iterations)),
         # The two counters above are scoped to the entry now running: a resume
-        # restores the run's attempt allowance by zeroing them. Read alone they
+        # that re-enters the run restores its attempt allowance by zeroing
+        # them, while a paused run's resume and a re-run of a check that could
+        # not run continue the entry and leave them as they were. Read alone they
         # would understate a resumed run, so the entry index and the total the
         # records actually hold sit beside them rather than in place of them.
         ("entry index", str(state.resume_count)),

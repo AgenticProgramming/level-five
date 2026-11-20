@@ -526,16 +526,53 @@ BUDGET_LEG = """    if state.self_route_count:
 """
 
 
+#: The guard's signature and its branch leg, as story-250 changed them, each
+#: beside the text it replaced. Since that story the guard takes the run's
+#: configuration and its branch leg is one call to the comparison the decision
+#: to re-run a check also makes, which establishes that the tip is the very
+#: commit the escalation made rather than only that its parent is the
+#: escalation commit. Both are undone first, for the reason the additions above
+#: are deleted: the reconstruction's claim is about the text of a past
+#: function, and these stand between today's text and that one. Undoing them is
+#: not a claim that the parent-only comparison was right — it could not see an
+#: amended holding commit — only that the baseline made it.
+STORY_250_SIGNATURE = (
+    "    state: RunState,\n"
+    "    story_text: str,\n"
+    "    target_root: Path,\n"
+    "    harness_root: Path,\n"
+    "    config: dict | None = None,\n"
+    ") -> list[str]:\n",
+    "    state: RunState, story_text: str, target_root: Path, harness_root: Path\n"
+    ") -> list[str]:\n",
+)
+STORY_250_BRANCH_LEG = (
+    "    if branch_moved_since_escalation(state, target_root, config):\n"
+    "        return []\n",
+    "    if (\n"
+    "        not state.escalation_commit\n"
+    '        or _revision(target_root, f"{state.branch}~1") != state.escalation_commit\n'
+    "    ):\n"
+    "        return []\n"
+    '    porcelain = _git(target_root, "status", "--porcelain")\n'
+    "    if porcelain.returncode != 0 or porcelain.stdout.strip():\n"
+    "        return []\n",
+)
+
+
 #: The escalation-commit comparison, repointed from HEAD at the story branch
 #: after story-034. It is undone beside the two deletions above and for their
 #: reason: the reconstruction's claim is about the text of a past function, and
 #: this expression is one of the changes standing between today's text and that
 #: one. Undoing it is not a claim that HEAD is the right revision to resolve —
 #: it is not, which is why the working tree resolves the branch — only that the
-#: baseline resolved it.
+#: baseline resolved it. Anchored on the `or` that opens it in the guard's own
+#: leg, which `STORY_250_BRANCH_LEG` puts back above: since story-250 the same
+#: expression also appears in the shared comparison, earlier in the file, and
+#: the reconstruction is of the guard.
 BRANCH_COMPARISON = (
-    '_revision(target_root, f"{state.branch}~1")',
-    '_revision(target_root, "HEAD~1")',
+    'or _revision(target_root, f"{state.branch}~1")',
+    'or _revision(target_root, "HEAD~1")',
 )
 
 
@@ -549,7 +586,8 @@ def pre_story_coordinator(tmp_path: Path):
     which is why `conftest.load_mutant` takes a working-tree path.
     """
     return load_mutant(COORDINATOR_PATH,
-                       [(SHARED_ROOT_LEG, ""), (BUDGET_LEG, ""),
+                       [STORY_250_SIGNATURE, STORY_250_BRANCH_LEG,
+                        (SHARED_ROOT_LEG, ""), (BUDGET_LEG, ""),
                         BRANCH_COMPARISON],
                        name="coordinator_before_story_034", tmp_path=tmp_path)
 

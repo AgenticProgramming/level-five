@@ -53,9 +53,19 @@ paused because its agent could not log in is continued by logging in again,
 or replacing the token runs are given, and running this command again;
 running it without doing so pauses again at once and spends nothing.
 
-The two resumes differ in what they restore. An escalated run is
+The resumes differ in what they restore. An escalated run is
 re-entered: its attempt allowance goes back to zero and the entry that
-ended is archived. A paused run simply continues — nothing failed and no
+ended is archived. A run that escalated only because a check after a stage
+could not run at all — the suite would not start, a fresh clone could not
+be built, and the like — is the exception, when no --stage is given and the
+story artifact and the story branch are exactly as the run left them: the
+resume runs that check again, and the checks after it, on the stage's work
+as it stands, without invoking the stage's agent, and is not refused for
+nothing having changed, so fixing the machine is enough. It continues the
+run in place, as a paused run does, with the retry count and spending
+allowance where they were. Committing on the branch, changing the story or
+naming a stage with --stage re-enters the stage instead, and the resume
+says which it is doing and why. A paused run simply continues — nothing failed and no
 attempt was spent, so no counter is reset and nothing is archived, except
 that where it paused at, or resumes at, a stage an inspection precedes
 before that attempt's first verdict, the attempt's inspection records are

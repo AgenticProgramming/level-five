@@ -1,0 +1,362 @@
+story:
+  id: story-250
+  title: A run stopped because a check could not run resumes by running that check again, keeping the stage's finished work and without first requiring an unneeded change
+  description: |
+    Sometimes a run stops after a stage has finished its work, only because
+    a check the harness runs next could not run at all: the test suite would
+    not start, the count of the suite's tests could not be taken, a fresh
+    copy of the repository could not be built to test in, the check that
+    undoes a stage's edits to see whether they were needed could not reach
+    an answer, or the list a stage's output is checked against could not be
+    loaded. Nothing about the stage's work was judged wrong, and the cause
+    is usually the machine — a missing tool, a full disk, a command that
+    timed out. Today such a run is hard to continue. Resuming it is refused
+    until the developer changes the story, the code or the harness, because
+    the refusal compares only those three things and cannot see that the
+    environment was fixed. And once a resume is let through, it runs the
+    stage's agent again, paying for work already done and giving the agent
+    a chance to change it; after a passing verification, that means a whole
+    second verification before the fresh copy is tried again.
+
+    This story has such a stop record which check could not run and which
+    stage's work it was checking. Resuming without naming a stage then runs
+    that check, and the checks after it, against the work as it stands,
+    without invoking the stage's agent, and carries on as a run whose check
+    had run the first time would. It does so only when the story file and
+    the story branch are exactly as the run left them; if either was
+    changed, or the developer names a stage, the resume runs the stage
+    again as it does today. Either way the resume says which it is doing
+    and why. This kind of resume is never refused for "nothing has
+    changed"; it continues the run in place, the way a paused run continues
+    — the same attempt, nothing archived, and no retry or spending
+    allowance restored — and it records nothing about the stage's turn a
+    second time. The story also fixes how a resume decides the branch is as
+    the run left it: today that test cannot see a holding commit that was
+    amended or recommitted, and the existing "nothing has changed" refusal
+    and the new resume will share one corrected test.
+
+    Every other kind of stop keeps resuming as it does now — the stage runs
+    again, with its allowance restored — because there the stage's own work
+    is what failed and running it again is the fix. A check that ran and
+    failed keeps going through retries and routing exactly as now, and a
+    paused run keeps continuing exactly as now.
+
+    Planned from the brief filed under 467. A constructed run made while
+    planning confirmed the brief's premise: a run whose clean-clone check
+    could not run escalated at the verifier, a resume after a fix to the
+    environment alone was refused as unchanged, and once the harness had
+    moved the resume invoked the verifier's agent again before it tried the
+    clone.
+
+    The record. When a run stops because a check after a stage could not
+    run, the coordinator writes onto RunState, in the save _escalate
+    already makes, which check could not run, the stage it follows
+    (state.current_stage), and which of the stage's conditional artifacts
+    the stage's turn wrote. The stops are all in run_story's stage loop in
+    orchestration/story_coordinator.py: the output schema check when the
+    list of brief kinds the artifacts are held to cannot be loaded
+    (schema_validator.UnloadableVocabulary); the revert check when it
+    reaches no decision (decided.permitted is None); the suite census when
+    it could not be taken and census_command is configured; a stage's
+    declared suite run when it could not run (not ran.ran); and the
+    clean-clone check after a passing verdict when it could not run (not
+    clean.ran). The field is defaulted, so a state file written before it
+    loads as carrying none and resumes exactly as today. The
+    conditional-artifact part is the answer artifacts_written_since gives
+    over the pre-turn snapshot, taken at the stop: that snapshot exists only
+    in memory and is made of file times a fresh checkout rewrites, and the
+    verifier's retry paths build the retry record's guidance and
+    state.guidance_in_force from that answer. A check that ran and failed
+    writes no record.
+
+    Deciding which resume. In the first pass of resume decisions — above
+    the checkout, beside the guard and the collision refusals — a run that
+    is escalated, or running after a crash, and carries the record for the
+    stage it stopped at re-runs that stage's checks when no --stage was
+    given, the story artifact is byte for byte the one the run read (the
+    guard's existing digest comparison), the story branch is exactly as the
+    stop left it, and the loaded workflow still declares the recorded check
+    on that stage. Otherwise it is re-entered exactly as today and the
+    record is removed. The resume's announcement — the one resumed event,
+    through _resumed's note — says which it is and why: for a re-run, the
+    check that could not run and that the story and branch are as the run
+    left them; for a re-entry of a run that carried the record, the
+    condition that sent it there, or what could not be established. A
+    resume of a run carrying no record writes exactly today's line.
+
+    Exactly as the stop left it. Today the guard's branch comparison asks
+    whether the branch tip's parent is state.escalation_commit and the tree
+    is clean. An amend of the holding commit, or a reset followed by a new
+    commit, keeps that parent, so today the guard refuses such a resume as
+    unchanged, and under this story the same blindness would let a run
+    finish on code no check had seen. The corrected comparison establishes
+    that the tip is the very commit the escalation made on top of
+    state.escalation_commit and that nothing outside the paths the
+    coordinator itself writes (coordinator_written_prefixes) differs from
+    it, and counts anything it cannot establish as changed. The
+    coordinator's own writes are left out because a re-run interrupted by a
+    crash has already written to the run directory and the cross-run
+    history and must still resume as a re-run. How the tip is established —
+    the branch's reflog, or a fingerprint of the tree recorded at the stop
+    — is the implementer's choice. unchanged_since_escalation uses the same
+    comparison for its branch leg and keeps exactly three comparisons.
+
+    The re-run continues the run rather than re-entering it. In the second
+    pass it archives no attempt, opens no entry, resets no retry count,
+    verification count or allowance, and faces neither collision refusal,
+    since it writes nothing either protects; an escalated status is set back
+    to running and saved, and the resumed event is written. It does not go
+    through resume_from_capacity, whose one move — setting aside an
+    interrupted inspection's records — answers a pause and would here
+    discard an inspection that finished. The loop then enters at the
+    recorded stage, and its first iteration treats the stage's turn as
+    already taken: it makes no inspection call (the attempt's findings are
+    on record, so the once-per-attempt rule reads them instead of
+    inspecting), no run-ceiling comparison, no prompt and no runner call,
+    and writes no stage-started event and starts no clock, so the stage's
+    completion, when it comes, carries no duration and is not recorded as an
+    observation of the stage's time. The self-route count follows the
+    existing rule that the first iteration after any resume starts the
+    stage's self-route budget afresh.
+
+    The re-run starts at the recorded check rather than at the first check
+    after the stage, which is the brief's wording; the developer approved
+    the change. Every check before the recorded one has already reached its
+    answer on this same tree, and that answer has already been acted on, so
+    asking again is not harmless: where the revert check refused edits it
+    has already put those files back and kept a copy of what the stage
+    wrote, and asked again it would find them restored, run the whole suite
+    once more to decide what it already decided, and overwrite its copy of
+    the stage's work with the restored text; and for the verifier,
+    everything before the clean-clone check is the recording of its
+    verdict. The recorded check and every check after it run against the
+    tree as it stands, decided against the baselines captured before the
+    stage's original turn — the stage baseline and the tree signature, which
+    first-seen-wins keeps because the attempt and the entry are unchanged.
+    A retry routed from those checks builds its retry record and
+    guidance_in_force from the recorded conditional-artifact answer rather
+    than from a fresh snapshot. From the recorded check on, the run records
+    exactly what a run whose check ran the first time records, the stage's
+    completion once among it.
+
+    How long the record lasts. It is removed, with a save, as soon as the
+    check it names returns an answer on a re-run, before the run acts on
+    that answer, and whenever a resume re-enters the stage instead. So a
+    crash while the check is still running resumes as a re-run again, and a
+    crash or stop after it has answered resumes as it would today. A run
+    carrying the record invokes no agent before one of those removals, so
+    no stop of another kind can carry a stale record. If the check still
+    cannot run, the run stops again at the same check and the record is
+    written afresh.
+
+    The guard. unchanged_since_escalation does not refuse a run carrying
+    the record. That is decided at the call site in run_story, beside the
+    cost-ceiling and retry-ceiling exemptions, and from the record — never
+    from the escalation's reason text.
+
+    The escalation summary. For a stop carrying the record, the Recommended
+    Investigation section says that the stage's work is kept and will not
+    be redone; that resuming runs the check that could not run again, and
+    the checks after it, without invoking the agent; that this resume is not
+    refused for nothing having changed; to fix what the Reason section names
+    first; that the retry count and spending allowance stay where they are;
+    and that committing on the branch, changing the story, or naming a stage
+    with --stage re-enters the stage instead, which restores the allowance.
+    It still names the resume command and --stage and says when a resume is
+    refused. Status, Reason, Where Execution Stopped and Where to Look are
+    unchanged, with Reason still immediately after Status, and every other
+    escalation's summary is unchanged.
+
+    Because the re-run restores no allowance, a check that runs on it and
+    fails with the retries already spent stops the run again; that stop's
+    resume is already exempt from the guard through the retry ceiling, and
+    it re-enters with the allowance restored.
+
+    What the change could break, answered before the tasks were written.
+
+    A second implementation: nothing is copied. The decision reuses the
+    guard's digest comparison, the decision and the guard share one branch
+    comparison rather than the decision writing a second, and the
+    announcement goes through _resumed, the one emitter of the resumed
+    kind. The plan accepts one small likeness: the re-run sets the status
+    back to running, saves and announces itself as resume_from_capacity
+    does, without calling it, because that function's set-aside move must
+    not happen here. In the validation machinery, the new tests build their
+    targets, harnesses and workflows with tests/conftest.py's builders
+    (workflow_stage, build_workflow, materialize_workflow) and the recording
+    fake-runner pattern the resume tests already use, and force each stop
+    through configuration or the check's existing seam rather than through a
+    new helper. The search covered orchestration/, scripts/ and that
+    machinery: tests/conftest.py, tests/test_resume_guard.py,
+    tests/test_capacity_pause.py, tests/test_escalation_summary.py and the
+    resumable-run fixture in tests/test_suite_run_shadow.py.
+
+    Another path doing the same job: the paused resume (resume_from_capacity,
+    and the in-process wait) continues a run in place, and the re-run matches
+    it in what it does not do and differs in not setting inspection records
+    aside; the crash resume re-enters, and a crash during a re-run now
+    resumes as a re-run while the recorded check has not answered; --stage
+    keeps meaning re-entry; and the guard's branch comparison and the new
+    decision move together because they are one comparison. Looked for in
+    the sweep's places, and beyond them in README.md, plugin/, templates/,
+    hooks/ and the installed l5-run, which is the main checkout's own script
+    rather than a copy.
+
+    Still right the second time through: a still-broken environment stops
+    the run again at the same check, writing the same record and spending
+    only that check's time; a crash before the check answers resumes as a
+    re-run again, and a crash after it resumes as today; a later stop of any
+    other kind never carries a stale record; because no earlier check is
+    asked again, the revert check's kept copies of undone edits are never
+    overwritten and the verifier's verdict is never recorded twice; and the
+    record is gone once its check answers, so a later attempt's verdict is
+    unaffected.
+
+    Whether the validation can fail if the change is wrong: the new tests
+    use a recording runner, so a resume that invoked the stage's agent shows
+    that stage among its calls, as the constructed run made while planning
+    did; records are compared with a control run whose check ran the first
+    time; restoring the guard's refusal for a record-carrying run makes the
+    resume after an environment-only fix refused; and restoring the
+    parent-only branch comparison makes the amended-tip resume re-run.
+
+    A value absent or unreadable: an old state file has no record and
+    resumes as today; no escalation commit, an unreadable tip or history of
+    moves, or a tree that cannot be read makes the resume re-enter; so does
+    a recorded check the loaded workflow no longer declares on that stage;
+    and in each case the developer is told why, in the resume's announcement
+    on the console and in events.log.
+
+    Written statements this makes untrue: scripts/l5-run's account of how
+    the resumes differ; in the coordinator, _resumed's statement that two
+    paths reach a resume, run_story's comments on both resume passes, the
+    call-site comment listing the guard's exemptions,
+    unchanged_since_escalation's docstring and branch-comparison comment,
+    the RunState comments on resume_count and entry_cost_usd, and
+    _recommended_investigation_section; orchestration/run_status.py's
+    comment that a resume restores the run's attempt allowance by zeroing
+    the counters; the entry description in schemas/cost-record.schema.json;
+    and .harness/docs/ARCHITECTURE.md's account of resuming, the guard's
+    exemptions, the escalation summary, the pause section's comparison with
+    the other resumes, the resume tables, the revert check's no-decision
+    paragraph and the cost-ceiling exemption. README.md's Pausing and
+    resuming paragraph stays true and gains a sentence. Looked for in the
+    sweep's places, and beyond them in README.md, plugin/, templates/ and
+    hooks/.
+
+    Every question above found something.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) At each stop where a check after a stage could not run — the output schema check when the list of brief kinds cannot be loaded, the revert check reaching no decision, the suite census not taken where census_command is configured, a declared suite run that could not run, and the clean-clone check that could not run — record on a defaulted RunState field which check it was, the stage it follows, and which of the stage's conditional artifacts its turn wrote, so that the save _escalate makes carries it.
+  - (implementer) Replace the branch comparison in unchanged_since_escalation with one that establishes the tip is the commit the escalation made on top of state.escalation_commit and that nothing outside coordinator_written_prefixes differs from it, counting what cannot be established as changed; use that one comparison in the guard and in the resume decision, and keep the guard to exactly three comparisons.
+  - (implementer) In the first pass of run_story's resume decisions, decide for a run carrying the record whether it re-runs the stage's checks (no --stage, the story digest unchanged, the branch exactly as the stop left it, the recorded check still declared on that stage) or is re-entered; exempt a run carrying the record from the unchanged guard at the call site, beside the cost-ceiling and retry-ceiling exemptions, reading the record and never the reason text; and apply the attempt and entry collision refusals only to a re-entry.
+  - (implementer) In the second pass, continue a re-run in place without calling resume_from_capacity — archive nothing, open no entry, reset no counter or allowance, set an escalated status back to running and save it — and announce it through _resumed with a note saying it re-runs the recorded check and why; give a record-carrying re-entry a note saying why it re-enters, remove the record on re-entry, and leave the announcement of a resume carrying no record exactly as it is.
+  - (implementer) Make the stage loop's first iteration after a re-run take no turn — no inspection call, run-ceiling comparison, prompt, runner call, stage-started event or stage clock — and start at the recorded check, so no check before it is asked again; build any retry it routes from the recorded conditional-artifact answer; and remove the record, with a save, as soon as the recorded check returns an answer, before the run acts on it.
+  - (implementer) Give _recommended_investigation_section the could-not-run form the description sets out, chosen from the record, leaving every other escalation's summary and the Status, Reason, Where Execution Stopped and Where to Look sections unchanged.
+  - (implementer) Correct the statements the change makes untrue — in orchestration/story_coordinator.py the docstrings and comments of _resumed, run_story's resume passes, the guard's call site, unchanged_since_escalation and the RunState fields resume_count and entry_cost_usd; scripts/l5-run's description of the resumes; the comment in orchestration/run_status.py that a resume zeroes the counters; and the entry description in schemas/cost-record.schema.json — and add a sentence on the new resume to README.md's Pausing and resuming paragraph.
+  - (tester) Write tests/test_a_check_that_could_not_run_is_run_again_on_resume.py holding each criterion below, with controls, built from tests/conftest.py's builders and the recording fake-runner pattern the resume tests use, forcing each stop through configuration or the check's existing seam; and adapt the existing tests the deliberate change breaks — the branch-comparison and exemption anchors in tests/test_resume_guard.py and tests/test_a_run_stands_on_its_branch_first.py, the escalation-summary shapes, allowance test and paragraph anchor in tests/test_escalation_summary.py, and the RunState field pin in tests/test_coordinator_contract.py, rewritten to read the fields RunState declares rather than extended — without weakening any.
+  - (documenter) Bring .harness/docs/ARCHITECTURE.md in line: its account of resuming a run, the guard's exemptions and branch comparison, the escalation summary, the pause section's comparison of a paused resume with the others, the resume tables' rows for an escalated run with nothing changed, the revert check's no-decision paragraph, the cost-ceiling exemption, and any other statement the change makes untrue.
+
+acceptance_criteria:
+  - A run that stops because a check after a stage could not run records on its saved state which check it was and the stage it follows; a check that ran and failed, and every other kind of stop, records none.
+  - Resumed with no --stage, with the story artifact and the branch exactly as the stop left them, such a run invokes no agent for that stage before the recorded check runs again, and for the verifier makes no inspection call.
+  - On that resume no check before the recorded one is asked again, and nothing those checks did or recorded is done or recorded again: copies the revert check kept of edits it undid are unchanged, and the verification count, the verification iteration files, the passing-verdict event and the accounting of the verdict's findings are those of the same run whose check could run the first time.
+  - The recorded check and every check after it run against the tree as it stands. Where the recorded check now passes, the run reaches the same end as the same run whose check passed the first time — the same stages after it, the same final status and the same records from that check on; where it runs and fails, the run takes the retry or routing that run would, and a retry it routes carries the guidance the stage's turn wrote.
+  - Where the check still cannot run, the run stops again at the same check and stage with the record written again, and that resume invoked no agent.
+  - The re-run continues the run: its retry count, verification count, entry index and spending allowance are what they were at the stop, no attempt is archived and no entry is opened, and it records no start of the stage and no observation of the stage's duration.
+  - A resume whose story artifact changed, whose branch moved — a new commit, the holding commit amended, or the holding commit reset and committed again — or which names a stage with --stage re-enters the stage, invoking its agent, archiving the attempt and restoring the allowance as a re-entry does today, and carries no record afterwards; where whether the branch moved cannot be established, the resume re-enters.
+  - For a run carrying the record, the line announcing the resume says whether it re-runs the checks or re-enters the stage, and why; a resume of a run carrying no record announces itself exactly as today.
+  - A run carrying the record is not refused by the nothing-has-changed guard however little has changed, and that exemption is decided from the record rather than from the escalation's reason text; every run not carrying one is refused or admitted exactly as today, except that an amended or recommitted holding commit now counts as a change.
+  - A crash during the re-run before the recorded check has answered resumes as a re-run again; once it has answered, the saved state carries no record, so a later crash or stop resumes as it would today.
+  - The escalation summary of a stop carrying the record says that the stage's work is kept and only its checks will run again, that this resume is not refused for nothing having changed, to fix what the Reason section names first, that the retry count and spending allowance stay where they are, and how to re-enter the stage instead, and it still names the resume command and --stage; every other summary, and this one's Status, Reason, Where Execution Stopped and Where to Look sections, are unchanged.
+  - A state file written before the record existed loads and resumes exactly as today.
+  - The written statements of how resuming works — scripts/l5-run's description, the coordinator's comments and docstrings, the status reader's comment, the cost record's entry description, README.md and .harness/docs/ARCHITECTURE.md — describe each kind of resume as it now behaves.
+
+technical_plan:
+  implementation_steps:
+    - Add the defaulted RunState field, and set it at each stop where a check after a stage could not run, before _escalate is called, with the conditional-artifact answer taken from the in-memory snapshot.
+    - Write the shared branch comparison and use it as unchanged_since_escalation's branch leg.
+    - Add the re-run decision to the first pass of resume decisions, the guard exemption at its call site, and the restriction of the collision refusals to a re-entry.
+    - Add the re-run branch to the second pass beside the paused and re-entry branches, with _resumed's notes.
+    - Make the loop's first iteration after a re-run take no turn and start at the recorded check, reading the recorded conditional-artifact answer and removing the record when that check answers.
+    - Write the summary's could-not-run form, then correct the statements the sweep found, then write and adapt the validation, then update the architecture document.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The record and the stops that write it, the resume decision and both resume passes, the shared branch comparison, the loop's first iteration after a re-run, the guard exemption, the summary's could-not-run form, and the comments and docstrings the change makes untrue.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Its description of how the resumes differ.
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: The comment saying a resume restores the attempt allowance by zeroing the counters.
+    - file: schemas/cost-record.schema.json
+      stage: implementer
+      reason: The entry description, which says the entry index is one after the first resume.
+    - file: README.md
+      stage: implementer
+      reason: A sentence on the new resume in the Pausing and resuming paragraph.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The resume, guard, escalation-summary, pause, resume-table, revert-check and cost-ceiling passages.
+    - file: tests/test_a_check_that_could_not_run_is_run_again_on_resume.py
+      stage: tester
+      reason: New module holding the behaviour for each stop, with controls.
+    - file: tests/test_resume_guard.py
+      stage: tester
+      reason: The exemption and branch-comparison anchors and the guard tests the corrected comparison affects.
+    - file: tests/test_a_run_stands_on_its_branch_first.py
+      stage: tester
+      reason: The mutant anchor on the branch comparison's text.
+    - file: tests/test_coordinator_contract.py
+      stage: tester
+      reason: The RunState field pin, rewritten to read the fields RunState declares, and the investigation contract for the could-not-run form.
+    - file: tests/test_escalation_summary.py
+      stage: tester
+      reason: The could-not-run shape, the allowance test and the paragraph anchor.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/run_status.py
+    - scripts/l5-run
+    - schemas/cost-record.schema.json
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - workflows/ (which checks each stage declares, and the order they run in, are what the record names and where a re-run starts; this story changes how a stop is resumed, not what a stage is checked by)
+    - prompts/ (what the stage prompts say about a resumed run stays true of a re-entry, and a re-run invokes no agent, so it reads no prompt)
+    - orchestration/story_picker.py (it offers a stopped or paused run for resuming by the status state.json records, which a re-run sets back to running exactly as a re-entry does)
+    - the reason text of each stop where a check after a stage could not run, in orchestration/story_coordinator.py (it is what the summary's Reason section shows and what the developer is told to fix first; resume decisions read the new record and never this text)
+    - resume_from_capacity and the paused resume path in orchestration/story_coordinator.py (a paused run keeps continuing exactly as now, setting aside an interrupted inspection's records where it does today; the re-run must not route through it, because that move would discard an inspection that finished)
+
+verification_requirements:
+  - The whole suite passes under the configured test command, the new module included.
+  - Constructed runs for the clean-clone check and for a stage's declared suite run show the stop recording which check and stage, a resume let through after a fix to the environment alone with no change to story, code or harness, no agent invoked on that resume, the run completing, and its verdict records matching those of a control run whose check ran the first time.
+  - The record is shown written for the schema-list, revert-check and census stops as well, each beside a control where the check ran.
+  - A new commit, an amended holding commit and a holding commit reset and recommitted are each shown to make the resume re-enter, and the guard is shown no longer to refuse an amended holding commit as unchanged.
+  - A crash before the recorded check answers is shown to resume as a re-run, and the saved state is shown to carry no record once that check has answered.
+  - The could-not-run summary is shown to say what its criterion requires, and every other escalation's summary is shown unchanged.
+  - Every other kind of stop resumes exactly as before: the existing resume, guard, pause and escalation-summary tests pass, adapted only where they hold the branch comparison's or the summary's old form or a typed copy of RunState's fields.
+  - Each behavioural criterion is held by a test that fails when that behaviour is reverted; no assertion is weakened or skipped, and the RunState field pin reads the fields RunState declares rather than gaining a typed line for the new one.
+
+constraints:
+  - No new event kind; the resume is announced through the existing resumed kind, by _resumed's note.
+  - No flag, environment variable or configuration key forces or skips the re-run; --stage is the only override, and it re-enters the stage, agent and all.
+  - The coordinator stays deterministic; the decision reads state.json, the story artifact and git, makes no model call, and the path taken and why are written to events.log.
+  - unchanged_since_escalation keeps exactly three comparisons, and the existing exemptions for a spent self-route budget, the retry ceiling and a cost ceiling stay as they are.
+  - Every kind of stop other than a check that could not run, and every check that ran and failed, resumes and routes exactly as today.
+  - The paused resume and the in-process wait are unchanged.
+  - No test holds a declared value to a typed copy; a copy the change breaks is rewritten to read its declaration.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-19 11:56:21
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 467
+brief_label: #467

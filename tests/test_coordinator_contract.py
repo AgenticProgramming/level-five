@@ -25,6 +25,7 @@ import json
 import re
 import shutil
 import subprocess
+import typing
 from datetime import datetime
 from pathlib import Path
 
@@ -135,108 +136,39 @@ def required_artifacts(workflow: dict = WORKFLOW) -> set[str]:
     return names
 
 
+def declared_state_types() -> dict[str, type]:
+    """The type each field of `RunState` declares, read off the dataclass.
+
+    The annotations are resolved rather than read as text, and a parametrised
+    one — `list[str]` — is reduced to the container it parametrises, which is
+    the type `isinstance` can check and the one JSON reads back. What each
+    field means is said once, beside its declaration in `RunState`.
+
+    This used to be a table typed out here, one entry per field, which every
+    story adding a field had to extend before the contract would hold again —
+    a typed copy of what the dataclass declares, red with nothing broken. Read
+    off the declaration, a field added to `RunState` is held to the type it is
+    declared with, and to being written, from the moment it exists.
+    """
+    hints = typing.get_type_hints(story_coordinator.RunState)
+    return {
+        field.name: typing.get_origin(hints[field.name]) or hints[field.name]
+        for field in dataclasses.fields(story_coordinator.RunState)
+    }
+
+
 def state_contract_problems(state: dict) -> list[str]:
     """Violations of `state.json`'s contract, one string each.
 
-    The field set is read from `RunState` rather than typed out, so this
-    cannot silently disagree with the definition it describes: adding,
-    removing or renaming a field of the dataclass without the coordinator
-    writing it — or the reverse — is a violation.
+    The field set and each field's type are read from `RunState` rather than
+    typed out, so this cannot silently disagree with the definition it
+    describes: adding, removing or renaming a field of the dataclass without
+    the coordinator writing it — or the reverse — is a violation, and so is a
+    value of a type other than the one its field declares.
     """
-    expected_types = {
-        "story_id": str,
-        "branch": str,
-        "status": str,
-        "current_stage": str,
-        "retry_count": int,
-        "verification_iterations": int,
-        "artifacts": list,
-        # story-020's resume fields. Each defaults to empty, which is what a
-        # state file written before this story loads as and what every reader
-        # treats as "not established".
-        "story_digest": str,
-        "escalation_commit": str,
-        "harness_revision": str,
-        # story-036's self-route budget counter. Defaulted like the fields
-        # above, so a state file written before this story loads with a zero
-        # count, which is what "no self-route has occurred" means. It is the
-        # live count for the current stage only; how many self-routes a run
-        # took is read from the history.
-        "self_route_count": int,
-        # story-108's bookkeeping subset of the count above: how many of the
-        # current stage entry's re-entries were taken because a required
-        # artifact was missing or stale rather than because the work or the
-        # judgement of it failed. Defaulted like the fields above, so a state
-        # file written before this story loads with a zero, which is also what
-        # a stage whose workflow declares no bookkeeping budget carries however
-        # it re-enters. It is a subset and never a second total: the failure
-        # budget is spent by the difference between the two, so a reader of
-        # state.json can say both how many times the stage has run and how many
-        # of those were bookkeeping.
-        "bookkeeping_self_route_count": int,
-        # story-050's guidance in force: the entries of the retry guidance
-        # directing the attempt now running, recorded so the check on the
-        # next verdict reads state rather than retry-history.json or the
-        # attempts/ archive. Defaulted like the fields above, and empty means
-        # no guidance is in force.
-        "guidance_in_force": list,
-        # story-055's correction-pass counter: how many correction passes this
-        # run has taken, bounded by the budget the workflow declares.
-        # Defaulted like the fields above, and zero means none has been taken.
-        # Unlike self_route_count it is cumulative over the run, because the
-        # bound is one pass per run and that bound is what makes the mechanism
-        # terminate.
-        "correction_pass_count": int,
-        # story-155's repair-pass counter: how many repair passes this run has
-        # taken, bounded by the budget the verifier stage declares. Defaulted
-        # like the fields above, and zero means none has been taken. Cumulative
-        # over the run for the reason correction_pass_count is, and saved with
-        # the state so a resumed run cannot spend the pass again.
-        "repair_pass_count": int,
-        # story-062's entry index: which entry of the run is now executing,
-        # zero for the first and one higher after each resume. Defaulted like
-        # the fields above, so a state file written before it existed reads as
-        # the first entry. It is what namespaces the counter-keyed artifacts an
-        # entry leaves behind, which is what lets a resume zero retry_count and
-        # verification_iterations without writing over an earlier entry's
-        # evidence.
-        "resume_count": int,
-        # story-063's live cost allowance: what the current entry of the run
-        # has spent, which is what the run ceiling is compared against.
-        # Defaulted like the fields above, so a state file written before it
-        # existed loads as having spent nothing. It is the *allowance*, not the
-        # record: it is entry-scoped and a resume zeroes it, while cost.json
-        # accounts for the whole run and is never reset.
-        "entry_cost_usd": float,
-        # story-063's budget-stop flag: whether the run stopped on a cost
-        # ceiling. Defaulted like the fields above, and false means it stopped
-        # for some other reason or has not stopped. It is what exempts such a
-        # run from the unchanged-since-escalation guard, which would otherwise
-        # refuse the resume the ceiling exists to allow.
-        "stopped_on_cost": bool,
-        # story-069's record of what the run loaded: the name of the workflow
-        # definition this run is executing. Defaulted like the fields above, so
-        # a state file written before it existed reads as no recorded workflow.
-        # It is what makes a resume load the definition the run was executing
-        # rather than resolving the choice again against a story artifact that
-        # may since have been amended to name another.
-        "workflow": str,
-        # story-085's outstanding declared suite failure: the stage, attempt,
-        # try, recorded scope, exit code and retained paths of a red declared
-        # suite run no later green run has shadowed. Defaulted like the fields
-        # above, so a state file written before it existed reads as no failure
-        # outstanding. It is cleared only by a passing declared suite run whose
-        # recorded scope is a subset of the failure's, and a resume leaves it
-        # alone — it is evidence that a failure is unrepaired, not an allowance.
-        "unshadowed_suite_failure": dict,
-    }
-    declared = {f.name for f in dataclasses.fields(story_coordinator.RunState)}
+    expected_types = declared_state_types()
+    declared = set(expected_types)
     problems = []
-    if declared != set(expected_types):
-        problems.append(
-            f"RunState declares {sorted(declared)}, this contract pins types for "
-            f"{sorted(expected_types)}"
-        )
     if set(state) != declared:
         problems.append(
             f"state.json holds {sorted(state)}, RunState declares {sorted(declared)}"
@@ -654,6 +586,24 @@ def test_the_state_field_set_is_read_from_the_dataclass_not_typed_out():
     )
 
 
+def test_each_field_is_held_to_the_type_its_declaration_names(completed_run):
+    """The types are read off `RunState` as well as the names, and they bite.
+
+    In the state a real run wrote, each declared field in turn is given a value
+    of a type its declaration does not name, and the contract reports that
+    field by name. The control is the untouched state, which it does not — so
+    each report is the type reading working rather than a state the contract
+    rejects whatever it holds.
+    """
+    state = read_state(completed_run)
+    assert state_contract_problems(state) == []                     # control
+    for name, declared in declared_state_types().items():
+        wrong = {} if declared is list else []
+        problems = state_contract_problems({**state, name: wrong})
+        assert any(problem.startswith(f"{name}:") for problem in problems), (
+            name, problems)
+
+
 def test_a_completed_run_ends_completed(completed_run):
     """The pinned ending statuses are the ones runs actually reach."""
     assert read_state(completed_run)["status"] == "completed"
@@ -884,6 +834,36 @@ def test_the_summary_assertion_fails_when_a_section_reports_a_count_not_the_find
         **expected,
     )
     assert any("is not rendered" in problem for problem in problems), problems
+
+
+def test_a_stop_whose_check_could_not_run_holds_the_same_contract(escalated_run):
+    """Since story-250 a stop that recorded a check it could not run renders
+    its Recommended Investigation in a form of its own, chosen from that
+    record. Composed from a real escalated run's directory and state with the
+    record added, the summary still holds every part the contract states — the
+    resume command, `--stage`, and when a resume is refused among them.
+
+    The control is the same composition without the record, whose
+    investigation differs: so the parts held above are held by the
+    could-not-run form, rather than by the section every other stop gets.
+    """
+    state = story_coordinator.RunState(**read_state(escalated_run))
+    reason = story_coordinator.escalation_reason(escalated_run)
+    plain = story_coordinator.escalation_summary(escalated_run, state, reason)
+    story_coordinator.record_unrun_check(
+        state, story_coordinator.UNRUN_CLEAN_CLONE, state.current_stage, [])
+
+    text = story_coordinator.escalation_summary(escalated_run, state, reason)
+
+    assert escalation_summary_problems(
+        text,
+        story_id=state.story_id,
+        stage=state.current_stage,
+        retry_count=state.retry_count,
+        **summary_expectations(escalated_run),
+    ) == []
+    assert section_of(text, "Recommended Investigation") \
+        != section_of(plain, "Recommended Investigation")            # control
 
 
 # --------------------------------------------------------------------------
