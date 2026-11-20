@@ -136,10 +136,15 @@ VIOLATIONS = {
           'log.write(f"[{stamp}] :: {message}\\n")')],
         ("test_every_events_log_line_matches_the_frozen_format",),
     ),
+    # The contract reads RunState's fields rather than a typed copy of them, so
+    # a well-formed field added to the dataclass is written and held, and is
+    # no violation at all. What it still catches is a field added that
+    # state.json does not carry as declared: here one whose default is not of
+    # the type it declares, the mistake a dataclass itself never reports.
     "a field added to RunState": (
         [("    artifacts: list[str] = field(default_factory=list)",
           "    artifacts: list[str] = field(default_factory=list)\n"
-          '    mood: str = "hopeful"')],
+          "    mood: int = None")],
         ("test_state_json_holds_the_fields_run_state_declares",),
     ),
     "a field written to state.json that RunState does not declare": (

@@ -143,8 +143,10 @@ class RunState:
     #: and each re-entry opens an entry whose counter-keyed artifacts are kept
     #: under their own directory, so retry_count and verification_iterations
     #: can be reset without an earlier entry's evidence being written over.
-    #: Defaulted like every field beside it, so a state file written before it
-    #: existed still loads and reads as the first entry.
+    #: A paused run's resume and a re-run of a check that could not run open
+    #: no entry: both continue the entry they stopped in, so this does not
+    #: move for either. Defaulted like every field beside it, so a state file
+    #: written before it existed still loads and reads as the first entry.
     resume_count: int = 0
     #: What the current entry's stage invocations have spent, in US dollars,
     #: summed from what each one reported — not everything the entry spent: an
@@ -153,10 +155,13 @@ class RunState:
     #: spent money the entry's recorded spend is higher than this figure. This
     #: is the *live allowance*: it is
     #: what the run ceiling is compared against, so it is policy rather than
-    #: accounting, and a resume zeroes it exactly as it zeroes the other live
-    #: counters — a human typing l5-run is the authorization to spend another
-    #: allowance. What the run cost is the record's question, and cost.json
-    #: answers it across every entry; one name does not serve both. One number
+    #: accounting, and a resume that re-enters the run zeroes it exactly as it
+    #: zeroes the other live counters — a human typing l5-run is the
+    #: authorization to spend another allowance. A resume that continues the
+    #: run in place — a paused run's, or a re-run of a check that could not
+    #: run — leaves it where it stood. What the run cost is the record's
+    #: question, and cost.json answers it across every entry; one name does
+    #: not serve both. One number
     #: rather than one per stage, because the run ceiling is the only
     #: cumulative comparison the harness makes and no per-stage total is
     #: accumulated anywhere. Defaulted, so a state file written before it
@@ -200,6 +205,26 @@ class RunState:
     #: field above, so a state file written before it existed loads and reads
     #: as no failure outstanding.
     unshadowed_suite_failure: dict = field(default_factory=dict)
+    #: The check after a stage that could not run, when that is why the run
+    #: stopped: which check it was, the stage whose work it was checking, and
+    #: which of that stage's conditional artifacts the stage's turn wrote —
+    #: the one answer the pre-turn snapshot gave, which exists only in memory
+    #: and is made of file times a fresh checkout rewrites. Written onto the
+    #: state at the stop, in the save `_escalate` makes, by
+    #: `record_unrun_check`. A resume of a run carrying it re-runs that check
+    #: and the ones after it without invoking the stage's agent, where the
+    #: story and the branch are exactly as the stop left it, and is not put to
+    #: the nothing-has-changed guard; otherwise it re-enters the stage and the
+    #: record is removed. On a re-run it is removed, with a save, as soon as
+    #: the check it names answers — including where that check finds nothing
+    #: to decide — and in every other way the re-run's first iteration can end
+    #: without it answering: before the loop enters another stage or re-runs
+    #: this one, when the loop ends, and in any stop but that check failing to
+    #: run again, which writes it afresh. A check that ran and failed writes
+    #: none.
+    #: Defaulted, so a state file written before it existed loads as carrying
+    #: none and resumes exactly as it always did.
+    unrun_check: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2678,8 +2703,18 @@ def dirty_paths(target_root: Path) -> list[str]:
     result = _git(target_root, "status", "--porcelain")
     if result.returncode != 0:
         return []
+    return porcelain_paths(result.stdout)
+
+
+def porcelain_paths(porcelain: str) -> list[str]:
+    """The paths `git status --porcelain` output names, sorted and distinct.
+
+    The one reading of that output, shared by the clean-tree pre-flight and
+    the comparison that decides whether a story branch is as its escalation
+    left it, so the two cannot disagree about which paths a status names.
+    """
     paths = []
-    for line in result.stdout.splitlines():
+    for line in porcelain.splitlines():
         entry = line[3:]
         # A rename is reported as "old -> new"; the new path is the one a
         # developer would look for, and the old one no longer exists.
@@ -12147,9 +12182,19 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     """Where to start, composed from facts already in hand.
 
     Every conditional here is over something recorded — which artifacts are on
-    disk, and whether the escalation made a commit — never over the escalation
+    disk, whether the escalation made a commit, and whether the stop recorded
+    a check after a stage that could not run — never over the escalation
     reason's text. The coordinator renders what it knows; it does not classify
-    why the run stopped.
+    why the run stopped. A stop carrying that record gets the could-not-run
+    form: the stage's work is kept, resuming runs the check again without the
+    stage's agent and is not refused for nothing having changed, the retry
+    count and spending allowance stay where they are, and committing, changing
+    the story or naming a stage re-enters the stage instead. It ends with the
+    split every summary ends with, naming its own kind of stop between that
+    split's two sentences as one more that resumes with nothing changed; and
+    where this stop committed nothing, it says first that the resume compares
+    the branch against the last escalation commit the run made, and that a run
+    none of whose stops has committed re-enters the stage.
     """
     # The summary itself is left off the list it renders. It exists on a
     # re-escalation and not on a first one, and a report naming itself as
@@ -12177,16 +12222,31 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     # branches on the reason's text. The total comes from the record and the
     # entry index rather than from retry_count, which this story made
     # entry-scoped.
-    blocks.append(
-        f"This run has taken {accumulated_attempts(run_dir, state)} attempt(s) "
-        f"in all, across {state.resume_count + 1} entry(s) of it. Resuming "
-        f"opens another entry and restores the run's attempt allowance: the "
-        f"retry count goes back to zero, so a failing verdict after the resume "
-        f"takes a retry rather than stopping the run again at the ceiling. "
-        f"Nothing already taken is discarded — the run's records account for "
-        f"every attempt on both sides of a resume, and each earlier entry's "
-        f"artifacts move under resumes/resume-K/."
-    )
+    # A stop because a check after a stage could not run is the one whose
+    # resume does not restore the allowance, so it says so in its own form,
+    # chosen from the record and never from the reason's text; every other
+    # escalation's section is exactly what it was.
+    unrun = state.unrun_check
+    if unrun:
+        blocks.append(
+            f"This run has taken {accumulated_attempts(run_dir, state)} "
+            f"attempt(s) in all, across {state.resume_count + 1} entry(s) of "
+            f"it. Resuming this stop does not restore the run's attempt "
+            f"allowance: the retry count and the spending allowance stay where "
+            f"they are, because the resume continues this entry rather than "
+            f"opening another."
+        )
+    else:
+        blocks.append(
+            f"This run has taken {accumulated_attempts(run_dir, state)} attempt(s) "
+            f"in all, across {state.resume_count + 1} entry(s) of it. Resuming "
+            f"opens another entry and restores the run's attempt allowance: the "
+            f"retry count goes back to zero, so a failing verdict after the resume "
+            f"takes a retry rather than stopping the run again at the ceiling. "
+            f"Nothing already taken is discarded — the run's records account for "
+            f"every attempt on both sides of a resume, and each earlier entry's "
+            f"artifacts move under resumes/resume-K/."
+        )
     # What the run cost, on the same terms as the attempts above: a fact every
     # escalation has, read off the record rather than off the entry-scoped
     # allowance, and stated without branching on the escalation's reason. The
@@ -12199,26 +12259,111 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
         f"cost.json records it, inspections included; "
         f"{format_usd(state.entry_cost_usd)} of that is what the current "
         f"entry's stage invocations spent, which is the figure a run ceiling "
-        f"is compared against and which resuming returns to zero. What an "
-        f"inspection spent is recorded there too and never counts toward that "
-        f"figure."
+        f"is compared against and which "
+        + (
+            "resuming this stop leaves where it is. "
+            if unrun
+            else "resuming returns to zero. "
+        )
+        + f"What an inspection spent is recorded there too and never counts "
+        f"toward that figure."
     )
     # The rule for every escalation, stated without branching on this one's
     # reason: which stops resume as they stand is decided at the guard's call
     # site in run_story from the recorded counters and the loaded rules, and
     # this block says the same split so the developer is not sent to change
-    # something the resume itself is about to restore.
+    # something the resume itself is about to restore. The could-not-run form
+    # also names its own kind of stop inside that split, since the call site
+    # exempts it from the same guard.
+    if unrun:
+        words = unrun_check_words(unrun.get(UNRUN_CHECK, ""))
+        stage_name = unrun.get(UNRUN_STAGE, state.current_stage)
+        # The escalation commit on the state is this stop's own answer while
+        # the summary is composed: _escalate assigns it before composing and
+        # saves it only when non-empty, so an empty one here means this stop
+        # committed nothing and the saved state still holds whatever earlier
+        # stop of the run did commit — which is what the resume compares
+        # against.
+        committed_nothing = (
+            "" if state.escalation_commit else UNRUN_STOP_COMMITTED_NOTHING + " "
+        )
+        blocks.append(
+            f"The {stage_name} stage finished its work and nothing about that "
+            f"work was judged: the run stopped because {words} could not run. "
+            f"That work is kept and will not be redone. Fix what the Reason "
+            f"section names first. Then `{resume_command(state.story_id)}` runs "
+            f"{words} again, and the checks after it, on the work as it stands, "
+            f"without invoking the {stage_name} stage's agent, and this resume "
+            f"is not refused for nothing having changed. Committing on branch "
+            f"{state.branch}, changing the story artifact, or naming a stage "
+            f"with `--stage <stage>` re-enters the stage instead, which takes "
+            f"its turn again and restores the allowance. "
+            + committed_nothing
+            + _which_stops_resume_unchanged(UNRUN_STOP_RESUMES_UNCHANGED)
+        )
+        return "\n\n".join(blocks)
     blocks.append(
         f"`{resume_command(state.story_id)}` resumes this run at the stage it stopped "
         f"at ({state.current_stage}); `--stage <stage>` overrides that and "
-        f"enters somewhere else. A run stopped because its retries were spent, "
-        f"its self-route budget was spent, or a cost ceiling was reached "
-        f"resumes with nothing changed, because the resume restores what "
-        f"stopped it. Every other escalation is refused while the story "
-        f"artifact, the branch and the harness are all unchanged, because it "
-        f"would reach the same point the same way."
+        f"enters somewhere else. "
+        + _which_stops_resume_unchanged()
     )
     return "\n\n".join(blocks)
+
+
+#: The sentence the could-not-run form of the Recommended Investigation section
+#: puts between the two sentences `_which_stops_resume_unchanged` returns, so
+#: that a stop because a check after its stage could not run is named among the
+#: stops that resume with nothing changed and is not covered by the sentence
+#: saying every other escalation is refused.
+UNRUN_STOP_RESUMES_UNCHANGED = (
+    "So does a run stopped, as this one was, because a check after its stage "
+    "could not run, since its resume runs that check again rather than the "
+    "stage."
+)
+
+#: What the could-not-run form adds where this stop committed nothing: the
+#: resume compares the branch against the last escalation commit an earlier
+#: stop of the run made, and a run none of whose stops has committed has none,
+#: so `decide_unrun_check_resume` re-enters it.
+UNRUN_STOP_COMMITTED_NOTHING = (
+    "This stop had nothing to commit, so the resume compares the branch "
+    "against the last escalation commit this run made; a run none of whose "
+    "stops has committed has none to compare against, and its resume "
+    "re-enters the stage instead."
+)
+
+
+def _which_stops_resume_unchanged(also: str = "") -> str:
+    """The split every summary states about resuming with nothing changed.
+
+    One composition both forms of the Recommended Investigation section end
+    with, so a stop recorded as a check that could not run tells the developer
+    the same thing about every other kind of stop that every other summary
+    does. It is the split the guard's call site in `run_story` makes: a spent
+    retry allowance, a spent self-route budget and a cost ceiling are exempt
+    because the resume restores what stopped them, and every other stop
+    carrying no record is refused while nothing has changed.
+
+    Called with no argument it returns exactly those two sentences, which is
+    what every summary but the could-not-run form ends with. Given `also`, it
+    puts that sentence between the two, so a form naming one more kind of stop
+    that resumes with nothing changed names it before the sentence saying
+    every other escalation is refused; the could-not-run form passes
+    `UNRUN_STOP_RESUMES_UNCHANGED`.
+    """
+    resumes = (
+        "A run stopped because its retries were spent, its self-route budget "
+        "was spent, or a cost ceiling was reached resumes with nothing "
+        "changed, because the resume restores what stopped it. "
+    )
+    refused = (
+        "Every other "
+        "escalation is refused while the story artifact, the branch and the "
+        "harness are all unchanged, because it would reach the same point the "
+        "same way."
+    )
+    return resumes + (f"{also} " if also else "") + refused
 
 
 def escalation_summary(run_dir: Path, state: RunState, reason: str) -> str:
@@ -12265,8 +12410,250 @@ def escalation_reason(run_dir: Path) -> str | None:
     return text.split("## Reason", 1)[1].split("##", 1)[0].strip() or None
 
 
+#: The checks after a stage whose failing to run at all is recorded on the
+#: state, so that resuming runs that check again rather than the stage. Each
+#: name is what the record carries. Beside it, the stage key whose declaration
+#: turns the check on — None for the output schema check, which every stage's
+#: artifacts are put to — and the words a resume and a summary name it by.
+UNRUN_OUTPUT_SCHEMA = "output-schema"
+UNRUN_REVERT_CHECK = "revert-check"
+UNRUN_SUITE_CENSUS = "suite-census"
+UNRUN_SUITE_RUN = "suite-run"
+UNRUN_CLEAN_CLONE = "clean-clone"
+UNRUN_CHECKS: dict[str, tuple[str | None, str]] = {
+    UNRUN_OUTPUT_SCHEMA: (
+        None,
+        "the output schema check, whose list of brief kinds could not be "
+        "loaded",
+    ),
+    UNRUN_REVERT_CHECK: ("revert_check", "the revert check"),
+    UNRUN_SUITE_CENSUS: ("suite_census", "the suite census"),
+    UNRUN_SUITE_RUN: ("suite_run", "the suite run the stage declares"),
+    UNRUN_CLEAN_CLONE: ("clean_clone", "the clean-clone check"),
+}
+#: The record's keys, spelled once so its writer and its readers agree.
+UNRUN_CHECK = "check"
+UNRUN_STAGE = "stage"
+UNRUN_CONDITIONAL_WRITTEN = "conditional_written"
+
+
+def record_unrun_check(
+    state: RunState, check: str, stage_name: str, written: list[str]
+) -> None:
+    """Record on the state that `check` could not run after `stage_name`.
+
+    Called at the stop, immediately before `_escalate`, so the save that
+    function makes carries it. `written` is which of the stage's conditional
+    artifacts its turn wrote, the answer a re-run builds a retry from in place
+    of a snapshot it cannot take again.
+    """
+    state.unrun_check = {
+        UNRUN_CHECK: check,
+        UNRUN_STAGE: stage_name,
+        UNRUN_CONDITIONAL_WRITTEN: sorted(written),
+    }
+
+
+def clear_unrun_check(run_dir: Path, state: RunState) -> None:
+    """Remove the record, with a save, and answer None for the caller's copy.
+
+    Called on a re-run as soon as the check the record names returns an
+    answer, before the run acts on it — so a crash while the check is still
+    running resumes as a re-run again, and one after it resumes as any run
+    does — and on a resume that re-enters the stage instead. A re-run whose
+    recorded check finds nothing to decide has its answer there too. Where the
+    re-run's first iteration ends without reaching the check at all, the loop
+    calls this before entering another stage or re-running this one, and once
+    more when the loop itself ends; a stop of another kind removes the record
+    in `_escalate`. So no agent is invoked, and no later stop is saved, while
+    a record the run has gone past is still on the state.
+    """
+    state.unrun_check = {}
+    save_state(run_dir, state)
+    return None
+
+
+def unrun_check_words(check: str) -> str:
+    """The words a recorded check is named by in a resume and a summary."""
+    return UNRUN_CHECKS.get(check, (None, f"the {check} check"))[1]
+
+
+def declares_unrun_check(stages: list[dict], stage_name: str, check: str) -> bool:
+    """Whether the loaded workflow still declares `check` on `stage_name`.
+
+    Read off the stage's own declaration, as the stage loop reads it, so a
+    definition that has since stopped declaring the check is told apart from
+    one that still does. The clean-clone check is asked of the judging stage
+    alone, because that is the only stage the loop runs it on.
+    """
+    stage = next((each for each in stages if each.get("name") == stage_name), None)
+    if stage is None or check not in UNRUN_CHECKS:
+        return False
+    key = UNRUN_CHECKS[check][0]
+    if key is None:
+        return True
+    if check == UNRUN_CLEAN_CLONE and stage_name != VERIFYING_STAGE:
+        return False
+    return bool((stage.get(key) or {}).get("result"))
+
+
+def branch_moved_since_escalation(
+    state: RunState, target_root: Path, config: dict | None = None
+) -> str:
+    """Why the story branch is not exactly as the escalation left it, or "".
+
+    The one comparison the nothing-has-changed guard and the decision to
+    re-run a check both make. It establishes that the branch tip is the very
+    commit the escalation made on top of `state.escalation_commit`, and that
+    nothing in the working tree outside the paths the coordinator itself
+    writes differs from that tip. Anything it cannot establish is answered as
+    a reason, never as sameness.
+
+    The tip's parent being the escalation commit is not enough: an amend of
+    the holding commit, or a reset followed by a new commit, keeps that
+    parent. So the branch's history of moves is read too: the escalation's
+    two commits are the branch's two latest moves, each a plain commit, and
+    the newest of them is the tip. An amend, a reset or any later commit adds
+    a move of its own, and a repository that keeps no such history cannot
+    establish the tip at all. The coordinator's own writes — the run
+    directory, the raw log and the cross-run history — are left out of the
+    working-tree comparison, because a re-run interrupted by a crash has
+    already written to them and must still be taken for the tree the stop
+    left.
+    """
+    if not state.escalation_commit:
+        return (
+            "the stop committed nothing, so there is no commit to compare the "
+            "branch against"
+        )
+    tip = _revision(target_root, state.branch)
+    if not tip:
+        return f"the tip of branch {state.branch} could not be read"
+    if _revision(target_root, f"{state.branch}~1") != state.escalation_commit:
+        return (
+            f"branch {state.branch} has moved: its tip no longer sits on the "
+            f"escalation commit {state.escalation_commit[:12]}"
+        )
+    moves = _git(
+        target_root, "log", "-g", "--max-count=2", "--format=%H%x00%gs",
+        f"refs/heads/{state.branch}",
+    )
+    entries = [
+        line.split("\x00", 1)
+        for line in (moves.stdout.splitlines() if moves.returncode == 0 else [])
+        if "\x00" in line
+    ]
+    if len(entries) < 2:
+        return (
+            f"branch {state.branch}'s history of moves could not be read, so it "
+            f"cannot be established that its tip is the commit the escalation "
+            f"made"
+        )
+    (newest, newest_move), (below, below_move) = entries[0], entries[1]
+    if not (
+        newest == tip
+        and below == state.escalation_commit
+        and newest_move.startswith("commit:")
+        and below_move.startswith("commit:")
+    ):
+        return (
+            f"branch {state.branch}'s tip is not the commit the escalation made "
+            f"on top of {state.escalation_commit[:12]}: the holding commit was "
+            f"amended, or reset and committed again"
+        )
+    status = _git(target_root, "status", "--porcelain")
+    if status.returncode != 0:
+        return "the working tree could not be read"
+    prefixes = coordinator_written_prefixes(config or {})
+    differing = [
+        path for path in porcelain_paths(status.stdout)
+        if not is_blocked(path, prefixes)
+    ]
+    if differing:
+        return (
+            f"the working tree differs from the tip of branch {state.branch}: "
+            + ", ".join(differing)
+        )
+    return ""
+
+
+@dataclass(frozen=True)
+class UnrunCheckResume:
+    """How a resume treats a run whose stop recorded a check that could not run.
+
+    `rerun` is whether the resume runs that check again without the stage's
+    turn; `note` is what the resumed line says about it, and is empty for a
+    run carrying no record, whose line is exactly what it always was.
+    """
+
+    rerun: bool
+    note: str
+
+
+def decide_unrun_check_resume(
+    state: RunState | None,
+    story_text: str,
+    target_root: Path,
+    stages: list[dict],
+    start_stage: str | None,
+    config: dict | None = None,
+) -> UnrunCheckResume:
+    """Re-run the recorded check, or re-enter the stage, and say why.
+
+    A run that is escalated, or running after a crash, and carries the record
+    for the stage it stopped at re-runs that stage's checks when no `--stage`
+    was given, the story artifact is byte for byte the one the run read, the
+    branch is exactly as the stop left it, and the loaded workflow still
+    declares the recorded check on that stage. Otherwise it is re-entered, and
+    the note says which condition sent it there or what could not be
+    established. Decided from `state.json`, the story artifact and git alone.
+    """
+    if state is None or not state.unrun_check:
+        return UnrunCheckResume(False, "")
+    if state.status not in ("escalated", "running"):
+        return UnrunCheckResume(False, "")
+    check = state.unrun_check.get(UNRUN_CHECK, "")
+    stage_name = state.unrun_check.get(UNRUN_STAGE, "")
+    words = unrun_check_words(check)
+    if stage_name != state.current_stage:
+        reason = (
+            f"the record names stage {stage_name}, not {state.current_stage}, "
+            f"where the run stopped"
+        )
+    elif start_stage is not None:
+        reason = f"--stage {start_stage} was given"
+    elif not state.story_digest:
+        reason = "the run recorded no digest of the story artifact to compare"
+    elif state.story_digest != story_digest(story_text):
+        reason = "the story artifact has changed since the stop"
+    elif not declares_unrun_check(stages, stage_name, check):
+        reason = (
+            f"the loaded workflow no longer declares {words} on {stage_name}"
+        )
+    else:
+        reason = branch_moved_since_escalation(state, target_root, config)
+    if reason:
+        return UnrunCheckResume(
+            False,
+            f"; re-entering {stage_name}, whose turn is taken again with its "
+            f"allowance restored, rather than re-running {words}, because "
+            f"{reason}",
+        )
+    return UnrunCheckResume(
+        True,
+        f"; re-running {words} and the checks after it on {stage_name}'s work "
+        f"as it stands, without invoking its agent, because that check could "
+        f"not run and the story and the branch are exactly as the run left "
+        f"them",
+    )
+
+
 def unchanged_since_escalation(
-    state: RunState, story_text: str, target_root: Path, harness_root: Path
+    state: RunState,
+    story_text: str,
+    target_root: Path,
+    harness_root: Path,
+    config: dict | None = None,
 ) -> list[str]:
     """Evidence that resuming would reach the same point the same way.
 
@@ -12289,7 +12676,16 @@ def unchanged_since_escalation(
     A run stopped at the retry ceiling and a run stopped on a cost ceiling are
     exempted on the same reasoning, but at the guard's call site in `run_story`
     rather than here, so this function's text and its three comparisons stay as
-    they are.
+    they are. So is a run carrying the record of a check that could not run,
+    decided there from the record and never from the escalation's reason: its
+    resume runs that check again rather than the stage, so nothing needs to
+    have changed for it to be useful.
+
+    The branch comparison is `branch_moved_since_escalation`, the one the
+    decision to re-run a check also makes: the tip must be the very commit the
+    escalation made on top of the escalation commit, so a holding commit
+    amended, or reset and committed again, counts as a change, and nothing
+    outside the paths the coordinator itself writes may differ from it.
 
     The third comparison has two forms, decided by whether the tree the run
     works in and the harness root are one working tree. The harness is read
@@ -12313,11 +12709,11 @@ def unchanged_since_escalation(
 
     The branch comparison resolves `state.branch~1` rather than `HEAD~1`,
     because the story branch is what it means and HEAD is only the same thing
-    when the developer happens to be standing on it. The `status --porcelain`
-    leg beside it needs no such repointing and keeps its current meaning: the
-    working tree is one tree whatever branch is checked out, and the dirty-tree
-    pre-flight above this guard has already refused for every status that could
-    reach it, so what it establishes is unchanged by where the run is standing.
+    when the developer happens to be standing on it. The working-tree half of
+    it needs no such repointing: the working tree is one tree whatever branch
+    is checked out, and the dirty-tree pre-flight above this guard has already
+    refused for every status that could reach it, so what it establishes is
+    unchanged by where the run is standing.
 
     A tree hash over the harness's own source directories was considered and
     not taken. It is a second definition of "has the harness changed" living
@@ -12349,8 +12745,12 @@ def unchanged_since_escalation(
 
     # The escalation commit is the branch tip's parent, not the tip: the record
     # of its sha is committed on top of it, because a commit cannot carry its
-    # own sha. A branch a developer has committed on since therefore fails this
-    # comparison, which is what it is for.
+    # own sha. Asking only whether the tip's parent is that commit could not
+    # see a holding commit amended, or reset and committed again, both of
+    # which keep the parent; so this is the one comparison the decision to
+    # re-run a check also makes, which establishes that the tip is the very
+    # commit the escalation made and that nothing outside the coordinator's
+    # own writes differs from it. Anything it cannot establish is a change.
     #
     # Resolved against `state.branch` rather than HEAD, because the story
     # branch is what the comparison means and HEAD is only the same thing when
@@ -12358,13 +12758,7 @@ def unchanged_since_escalation(
     # checkout — it refuses, so it stays above every act — so an off-branch
     # resume asked about HEAD could never establish sameness and could never
     # refuse.
-    if (
-        not state.escalation_commit
-        or _revision(target_root, f"{state.branch}~1") != state.escalation_commit
-    ):
-        return []
-    porcelain = _git(target_root, "status", "--porcelain")
-    if porcelain.returncode != 0 or porcelain.stdout.strip():
+    if branch_moved_since_escalation(state, target_root, config):
         return []
     evidence.append(
         f"branch {state.branch} is exactly the escalation commit "
@@ -12885,6 +13279,7 @@ def _escalate(
     *,
     target_root: Path,
     harness_root: Path,
+    keeps_unrun_check: bool = False,
     **event_fields,
 ) -> int:
     """End the run, recording the escalation in both renderings.
@@ -12901,8 +13296,17 @@ def _escalate(
     leaves is clean. The harness revision is recorded here too, for the same
     reader: a resume can then tell whether the harness itself has changed
     since.
+
+    A stop because a check after a stage could not run writes its record on
+    the state just before calling this, and says so with `keeps_unrun_check`.
+    Every other stop removes any such record before the state is saved: on a
+    re-run whose recorded check has not yet answered, a stop of another kind
+    is not that check failing to run again, and the record it would otherwise
+    carry would send the next resume past the check that actually stopped it.
     """
     state.harness_revision = _revision(harness_root)
+    if not keeps_unrun_check:
+        state.unrun_check = {}
     state.status = "escalated"
     save_state(run_dir, state)
     # What the startup read counted past the retention bound, said before the
@@ -13082,13 +13486,18 @@ def _pause(
 def _resumed(run_dir: Path, state: RunState, *, note: str = "") -> None:
     """Say that the run resumed, in the one place that kind is spelled.
 
-    Two paths reach a resume — the escalated-or-crashed one, which re-enters
-    the run, and the paused one, which simply continues it — and one kind of
-    event says so. `note` is what distinguishes them, in the shape
-    `_suite_rerun_started`'s `phrase` already established: without it this
-    writes byte for byte the line the resume wrote before a second path
-    existed. The paused path's note names no kind of pause, because a resume in
-    a fresh process reads only `state.json`, which records none.
+    Three paths reach a resume — the escalated-or-crashed one, which re-enters
+    the run; the paused one, which simply continues it; and the re-run of a
+    check that could not run, which continues the run in place at that check
+    without the stage's turn — and one kind of event says so. `note` is what
+    distinguishes them, in the shape `_suite_rerun_started`'s `phrase` already
+    established: without it this writes byte for byte the line the resume
+    wrote before a second path existed. The paused path's note names no kind
+    of pause, because a resume in a fresh process reads only `state.json`,
+    which records none. A run whose stop recorded a check that could not run
+    is told which of the two it gets and why — a re-run, or a re-entry and the
+    condition that sent it there — and a run carrying no record writes exactly
+    the line it always did.
     """
     append_event(
         run_dir,
@@ -14979,13 +15388,30 @@ def run_story(
     # it is continued rather than re-entered, so there is nothing for a
     # collision to collide with and no escalation for the guard to establish
     # sameness against.
+    #
+    # Nor does a run that stopped because a check after a stage could not run,
+    # where the record of that stop is honoured: the decision below re-runs
+    # that check, and the ones after it, on the stage's work as it stands,
+    # without the stage's turn. Such a re-run continues the run in place, as a
+    # paused one does — it archives no attempt and opens no entry, so neither
+    # collision refusal protects anything it writes — and it is never refused
+    # for nothing having changed. It is taken only where no --stage was given,
+    # the story artifact is the one the run read, the branch is exactly as the
+    # stop left it and the workflow still declares the recorded check on that
+    # stage; otherwise the run is re-entered as any resume is, and the note the
+    # resumed line carries says why.
     resume_attempt: int | None = None
     resume_entry: int | None = None
-    if state and state.status != "paused":
+    unrun_resume = decide_unrun_check_resume(
+        state, story_text, run_root.path, stages, start_stage, config
+    )
+    rerunning_checks = unrun_resume.rerun
+    if state and state.status != "paused" and not rerunning_checks:
         if (
             state.status == "escalated"
             and not state.stopped_on_cost
             and state.retry_count < rules["max_retries"]
+            and not state.unrun_check
         ):
             # Resuming is inferred from the recorded status and from nothing
             # else. What the guard adds is a refusal in the one case where a
@@ -15019,8 +15445,16 @@ def run_story(
             # because a resume zeroes the counter and a state file written by an
             # older coordinator may hold a count the current ceiling no longer
             # admits; either way the allowance it stopped on is spent.
+            #
+            # A run carrying the record of a check that could not run is
+            # exempted here too, read off that record and never off the
+            # escalation's reason text: nothing about the stage's work was
+            # judged, and the cause is usually the machine, so a fix to the
+            # environment alone is what its resume needs and the guard cannot
+            # see one. A re-run never reaches here; a re-entry of such a run —
+            # one naming --stage, say — is exempted on the same terms.
             evidence = unchanged_since_escalation(
-                state, story_text, run_root.path, harness_root
+                state, story_text, run_root.path, harness_root, config
             )
             if evidence:
                 print(
@@ -15208,6 +15642,21 @@ def run_story(
         if start_stage:
             state.current_stage = start_stage
         resume_from_capacity(run_dir, state, stages, paused_at=paused_at)
+    elif state and rerunning_checks:
+        # A re-run of the check that could not run, decided in the first pass.
+        # It continues the run in place: the same attempt, nothing archived, no
+        # entry opened, and no retry count, verification count or allowance
+        # reset, so nothing the stop's checks recorded is recorded again and a
+        # failing check meets the allowance the run actually has. It does not
+        # go through resume_from_capacity, whose one move — setting aside an
+        # interrupted inspection's records — answers a pause and would here
+        # discard an inspection that finished; it sets the status back and
+        # announces itself as that function does, and says which resume it is.
+        # The record stays on the state until its check answers in the loop.
+        if state.status == "escalated":
+            state.status = "running"
+            save_state(run_dir, state)
+        _resumed(run_dir, state, note=unrun_resume.note)
     elif state:
         # A resume, of a crashed run or an escalated one. Chapter 18 treats
         # the two identically and so does this: restore nothing, because the
@@ -15238,6 +15687,9 @@ def run_story(
         # This is the second pass. Every refusal a resume makes — the unchanged
         # guard, the attempt collision and the entry collision — was made above
         # the checkout; what is left here is what those decisions permitted.
+        # It is the re-entry: a run whose stop recorded a check that could not
+        # run comes here only where the first pass decided against re-running
+        # that check, and the resumed line says why.
         if start_stage:
             state.current_stage = start_stage
         # A resumed stage starts with its full self-route budget. The count is
@@ -15319,10 +15771,16 @@ def run_story(
         # so; for every other resume it is the name the resume resolved from,
         # written back unchanged.
         state.workflow = workflow_name
+        # A run whose stop recorded a check that could not run, re-entered
+        # rather than re-run, carries the record no further: the stage's turn
+        # is taken again, so the stop it describes is over.
+        if state.unrun_check:
+            state.unrun_check = {}
+            save_state(run_dir, state)
         if state.status == "escalated":
             state.status = "running"
             save_state(run_dir, state)
-        _resumed(run_dir, state)
+        _resumed(run_dir, state, note=unrun_resume.note)
         # What moved and where, said once. A retry record written before the
         # move names its archive as a path relative to the run directory, and
         # that path is now one directory further down; the record is evidence
@@ -15549,10 +16007,45 @@ def run_story(
     # count is zeroed unless this is set.
     self_routed = False
 
+    # A re-run of the checks a stage's turn was put to, decided in the first
+    # pass of resume decisions: the record the stop wrote, the check the loop
+    # skips to, and the conditional-artifact answer the stop took over the
+    # pre-turn snapshot, which exists only in memory and is made of file times
+    # a fresh checkout rewrites. The record itself stays on state until the
+    # check it names answers, so a crash before then resumes as a re-run
+    # again; these locals last for the first iteration alone, and where that
+    # iteration ends without the check answering, the record goes with them.
+    rerun = dict(state.unrun_check) if rerunning_checks else None
+    skip_to = rerun.get(UNRUN_CHECK) if rerun else None
+    rerun_conditional = (
+        list(rerun.get(UNRUN_CONDITIONAL_WRITTEN) or []) if rerun else None
+    )
+    rerun_entered = False
+
+    def conditional_answer(names: list[str]) -> list[str]:
+        """Which of the stage's conditional artifacts its turn wrote.
+
+        Over the pre-turn snapshot on an ordinary iteration, and the answer
+        the stop recorded on a re-run, whose turn was taken before the stop.
+        """
+        if rerun_conditional is not None:
+            return list(rerun_conditional)
+        return artifacts_written_since(run_dir, names, artifacts_before)
+
     index = stage_names.index(state.current_stage)
     while index < len(stages):
         stage = stages[index]
         name = stage["name"]
+        if rerun_entered:
+            # A re-run's first iteration ended — advancing, re-running the
+            # stage in place, or routed elsewhere — without its recorded check
+            # answering, so the record is removed here, with a save, before
+            # this iteration can invoke any agent: past that point the run is
+            # no longer a re-run of that check.
+            if rerun is not None:
+                clear_unrun_check(run_dir, state)
+            rerun, skip_to, rerun_conditional = None, None, None
+        rerun_entered = True
         state.current_stage = name
         if not self_routed:
             state.self_route_count = 0
@@ -15601,10 +16094,16 @@ def run_story(
         # on top of the stage's rather than inside it, and the start line marks
         # where the stage's own work begins. The stage is still the run's
         # recorded current stage while it runs: that was saved above.
+        #
+        # A re-run's first iteration takes none of the stage's turn: the turn
+        # was taken before the stop, so there is no inspection call — the
+        # attempt's findings are on record — no start line, no clock, no run
+        # ceiling comparison, no prompt and no runner call. The stage's
+        # completion, when it comes, then carries no duration.
         inspection_findings = None
         declaration = stage.get("inspection") or {}
         declared_inspection = declaration.get("result")
-        if declared_inspection:
+        if declared_inspection and rerun is None:
             record = run_dir / story_inspection.findings_artifact_file(
                 declared_inspection, attempt
             )
@@ -15633,155 +16132,157 @@ def run_story(
         # are classified by, and no estimate where that cannot be read. The
         # line records that this stage's clock is running with that estimate,
         # so an announcement inside the stage says its time is part of it.
-        stage_started_at = time.monotonic()
-        append_event(
-            run_dir,
-            _stage_started_line(name, duration_estimate(
-                name, first_pass=first_completion_in_run(run_dir, name))),
-            kind="stage-started",
-            stage=name,
-        )
-
-        # A stage running again after a mechanical failure carries the
-        # coordinator's own statement of why. It is read back off the artifact
-        # just written rather than passed along in memory, so what the prompt
-        # says and what the run directory records are one thing. A stage that
-        # did not self-route has a zero count and renders None — including a
-        # stage running after another stage self-routed earlier, because the
-        # count is reset at every entry that is not itself a self-route.
-        self_route_result = None
-        if state.self_route_count:
-            evidence = run_dir / self_route_result_file(
-                name, attempt, state.self_route_count
-            )
-            if evidence.is_file():
-                self_route_result = evidence.read_text(encoding="utf-8")
-
-        # A stage running because a passing verdict carried a correctable
-        # finding carries the coordinator's own record of that pass. Read back
-        # off the artifact just written rather than passed along in memory, so
-        # what the prompt says and what the run directory records are one
-        # thing, exactly as the self-route evidence above is. The artifact name
-        # comes off the workflow's declaration wherever a stage carries it, so
-        # no stage name and no artifact name is written here. It renders as
-        # None for every stage of a run that took no pass, including the
-        # stages that ran before one, and — through the same liveness
-        # predicate the grants are decided by — for every stage running after
-        # the record stopped applying: a retry that moved the attempt, or a
-        # pass of the other kind that routed since.
-        correction_record = _live_pass_record(
-            run_dir,
-            correction_pass_declaration(stages).get("result"),
-            state.correction_pass_count,
-            state,
-            attempt,
-        )
-        correction_pass_result = (
-            correction_record.text if correction_record is not None else None
-        )
-
-        # The same for a repair pass: the current pass record, read back off
-        # the artifact the coordinator wrote, into every stage prompt, so the
-        # stage a pass entered is told the findings and the corrections and
-        # nothing else. None for every stage of a run that took none, and for
-        # every stage the record is no longer live for.
-        repair_record = _live_pass_record(
-            run_dir,
-            repair_pass_declaration(stages).get("result"),
-            state.repair_pass_count,
-            state,
-            attempt,
-        )
-        repair_pass_result = (
-            repair_record.text if repair_record is not None else None
-        )
-
-        # The coordinator's record of the suite it ran after some stage's turn
-        # ended. Read back off the artifact rather than passed along in memory,
-        # for the reason the two records above are, and named off the
-        # workflow's own declaration wherever a stage carries it, so no stage
-        # name and no artifact name is written here. It renders as None for
-        # every stage of a run under a workflow that declares no suite run, and
-        # for the stages that run before the first one.
-        suite_run_result = None
-        declared_suite = suite_run_declaration(stages).get("result")
-        if declared_suite:
-            record = run_dir / declared_suite
-            if record.is_file():
-                suite_run_result = record.read_text(encoding="utf-8")
-
-        # What every revert check this run has reached decided, read back off
-        # the artifacts rather than passed along in memory, and named off each
-        # stage's own declaration wherever a stage carries one — so no stage
-        # name and no artifact name is written here and a workflow declaring no
-        # revert check renders None. A stage is named beside its record because
-        # more than one stage can declare the check and a reader has to be able
-        # to tell whose edits were undone.
-        revert_records = [
-            f"{stage_name}:\n{(run_dir / artifact).read_text(encoding='utf-8')}"
-            for stage_name, artifact in (
-                (declaring["name"], (declaring.get("revert_check") or {}).get("result"))
-                for declaring in stages
-            )
-            if artifact and (run_dir / artifact).is_file()
-        ]
-
-        # The grants this stage is invoked with: the target's own, plus the
-        # one that makes the output check it is invited to run permitted. One
-        # read of the configured key feeds both sites that pass them, so the
-        # rendered prompt lists exactly what the invocation permits.
-        stage_tools = stage_allowed_tools(
-            allowed_tools=config.get("allowed_tools"),
-            harness_root=harness_root,
-        )
-
-        # The render reads the target's list of brief kinds from the run's own
-        # tree each time, so a list that has become unloadable since pre-flight
-        # — one never committed to the tree the run cut, or one this story's
-        # own work broke — stops the run here, naming the file, rather than
-        # raising or telling the stage the harness's kinds in its place.
-        try:
-            context = context_assembler.build_context(
-                story_text=story_text,
-                story=reading.parsed,
-                run_dir=run_dir,
-                target_root=target_root,
-                harness_root=harness_root,
-                config=config,
-                rules=rules,
-                workflow=workflow,
-                retry_count=state.retry_count,
-                retry_category=routed_category,
-                retry_stage=routed_stage,
-                allowed_tools=stage_tools,
-                self_route_result=self_route_result,
-                correction_pass_result=correction_pass_result,
-                repair_pass_result=repair_pass_result,
-                suite_run_result=suite_run_result,
-                revert_check_result="\n".join(revert_records) or None,
-                inspection_findings=inspection_findings,
+        if rerun is None:
+            stage_started_at = time.monotonic()
+            append_event(
+                run_dir,
+                _stage_started_line(name, duration_estimate(
+                    name, first_pass=first_completion_in_run(run_dir, name))),
+                kind="stage-started",
                 stage=name,
             )
-        except schema_validator.UnloadableVocabulary as unloadable:
-            return _escalate(
+
+        if rerun is None:
+            # A stage running again after a mechanical failure carries the
+            # coordinator's own statement of why. It is read back off the artifact
+            # just written rather than passed along in memory, so what the prompt
+            # says and what the run directory records are one thing. A stage that
+            # did not self-route has a zero count and renders None — including a
+            # stage running after another stage self-routed earlier, because the
+            # count is reset at every entry that is not itself a self-route.
+            self_route_result = None
+            if state.self_route_count:
+                evidence = run_dir / self_route_result_file(
+                    name, attempt, state.self_route_count
+                )
+                if evidence.is_file():
+                    self_route_result = evidence.read_text(encoding="utf-8")
+
+            # A stage running because a passing verdict carried a correctable
+            # finding carries the coordinator's own record of that pass. Read back
+            # off the artifact just written rather than passed along in memory, so
+            # what the prompt says and what the run directory records are one
+            # thing, exactly as the self-route evidence above is. The artifact name
+            # comes off the workflow's declaration wherever a stage carries it, so
+            # no stage name and no artifact name is written here. It renders as
+            # None for every stage of a run that took no pass, including the
+            # stages that ran before one, and — through the same liveness
+            # predicate the grants are decided by — for every stage running after
+            # the record stopped applying: a retry that moved the attempt, or a
+            # pass of the other kind that routed since.
+            correction_record = _live_pass_record(
                 run_dir,
+                correction_pass_declaration(stages).get("result"),
+                state.correction_pass_count,
                 state,
-                f"{name}'s prompt could not be rendered, because the list of "
-                f"brief kinds it is told cannot be loaded: {unloadable}",
-                target_root=target_root,
-                harness_root=harness_root,
-                duration_seconds=elapsed(),
+                attempt,
             )
-        template = context_assembler.load_template(harness_root, stage["prompt"])
-        prompt = context_assembler.render(template, context)
-        # A self-route does not move the attempt number, so the re-run's prompt
-        # would otherwise be written over the prompt the failed invocation was
-        # actually given — the evidence a re-run exists to build on. The try
-        # suffix appears only when a self-route occurred; a first invocation
-        # writes exactly the filename it has always written.
-        (run_dir / prompt_file(name, attempt, state.self_route_count)).write_text(
-            prompt, encoding="utf-8"
-        )
+            correction_pass_result = (
+                correction_record.text if correction_record is not None else None
+            )
+
+            # The same for a repair pass: the current pass record, read back off
+            # the artifact the coordinator wrote, into every stage prompt, so the
+            # stage a pass entered is told the findings and the corrections and
+            # nothing else. None for every stage of a run that took none, and for
+            # every stage the record is no longer live for.
+            repair_record = _live_pass_record(
+                run_dir,
+                repair_pass_declaration(stages).get("result"),
+                state.repair_pass_count,
+                state,
+                attempt,
+            )
+            repair_pass_result = (
+                repair_record.text if repair_record is not None else None
+            )
+
+            # The coordinator's record of the suite it ran after some stage's turn
+            # ended. Read back off the artifact rather than passed along in memory,
+            # for the reason the two records above are, and named off the
+            # workflow's own declaration wherever a stage carries it, so no stage
+            # name and no artifact name is written here. It renders as None for
+            # every stage of a run under a workflow that declares no suite run, and
+            # for the stages that run before the first one.
+            suite_run_result = None
+            declared_suite = suite_run_declaration(stages).get("result")
+            if declared_suite:
+                record = run_dir / declared_suite
+                if record.is_file():
+                    suite_run_result = record.read_text(encoding="utf-8")
+
+            # What every revert check this run has reached decided, read back off
+            # the artifacts rather than passed along in memory, and named off each
+            # stage's own declaration wherever a stage carries one — so no stage
+            # name and no artifact name is written here and a workflow declaring no
+            # revert check renders None. A stage is named beside its record because
+            # more than one stage can declare the check and a reader has to be able
+            # to tell whose edits were undone.
+            revert_records = [
+                f"{stage_name}:\n{(run_dir / artifact).read_text(encoding='utf-8')}"
+                for stage_name, artifact in (
+                    (declaring["name"], (declaring.get("revert_check") or {}).get("result"))
+                    for declaring in stages
+                )
+                if artifact and (run_dir / artifact).is_file()
+            ]
+
+            # The grants this stage is invoked with: the target's own, plus the
+            # one that makes the output check it is invited to run permitted. One
+            # read of the configured key feeds both sites that pass them, so the
+            # rendered prompt lists exactly what the invocation permits.
+            stage_tools = stage_allowed_tools(
+                allowed_tools=config.get("allowed_tools"),
+                harness_root=harness_root,
+            )
+
+            # The render reads the target's list of brief kinds from the run's own
+            # tree each time, so a list that has become unloadable since pre-flight
+            # — one never committed to the tree the run cut, or one this story's
+            # own work broke — stops the run here, naming the file, rather than
+            # raising or telling the stage the harness's kinds in its place.
+            try:
+                context = context_assembler.build_context(
+                    story_text=story_text,
+                    story=reading.parsed,
+                    run_dir=run_dir,
+                    target_root=target_root,
+                    harness_root=harness_root,
+                    config=config,
+                    rules=rules,
+                    workflow=workflow,
+                    retry_count=state.retry_count,
+                    retry_category=routed_category,
+                    retry_stage=routed_stage,
+                    allowed_tools=stage_tools,
+                    self_route_result=self_route_result,
+                    correction_pass_result=correction_pass_result,
+                    repair_pass_result=repair_pass_result,
+                    suite_run_result=suite_run_result,
+                    revert_check_result="\n".join(revert_records) or None,
+                    inspection_findings=inspection_findings,
+                    stage=name,
+                )
+            except schema_validator.UnloadableVocabulary as unloadable:
+                return _escalate(
+                    run_dir,
+                    state,
+                    f"{name}'s prompt could not be rendered, because the list of "
+                    f"brief kinds it is told cannot be loaded: {unloadable}",
+                    target_root=target_root,
+                    harness_root=harness_root,
+                    duration_seconds=elapsed(),
+                )
+            template = context_assembler.load_template(harness_root, stage["prompt"])
+            prompt = context_assembler.render(template, context)
+            # A self-route does not move the attempt number, so the re-run's prompt
+            # would otherwise be written over the prompt the failed invocation was
+            # actually given — the evidence a re-run exists to build on. The try
+            # suffix appears only when a self-route occurred; a first invocation
+            # writes exactly the filename it has always written.
+            (run_dir / prompt_file(name, attempt, state.self_route_count)).write_text(
+                prompt, encoding="utf-8"
+            )
 
         # What this stage's artifacts looked like before it ran. One snapshot,
         # covering the conditional artifacts and the required ones together,
@@ -15798,8 +16299,11 @@ def run_story(
         # The same snapshot, written where the stage can read it, so a stage
         # can ask about its own outputs while its turn is still open. Every
         # check below still reads the in-memory dict: this is what the stage
-        # is told, never what the coordinator decides.
-        write_output_baseline(run_dir, name, artifacts_before)
+        # is told, never what the coordinator decides. A re-run takes no turn,
+        # so it has nothing to tell the stage and leaves the baseline the
+        # stage's own turn was given.
+        if rerun is None:
+            write_output_baseline(run_dir, name, artifacts_before)
 
         # What the whole tree held before this stage ran, so the completeness
         # check below can say what the stage changed without asking the stage.
@@ -15855,236 +16359,237 @@ def run_story(
         baseline_dir = baselines.get(declaration.get("baseline"))
         census_baseline = baselines.get(census_declaration.get("baseline"))
 
-        # The run ceiling, compared immediately above the invocation it would
-        # stop. It bounds *repetition* — how much a run may spend across every
-        # stage and every attempt of its current entry — where the per-execution
-        # allowance below bounds one call. An absent ceiling compares nothing:
-        # absent is unbounded, which is what every run did before ceilings
-        # existed. `is not None` rather than truthiness, because zero is a
-        # deliberate refusal to run at all and must stop the first invocation.
-        run_ceiling = workflow.get("max_run_cost_usd")
-        if run_ceiling is not None and state.entry_cost_usd >= run_ceiling:
-            # The figure is the allowance the ceiling compares — what this
-            # entry's stage invocations spent — and is said to be that rather
-            # than everything the run spent: an inspection's spend is recorded
-            # in cost.json and never counted here, so in an entry where one
-            # spent money the run's recorded spend is higher.
-            reason = (
-                f"this entry's stage invocations have spent "
-                f"{format_usd(state.entry_cost_usd)} of allowance, at or past "
-                f"the run ceiling of {format_usd(run_ceiling)}, so {name} was "
-                f"not invoked; what an inspection spent is recorded in "
-                f"cost.json and is not counted against the ceiling"
+        if rerun is None:
+            # The run ceiling, compared immediately above the invocation it would
+            # stop. It bounds *repetition* — how much a run may spend across every
+            # stage and every attempt of its current entry — where the per-execution
+            # allowance below bounds one call. An absent ceiling compares nothing:
+            # absent is unbounded, which is what every run did before ceilings
+            # existed. `is not None` rather than truthiness, because zero is a
+            # deliberate refusal to run at all and must stop the first invocation.
+            run_ceiling = workflow.get("max_run_cost_usd")
+            if run_ceiling is not None and state.entry_cost_usd >= run_ceiling:
+                # The figure is the allowance the ceiling compares — what this
+                # entry's stage invocations spent — and is said to be that rather
+                # than everything the run spent: an inspection's spend is recorded
+                # in cost.json and never counted here, so in an entry where one
+                # spent money the run's recorded spend is higher.
+                reason = (
+                    f"this entry's stage invocations have spent "
+                    f"{format_usd(state.entry_cost_usd)} of allowance, at or past "
+                    f"the run ceiling of {format_usd(run_ceiling)}, so {name} was "
+                    f"not invoked; what an inspection spent is recorded in "
+                    f"cost.json and is not counted against the ceiling"
+                )
+                state.stopped_on_cost = True
+                _budget_stopped(run_dir, name, reason)
+                return _escalate(
+                    run_dir,
+                    state,
+                    reason,
+                    target_root=target_root,
+                    harness_root=harness_root,
+                    duration_seconds=elapsed(),
+                )
+
+            # The stage a routed pass or retry entered has passed the ceiling, so
+            # the fixes it carries are started from here, recorded where the
+            # verdict that asked for them was accounted. The arguments were noted
+            # where the pass or retry was routed. Total, and read back by nothing
+            # that routes.
+            if fixes_to_start is not None and fixes_to_start[0] == name:
+                story_inspection.record_started_fixes(run_dir, **fixes_to_start[1])
+                fixes_to_start = None
+
+            # The allowance this one invocation is handed: the stage's declared
+            # ceiling, unmodified by what the stage or the run has already spent.
+            # Flat rather than a remainder, deliberately — a self-route has to redo
+            # the work the failed invocation was doing, and handing it what is left
+            # invites it to fail again for a new reason. Repetition is bounded by
+            # max_self_routes, max_retries and the run ceiling above; the size of
+            # one call is bounded here. The consequence is that a run may finish
+            # above the run ceiling by at most one execution allowance, which is
+            # the price of not starving a legitimate retry.
+            #
+            # The keyword is passed only when the stage declares a ceiling, so a
+            # stage under none calls the runner with exactly the arguments it
+            # passed before this existed and every fake runner keeps its signature.
+            execution_ceiling = stage.get("max_execution_cost_usd")
+            budget = (
+                {} if execution_ceiling is None else {"max_budget_usd": execution_ceiling}
             )
-            state.stopped_on_cost = True
-            _budget_stopped(run_dir, name, reason)
-            return _escalate(
-                run_dir,
-                state,
-                reason,
-                target_root=target_root,
-                harness_root=harness_root,
-                duration_seconds=elapsed(),
+
+            # How hard this stage's agent thinks, read off the stage about to be
+            # invoked. Built the way the ceiling above is and for its reason: the
+            # keyword is passed only where the stage declares a value, so a stage
+            # under no declaration calls the runner with exactly the arguments it
+            # called it with before this existed and a runner whose signature has
+            # no `effort` parameter still drives a workflow declaring none. The
+            # value is handed on and never decided here — the coordinator reads a
+            # declaration, and a level the CLI would refuse was refused at
+            # pre-flight.
+            declared_effort = stage.get("effort")
+            thinking = {} if declared_effort is None else {"effort": declared_effort}
+
+            # The configured test command, handed to the stage's Bash guard so a
+            # run of it inside the turn is denied. Built the way the ceiling above
+            # is: present only for a stage whose workflow entry declares that it
+            # runs no suite, absent otherwise, so a stage under no declaration is
+            # invoked with exactly the arguments it was invoked with before. A
+            # target configuring no test command has nothing to compare against, so
+            # the keyword is absent there too.
+            #
+            # Unlike the ceiling above, this does reach the fake runners: a suite
+            # test driving either shipped definition drives a stage that declares
+            # the restriction, so the keyword is passed and the runner must accept
+            # it. The absent-when-undeclared shape bounds which runners that is, it
+            # does not spare them all.
+            test_command = config.get("test_command")
+            no_suite = (
+                {"suite_command": test_command}
+                if stage.get("may_not_run_suite") and test_command
+                else {}
             )
 
-        # The stage a routed pass or retry entered has passed the ceiling, so
-        # the fixes it carries are started from here, recorded where the
-        # verdict that asked for them was accounted. The arguments were noted
-        # where the pass or retry was routed. Total, and read back by nothing
-        # that routes.
-        if fixes_to_start is not None and fixes_to_start[0] == name:
-            story_inspection.record_started_fixes(run_dir, **fixes_to_start[1])
-            fixes_to_start = None
-
-        # The allowance this one invocation is handed: the stage's declared
-        # ceiling, unmodified by what the stage or the run has already spent.
-        # Flat rather than a remainder, deliberately — a self-route has to redo
-        # the work the failed invocation was doing, and handing it what is left
-        # invites it to fail again for a new reason. Repetition is bounded by
-        # max_self_routes, max_retries and the run ceiling above; the size of
-        # one call is bounded here. The consequence is that a run may finish
-        # above the run ceiling by at most one execution allowance, which is
-        # the price of not starving a legitimate retry.
-        #
-        # The keyword is passed only when the stage declares a ceiling, so a
-        # stage under none calls the runner with exactly the arguments it
-        # passed before this existed and every fake runner keeps its signature.
-        execution_ceiling = stage.get("max_execution_cost_usd")
-        budget = (
-            {} if execution_ceiling is None else {"max_budget_usd": execution_ceiling}
-        )
-
-        # How hard this stage's agent thinks, read off the stage about to be
-        # invoked. Built the way the ceiling above is and for its reason: the
-        # keyword is passed only where the stage declares a value, so a stage
-        # under no declaration calls the runner with exactly the arguments it
-        # called it with before this existed and a runner whose signature has
-        # no `effort` parameter still drives a workflow declaring none. The
-        # value is handed on and never decided here — the coordinator reads a
-        # declaration, and a level the CLI would refuse was refused at
-        # pre-flight.
-        declared_effort = stage.get("effort")
-        thinking = {} if declared_effort is None else {"effort": declared_effort}
-
-        # The configured test command, handed to the stage's Bash guard so a
-        # run of it inside the turn is denied. Built the way the ceiling above
-        # is: present only for a stage whose workflow entry declares that it
-        # runs no suite, absent otherwise, so a stage under no declaration is
-        # invoked with exactly the arguments it was invoked with before. A
-        # target configuring no test command has nothing to compare against, so
-        # the keyword is absent there too.
-        #
-        # Unlike the ceiling above, this does reach the fake runners: a suite
-        # test driving either shipped definition drives a stage that declares
-        # the restriction, so the keyword is passed and the runner must accept
-        # it. The absent-when-undeclared shape bounds which runners that is, it
-        # does not spare them all.
-        test_command = config.get("test_command")
-        no_suite = (
-            {"suite_command": test_command}
-            if stage.get("may_not_run_suite") and test_command
-            else {}
-        )
-
-        result = runner(
-            prompt,
-            stage=name,
-            cwd=target_root,
-            log_path=log_path,
-            permission_mode=config.get("permission_mode", "acceptEdits"),
-            model=config.get("model"),
-            allowed_tools=stage_tools,
-            run_dir=run_dir,
-            **thinking,
-            **budget,
-            **no_suite,
-        )
-
-        # The cost the invocation reported, added to the live allowance and
-        # appended to the record. An invocation reporting none adds nothing to
-        # either: the harness carries what it was told and infers nothing.
-        cost = result.cost_usd
-        if cost is not None:
-            state.entry_cost_usd += cost
-            append_cost_record(
-                run_dir,
+            result = runner(
+                prompt,
                 stage=name,
-                entry=state.resume_count,
-                attempt=attempt,
-                cost=cost,
-            )
-            save_state(run_dir, state)
-
-        # Then, before the mechanical-failure checks: did this invocation's own
-        # reported cost reach the allowance it was handed? It did, and the run
-        # stops on the ceiling; it did not, and the checks below decide as they
-        # always have. Deciding it from the recorded cost rather than from the
-        # wording of a result the harness does not own keeps this off a string
-        # it cannot rely on, and keeps a budget stop out of the self-route path
-        # — which would otherwise re-run the stage and spend the money again.
-        if (
-            execution_ceiling is not None
-            and cost is not None
-            and cost >= execution_ceiling
-        ):
-            reason = (
-                f"{name} spent {format_usd(cost)} of its execution allowance "
-                f"of {format_usd(execution_ceiling)}, so the invocation was "
-                f"stopped on its budget rather than failing at its work"
-            )
-            state.stopped_on_cost = True
-            _budget_stopped(run_dir, name, reason)
-            return _escalate(
-                run_dir,
-                state,
-                reason,
-                target_root=target_root,
-                harness_root=harness_root,
-                duration_seconds=elapsed(),
+                cwd=target_root,
+                log_path=log_path,
+                permission_mode=config.get("permission_mode", "acceptEdits"),
+                model=config.get("model"),
+                allowed_tools=stage_tools,
+                run_dir=run_dir,
+                **thinking,
+                **budget,
+                **no_suite,
             )
 
-        # Before any of that: did the invocation fail because capacity ran
-        # out, or because its agent could not log in? A budget ceiling is a
-        # reason to stop; capacity exhaustion and a lapsed login are only
-        # reasons to wait for something outside the run, so this run pauses
-        # rather than ending. It is decided from the fields the agent runner
-        # set and from no string — the coordinator never reasons about either
-        # failure — and it sits *above* the self-route decision deliberately:
-        # the stage did not fail at its work, it did not run, so it must not
-        # spend a self-route. Where an invocation reports both, the login stop
-        # decides, since waiting cannot clear it.
-        #
-        # The pause is written and committed before anything sleeps. What
-        # follows is opportunistic: a capacity stop whose known reset time is
-        # within the configured bound is slept to and this same stage
-        # re-entered, and anything else — every login stop among it, which
-        # carries no reset time — returns the pause exit code, leaving a run a
-        # fresh l5-run resumes at exactly this stage.
-        if not result.ok and (result.login or result.capacity):
-            reason = pause_reason(name, result.capacity, result.login)
-            _pause(
-                run_dir,
-                state,
-                result.capacity,
-                reason,
-                target_root=target_root,
-                login=result.login,
-            )
-            # A login stop never waits in place, whatever bound the target
-            # configures: nothing about a lapsed login clears by waiting, and
-            # its console line — the login pause's own event, which
-            # `append_event` prints — has already said how to continue.
-            if result.login is not None:
-                return PAUSE_EXIT_CODE
-            wait = pause_wait_seconds(
-                result.capacity.reset_at, clock(), pause_wait_bound(config)
-            )
-            if wait is None:
-                return PAUSE_EXIT_CODE
-            append_event(
-                run_dir,
-                f"waiting {round(wait)}s in place for capacity, within the "
-                f"configured bound",
-                kind="note",
-                stage=name,
-            )
-            sleep(wait)
-            resume_from_capacity(run_dir, state, stages)
-            # Re-entered as the same attempt of the same stage: nothing was
-            # spent, so nothing moves. `self_routed` is set for its one effect
-            # here — it is what stops the loop's head zeroing self_route_count,
-            # which a pause must leave exactly where it found it.
-            self_routed = True
-            continue
+            # The cost the invocation reported, added to the live allowance and
+            # appended to the record. An invocation reporting none adds nothing to
+            # either: the harness carries what it was told and infers nothing.
+            cost = result.cost_usd
+            if cost is not None:
+                state.entry_cost_usd += cost
+                append_cost_record(
+                    run_dir,
+                    stage=name,
+                    entry=state.resume_count,
+                    attempt=attempt,
+                    cost=cost,
+                )
+                save_state(run_dir, state)
 
-        # The first of the three mechanical failures. Each is routed through
-        # one decision: re-enter the loop at this same index when the stage has
-        # unspent budget, escalate with the same reason it always escalated
-        # with when it has none.
-        if not result.ok:
-            decision = self_route(
-                run_dir,
-                state,
-                stage,
-                failure=AGENT_PROCESS_FAILED,
-                reason=f"{name} agent process failed",
-                artifacts=[],
-                attempt=attempt,
-            )
-            if decision.taken:
+            # Then, before the mechanical-failure checks: did this invocation's own
+            # reported cost reach the allowance it was handed? It did, and the run
+            # stops on the ceiling; it did not, and the checks below decide as they
+            # always have. Deciding it from the recorded cost rather than from the
+            # wording of a result the harness does not own keeps this off a string
+            # it cannot rely on, and keeps a budget stop out of the self-route path
+            # — which would otherwise re-run the stage and spend the money again.
+            if (
+                execution_ceiling is not None
+                and cost is not None
+                and cost >= execution_ceiling
+            ):
+                reason = (
+                    f"{name} spent {format_usd(cost)} of its execution allowance "
+                    f"of {format_usd(execution_ceiling)}, so the invocation was "
+                    f"stopped on its budget rather than failing at its work"
+                )
+                state.stopped_on_cost = True
+                _budget_stopped(run_dir, name, reason)
+                return _escalate(
+                    run_dir,
+                    state,
+                    reason,
+                    target_root=target_root,
+                    harness_root=harness_root,
+                    duration_seconds=elapsed(),
+                )
+
+            # Before any of that: did the invocation fail because capacity ran
+            # out, or because its agent could not log in? A budget ceiling is a
+            # reason to stop; capacity exhaustion and a lapsed login are only
+            # reasons to wait for something outside the run, so this run pauses
+            # rather than ending. It is decided from the fields the agent runner
+            # set and from no string — the coordinator never reasons about either
+            # failure — and it sits *above* the self-route decision deliberately:
+            # the stage did not fail at its work, it did not run, so it must not
+            # spend a self-route. Where an invocation reports both, the login stop
+            # decides, since waiting cannot clear it.
+            #
+            # The pause is written and committed before anything sleeps. What
+            # follows is opportunistic: a capacity stop whose known reset time is
+            # within the configured bound is slept to and this same stage
+            # re-entered, and anything else — every login stop among it, which
+            # carries no reset time — returns the pause exit code, leaving a run a
+            # fresh l5-run resumes at exactly this stage.
+            if not result.ok and (result.login or result.capacity):
+                reason = pause_reason(name, result.capacity, result.login)
+                _pause(
+                    run_dir,
+                    state,
+                    result.capacity,
+                    reason,
+                    target_root=target_root,
+                    login=result.login,
+                )
+                # A login stop never waits in place, whatever bound the target
+                # configures: nothing about a lapsed login clears by waiting, and
+                # its console line — the login pause's own event, which
+                # `append_event` prints — has already said how to continue.
+                if result.login is not None:
+                    return PAUSE_EXIT_CODE
+                wait = pause_wait_seconds(
+                    result.capacity.reset_at, clock(), pause_wait_bound(config)
+                )
+                if wait is None:
+                    return PAUSE_EXIT_CODE
+                append_event(
+                    run_dir,
+                    f"waiting {round(wait)}s in place for capacity, within the "
+                    f"configured bound",
+                    kind="note",
+                    stage=name,
+                )
+                sleep(wait)
+                resume_from_capacity(run_dir, state, stages)
+                # Re-entered as the same attempt of the same stage: nothing was
+                # spent, so nothing moves. `self_routed` is set for its one effect
+                # here — it is what stops the loop's head zeroing self_route_count,
+                # which a pause must leave exactly where it found it.
                 self_routed = True
                 continue
-            return _escalate(
-                run_dir,
-                state,
-                decision.reason,
-                target_root=target_root,
-                harness_root=harness_root,
-                duration_seconds=elapsed(),
-            )
+
+            # The first of the three mechanical failures. Each is routed through
+            # one decision: re-enter the loop at this same index when the stage has
+            # unspent budget, escalate with the same reason it always escalated
+            # with when it has none.
+            if not result.ok:
+                decision = self_route(
+                    run_dir,
+                    state,
+                    stage,
+                    failure=AGENT_PROCESS_FAILED,
+                    reason=f"{name} agent process failed",
+                    artifacts=[],
+                    attempt=attempt,
+                )
+                if decision.taken:
+                    self_routed = True
+                    continue
+                return _escalate(
+                    run_dir,
+                    state,
+                    decision.reason,
+                    target_root=target_root,
+                    harness_root=harness_root,
+                    duration_seconds=elapsed(),
+                )
 
         missing = [out for out in stage.get("outputs", []) if not (run_dir / out).is_file()]
-        if missing:
+        if missing and rerun is None:
             decision = self_route(
                 run_dir,
                 state,
@@ -16120,7 +16625,7 @@ def run_story(
         # with unspent budget now runs again in place and only a stage without
         # one escalates. Either way no attempt number is consumed.
         stale = stale_artifacts(run_dir, required, artifacts_before)
-        if stale:
+        if stale and rerun is None:
             decision = self_route(
                 run_dir,
                 state,
@@ -16145,6 +16650,13 @@ def run_story(
                 duration_seconds=elapsed(),
             )
 
+        # A re-run enters here having taken no turn, and every check before
+        # the one it recorded as unable to run has already answered on this
+        # same tree, so each is skipped until that check is reached; skip_to
+        # is None on every iteration that is not a re-run's first. Each check
+        # a stop can record is reached by setting skip_to back to None.
+        if skip_to == UNRUN_OUTPUT_SCHEMA:
+            skip_to = None
         # A verdict's classification is held to the target's list of brief
         # kinds, read from the run's own tree each time a stage's artifacts are
         # checked, so a retry, a correction pass and a repair pass are each held
@@ -16156,8 +16668,15 @@ def run_story(
         # than passing an artifact it could not check.
         kinds_file = harness_config.brief_categories_file(target_root, config)
         try:
-            violation = _schema_violation(run_dir, stage, kinds_file)
+            violation = (
+                _schema_violation(run_dir, stage, kinds_file)
+                if skip_to is None else None
+            )
         except schema_validator.UnloadableVocabulary as unloadable:
+            record_unrun_check(
+                state, UNRUN_OUTPUT_SCHEMA, name,
+                conditional_answer(conditional),
+            )
             return _escalate(
                 run_dir,
                 state,
@@ -16165,8 +16684,11 @@ def run_story(
                 f"brief kinds they are held to cannot be loaded: {unloadable}",
                 target_root=target_root,
                 harness_root=harness_root,
+                keeps_unrun_check=True,
                 duration_seconds=elapsed(),
             )
+        if rerun is not None and skip_to is None:
+            rerun = clear_unrun_check(run_dir, state)
         if violation:
             return _escalate(
                 run_dir,
@@ -16204,7 +16726,7 @@ def run_story(
                 ),
             )
             missing = describe_unrecorded(omitted)
-            if missing:
+            if missing and skip_to is None:
                 decision = self_route(
                     run_dir,
                     state,
@@ -16235,7 +16757,7 @@ def run_story(
                 )
 
             violation = _blocked_violation(run_dir, record_name, rules.get("blocked_paths", []))
-            if violation:
+            if violation and skip_to is None:
                 return _escalate(
                     run_dir,
                     state,
@@ -16258,7 +16780,7 @@ def run_story(
             # governs governed. One event per grant whatever its granularity.
             enforced = restrictions_on(stage)
             exempt = granted_paths(reading.parsed, name)
-            for granted in exempt:
+            for granted in exempt if skip_to is None else ():
                 append_event(
                     run_dir,
                     f"stage exception applied: {name} may create {granted}",
@@ -16276,7 +16798,7 @@ def run_story(
             pass_grants = correction_pass_grants(
                 run_dir, stages, state, name, attempt
             )
-            for granted in pass_grants:
+            for granted in pass_grants if skip_to is None else ():
                 append_event(
                     run_dir,
                     f"correction-pass grant applied: {name} may change {granted}",
@@ -16291,7 +16813,7 @@ def run_story(
             repair_grants = repair_pass_grants(
                 run_dir, stages, state, name, attempt
             )
-            for granted in repair_grants:
+            for granted in repair_grants if skip_to is None else ():
                 append_event(
                     run_dir,
                     f"repair-pass grant applied: {name} may change {granted}",
@@ -16309,7 +16831,7 @@ def run_story(
             # the act greppable, so the history contract is unchanged.
             for granted in repair_pass_extensions(
                 run_dir, stages, state, name, attempt, story=reading.parsed
-            ):
+            ) if skip_to is None else ():
                 append_event(
                     run_dir,
                     scope_extension_grant_line(name, granted),
@@ -16318,7 +16840,7 @@ def run_story(
                 )
             exempt = exempt + pass_grants + repair_grants
             ownership = _ownership_violation(run_dir, record_name, enforced, exempt)
-            if ownership:
+            if ownership and skip_to is None:
                 return _escalate(
                     run_dir,
                     state,
@@ -16343,7 +16865,14 @@ def run_story(
                 if revert_artifact
                 else GovernedEdits((), ())
             )
-            if edits.paths:
+            if skip_to == UNRUN_REVERT_CHECK:
+                skip_to = None
+            # A re-run of the revert check whose stage's edits no longer give
+            # it anything to decide has its answer: nothing is governed. The
+            # record goes now, with a save, and the checks after it run.
+            if rerun is not None and skip_to is None and not edits.paths:
+                rerun = clear_unrun_check(run_dir, state)
+            if edits.paths and skip_to is None:
                 governed = "; ".join(edits.wordings)
                 listed = ", ".join(edits.paths)
                 decided = revert_check(
@@ -16387,6 +16916,10 @@ def run_story(
                 # check after the verifier, turn red on and deliver to the
                 # verifier to route. No sense is compared here.
                 if decided.permitted is None:
+                    record_unrun_check(
+                        state, UNRUN_REVERT_CHECK, name,
+                        conditional_answer(conditional),
+                    )
                     return _escalate(
                         run_dir,
                         state,
@@ -16395,8 +16928,11 @@ def run_story(
                         f"{decided.result.reason}",
                         target_root=target_root,
                         harness_root=harness_root,
+                        keeps_unrun_check=True,
                         duration_seconds=elapsed(),
                     )
+                if rerun is not None:
+                    rerun = clear_unrun_check(run_dir, state)
                 if not decided.permitted:
                     reverted = revert_refused_edits(
                         run_dir,
@@ -16440,6 +16976,15 @@ def run_story(
                         decided.result.duration_seconds,
                     )
 
+        # A stage declaring no changed-files record reaches the revert check's
+        # position here, so a re-run of that check releases its skip here too:
+        # the check has nothing to decide, the record goes with a save, and
+        # the checks after it still run.
+        if skip_to == UNRUN_REVERT_CHECK:
+            skip_to = None
+            if rerun is not None:
+                rerun = clear_unrun_check(run_dir, state)
+
         # The suite census, declared like the checks above it: one key names
         # the artifact and turns the check on, so no stage name appears here
         # and a workflow declaring it nowhere takes no census and announces
@@ -16447,7 +16992,9 @@ def run_story(
         # workflow whose stages legitimately edit the validation, and it reads
         # the same stage baseline they do.
         census_artifact = census_declaration.get("result")
-        if census_artifact:
+        if skip_to == UNRUN_SUITE_CENSUS:
+            skip_to = None
+        if census_artifact and skip_to is None:
             census = suite_census_check(
                 run_dir,
                 target_root,
@@ -16462,6 +17009,10 @@ def run_story(
             # target configured no census command at all, which is a target
             # declining the check rather than a check that failed.
             if not census.ran and config.get("census_command"):
+                record_unrun_check(
+                    state, UNRUN_SUITE_CENSUS, name,
+                    conditional_answer(conditional),
+                )
                 return _escalate(
                     run_dir,
                     state,
@@ -16469,8 +17020,11 @@ def run_story(
                     f"{census.reason}",
                     target_root=target_root,
                     harness_root=harness_root,
+                    keeps_unrun_check=True,
                     duration_seconds=elapsed(),
                 )
+            if rerun is not None:
+                rerun = clear_unrun_check(run_dir, state)
             if census.ran:
                 # Its completion, said before the verdict is acted on, so how
                 # long it took is recorded whether or not it permits.
@@ -16496,7 +17050,7 @@ def run_story(
         # run with an empty record.
         claim_support = stage.get("claim_support") or {}
         claim_artifact = claim_support.get("result")
-        if claim_artifact:
+        if claim_artifact and skip_to is None:
             supported = claim_support_check(
                 run_dir,
                 target_root,
@@ -16527,7 +17081,7 @@ def run_story(
             run_dir, target_root, stages, state, attempt, name, inspected_by,
             story_inspection.findings_slugs(run_dir, inspected_by, attempt)
             if inspected_by else (),
-        )
+        ) if skip_to is None else ()
         if not_put_back:
             return _escalate(
                 run_dir,
@@ -16548,7 +17102,9 @@ def run_story(
         # exactly as it ran before this existed.
         suite_run = stage.get("suite_run") or {}
         suite_artifact = suite_run.get("result")
-        if suite_artifact:
+        if skip_to == UNRUN_SUITE_RUN:
+            skip_to = None
+        if suite_artifact and skip_to is None:
             # The attempt and the try key the pair this run retains. The try is
             # the same self_route_count the prompt for the invocation this run
             # judges was keyed by, so the two share a key by construction.
@@ -16567,6 +17123,10 @@ def run_story(
             if not ran.ran:
                 # A check that could not run permits nothing, as the
                 # clean-clone check's own could-not-run path already decides.
+                record_unrun_check(
+                    state, UNRUN_SUITE_RUN, name,
+                    conditional_answer(conditional),
+                )
                 return _escalate(
                     run_dir,
                     state,
@@ -16574,8 +17134,11 @@ def run_story(
                     f"{ran.reason}",
                     target_root=target_root,
                     harness_root=harness_root,
+                    keeps_unrun_check=True,
                     duration_seconds=elapsed(),
                 )
+            if rerun is not None:
+                rerun = clear_unrun_check(run_dir, state)
             # The run's completion, said before its exit code is acted on, so
             # how long it took is recorded whether it was green or red.
             _suite_run_completed(run_dir, name, suite_artifact, ran)
@@ -16669,10 +17232,19 @@ def run_story(
                     )
 
         if name == VERIFYING_STAGE:
+            # A re-run of the clean-clone check reaches here with the verdict
+            # already recorded: everything below up to that check is the
+            # recording of the verdict — its archive and count, its refusals,
+            # its rejections, its accounting, its passing event — and was done
+            # when the verdict was first judged. So the verdict is read again
+            # for what the check and the blocks after it are decided from, and
+            # none of that is recorded a second time.
+            replaying = skip_to == UNRUN_CLEAN_CLONE
             verdict = json.loads((run_dir / "verification-result.json").read_text(encoding="utf-8"))
-            state.verification_iterations += 1
-            archive = run_dir / "verification" / f"iteration-{state.verification_iterations}.json"
-            archive.write_text(json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
+            if not replaying:
+                state.verification_iterations += 1
+                archive = run_dir / "verification" / f"iteration-{state.verification_iterations}.json"
+                archive.write_text(json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
             # Every finding the pre-stage inspection routed to this story, and
             # every finding the checking stage raised itself that the run
             # leaves, is accounted for below on every verdict of the attempt,
@@ -16751,7 +17323,11 @@ def run_story(
             postponement = postponed_repairs(
                 run_dir, stage, state, attempt, verdict, routed_named
             )
-            if postponement.unanswered and verdict.get("status") == "passed":
+            if (
+                postponement.unanswered
+                and verdict.get("status") == "passed"
+                and not replaying
+            ):
                 if not sent_back_for_postponed(run_dir, name, state, attempt):
                     unanswered = [
                         f"{key} ({postponement.findings[key].get('location')})"
@@ -16818,7 +17394,7 @@ def run_story(
                 )
             extensions = decision_check(extensions, routes, routed_named,
                                         story_code=story_code)
-            for refused in extensions.refused:
+            for refused in extensions.refused if not replaying else ():
                 if isinstance(refused, RefusedDecision):
                     _decision_refused(run_dir, name, refused)
                 else:
@@ -16972,7 +17548,7 @@ def run_story(
             # accounting both run before the passed and failed routing. The
             # change itself is not undone here: that is the verification's
             # own job, with the routes it already has.
-            rejected = judge_rejections(
+            rejected = {} if replaying else judge_rejections(
                 run_dir, name, stages, state, attempt, verdict, routed_named
             )
             # The exception to the paragraph above: a rejected decision that
@@ -16989,7 +17565,7 @@ def run_story(
             # held them and only the commit is missing. A rejection of a
             # decision citing an existing source is left to the verification,
             # as before.
-            unrolled = roll_back_rejected_story_code(
+            unrolled = "" if replaying else roll_back_rejected_story_code(
                 run_dir, target_root, stages, state, attempt, name, verdict
             )
             if unrolled:
@@ -17050,12 +17626,13 @@ def run_story(
                         ),
                     ),
                 }
-                story_inspection.account_after_verdict(
-                    run_dir, target_root, config or {}, harness_root,
-                    state.story_id, artifact=declared_inspection,
-                    attempt=attempt, verdict=verdict,
-                    abandoned=abandoned, **accounting_facts,
-                )
+                if not replaying:
+                    story_inspection.account_after_verdict(
+                        run_dir, target_root, config or {}, harness_root,
+                        state.story_id, artifact=declared_inspection,
+                        attempt=attempt, verdict=verdict,
+                        abandoned=abandoned, **accounting_facts,
+                    )
                 routed_slugs = story_inspection.routed_slugs(
                     run_dir, declared_inspection, attempt
                 )
@@ -17064,19 +17641,22 @@ def run_story(
             outputs = stage.get("outputs", [])
             target = verdict.get("retry_target")
             if verdict.get("status") == "passed":
-                append_event(
-                    run_dir,
-                    "verification passed",
-                    kind="verification-passed",
-                    stage=name,
-                    artifacts=outputs,
-                    duration_seconds=elapsed(),
-                    # The verifier's completion is this entry rather than a
-                    # stage-completed one, so its operation — its own name,
-                    # as every stage's is — travels here for the duration log.
-                    operation=name,
-                    verifier_outcome=verdict["status"],
-                )
+                if not replaying:
+                    took = elapsed()
+                    append_event(
+                        run_dir,
+                        "verification passed",
+                        kind="verification-passed",
+                        stage=name,
+                        artifacts=outputs,
+                        duration_seconds=took,
+                        # The verifier's completion is this entry rather than a
+                        # stage-completed one, so its operation — its own name,
+                        # as every stage's is — travels here for the duration
+                        # log; a re-run started no clock, so neither travels.
+                        operation=name if took is not None else None,
+                        verifier_outcome=verdict["status"],
+                    )
                 # This entry completes the verifier, so what is announced after
                 # it — the clean-clone check — comes on top of the stages.
                 _stage_clock_stopped()
@@ -17113,8 +17693,11 @@ def run_story(
                 # the run as it did before this existed. The declaration, the
                 # findings and where a pass would enter were all read above,
                 # where the refusals this block would otherwise have made are
-                # now made.
-                if correction_artifact and findings:
+                # now made. A clean-clone re-run is past this block already:
+                # the verdict it replays reached the check, so whatever this
+                # block did with it — nothing, or a spent allowance recorded —
+                # was done and is not done again.
+                if correction_artifact and findings and not replaying:
                     routing = correction_routing
                     # The allowance and the number through the two readings the
                     # record of what a spent one abandons is decided by, so the
@@ -17210,19 +17793,28 @@ def run_story(
                 # disables it with no change here.
                 clean_clone = stage.get("clean_clone") or {}
                 artifact = clean_clone.get("result")
+                if skip_to == UNRUN_CLEAN_CLONE:
+                    skip_to = None
                 if artifact:
                     clean = clean_clone_check(
                         run_dir, target_root, config, artifact, stage_name=name
                     )
                     if not clean.ran:
+                        record_unrun_check(
+                            state, UNRUN_CLEAN_CLONE, name,
+                            conditional_answer(conditional),
+                        )
                         return _escalate(
                             run_dir,
                             state,
                             f"the clean-clone check could not run: {clean.reason}",
                             target_root=target_root,
                             harness_root=harness_root,
+                            keeps_unrun_check=True,
                             duration_seconds=elapsed(),
                         )
+                    if rerun is not None:
+                        rerun = clear_unrun_check(run_dir, state)
                     if clean.exit_code != 0:
                         failures = _clean_clone_failures(clean.output_tail or "")
                         if state.retry_count >= rules["max_retries"]:
@@ -17252,9 +17844,10 @@ def run_story(
                             state.retry_count + 1,
                             destination,
                             verdict,
-                            artifacts_written_since(
-                                run_dir, conditional, artifacts_before
-                            ),
+                            # On a re-run the stage's turn was taken before
+                            # the stop, so what it wrote is the answer the
+                            # stop recorded rather than a fresh snapshot.
+                            conditional_answer(conditional),
                         )
                         # A retry routed with no guidance this attempt wrote
                         # leaves none in force, so the verification that
@@ -17692,7 +18285,7 @@ def run_story(
                     state.retry_count + 1,
                     destination,
                     verdict,
-                    artifacts_written_since(run_dir, conditional, artifacts_before),
+                    conditional_answer(conditional),
                 )
                 # The guidance directing the attempt about to begin, recorded
                 # on the state so the check on the next verdict reads a
@@ -17715,8 +18308,9 @@ def run_story(
                     artifacts=outputs,
                     duration_seconds=elapsed(),
                     # As on the passing entry: the verifier's own name, so a
-                    # failed verification is an observation of the stage too.
-                    operation=name,
+                    # failed verification is an observation of the stage too,
+                    # and neither where a re-run started no clock.
+                    operation=name if elapsed() is not None else None,
                     verifier_outcome=verdict.get("status"),
                     retry_decision="retry",
                     retry_reason=(
@@ -17770,12 +18364,19 @@ def run_story(
                 artifacts=stage.get("outputs", []),
                 duration_seconds=elapsed(),
                 # A stage's operation is its own name, which is what the
-                # duration log records the stage's observation under.
-                operation=name,
+                # duration log records the stage's observation under. A re-run
+                # started no clock, so its completion carries neither: it is no
+                # observation of the stage's time.
+                operation=name if stage_started_at is not None else None,
             )
             _stage_clock_stopped()
 
         index += 1
+
+    # The loop can end on a re-run's first iteration, on the last stage, and
+    # a run that completes carries no record of a check that could not run.
+    if rerun is not None:
+        rerun = clear_unrun_check(run_dir, state)
 
     if state.unshadowed_suite_failure:
         # A run must not reach completion carrying a declared suite failure

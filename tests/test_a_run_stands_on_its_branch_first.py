@@ -938,10 +938,25 @@ def test_the_guard_compares_the_story_branch_rather_than_where_it_was_invoked(
         harness_root) == []                                          # control
 
 
+#: The function the guard's branch leg calls. Since story-250 that leg is one
+#: call to the comparison the decision to re-run a check also makes, so the
+#: escalation-commit comparison is written there rather than in the guard.
+SHARED_BRANCH_COMPARISON = "branch_moved_since_escalation"
+
+
 def guard_source(coordinator: str) -> str:
-    """The guard's own text, taken out of a coordinator by the one extraction
-    both halves of the check below are decided by."""
-    return conftest.function_source(coordinator, "unchanged_since_escalation")
+    """The guard's own text and the branch comparison it makes, taken out of a
+    coordinator by the one extraction both halves of the check below are
+    decided by.
+
+    The guard is held to calling the shared comparison, so the text searched
+    is the comparison the guard actually makes rather than a function that
+    happens to sit beside it.
+    """
+    guard = conftest.function_source(coordinator, "unchanged_since_escalation")
+    assert f"{SHARED_BRANCH_COMPARISON}(" in guard
+    return guard + "\n" + conftest.function_source(
+        coordinator, SHARED_BRANCH_COMPARISON)
 
 
 def test_the_comparison_names_the_branch_and_no_longer_names_head(tmp_path):

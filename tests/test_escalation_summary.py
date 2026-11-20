@@ -42,6 +42,7 @@ source at the two ends of this story's own commit range, read as text.
 Nothing here invokes a model: every run goes through a fake agent runner and
 every clone source is a local filesystem path.
 """
+import dataclasses
 import json
 import re
 import subprocess
@@ -455,9 +456,32 @@ def escalated_without_a_commit(tmp_path, harness_root) -> Path:
     return target
 
 
+@pytest.fixture
+def escalated_because_a_check_could_not_run(tmp_path, harness_root) -> Path:
+    """The clean-clone check could not run at all, after a passing verdict.
+
+    The target configures a `verification_runner` naming an executable this
+    machine does not have, outside every repository the run reads, so the
+    check that substitutes it cannot start. Since story-250 that stop records
+    which check could not run and the stage it follows, and its summary's
+    Recommended Investigation takes the form that record chooses — the one
+    shape here whose resume restores no allowance.
+    """
+    target = build_target(tmp_path / "could-not-run-target")
+    not_installed = tmp_path / "not-installed" / "runner"
+    config = target / ".harness" / "config.yaml"
+    write(config, config.read_text(encoding="utf-8")
+          + f"verification_runner: {not_installed}\n")
+    git(target, "commit", "-q", "-am", "name a runner this machine lacks")
+    escalate(target, harness_root, verdicts=[PASS])
+    assert state_of(target)["unrun_check"], "the shape was meant to record its check"
+    return target
+
+
 ALL_SHAPES = ["escalated_at_the_ceiling", "escalated_at_once",
               "escalated_with_no_verdict", "escalated_after_a_passing_verdict",
-              "escalated_without_a_commit"]
+              "escalated_without_a_commit",
+              "escalated_because_a_check_could_not_run"]
 
 
 # --------------------------------------------------------------------------
@@ -1094,19 +1118,31 @@ def test_every_escalation_reports_what_the_run_has_cost_so_far(shape, request):
 
 
 @pytest.mark.parametrize("shape", ALL_SHAPES)
-def test_every_escalation_says_a_resume_restores_the_allowance(shape, request):
+def test_every_escalation_says_what_a_resume_does_to_the_allowance(shape, request):
     """Stated on every shape, including the ones that never reached a verdict
-    and never took a retry: what a resume does to the allowance is the same
-    fact whatever stopped the run, and a developer reading a summary decides
-    from it. Nothing here branches on the reason, which
-    `test_no_section_is_keyed_off_the_escalation_reasons_text` states from the
-    other side."""
+    and never took a retry: what a resume does to the allowance is a fact a
+    developer reading a summary decides from. Nothing here branches on the
+    reason, which `test_no_section_is_keyed_off_the_escalation_reasons_text`
+    states from the other side.
+
+    Since story-250 there are two such facts, chosen by what the run recorded
+    rather than by why it says it stopped. A stop that recorded a check it
+    could not run resumes by running that check again in the same entry, so
+    its section says the retry count and the spending allowance stay where
+    they are and never that the count goes back to zero; every other shape
+    says a resume restores the allowance. Each branch is the other's control:
+    the phrase one shape must not carry is shown carried by the rest.
+    """
     target = request.getfixturevalue(shape)
     investigation = section(summary_of(target), "Recommended Investigation").lower()
 
     assert "allowance" in investigation
-    assert "restores" in investigation
-    assert "retry count goes back to zero" in investigation
+    if state_of(target)["unrun_check"]:
+        assert "spending allowance stay where they are" in investigation
+        assert "retry count goes back to zero" not in investigation
+    else:
+        assert "restores" in investigation
+        assert "retry count goes back to zero" in investigation
 
 
 def test_the_added_sentences_claim_no_commit_on_a_run_that_recorded_none(
@@ -1137,17 +1173,24 @@ def test_the_added_sentences_claim_no_commit_on_a_run_that_recorded_none(
 #: sections it left alone are compared against. `load_mutant` fails if the
 #: anchor has moved, so this cannot quietly become a mutation that changes
 #: nothing.
+#:
+#: Since story-250 it is the `else` of a branch chosen by whether the stop
+#: recorded a check it could not run, so it is taken out with the `else` that
+#: holds it: what is left composes exactly as the source did without the
+#: paragraph for every run carrying no such record, which the exhausted
+#: escalation this is composed against does not.
 THE_ADDED_PARAGRAPH = """\
-    blocks.append(
-        f"This run has taken {accumulated_attempts(run_dir, state)} attempt(s) "
-        f"in all, across {state.resume_count + 1} entry(s) of it. Resuming "
-        f"opens another entry and restores the run's attempt allowance: the "
-        f"retry count goes back to zero, so a failing verdict after the resume "
-        f"takes a retry rather than stopping the run again at the ceiling. "
-        f"Nothing already taken is discarded — the run's records account for "
-        f"every attempt on both sides of a resume, and each earlier entry's "
-        f"artifacts move under resumes/resume-K/."
-    )
+    else:
+        blocks.append(
+            f"This run has taken {accumulated_attempts(run_dir, state)} attempt(s) "
+            f"in all, across {state.resume_count + 1} entry(s) of it. Resuming "
+            f"opens another entry and restores the run's attempt allowance: the "
+            f"retry count goes back to zero, so a failing verdict after the resume "
+            f"takes a retry rather than stopping the run again at the ceiling. "
+            f"Nothing already taken is discarded — the run's records account for "
+            f"every attempt on both sides of a resume, and each earlier entry's "
+            f"artifacts move under resumes/resume-K/."
+        )
 """
 
 
@@ -1189,3 +1232,295 @@ def test_the_summary_is_unchanged_apart_from_the_paragraph_this_story_added(
     added = [block for block in now if block not in kept]
     assert len(added) == 1, added
     assert "allowance" in added[0]
+
+
+# --------------------------------------------------------------------------
+# story-250: the summary of a stop whose check could not run
+#
+# A stop after a stage has finished, only because a check the harness runs next
+# could not run at all, records which check and which stage. Its resume runs
+# that check again without the stage's agent, in the same entry, so what the
+# developer is told to do — and what they are told the resume will cost — is
+# different from every other stop, and the section says so in a form chosen
+# from that record.
+# --------------------------------------------------------------------------
+
+
+def test_a_stop_whose_check_could_not_run_says_its_work_is_kept_and_how_it_resumes(
+    escalated_because_a_check_could_not_run,
+):
+    """What the could-not-run form states, read off a real stop's summary: the
+    stage's work is kept and only the check that could not run, with the ones
+    after it, runs again without the stage's agent; that resume is not refused
+    for nothing having changed; the Reason is what to fix first; the retry
+    count and the spending allowance stay where they are; and committing,
+    changing the story or naming a stage re-enters the stage instead. It still
+    names the resume command and `--stage`.
+
+    The check it names is the one the stop recorded, named in the words the
+    coordinator names that check by, so the section is about this stop rather
+    than a sentence any could-not-run stop would carry.
+    """
+    target = escalated_because_a_check_could_not_run
+    state = state_of(target)
+    investigation = " ".join(
+        section(summary_of(target), "Recommended Investigation").split())
+    recorded = state["unrun_check"][story_coordinator.UNRUN_CHECK]
+    stage_name = state["unrun_check"][story_coordinator.UNRUN_STAGE]
+
+    assert stage_name == state["current_stage"]
+    assert story_coordinator.unrun_check_words(recorded) in investigation
+    assert "is kept and will not be redone" in investigation
+    assert f"without invoking the {stage_name} stage's agent" in investigation
+    assert "is not refused for nothing having changed" in investigation
+    assert "Fix what the Reason section names first" in investigation
+    assert ("the retry count and the spending allowance stay where they are"
+            in investigation)
+    assert "re-enters the stage instead" in investigation
+    assert story_coordinator.resume_command(STORY_ID) in investigation
+    assert "--stage" in investigation
+    assert state["branch"] in investigation
+
+
+def test_the_record_changes_the_recommended_investigation_and_nothing_else(
+    escalated_because_a_check_could_not_run,
+):
+    """The stop's own summary beside the summary of the same run directory and
+    state with the record taken off: the heading and the Status, Reason, Where
+    Execution Stopped and Where to Look sections are byte for byte the same,
+    the sections come in the same order with Reason still immediately after
+    Status, and only Recommended Investigation differs — so the record chooses
+    that section's form and touches nothing else, and the summary without it
+    is the one every other stop gets.
+
+    The control is the difference itself: the two summaries are not equal, so
+    the equalities above are not two renderings of one unchanged text.
+    """
+    run_dir = run_dir_of(escalated_because_a_check_could_not_run)
+    state = story_coordinator.RunState(
+        **state_of(escalated_because_a_check_could_not_run))
+    reason = story_coordinator.escalation_reason(run_dir)
+    assert state.unrun_check
+
+    recorded = story_coordinator.escalation_summary(run_dir, state, reason)
+    unrecorded = story_coordinator.escalation_summary(
+        run_dir, dataclasses.replace(state, unrun_check={}), reason)
+
+    assert recorded != unrecorded                                   # control
+    assert recorded.splitlines()[0] == unrecorded.splitlines()[0]
+    assert list(sections(recorded)) == list(sections(unrecorded))
+    assert list(sections(recorded))[:2] == ["Status", "Reason"]
+    for heading in UNCHANGED_SECTIONS:
+        assert section(recorded, heading) == section(unrecorded, heading), heading
+    assert section(recorded, "Recommended Investigation") \
+        != section(unrecorded, "Recommended Investigation")
+
+
+def sentences_of(investigation: str) -> list[str]:
+    """A Recommended Investigation section read as sentences, with the
+    section's line breaks folded away."""
+    return re.split(r"(?<=\.)\s+", " ".join(investigation.split()))
+
+
+def resume_split(investigation: str) -> list[str]:
+    """The sentences of a Recommended Investigation section that say which
+    stops resume with nothing changed and which are refused while nothing has
+    — read as sentences, with the section's line breaks folded away."""
+    return [sentence for sentence in sentences_of(investigation)
+            if "nothing changed" in sentence or "unchanged" in sentence]
+
+
+def missing_from(investigation: str, split: list[str]) -> list[str]:
+    """The sentences of `split` that `investigation` does not carry."""
+    flat = " ".join(investigation.split())
+    return [sentence for sentence in split if sentence not in flat]
+
+
+#: The could-not-run form's closing as it now ends, on the split both forms
+#: share with this form's own kind of stop named inside it, and two closings
+#: it had before: a sentence saying every other escalation is refused while
+#: nothing has changed, which left out the stops that resume with nothing
+#: changed; and the shared split alone, which left this form's own kind of
+#: stop under the sentence saying every other escalation is refused.
+#: `load_mutant` fails if the anchor has moved, so neither planted control can
+#: quietly become one that changes nothing.
+SHARED_CLOSING = (
+    '            + committed_nothing\n'
+    '            + _which_stops_resume_unchanged(UNRUN_STOP_RESUMES_UNCHANGED)\n'
+)
+REFUSED_CLOSING = (
+    '            + committed_nothing\n'
+    '            + f"Every other escalation is refused while the story artifact, "\n'
+    '            f"the branch and the harness are all unchanged."\n'
+)
+SPLIT_ALONE_CLOSING = (
+    '            + committed_nothing\n'
+    '            + _which_stops_resume_unchanged()\n'
+)
+
+
+def test_a_stop_whose_check_could_not_run_says_which_stops_resume_with_nothing_changed(
+    escalated_because_a_check_could_not_run, tmp_path,
+):
+    """The could-not-run form tells the developer the same thing about every
+    other kind of stop that every other summary does: a run stopped because
+    its retries were spent, its self-route budget was spent or a cost ceiling
+    was reached resumes with nothing changed, and every other escalation is
+    refused while nothing has changed. The split is read off the summary the
+    same run directory gets without the record — the form every other stop
+    gets — and is asserted to name each of those stops, so what the
+    could-not-run form is held to is that split rather than any sentence
+    about being refused.
+
+    The planted control puts back the closing the could-not-run form had
+    before it shared the split, a sentence saying only that every other
+    escalation is refused while nothing has changed; the same reading finds
+    the could-not-run summary it writes missing the sentence about the stops
+    that resume.
+    """
+    run_dir = run_dir_of(escalated_because_a_check_could_not_run)
+    state = story_coordinator.RunState(
+        **state_of(escalated_because_a_check_could_not_run))
+    reason = story_coordinator.escalation_reason(run_dir)
+    assert state.unrun_check
+
+    def investigation(module, recorded: bool) -> str:
+        shown = state if recorded else dataclasses.replace(state, unrun_check={})
+        return section(module.escalation_summary(run_dir, shown, reason),
+                       "Recommended Investigation")
+
+    split = resume_split(investigation(story_coordinator, recorded=False))
+    stated = " ".join(split)
+    assert "retries were spent" in stated
+    assert "self-route budget was spent" in stated
+    assert "cost ceiling was reached" in stated
+    assert "resumes with nothing changed" in stated
+    assert "refused" in stated
+
+    assert missing_from(investigation(story_coordinator, recorded=True),
+                        split) == []
+
+    refused_alone = load_mutant(
+        COORDINATOR_PATH, [(SHARED_CLOSING, REFUSED_CLOSING)],
+        name="coordinator_whose_could_not_run_form_refuses_every_other",
+        tmp_path=tmp_path)
+    missing = missing_from(investigation(refused_alone, recorded=True), split)
+    assert any("cost ceiling was reached" in sentence
+               for sentence in missing), missing                    # control
+
+
+def investigation_of(module, run_dir: Path, state, reason: str,
+                     **changes) -> str:
+    """The Recommended Investigation section `module` composes for the run
+    directory and `state` with `changes` made to it."""
+    shown = dataclasses.replace(state, **changes)
+    return section(module.escalation_summary(run_dir, shown, reason),
+                   "Recommended Investigation")
+
+
+def named_inside_the_split(investigation: str, split: list[str]) -> list[str]:
+    """The sentences of `investigation` about the resume of a stop whose check
+    could not run that stand inside `split`: after its sentence naming the
+    stops that resume with nothing changed and before its sentence saying
+    every other escalation is refused. Where either of those is not carried,
+    nothing stands inside it."""
+    said = sentences_of(investigation)
+    resumes = next(s for s in split if "resumes with nothing changed" in s)
+    refused = next(s for s in split if "refused" in s)
+    if resumes not in said or refused not in said:
+        return []
+    inside = said[said.index(resumes) + 1:said.index(refused)]
+    return [s for s in inside if "could not run" in s and "resume" in s]
+
+
+def test_a_stop_whose_check_could_not_run_names_its_own_kind_among_the_stops_that_resume(
+    escalated_because_a_check_could_not_run, tmp_path,
+):
+    """The could-not-run form tells the developer its resume is not refused
+    for nothing having changed, so the split it ends with must not leave this
+    kind of stop under the sentence saying every other escalation is refused.
+    A sentence naming a stop because a check could not run, and its resume,
+    stands inside that split: after the sentence naming the stops that resume
+    with nothing changed and before the one saying every other escalation is
+    refused. The split is read off the summary the same run directory and
+    state get with the record taken off — the form every other stop gets —
+    and that summary carries no sentence about a check that could not run at
+    all; the could-not-run form beside it is that absence's control.
+
+    The planted control puts back the closing the could-not-run form had
+    before it named its own kind: the shared split alone. That summary still
+    carries both of the split's sentences, and still says earlier that a
+    check could not run, so the same reading finding no such sentence inside
+    the split shows it reads where the sentence stands and not whether the
+    words occur somewhere — the contradiction that carrying the split's
+    sentences alone let through.
+    """
+    run_dir = run_dir_of(escalated_because_a_check_could_not_run)
+    state = story_coordinator.RunState(
+        **state_of(escalated_because_a_check_could_not_run))
+    reason = story_coordinator.escalation_reason(run_dir)
+    assert state.unrun_check
+
+    unrecorded = investigation_of(story_coordinator, run_dir, state, reason,
+                                  unrun_check={})
+    split = resume_split(unrecorded)
+    recorded = investigation_of(story_coordinator, run_dir, state, reason)
+
+    assert named_inside_the_split(recorded, split) != [], recorded
+    assert [s for s in sentences_of(unrecorded) if "could not run" in s] == []
+
+    split_alone = load_mutant(
+        COORDINATOR_PATH, [(SHARED_CLOSING, SPLIT_ALONE_CLOSING)],
+        name="coordinator_whose_could_not_run_form_ends_on_the_split_alone",
+        tmp_path=tmp_path)
+    contradicted = investigation_of(split_alone, run_dir, state, reason)
+    assert missing_from(contradicted, split) == []
+    assert any("could not run" in s for s in sentences_of(contradicted))
+    assert named_inside_the_split(contradicted, split) == []        # control
+
+
+#: What the could-not-run form says where its stop committed nothing, as
+#: phrases of the sentence a reader is told it in: the stop had nothing to
+#: commit, the resume compares the branch against the last escalation commit
+#: the run made, and a run none of whose stops has committed has none.
+COMMITTED_NOTHING_SAYS = ("nothing to commit",
+                          "compares the branch against the last escalation commit",
+                          "none of whose stops has committed")
+
+
+def test_a_could_not_run_stop_that_committed_nothing_says_what_its_resume_compares(
+    escalated_because_a_check_could_not_run,
+):
+    """A stop that committed nothing leaves the resume an earlier stop's
+    escalation commit to compare the branch against, and a run none of whose
+    stops has committed has none, so its resume re-enters the stage rather
+    than running the check again. Composed with no escalation commit, the
+    could-not-run form says so: this stop had nothing to commit, the resume
+    compares the branch against the last escalation commit the run made, and
+    a run none of whose stops has committed re-enters the stage.
+
+    Composed with the commit the stop recorded it says none of that, and
+    neither does the summary without the record, with the commit or without
+    it. Each of those absences is read with the same phrases the form that
+    committed nothing is shown carrying, which is their control.
+    """
+    run_dir = run_dir_of(escalated_because_a_check_could_not_run)
+    state = story_coordinator.RunState(
+        **state_of(escalated_because_a_check_could_not_run))
+    reason = story_coordinator.escalation_reason(run_dir)
+    assert state.unrun_check
+    assert state.escalation_commit, "the shape was meant to commit at its stop"
+
+    nothing_committed = investigation_of(story_coordinator, run_dir, state,
+                                         reason, escalation_commit="")
+    said = [s for s in sentences_of(nothing_committed)
+            if all(phrase in s for phrase in COMMITTED_NOTHING_SAYS)]
+    assert len(said) == 1, nothing_committed                        # control
+    assert "re-enters the stage" in said[0]
+
+    for changes in ({}, {"unrun_check": {}},
+                    {"unrun_check": {}, "escalation_commit": ""}):
+        flat = " ".join(investigation_of(story_coordinator, run_dir, state,
+                                         reason, **changes).split())
+        assert [phrase for phrase in COMMITTED_NOTHING_SAYS
+                if phrase in flat] == [], changes

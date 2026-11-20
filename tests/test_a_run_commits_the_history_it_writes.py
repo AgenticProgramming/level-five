@@ -537,35 +537,37 @@ def invert_budget_stop(tmp_path):
     Anchored at the execution-allowance stop, which is the one the runs below
     reach; the reason line above the ordering is what makes the anchor that
     site rather than the run-ceiling one, whose statements are identical.
+    Since story-250 that stop sits one level deeper, inside the stage's turn,
+    which a re-run of a check that could not run does not take.
     """
     return conftest.load_mutant(
         COORDINATOR_PATH,
         [(
-            '                f"stopped on its budget rather than failing at its work"\n'
-            '            )\n'
-            '            state.stopped_on_cost = True\n'
-            '            _budget_stopped(run_dir, name, reason)\n'
-            '            return _escalate(\n'
-            '                run_dir,\n'
-            '                state,\n'
-            '                reason,\n'
-            '                target_root=target_root,\n'
-            '                harness_root=harness_root,\n'
-            '                duration_seconds=elapsed(),\n'
-            '            )\n',
-            '                f"stopped on its budget rather than failing at its work"\n'
-            '            )\n'
-            '            state.stopped_on_cost = True\n'
-            '            stopped = _escalate(\n'
-            '                run_dir,\n'
-            '                state,\n'
-            '                reason,\n'
-            '                target_root=target_root,\n'
-            '                harness_root=harness_root,\n'
-            '                duration_seconds=elapsed(),\n'
-            '            )\n'
-            '            _budget_stopped(run_dir, name, reason)\n'
-            '            return stopped\n',
+            '                    f"stopped on its budget rather than failing at its work"\n'
+            '                )\n'
+            '                state.stopped_on_cost = True\n'
+            '                _budget_stopped(run_dir, name, reason)\n'
+            '                return _escalate(\n'
+            '                    run_dir,\n'
+            '                    state,\n'
+            '                    reason,\n'
+            '                    target_root=target_root,\n'
+            '                    harness_root=harness_root,\n'
+            '                    duration_seconds=elapsed(),\n'
+            '                )\n',
+            '                    f"stopped on its budget rather than failing at its work"\n'
+            '                )\n'
+            '                state.stopped_on_cost = True\n'
+            '                stopped = _escalate(\n'
+            '                    run_dir,\n'
+            '                    state,\n'
+            '                    reason,\n'
+            '                    target_root=target_root,\n'
+            '                    harness_root=harness_root,\n'
+            '                    duration_seconds=elapsed(),\n'
+            '                )\n'
+            '                _budget_stopped(run_dir, name, reason)\n'
+            '                return stopped\n',
         )],
         name="coordinator_stopping_before_it_records", tmp_path=tmp_path)
 

@@ -22,7 +22,7 @@
           },
           "entry": {
             "type": "integer",
-            "description": "Which entry of the run this invocation belongs to: zero for the first, one after the first resume, and so on -- the same number state.json records as resume_count. It is here because the allowance resets at a re-entry and this record does not, so an entry index is what lets a reader see which invocations a given allowance covered."
+            "description": "Which entry of the run this invocation belongs to: zero for the first, one after the first resume that re-enters the run, and so on -- the same number state.json records as resume_count. A paused run resumed, and a re-run of a check that could not run, continue the entry they stopped in and open no new one. It is here because the allowance resets at a re-entry and this record does not, so an entry index is what lets a reader see which invocations a given allowance covered."
           },
           "attempt": {
             "type": "integer",
