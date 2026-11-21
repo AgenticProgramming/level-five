@@ -18,7 +18,9 @@ through the sibling module's fixture rather than argued from source:
     written, and a record is live only while its attempt and both counts
     still match the state's — so a grant made by one pass ends when a pass
     of the other kind routes, and the record is injected into a prompt only
-    while it is live;
+    while it is live; and, since story-255, only in the entry that wrote it,
+    or on the first attempt of an entry a resume carried it into, a record
+    saying nothing of its entry being read as the first entry's;
   * the repair record says whether a clean-clone check ran on the routing
     verdict, and the statement the entered stage reads says the check passed
     only where it did;
@@ -50,7 +52,9 @@ Every absence asserted here carries a demonstration that it can fail:
   * "a slot paragraph does not assert the suite passed" is checked with the
     same test against the clause the prompts used to carry, which it reports;
   * "a record is not live" is decided by one predicate driven over each way
-    a record can stop matching, beside the record that matches.
+    a record can stop matching, beside the record that matches — the entry
+    and the carry among them, each beside the carried or same-entry record
+    that is live.
 
 `.harness/docs/ARCHITECTURE.md` is not asserted on: this story's plan assigns
 it to the documenter, which runs after this stage.
@@ -65,6 +69,7 @@ artifacts and say so.
 """
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import json
 from pathlib import Path
@@ -208,12 +213,16 @@ def correction_record_of(run_dir: Path, number: int = 1) -> dict:
 
 
 def drive(target_root: Path, harness: Path, verdicts: list[dict],
-          edits: list | None = None, documenter_edits: list | None = None):
+          edits: list | None = None, documenter_edits: list | None = None,
+          *, costs: dict | None = None, start_stage: str | None = None):
     """One run, returning its exit code, its runner and its run directory —
-    the sibling's driver with a runner that can also edit as the documenter."""
-    runner = DocumentingRunner(target_root, verdicts, edits, documenter_edits)
+    the sibling's driver with a runner that can also edit as the documenter.
+    `costs` is what each stage's invocation reports spending, for a run held
+    to a ceiling; `start_stage` is the stage a resume is told to enter."""
+    runner = DocumentingRunner(target_root, verdicts, edits, documenter_edits,
+                               costs=costs)
     code = story_coordinator.run_story(
-        "story-001", harness, target_root, runner)
+        "story-001", harness, target_root, runner, start_stage)
     return code, runner, run_dir_of(target_root)
 
 
@@ -224,16 +233,25 @@ class DocumentingRunner(Runner):
     invocations make, in order — None for an invocation that changes nothing
     — so a run that re-enters the documenter twice, once by each kind of
     pass, can have it edit the same governed file both times and the two
-    dispositions be compared.
+    dispositions be compared. `costs` maps a stage to the dollars each of its
+    invocations reports spending; a stage it does not name reports nothing,
+    which is what every fake runner reports.
     """
 
     def __init__(self, target_root: Path, verdicts: list[dict],
                  edits: list | None = None,
-                 documenter_edits: list | None = None):
+                 documenter_edits: list | None = None,
+                 costs: dict | None = None):
         super().__init__(target_root, verdicts, edits)
         self.documenter_edits = list(documenter_edits or [])
+        self.costs = dict(costs or {})
 
     def __call__(self, prompt, *, stage, cwd, **keywords):
+        return dataclasses.replace(
+            self._invoked(prompt, stage=stage, cwd=cwd, **keywords),
+            cost_usd=self.costs.get(stage))
+
+    def _invoked(self, prompt, *, stage, cwd, **keywords):
         if stage != DOCUMENTING:
             return super().__call__(prompt, stage=stage, cwd=cwd, **keywords)
         self.calls.append(stage)
@@ -267,13 +285,16 @@ def per_invocation(run_dir: Path, stage: str, kind: str) -> list[list[str]]:
 
 
 def probe_harness_named(tmp_path: Path, target_root: Path, name: str,
-                        mutate, rules: dict | None = None) -> Path:
+                        mutate, rules: dict | None = None,
+                        **workflow_keys) -> Path:
     """A harness root carrying the sibling's definition with one stage
     mutated, and `target_root` configured to run it. `mutate` is handed every
-    stage and decides which it changes."""
+    stage and decides which it changes; `workflow_keys` are declarations the
+    caller adds at the workflow's own level, a run ceiling among them."""
     workflow = json.loads(json.dumps(WORKFLOW))
     for stage in workflow["stages"]:
         mutate(stage)
+    workflow.update(workflow_keys)
     workflow["name"] = name
     root = conftest.materialize_workflow(workflow, tmp_path / name,
                                          prompts=PROMPTS, rules=rules)
@@ -658,12 +679,14 @@ def test_the_schema_refuses_each_new_key_in_the_wrong_shape(key, wrong):
     assert schema_validator.validate({**record, key: wrong}, CORRECTION_SCHEMA), key
 
 
-def state_with(correction: int, repair: int, retries: int = 0):
+def state_with(correction: int, repair: int, retries: int = 0, *,
+               entry: int = 0):
     state = story_coordinator.RunState(story_id="story-001",
                                        branch="story/story-001")
     state.correction_pass_count = correction
     state.repair_pass_count = repair
     state.retry_count = retries
+    state.resume_count = entry
     return state
 
 
@@ -681,18 +704,183 @@ def test_one_predicate_decides_whether_a_record_is_live():
     assert not live({"attempt": 1, CORRECTION_COUNT: 1}, state_with(1, 0), 1)
 
 
+# --------------------------------------------------------------------------
+# A record is live in the entry that wrote it, or on the first attempt of an
+# entry a resume carried it into
+# --------------------------------------------------------------------------
+
+#: The keys story-255 added to the pass records, read off the coordinator's
+#: own constants.
+ENTRY = story_coordinator.PASS_RECORD_ENTRY
+ROUTED_BY = story_coordinator.PASS_RECORD_ROUTED_BY
+
+
+def write_repair_record(run_dir: Path, **changes) -> dict:
+    """A repair pass record written the way the coordinator writes one: the
+    first pass, routed on the first attempt of the first entry by its first
+    verification, entering the writing stage. `changes` replaces keys, and a
+    key changed to None is left out — a record written before a field
+    existed."""
+    stage = changes.get("stage", WRITING)
+    record = {"pass": 1, "attempt": 1, "stage": stage,
+              "findings": [{**BEHAVIOUR_FINDING, "stage": stage}],
+              CORRECTION_COUNT: 0, REPAIR_COUNT: 1,
+              ENTRY: 0, ROUTED_BY: 1, CLEAN_CLONE_CHECKED: True,
+              "statement": story_coordinator.repair_pass_statement(stage)}
+    record.update(changes)
+    record = {key: value for key, value in record.items() if value is not None}
+    write_json(record_path(run_dir), record)
+    return record
+
+
+def write_correction_record(run_dir: Path, **changes) -> dict:
+    """The same for a correction pass: the first, routed by the first
+    verification of the first entry, entering where the declaration says."""
+    record = {"pass": 1, "attempt": 1, "stage": CORRECTION_ENTRY,
+              "findings": [CORRECTABLE_FINDING],
+              CORRECTION_COUNT: 1, REPAIR_COUNT: 0,
+              ENTRY: 0, ROUTED_BY: 1,
+              "statement": story_coordinator.correction_pass_statement(
+                  CORRECTION_ENTRY)}
+    record.update(changes)
+    record = {key: value for key, value in record.items() if value is not None}
+    write_json(correction_record_path(run_dir), record)
+    return record
+
+
+def stopped_after(record: dict, *, verifications: int,
+                  at: str | None = None):
+    """The state an escalated run stopped in on the attempt and the counts
+    `record` was written at, after `verifications` verifications of its entry,
+    at stage `at` — the record's own stage unless another is named."""
+    state = state_with(record[CORRECTION_COUNT], record[REPAIR_COUNT],
+                       record["attempt"] - 1, entry=record.get(ENTRY, 0))
+    state.status = "escalated"
+    state.current_stage = at or record["stage"]
+    state.verification_iterations = verifications
+    return state
+
+
+def resumed(run_dir: Path, state, start_stage: str | None = None):
+    """`state` after a re-entry, taken through the coordinator's own two
+    decisions — where the resume enters, and what it carries — and then
+    through what the re-entry does to the counters: the decisions recorded,
+    the entry counted on, and the attempt and verification counters zeroed.
+    The pass counts are untouched, as a resume leaves them."""
+    entry = story_coordinator.resume_entry_stage(state, start_stage, STAGE_NAMES)
+    carry = story_coordinator.decide_pass_carry(
+        run_dir, state, WORKFLOW["stages"], entry)
+    assert carry.problem == ""
+    state.pass_carry = list(carry.decisions)
+    state.resume_count += 1
+    state.retry_count = 0
+    state.verification_iterations = 0
+    state.current_stage = entry.stage
+    return state
+
+
+def test_a_record_is_live_only_in_the_entry_that_wrote_it():
+    """A record the second entry wrote is live there at its attempt and its
+    counts; the same record differing in nothing asked about in the entries
+    either side of it — which no resume carried it into — is not."""
+    live = story_coordinator.pass_record_is_live
+    record = {"attempt": 1, CORRECTION_COUNT: 1, REPAIR_COUNT: 1, ENTRY: 1}
+    assert live(record, state_with(1, 1, entry=1), 1)
+    assert not live(record, state_with(1, 1, entry=2), 1)
+    assert not live(record, state_with(1, 1, entry=0), 1)
+
+
+def test_a_record_carrying_no_entry_is_read_as_the_first_entrys():
+    """A record written before records said which entry wrote them is the
+    first entry's: live there, and — beside it, differing in the entry alone —
+    not live in the second."""
+    live = story_coordinator.pass_record_is_live
+    record = {"attempt": 1, CORRECTION_COUNT: 1, REPAIR_COUNT: 1}
+    assert story_coordinator.pass_record_entry(record) == 0
+    assert live(record, state_with(1, 1, entry=0), 1)
+    assert not live(record, state_with(1, 1, entry=1), 1)
+
+
+@pytest.mark.parametrize("write", [write_repair_record, write_correction_record],
+                         ids=["repair", "correction"])
+def test_a_carried_record_is_live_on_the_first_attempt_of_the_entry_it_was_carried_into(
+    tmp_path, write,
+):
+    """No verification judged the work after the one that routed the pass,
+    and the resume enters at the pass's own stage, so the record is carried:
+    live on the first attempt of the new entry while both counts are the
+    state's. Each case after the first differs from it in one thing and is
+    not live — a later attempt, either count moved, and an entry after the
+    one the record was carried into, which no decision carried it into."""
+    live = story_coordinator.pass_record_is_live
+    record = write(tmp_path)
+    state = resumed(tmp_path, stopped_after(record,
+                                            verifications=record[ROUTED_BY]))
+    assert live(record, state, 1)
+    assert not live(record, state, 2)
+    assert not live(record, dataclasses.replace(
+        state, correction_pass_count=state.correction_pass_count + 1), 1)
+    assert not live(record, dataclasses.replace(
+        state, repair_pass_count=state.repair_pass_count + 1), 1)
+    assert not live(record, dataclasses.replace(
+        state, resume_count=state.resume_count + 1), 1)
+
+
+@pytest.mark.parametrize("write", [write_repair_record, write_correction_record],
+                         ids=["repair", "correction"])
+def test_a_record_a_verification_judged_is_live_in_no_later_entry(tmp_path, write):
+    """The case above with one more verification of the stopped entry, which
+    judged the work the pass was routed for: the resume ends the record, so it
+    is live on no attempt of the new entry. The case above is the control."""
+    live = story_coordinator.pass_record_is_live
+    record = write(tmp_path)
+    state = resumed(tmp_path, stopped_after(
+        record, verifications=record[ROUTED_BY] + 1))
+    assert not any(live(record, state, attempt) for attempt in (1, 2))
+
+
+def test_a_resume_entering_before_the_records_stage_ends_it(tmp_path):
+    """A record whose pass enters the documenting stage, the run stopped
+    there: entered at the stage before it, the resume ends the record;
+    entered where it stopped, or at a stage after it, the same record is
+    carried — the controls, differing in the entry stage alone."""
+    live = story_coordinator.pass_record_is_live
+    record = write_repair_record(tmp_path, stage=DOCUMENTING)
+    earlier = STAGE_NAMES[STAGE_NAMES.index(DOCUMENTING) - 1]
+    later = STAGE_NAMES[STAGE_NAMES.index(DOCUMENTING) + 1]
+    for start_stage, carried in ((earlier, False), (None, True), (later, True)):
+        state = resumed(tmp_path, stopped_after(
+            record, verifications=record[ROUTED_BY]), start_stage)
+        assert live(record, state, 1) is carried, start_stage
+
+
+def test_a_record_written_before_entries_were_recorded_ends_at_a_resume(tmp_path):
+    """The carried case above with the record stripped of the entry and the
+    routing verification, as a coordinator before story-255 wrote it: read as
+    judged, the resume ends it. The carried case is the control."""
+    live = story_coordinator.pass_record_is_live
+    record = write_repair_record(tmp_path, **{ENTRY: None, ROUTED_BY: None})
+    assert ENTRY not in record and ROUTED_BY not in record
+    state = resumed(tmp_path, stopped_after(record, verifications=1))
+    assert not live(record, state, 1)
+
+
+def confine_the_documenter(stage: dict) -> None:
+    """Confine the documenting stage to a directory the notes are outside of,
+    with a revert check declared on it, so a grant to the documenter is
+    observable at run level: an ungranted edit to the notes is decided by the
+    check, a granted one is exempt from it."""
+    if stage["name"] == DOCUMENTING:
+        stage["may_only_change"] = ["docs/"]
+        stage["revert_check"] = {"result": "documenter-revert-probe.json",
+                                 "baseline": "documenter-baseline",
+                                 "discarded": "documenter-discarded"}
+
+
 @pytest.fixture
 def documenting_harness(tmp_path, governed_target):
-    """The sibling's definition with the documenting stage confined to a
-    directory the notes are outside of, and a revert check declared on it, so
-    a grant to the documenter is observable at run level: an ungranted edit
-    to the notes is decided by the check, a granted one is exempt from it."""
-    def confine_the_documenter(stage: dict) -> None:
-        if stage["name"] == DOCUMENTING:
-            stage["may_only_change"] = ["docs/"]
-            stage["revert_check"] = {"result": "documenter-revert-probe.json",
-                                     "baseline": "documenter-baseline",
-                                     "discarded": "documenter-discarded"}
+    """The sibling's definition with the documenting stage confined, as
+    `confine_the_documenter` says."""
     return probe_harness_named(tmp_path, governed_target,
                                "pass-bounded-grants", confine_the_documenter)
 

@@ -47,8 +47,15 @@ own worktree; the branch is fetched and the artifact read from it.
 
 A run whose state.json says it escalated, or that it paused — because
 capacity ran out, or because a stage's agent could not log in — resumes at
-the recorded stage. --stage overrides that with a stage the loaded
-workflow defines; the coordinator refuses one it does not. A run that
+the recorded stage. Where the verifier stopped an escalated run judging that
+retrying could not finish it and named the stage the work picks up at once
+the blocker is cleared, the resume enters that stage instead, and says the
+verifier chose it. --stage overrides either with a stage the loaded
+workflow defines; the coordinator refuses, before touching anything, a
+resume that would enter a stage the workflow does not define. The stage a
+re-entered resume enters is given a record of why it is running again:
+what stopped the earlier entry, where that entry's records are, and what
+is still outstanding. A run that
 paused because its agent could not log in is continued by logging in again,
 or replacing the token runs are given, and running this command again;
 running it without doing so pauses again at once and spends nothing.
