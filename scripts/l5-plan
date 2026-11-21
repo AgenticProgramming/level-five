@@ -74,6 +74,22 @@ failure line. A publish that fails changes this script's exit status on no path
 — the commit and the push have already landed, and neither is reconsidered on a
 tracker's answer.
 
+A session given request text has no brief behind it, so the story files one for
+itself. The planner writes an own_brief block into the plan classifying it; once
+the developer has approved the plan and it has passed every plan-time check,
+this script says it is filing the story's brief, files it — composed from the
+plan's title, opening, workflow and scope together with the block — sends that
+one brief to the tracker at once, resolves the reference it landed under to the
+tracker's canonical key and label, records them on the artifact and holds it to
+the checks again, all before the conferring record and the commit; from then on
+every line names the story by that brief, the run offer included, and the
+publish after the push puts the plan on its item as planned. A plan carrying no
+block is said so in one line; a target configuring no sync command files nothing
+and is told nothing. Where the tracker cannot be reached, or the reference
+cannot be resolved, that is one line and the plan is committed, pushed and
+offered unlinked with the exit status unchanged; l5-run tries again when the
+story's run completes.
+
 A brief names the workflow it should be planned under, so on that path the
 workflow selector is not invoked: the brief's workflow is the proposal, put to
 the developer through the same confirmation where there is a terminal and taken
@@ -164,6 +180,7 @@ import brief_key as brief_key_field  # noqa: E402
 import context_assembler  # noqa: E402
 import git_remote  # noqa: E402
 import harness_config  # noqa: E402
+import own_brief  # noqa: E402
 import plan_approval  # noqa: E402
 import plan_commit  # noqa: E402
 import plan_mandate  # noqa: E402
@@ -429,7 +446,9 @@ def main() -> None:
     # template. Render it here against the same schema and workflow context
     # the coordinator builds from, so the story contract and the workflow's
     # stage rules reach the planner as the enforced files themselves rather
-    # than as copies of them that can drift.
+    # than as copies of them that can drift. The same context carries the
+    # brief shape and the target's own list of kinds, which the planner
+    # writes a session's own_brief block by.
     template = context_assembler.load_template(HARNESS_ROOT, "planner.md")
     context = context_assembler.schema_context(
         HARNESS_ROOT,
@@ -1207,6 +1226,37 @@ def report(
         )))
         keep_worktree(target_root, "the artifacts are in it, waiting on repair")
         return 1
+    # A plan planned from typed request text has no brief behind it, so here —
+    # once it has passed every plan-time check, so a plan the checks refuse
+    # files nothing, and before the conferring record and the commit, so what
+    # is committed and pushed carries the key — it files a brief for itself,
+    # sends that one brief to the tracker and records the key it landed under.
+    # Only where the developer approved at a terminal, and only for a session
+    # given request text: a session given a brief already holds its key. An
+    # artifact a key was recorded on is held to the checks again, and every
+    # line after this, the run offer among them, names it by its new brief.
+    # Nothing here refuses: a filing that fails is one line, and the plan is
+    # committed, pushed and offered exactly as it would have been.
+    if stamping and brief_key is None:
+        linked = own_brief.link(
+            PROCESS, artifacts, config or {}, target_root, HARNESS_ROOT,
+            names=plan_approval.names_of(plans),
+        )
+        if linked:
+            if not plan_approval.validate(
+                artifacts, stages, target_root, HARNESS_ROOT, selected
+            ):
+                print(
+                    "l5-plan: committed nothing; "
+                    f"{', '.join(str(path) for path in artifacts)} "
+                    "remain in the working tree."
+                )
+                print("\n".join(plan_approval.offer_lines(
+                    PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
+                )))
+                keep_worktree(target_root, "the artifacts are in it, waiting on repair")
+                return 1
+            plans = plan_approval.renamed(plans, linked)
     # The conferring record is written here, once the checks have passed,
     # rather than at the stamp: a plan the checks refuse then leaves nothing in
     # the history file, and nothing to collide with when it is repaired and

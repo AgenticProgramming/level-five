@@ -272,12 +272,30 @@ def test_every_required_property_name_reaches_the_rendered_prompt():
 
 
 def test_the_coverage_comes_from_the_injection_and_not_from_leftover_prose():
-    """Negative control: strip the placeholder and the coverage collapses."""
+    """Negative control: strip the placeholder and the coverage collapses.
+
+    Since story-261 the template also injects the story-brief schema, for the
+    own_brief block a session given request text writes, and that file quotes
+    a few of the same property names. So the collapse is asserted twice. With
+    both schema placeholders stripped, every required name goes missing, so no
+    coverage comes from the template's own prose. With the story schema alone
+    stripped, the names still found are exactly the ones the brief schema
+    quotes, read off that schema rather than listed, and they are a proper
+    subset of the required names, so the story schema's own collapse is real.
+    """
+    required = required_property_names(story_schema())
+    context = context_assembler.schema_context(REPO_ROOT)
+    neither = (planner_template().replace("{{story_schema}}", "")
+               .replace("{{story_brief_schema}}", ""))
+    assert missing_required_names(context_assembler.render(neither, context)) \
+        == required
+    quoted_by_the_brief_schema = {
+        name for name in required if f'"{name}"' in context["story_brief_schema"]
+    }
+    assert quoted_by_the_brief_schema < required
     stripped = planner_template().replace("{{story_schema}}", "")
-    rendered = context_assembler.render(
-        stripped, context_assembler.schema_context(REPO_ROOT)
-    )
-    assert missing_required_names(rendered) == required_property_names(story_schema())
+    rendered = context_assembler.render(stripped, context)
+    assert missing_required_names(rendered) == required - quoted_by_the_brief_schema
 
 
 # --------------------------------------------------------------------------

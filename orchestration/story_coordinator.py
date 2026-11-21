@@ -13791,7 +13791,10 @@ def announce_item_status(
     was — so a caller reports what happened without asking a second question
     about whether anything did. Two things make it `None`, and both are
     ordinary rather than failures: a story artifact carrying no brief key,
-    which is every story planned from typed request text, and a target
+    which is a story planned from typed request text whose own brief has not
+    reached the tracker — on a target configuring no sync command, where its
+    plan carries no own_brief block, or until l5-run records the key once the
+    run completes — and a target
     configuring no item-update command, which is every target that tracks its
     work somewhere the harness has not been told about. Neither is announced,
     because a run that invoked nothing has nothing to say.

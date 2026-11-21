@@ -1,0 +1,11 @@
+{"story_id": "story-261", "operation": "implementer", "duration_seconds": 2368.282, "timestamp": "2026-11-20 23:32:17"}
+{"story_id": "story-261", "operation": "suite-run", "duration_seconds": 4871.465, "timestamp": "2026-11-21 01:21:05"}
+{"story_id": "story-261", "operation": "tester", "duration_seconds": 6528.366, "timestamp": "2026-11-21 01:21:05"}
+{"story_id": "story-261", "operation": "documenter", "duration_seconds": 164.479, "timestamp": "2026-11-21 01:23:50"}
+{"story_id": "story-261", "operation": "inspection", "duration_seconds": 540.088, "timestamp": "2026-11-21 01:32:50"}
+{"story_id": "story-261", "operation": "verifier", "duration_seconds": 983.887, "timestamp": "2026-11-21 01:49:14"}
+{"story_id": "story-261", "operation": "implementer", "duration_seconds": 940.651, "timestamp": "2026-11-21 02:04:54"}
+{"story_id": "story-261", "operation": "suite-run", "duration_seconds": 4377.366, "timestamp": "2026-11-21 03:29:00"}
+{"story_id": "story-261", "operation": "tester", "duration_seconds": 5045.57, "timestamp": "2026-11-21 03:29:00"}
+{"story_id": "story-261", "operation": "documenter", "duration_seconds": 45.239, "timestamp": "2026-11-21 03:29:45"}
+{"story_id": "story-261", "operation": "inspection", "duration_seconds": 507.689, "timestamp": "2026-11-21 03:38:13"}

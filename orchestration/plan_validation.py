@@ -281,6 +281,21 @@ are: story-074's committed artifact names a blocked file in its modify list
 and has already run, so refusing it at pre-flight would make that story
 unrunnable.
 
+What the tenth check is
+-----------------------
+A plan planned from typed request text classifies, in its own_brief block,
+the brief the harness files for the story once the plan is approved. The
+block, composed with its plan into that brief by own_brief.compose — the one
+composition the approvals and the completion attempt use too — is held to
+the checks a brief filed by hand is held to before dedupe: its shape against
+the target's list of kinds, a kind the list records as replaced, and a
+workflow the harness defines. Those rules are reached through
+brief_filing.brief_refusal rather than restated here, and a refusal names the
+field that failed. A plan carrying no block, and one carrying a brief key, are
+not checked. It runs here and when l5-run approves a waiting plan, and never at
+pre-flight: no run decision reads the block, so a run refusing an artifact for
+it would refuse for nothing the run depends on.
+
 Nothing here repairs an artifact and nothing here deletes one. The problems
 are returned rather than printed, and the caller decides.
 """
@@ -291,6 +306,7 @@ from pathlib import Path, PurePosixPath
 from typing import Iterable
 
 import harness_config
+import own_brief
 import story_coordinator
 
 #: The free-text arrays a story is evaluated against.
@@ -850,6 +866,7 @@ def artifact_problems(
             found += scope_reason_problems(reading.parsed)
             found += gap_reason_problems(reading.parsed)
             found += blocked_work_problems(reading.parsed, blocked)
+            found += own_brief.block_problems(reading.parsed, root, harness_root)
         if found:
             problems[Path(artifact)] = found
     return problems

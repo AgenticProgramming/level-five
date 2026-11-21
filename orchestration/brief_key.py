@@ -1,15 +1,20 @@
 """The one place the names of a story artifact's brief key and label are spelled.
 
 A story planned from a brief carries the key of the brief it was planned from,
-so a run has something to name when it says where the work has got to. Several
-things read or write that field — `l5-plan`, which records it because it
-already holds the key; `l5-run`'s approval of a plan planning left unapproved,
-which records the key planning left in its planning record; the one publish
-both of those call, which publishes each committed artifact under the key that
-artifact carries; and the coordinator, which reads it off a parsed story at
-the moments a run reports on itself — and separate spellings of one field name
-are spellings that can disagree. So the name lives here, and none of them
-writes it.
+and a story planned from typed request text carries the key of the brief the
+harness filed for it from its own_brief block, so a run has something to name
+when it says where the work has got to. Several things read or write that
+field — `l5-plan`, which records it because it already holds the key, or
+because it has just filed the story's own brief and resolved its key;
+`l5-run`'s approval of a plan planning left unapproved, which records the key
+planning left in its planning record or the key of the story's own brief;
+`l5-run` again once a run it drove completes, where the story's own brief could
+not reach the tracker at approval; the one publish all of those call, which
+publishes each committed artifact under the key that artifact carries; and the
+coordinator, which reads it off a parsed story at the moments a run reports on
+itself — and separate spellings of one field name are spellings that can
+disagree. So the name lives here, and none of them writes it. The name of the
+block a story's own brief is classified by is spelled here too, beside it.
 
 This module is small on purpose, for the reason `story_ids` and `plan_mandate`
 are: it exists so that one name is spelled in one place, not because recording
@@ -60,6 +65,12 @@ FIELD = "brief_key"
 #: The field the brief's one-line display label is written under, beside the
 #: key and for the same reason.
 LABEL_FIELD = "brief_label"
+
+#: The top-level block a plan planned from typed request text carries, in which
+#: the planner classifies the brief the harness files for the story itself. It
+#: is read only where no key is recorded: a story carrying a brief_key is never
+#: filed for, whatever the block says.
+OWN_BRIEF_FIELD = "own_brief"
 
 #: The option `l5-run` and `l5-status` take a story number or id under.
 STORY_OPTION = "--story"

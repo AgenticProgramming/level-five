@@ -1,8 +1,10 @@
-"""Publishing a document onto the tracker item a brief was planned from.
+"""Publishing a document onto the tracker item a story's brief names.
 
-When a brief is planned, the story artifact is written, committed and pushed,
-and the tracker item the developer has been watching still shows the brief and
-nothing about the plan approved from it. This is the seam that puts the plan
+The item is the one the story was planned from, or — for a story planned from
+typed request text — the one the harness filed for the story itself when its
+plan was approved. When a brief is planned, the story artifact is written,
+committed and pushed, and the tracker item the developer has been watching
+still shows the brief and nothing about the plan approved from it. This is the seam that puts the plan
 where the decision is read: one configured command, a JSON document on stdin,
 an exit code as the answer, and no harness knowledge of whether the target
 appended to a body, added a comment or wrote a file.
@@ -20,8 +22,10 @@ anything. So the item gets a copy, stamped with the story id it was taken from
 and saying plainly that the artifact in the repository is what runs and that an
 edit made on the item reaches nothing. Nothing in a run reads this back. What
 reaches this module is a plan's publish once its push has landed — at the end
-of `l5-plan`, and when `l5-run` approves a plan planning left unapproved, both
-through the one publish `plan_approval` holds — and the coordinator's status
+of `l5-plan`, when `l5-run` approves a plan planning left unapproved, and when
+`l5-run`, after a story's run has completed, records the key of the brief the
+story filed for itself where it could not be recorded at approval, all through
+the one publish `plan_approval` holds — and the coordinator's status
 move, which a run calls at the moments it reports and `l5-plan` calls, through
 `plan_approval`, when a session planned from a brief is about to start; no
 resume, sweep or pre-flight check reaches it. Since story-235 the coordinator

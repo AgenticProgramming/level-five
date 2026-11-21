@@ -12,7 +12,13 @@ that it is written once: the screen that shows the plan, the question, and the
 wrappers that say what stamping, recording the approval, recording the brief
 key, validating, committing, pushing and publishing did. The acts beneath the
 wrappers are the modules that already did them — `plan_mandate`, `brief_key`,
-`plan_validation`, `plan_commit` and `item_update` — called as they are. The
+`plan_validation`, `plan_commit` and `item_update` — called as they are. A plan
+planned from typed request text carries no key of its own, so at both places,
+once it has passed every plan-time check and before it is committed, it files
+a brief for itself through `own_brief.link`, which records the key that brief
+landed under through `record_keys` below; where the tracker cannot be reached
+then, `own_brief.complete` tries again when l5-run's run of the story ends
+completed, and publishes through `publish` with the status ready to merge. The
 order the acts run in is composed once per entry point, because only the
 run-time approval stands a worktree on a branch first: `l5-plan`'s `report`
 composes planning's order, and `approve_waiting_plan` below composes the run's.
@@ -51,8 +57,11 @@ command from asking.
 
 **The publish and the planning move.** An approved plan is published onto the
 item its committed artifact names, at either place, through one `publish`
-called the same way. A session planned from a brief moves that brief's item to
-planning just before it opens, through the coordinator's own status move.
+called the same way — the item of the brief it was planned from, or of the
+brief it filed for itself. A session planned from a brief moves that brief's
+item to planning just before it opens, through the coordinator's own status
+move; a session planned from typed text has no item until its plan is
+approved, and so is moved nowhere then.
 
 **The question still needs a person.** A stream that is not a terminal is
 never read, the end of input is never an approval, and no default, flag or
@@ -78,6 +87,7 @@ import brief_key as brief_key_field
 import git_remote
 import harness_config
 import item_update
+import own_brief
 import plan_commit
 import plan_mandate
 import plan_run_offer
@@ -429,12 +439,14 @@ def record_keys(
 ) -> None:
     """Record the brief's canonical key and label on each artifact, together.
 
-    A plan planned from request text has no key, and its artifact carries the
-    fields not at all, which is the ordinary case rather than an omission. An
-    artifact already carrying a key keeps it and gains no label, which is
-    reported rather than refused: the artifact still goes on to the validation
-    and the commit, carrying whichever key it has. Every judgement is
-    `brief_key`'s.
+    The key is the one the session was planned from, or — for a plan planned
+    from request text — the key of the brief the harness filed for the story
+    itself, which `own_brief` hands here once that brief has reached the
+    tracker. Where neither exists the artifact carries the fields not at all,
+    which is the ordinary case rather than an omission. An artifact already
+    carrying a key keeps it and gains no label, which is reported rather than
+    refused: the artifact still goes on to the validation and the commit,
+    carrying whichever key it has. Every judgement is `brief_key`'s.
     """
     if brief_key is None:
         return
@@ -444,8 +456,8 @@ def record_keys(
             print(
                 f"{process}: "
                 f"{brief_key_field.story_name(artifact.stem, brief_key, brief_label)} "
-                f"carries {brief_key_field.FIELD}: {brief_key}, the brief it was "
-                f"planned from."
+                f"carries {brief_key_field.FIELD}: {brief_key}, the brief it "
+                f"follows."
             )
         else:
             shown = (names or {}).get(artifact.stem) or brief_key_field.story_name(
@@ -536,6 +548,12 @@ def push(process: str, target_root: Path, remote: str) -> bool:
     return True
 
 
+#: The status `own_brief`'s completion attempt publishes a story under: the
+#: item-update seam's own token, reached through this module so the seam keeps
+#: the callers it declares.
+READY_TO_MERGE = item_update.READY_TO_MERGE
+
+
 def publish(
     process: str,
     artifacts: Sequence[Path],
@@ -543,16 +561,21 @@ def publish(
     worktree: Path,
     *,
     names: dict[str, str] | None = None,
+    status: str = item_update.PLANNED,
 ) -> None:
     """Publish each committed artifact onto the item its own brief key names.
 
     The key is read off the committed artifact, through the same reading of it
     the projection is taken from, so a plan is published onto the item it
-    names and onto no other — whichever place approved it, and whatever key
-    --brief gave the session. An artifact carrying no key publishes nothing.
-    What is published is the artifact as committed, read from disk after the
-    stamp and the commit, so the projection carries what the run will read.
-    The same invocation tells the tracker the story is planned.
+    names and onto no other — whichever place approved it, whatever key
+    --brief gave the session, and whether the key is that of the brief the
+    plan was planned from or of the brief the harness filed for the story
+    itself. An artifact carrying no key publishes nothing. What is published
+    is the artifact as committed, read from disk after the stamp and the
+    commit, so the projection carries what the run will read. The same
+    invocation tells the tracker the story has reached `status`: planned at
+    both approval places, and ready to merge where `own_brief`'s completion
+    attempt records a key once the story's run has completed and been pushed.
 
     Returns nothing, deliberately: there is no value a caller could read as a
     reason to stop. A failure prints one line naming the story and the reason,
@@ -588,18 +611,18 @@ def publish(
             item_update.projection(story_id, committed),
             config,
             worktree,
-            status=item_update.PLANNED,
+            status=status,
         )
         if published.published:
             print(
                 f"{process}: published {named} onto {brief_key} and told the "
-                f"tracker it is {item_update.PLANNED}; the projection is a "
+                f"tracker it is {status}; the projection is a "
                 f"copy, and the artifact in the repository is what runs."
             )
         else:
             print(
                 f"{process}: publishing {named} onto {brief_key} as "
-                f"{item_update.PLANNED} did not succeed: {published.reason}. "
+                f"{status} did not succeed: {published.reason}. "
                 f"Whatever the command did before it stopped stands, so the "
                 f"projection may already be on the item. The story is "
                 f"committed and pushed; nothing about the plan depends on this."
@@ -1257,7 +1280,10 @@ def approve_waiting_plan(
     On y the acts run in a fixed order: the planning worktree is stood on the
     story branch at the tip of the base, the mandate is stamped naming
     `l5-run`, the brief key is recorded, the plan is held to every plan-time
-    check against that tree, the conferring record is written, the records
+    check against that tree, a plan carrying no key — one planned from typed
+    text — files a brief for itself through `own_brief.link` and is held to
+    the checks again where its key was recorded, the conferring record is
+    written, the records
     and then the artifacts are committed, the branch is pushed and each plan is
     published onto the item its committed artifact names. The lock is
     released and the run goes on, finding the planning worktree on the story
@@ -1474,6 +1500,24 @@ def approve_waiting_plan(
         ):
             print(left)
             return Outcome(False, 1)
+        # A plan planned from typed text, carrying no key, files a brief for
+        # itself here — once every plan-time check has passed, so a plan the
+        # checks refuse files nothing, and before the conferring record and
+        # the commit, so the artifact committed and pushed carries the key.
+        # An artifact a key was recorded on is held to the checks again, and
+        # every line after this names the story by its new brief.
+        linked = own_brief.link(
+            process, artifacts, config, waiting.worktree, harness_root,
+            names=names_of(plans),
+        )
+        if linked:
+            if not validate(
+                artifacts, workflow["stages"], waiting.worktree, harness_root,
+                selected,
+            ):
+                print(left)
+                return Outcome(False, 1)
+            plans = renamed(plans, linked)
         if not record_conferrals(
             process, waiting.worktree, config, conferred, names=names_of(plans)
         ):
@@ -1500,6 +1544,20 @@ def approve_waiting_plan(
     finally:
         if lock is not None:
             lock.release()
+
+
+def renamed(plans: Sequence[Plan], linked: Sequence[Path]) -> list[Plan]:
+    """`plans`, each one a key was just recorded on named by that key.
+
+    Read back off the artifact, through the one reader, so the name every line
+    after the link gives a story is the name its artifact now carries.
+    """
+    keyed = {plan.path: plan for plan in read_plans(linked)}
+    return [
+        with_brief(plan, keyed[plan.path].brief_key, keyed[plan.path].brief_label)
+        if plan.path in keyed and not plan.brief_key else plan
+        for plan in plans
+    ]
 
 
 def with_brief(plan: Plan, key: str | None, label: str = "") -> Plan:
