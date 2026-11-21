@@ -292,11 +292,13 @@ def paused_then_resumed(subject: paused.Story, *, fresh: bool = True,
     Where the pause ends the process: a first process that pauses, `between`
     applied to what it left, and a second that resumes — at `start_stage` where
     one is named, as `l5-run --stage` does. Where the pause is waited out: the
-    one process, which slept once.
+    one process, which waited once, in pieces, for the whole wait.
     """
     first = subject.run()
     if not fresh:
-        assert len(subject.slept) == 1
+        assert subject.slept
+        assert sum(subject.slept) <= (capacity.INSIDE_THE_BOUND
+                                      + capacity.MARGIN)
         assert first.code == 0, first.messages
         return first
     assert first.code == story_coordinator.PAUSE_EXIT_CODE, first.messages

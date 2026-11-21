@@ -516,7 +516,8 @@ def test_a_login_pause_never_waits_in_place_whatever_the_bound(environment,
     waited: list[float] = []
     alone = LoggedOut(control, {0: out_of_capacity(capacity.INSIDE_THE_BOUND)})
     assert capacity.run(control, harness, alone, slept=waited) == 0
-    assert len(waited) == 1
+    # The capacity stop alone is waited for, in pieces.
+    assert waited
     assert capacity.PAUSE_EVENT_KIND in kinds(control)
 
 

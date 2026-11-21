@@ -35,12 +35,15 @@ permission_mode: acceptEdits
 # The Claude model every stage is run with. Delete the key and no model is
 # named, so whatever the developer's own default is applies.
 # model: <a model name>
-# How long a run paused because capacity ran out may wait in place before the
-# process exits, in seconds — five hours here. It bounds a wait whose length
-# the harness has been told, and never becomes one it guesses: a capacity
-# signal naming no reset time exits without sleeping whatever this says. Delete
-# the key and the bound is zero, which never waits.
-max_pause_wait_seconds: 18000
+# How long a run refused for a usage limit waits in place, with nobody
+# answering, before the process stops, in seconds — eight hours here. At a
+# terminal the run offers to wait for the reset, stop now or restart now, and
+# waits this long for whichever comes first of the reset and an answer; an
+# answer of wait waits for the reset however far off it is. With no terminal it
+# restarts at a reset within this bound and otherwise stops at once, and a
+# refusal naming no reset time never waits unattended. Delete the key and the
+# bound is zero, which asks nothing and never waits.
+max_pause_wait_seconds: 28800
 stories_dir: .harness/stories
 runs_dir: .harness/runs
 logs_dir: .harness/logs

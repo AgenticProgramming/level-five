@@ -8,17 +8,21 @@ budget ceiling is a reason to stop; capacity exhaustion is only a reason to
 wait. This module is laid out along the four decisions the story turned on:
 
   * **where the classification is made.** The agent runner reads the result
-    event for the final text and the reported cost; it classifies there too and
-    carries the answer on `AgentResult`. The coordinator routes on that field
-    and never on a string, so nothing reads the run log back;
+    event for the final text and the reported cost; it classifies there too,
+    from the flag on the message that ended the invocation, and carries the
+    answer on `AgentResult`. The coordinator routes on that field and never on
+    a string, so nothing reads the run log back;
   * **what a pause commits.** The same two commits an escalation makes, through
     the same functions, under a subject of its own — because the readers that
     identify an escalation commit identify it by its subject, and a pause is
     not one;
-  * **when the process waits.** Only when the signal carried a reset time and
-    the wait it implies is within the configured bound. A known reset beyond
-    the bound and an unknown reset both exit, the second of which is the case
-    that keeps the mechanism honest;
+  * **when the process waits with nobody to ask.** No run here is handed a
+    question, so each is a run with no terminal, and it waits only when the
+    refusal carried a reset time still to come and within the configured
+    bound. A known reset beyond the bound, an unknown reset and a reset
+    already past all exit, the unknown reset being the case that keeps the
+    mechanism honest. What a run at a terminal asks, and how it waits, is
+    `tests/test_a_usage_limit_offers_to_wait_stop_or_restart.py`'s;
   * **what a capacity resume restores.** Nothing. No archive, no entry, no
     counter reset. That is where it differs from an escalated resume, and the
     difference follows from what each is.
@@ -28,8 +32,8 @@ rather than resolved out of what this repository deploys. The subject here is
 the mechanism — what a capacity classification does to a run — and the stage
 list, the stage names and the bound are inputs to it. The bound below is this
 module's own for the same reason: a run that waits `PAUSE_BOUND` seconds is a
-shape this module constructs, and inheriting this deployment's five hours would
-make a change to what this repository is willing to wait redden assertions with
+shape this module constructs, and inheriting the bound this deployment
+configures would make a change to what this repository is willing to wait redden assertions with
 nothing to say about whether that value is right. What this repository
 *configures* is asserted where the shipped configuration is the subject.
 
@@ -41,7 +45,8 @@ report the violation it exists to catch:
     classification, which escalates, writes the summary and spends the
     self-route;
   * "the injected sleep was never called" sits beside the identical run whose
-    reset time falls inside the bound, where it is called with the wait;
+    reset time falls inside the bound, where it is called, in pieces, for the
+    whole wait;
   * "the pause commit was already made when the sleep began" is read as the
     work being *inside* that commit rather than as the commit merely existing,
     with `src/app.py` at HEAD compared against what the branch carried before
@@ -119,11 +124,15 @@ def fixed_clock() -> float:
     has taken to reach its decision."""
     return NOW
 
-#: One capacity signal the agent runner holds, read off the constant rather
-#: than written here: what the CLI says is the runner's fact and this module
+#: One capacity flag the agent runner holds, read off the constant rather
+#: than written here: what the CLI flags is the runner's fact and this module
 #: derives it. The first is enough for the fixtures; every one of them is
 #: exercised by the classification tests below.
-A_SIGNAL = agent_runner.CAPACITY_SIGNALS[0]
+A_SIGNAL = agent_runner.CAPACITY_FLAGS[0]
+
+#: How far past a reset the run restarts the stage, read off the coordinator:
+#: a wait to a reset runs this much longer than the offset to the reset.
+MARGIN = story_coordinator.RESTART_MARGIN_SECONDS
 
 STORY_ID = "story-001"
 DEFAULT_BRANCH = "main"
@@ -499,77 +508,126 @@ def test_a_result_constructed_without_a_capacity_field_reports_none():
                        capacity=carried).capacity is carried
 
 
-@pytest.mark.parametrize("signal", agent_runner.CAPACITY_SIGNALS)
-def test_every_declared_signal_is_classified_as_a_capacity_stop(signal):
-    """Each entry of the constant, exercised rather than trusted, and matched
-    case-insensitively: the CLI's own casing is not the harness's to assume."""
-    assert agent_runner.capacity_stop(
-        {"type": "result", "result": signal}).signal == signal
-    assert agent_runner.capacity_stop(
-        {"type": "result", "result": signal.upper()}).signal == signal
+#: A refusal time and a reset after it, as epoch seconds: the reset is a day
+#: after the moment the refused message records.
+REFUSED_AT = 1_893_456_000.0
+LATER_RESET = REFUSED_AT + 86_400
 
 
-@pytest.mark.parametrize("text", [
-    "done",
-    "the implementer could not find the file it was asked to edit",
-    "error: the process was killed",
-    "",
-])
-def test_anything_the_constant_does_not_hold_is_not_a_capacity_stop(text):
+def flagged(flag, *, record=None, text="", stamp=None) -> dict:
+    """An assistant message the CLI ended an invocation with, flagged `flag`.
+
+    `record` is the structured rate-limit record it carries, if any, and
+    `stamp` the ISO time it was written at; unset, it is `REFUSED_AT`.
+    """
+    event = {"type": "assistant", "error": flag,
+             "message": {"content": [{"type": "text", "text": text}]},
+             "timestamp": time.strftime(
+                 "%Y-%m-%dT%H:%M:%SZ",
+                 time.gmtime(REFUSED_AT)) if stamp is None else stamp}
+    if record is not None:
+        event[agent_runner.ERROR_PARAMS] = {agent_runner.RATE_LIMIT_INFO: record}
+    return event
+
+
+def rejected(reset) -> dict:
+    """A structured rate-limit record reporting a rejection resetting at `reset`."""
+    return {"status": agent_runner.REJECTED, agent_runner.RESETS_AT: reset}
+
+
+@pytest.mark.parametrize("flag", agent_runner.CAPACITY_FLAGS)
+def test_every_declared_flag_is_classified_as_a_capacity_stop(flag):
+    """Each entry of the constant, exercised rather than trusted, and whatever
+    the text beside it says — including the 2026-11-20 wording no phrase list
+    ever held."""
+    for text in ("", "You've hit your monthly spend limit", "done"):
+        stopped = agent_runner.capacity_stop(
+            {"type": "result", "result": text}, flagged(flag, text=text))
+        assert stopped is not None and stopped.signal == flag
+
+
+@pytest.mark.parametrize("flag", [None, "billing_error",
+                                  agent_runner.AUTHENTICATION_FAILED, ""])
+def test_anything_the_constant_does_not_hold_is_not_a_capacity_stop(flag):
     """The asymmetry the story states outright: the classifier answers no
-    unless the signal is one it holds, because a wrong classification either
-    hangs a broken run or discards a recoverable one. The control is the
-    parametrised test above, where every held signal does answer."""
-    assert agent_runner.capacity_stop({"type": "result", "result": text}) is None
+    unless the flag is one it holds, whatever the text says, because a wrong
+    classification either hangs a broken run or discards a recoverable one.
+    The control is the parametrised test above, where every held flag does
+    answer."""
+    for text in ("You've hit your monthly spend limit", "usage limit reached",
+                 "rate limit exceeded", "overloaded_error", "done"):
+        assert agent_runner.capacity_stop(
+            {"type": "result", "result": text}, flagged(flag, text=text)) is None
 
 
-def test_a_reset_time_is_carried_when_the_signal_names_one():
-    """And is None when it does not — which is the answer the harness acts on
-    most conservatively, so the two must be distinguishable."""
-    reset = 1893456000
-    with_time = agent_runner.capacity_stop(
-        {"type": "result", "result": f"{A_SIGNAL}|{reset}"})
-    assert with_time.reset_at == float(reset)
+def test_a_reset_time_is_carried_from_the_structured_record():
+    """From the record on the refused message, or from the rejecting rate-limit
+    event before it, and never from text; None where there is no record, where
+    it cannot be read, or where the reset is not after the refusal."""
+    result = {"type": "result", "result": f"limit reached|{int(LATER_RESET)}"}
+    own = agent_runner.capacity_stop(
+        result, flagged(A_SIGNAL, record=rejected(LATER_RESET)))
+    assert own.reset_at == LATER_RESET and own.limit_record is True
+
+    event = {"type": agent_runner.RATE_LIMIT_EVENT,
+             agent_runner.RATE_LIMIT_INFO: rejected(LATER_RESET)}
     assert agent_runner.capacity_stop(
-        {"type": "result", "result": A_SIGNAL}).reset_at is None
+        result, flagged(A_SIGNAL), event).reset_at == LATER_RESET
+
+    allowed = {"type": agent_runner.RATE_LIMIT_EVENT,
+               agent_runner.RATE_LIMIT_INFO: {"status": "allowed",
+                                              agent_runner.RESETS_AT: LATER_RESET}}
+    for stop_without in (
+        agent_runner.capacity_stop(result, flagged(A_SIGNAL)),
+        agent_runner.capacity_stop(result, flagged(A_SIGNAL), allowed),
+        agent_runner.capacity_stop(
+            result, flagged(A_SIGNAL, record=rejected("tomorrow"))),
+        agent_runner.capacity_stop(
+            result, flagged(A_SIGNAL, record=rejected(REFUSED_AT))),
+        agent_runner.capacity_stop(
+            result, flagged(A_SIGNAL, record=rejected(REFUSED_AT - 1))),
+    ):
+        assert stop_without is not None and stop_without.reset_at is None
 
 
-def test_the_classification_is_carried_off_the_result_event(monkeypatch,
-                                                            tmp_path):
-    """Off the same event the final text and the reported cost come off, so
-    nothing reads the run log back. The control is the identical invocation
-    whose result event says something else, which classifies as nothing."""
-    reset = 1893456000
+def test_the_classification_is_carried_off_the_ending_message(monkeypatch,
+                                                              tmp_path):
+    """Off the flagged message that ended the invocation, classified at the
+    result event that follows, so nothing reads the run log back. The control
+    is the identical invocation whose ending message carries no flag, which
+    classifies as nothing whatever its text says."""
+    said = "You've hit your monthly spend limit"
     stopped = invoke_run_agent(
         monkeypatch, tmp_path, exit_code=1,
-        events=[{"type": "result",
-                 "result": f"{A_SIGNAL}|{reset}"}])
+        events=[flagged(A_SIGNAL, record=rejected(LATER_RESET), text=said),
+                {"type": "result", "result": said}])
     assert stopped.ok is False
     assert stopped.capacity.signal == A_SIGNAL
-    assert stopped.capacity.reset_at == float(reset)
+    assert stopped.capacity.reset_at == LATER_RESET
+    assert stopped.capacity.message == said
 
     ordinary = invoke_run_agent(
         monkeypatch, tmp_path, exit_code=1,
-        events=[{"type": "result", "result": "the stage failed at its work"}])
+        events=[flagged(None, text=said), {"type": "result", "result": said}])
     assert ordinary.ok is False
     assert ordinary.capacity is None
 
 
-def test_a_non_result_event_carrying_the_signal_classifies_nothing(monkeypatch,
-                                                                   tmp_path):
-    """The classification is made in the loop that already reads the stream,
-    on the result event and on no other. The control is the same text on a
-    result event, which does classify."""
-    assistant = invoke_run_agent(
+def test_a_flag_on_an_earlier_message_classifies_nothing(monkeypatch,
+                                                         tmp_path):
+    """The classification is made against the message that ended the
+    invocation and no other. The control is the same flag on the ending
+    message, which does classify."""
+    earlier = invoke_run_agent(
         monkeypatch, tmp_path, exit_code=1,
-        events=[{"type": "assistant", "result": A_SIGNAL},
+        events=[flagged(A_SIGNAL), flagged(None, text="carried on"),
                 {"type": "result", "result": "the stage failed at its work"}])
-    assert assistant.capacity is None
+    assert earlier.capacity is None
 
-    on_result = invoke_run_agent(
+    ending = invoke_run_agent(
         monkeypatch, tmp_path, exit_code=1,
-        events=[{"type": "result", "result": A_SIGNAL}])
-    assert on_result.capacity is not None
+        events=[flagged(A_SIGNAL), {"type": "result", "result": ""}])
+    assert ending.capacity is not None
 
 
 COORDINATOR_SOURCE = (REPO_ROOT / "orchestration" / "story_coordinator.py").read_text(
@@ -578,15 +636,15 @@ COORDINATOR_SOURCE = (REPO_ROOT / "orchestration" / "story_coordinator.py").read
 
 def signals_in(text: str) -> list[str]:
     lowered = text.lower()
-    return [signal for signal in agent_runner.CAPACITY_SIGNALS
+    return [signal for signal in agent_runner.CAPACITY_FLAGS
             if signal in lowered]
 
 
 def test_the_signals_are_written_in_the_agent_runner_and_nowhere_else():
-    """The vocabulary of what the CLI says lives in the one module that may
+    """The vocabulary of what the CLI flags lives in the one module that may
     know it, so the coordinator routes on a field rather than on a string.
 
-    The control is the same scan over a copy of the coordinator with one signal
+    The control is the same scan over a copy of the coordinator with one flag
     planted into it, which reports it — so the empty answer above is the scan
     working rather than the scan looking at nothing.
     """
@@ -596,9 +654,6 @@ def test_the_signals_are_written_in_the_agent_runner_and_nowhere_else():
         "PAUSE_EXIT_CODE = 3",
         f'CAPACITY = "{A_SIGNAL}"\nPAUSE_EXIT_CODE = 3', 1)
     assert planted != COORDINATOR_SOURCE
-    # One signal planted reports at least that signal; the entries of the
-    # constant overlap as substrings, so what is asserted is that the scan
-    # answers rather than the exact set it answers with.
     assert A_SIGNAL in signals_in(planted)
 
 
@@ -877,8 +932,11 @@ def test_a_pause_commits_what_the_run_left(environment):
                                                         name="commits")
     assert git(run_tree(target), "status", "--porcelain").strip() == ""
 
+    # This target tracks its run directory, so what the pause wrote after its
+    # pause commit — the choice it took — is committed above the pause pair.
     subject = story_coordinator.pause_commit_subject(STORY_ID, WRITING)
-    assert subjects(target)[:2] == [subject, subject]
+    record = story_coordinator.PAUSE_RECORD_SUBJECT.format(story_id=STORY_ID)
+    assert subjects(target)[:3] == [record, subject, subject]
     assert git(run_tree(target), "show", "HEAD:src/app.py") == APP_MID_STAGE
 
 
@@ -889,7 +947,13 @@ def test_the_pause_commit_says_what_it_is_and_how_to_undo_it(environment):
     at a glance from the two an escalation leaves."""
     target, _, _, _, _ = paused_at_the_first_invocation(environment,
                                                         name="message")
-    body = git(run_tree(target), "log", "-1", "--format=%B")
+    # The pause commit itself, beneath the commit of what the pause wrote
+    # after it in this target, which tracks its run directory.
+    subject = story_coordinator.pause_commit_subject(STORY_ID, WRITING)
+    shas = git(run_tree(target), "log", "--format=%H %s").splitlines()
+    pause = next(line.split(" ", 1)[0] for line in shas
+                 if line.split(" ", 1)[1] == subject)
+    body = git(run_tree(target), "log", "-1", "--format=%B", pause)
 
     assert "capacity" in body.lower()
     assert "rejected" in body.lower()
@@ -960,7 +1024,7 @@ def test_a_completion_after_a_resumed_pause_is_not_amended_over_the_pause(
 def test_a_known_reset_within_the_bound_is_the_wait():
     """The pure decision, over the three inputs and nothing else."""
     assert story_coordinator.pause_wait_seconds(
-        100.0, 40.0, PAUSE_BOUND) == pytest.approx(60.0)
+        100.0, 40.0, PAUSE_BOUND) == pytest.approx(60.0 + MARGIN)
 
 
 def test_a_known_reset_beyond_the_bound_is_no_wait_at_all():
@@ -979,12 +1043,13 @@ def test_an_unknown_reset_is_no_wait_whatever_the_bound_says():
     assert story_coordinator.pause_wait_seconds(None, 40.0, 10 ** 9) is None
 
 
-def test_a_bound_of_zero_never_waits_and_a_past_reset_waits_for_nothing():
+def test_a_bound_of_zero_never_waits_and_a_past_reset_waits_not_at_all():
     """Zero is what a target configuring no bound has, so it must not consult
-    the reset time at all; and a reset already past is a wait of nothing rather
-    than a negative one."""
+    the reset time at all; and a reset already past, or exactly now, is no
+    reset time, so it restarts nothing at once into the same refusal."""
     assert story_coordinator.pause_wait_seconds(100.0, 40.0, 0) is None
-    assert story_coordinator.pause_wait_seconds(10.0, 40.0, PAUSE_BOUND) == 0.0
+    assert story_coordinator.pause_wait_seconds(10.0, 40.0, PAUSE_BOUND) is None
+    assert story_coordinator.pause_wait_seconds(40.0, 40.0, PAUSE_BOUND) is None
 
 
 def test_a_reset_within_the_bound_is_slept_to_and_the_stage_re_entered(
@@ -1002,10 +1067,10 @@ def test_a_reset_within_the_bound_is_slept_to_and_the_stage_re_entered(
 
     assert run(target, harness, runner, slept=slept, clock=fixed_clock) == 0
 
-    assert len(slept) == 1
-    # Exactly the offset: the reset was set against the clock the decision
-    # reads, so nothing the machine did in between shortened the wait.
-    assert slept[0] == float(INSIDE_THE_BOUND)
+    # Exactly the offset and the restart margin, in total: the reset was set
+    # against the clock the decision reads, so nothing the machine did in
+    # between shortened the wait, and the wait is taken in pieces.
+    assert sum(slept) == float(INSIDE_THE_BOUND + MARGIN)
     assert runner.calls == [WRITING, WRITING, VERIFYING]
     assert state_of(target)["status"] == "completed"
     assert prompt_files(target) == sorted({
@@ -1028,7 +1093,7 @@ def test_a_signal_carrying_no_reset_time_sleeps_not_at_all(environment):
     """Demonstrated by the injected sleep never having been called, not by
     reasoning about the code — which is the form the story asks for, and the
     reason the sleep is injected at all. Its control is the within-bound run
-    above, where the same injected sleep is called once."""
+    above, where the same injected sleep is called for the whole wait."""
     target, _, _, code, slept = paused_at_the_first_invocation(
         environment, offset=None, name="unknown")
     assert slept == []
@@ -1051,19 +1116,27 @@ def test_the_state_and_the_commit_both_land_before_the_sleep(environment):
     observed: dict = {}
 
     def observing_sleep(seconds):
+        if observed:
+            return
         observed["seconds"] = seconds
         observed["status"] = state_of(target)["status"]
-        observed["subject"] = subjects(target)[0]
+        observed["subjects"] = subjects(target)
         observed["committed"] = git(run_tree(target), "show", "HEAD:src/app.py")
         observed["event"] = [entry["event"] for entry in history(target)]
+        observed["clean"] = git(run_tree(target), "status", "--porcelain")
 
     runner = Runner(target, {0: stop(INSIDE_THE_BOUND, now=NOW)})
     assert run(target, harness, runner, sleep=observing_sleep,
                clock=fixed_clock) == 0
 
     assert observed["status"] == "paused"
-    assert observed["subject"] == story_coordinator.pause_commit_subject(
-        STORY_ID, WRITING)
+    # This target tracks its run directory, so what the pause wrote after its
+    # pause commit is committed above it before the wait; the pause commit is
+    # beneath, and nothing is left uncommitted while the run waits.
+    pause = story_coordinator.pause_commit_subject(STORY_ID, WRITING)
+    record = story_coordinator.PAUSE_RECORD_SUBJECT.format(story_id=STORY_ID)
+    assert observed["subjects"][:3] == [record, pause, pause]
+    assert observed["clean"].strip() == ""
     assert observed["committed"] == APP_MID_STAGE != APP_AT_HEAD
     assert PAUSE_EVENT_KIND in observed["event"]
 
@@ -1076,16 +1149,16 @@ def test_a_process_killed_while_waiting_leaves_a_run_that_resumes(environment):
     """The whole reason the ordering above matters, driven rather than argued.
 
     The wait is entered and the process never comes back out of it, which is
-    what a kill during a five-hour sleep is. A fresh `run_story` then picks the
+    what a kill during a wait of hours is. A fresh `run_story` then picks the
     run up at the stage it paused on and drives it to completion, and the work
     the stopped invocation left is on the branch throughout.
 
     The target here gitignores its run directory, which is the shape this
     harness deploys in and the shape `commit_escalated_work` names in as many
-    words. A target that tracks its run directory carries the note the wait
-    writes as an uncommitted change, and the clean-tree pre-flight refuses that
-    resume — so the guarantee is asserted where it holds rather than asserted
-    generally and quietly weakened to fit.
+    words. A target that tracks its run directory has what the pause wrote
+    after its pause commit committed before the wait begins, and the same
+    guarantee is asserted for it, beside every other way a paused process
+    ends, in `tests/test_a_usage_limit_offers_to_wait_stop_or_restart.py`.
     """
     target, harness = environment(name="killed")
     write(target / ".gitignore", ".harness/runs/\n")
@@ -1115,8 +1188,8 @@ def test_a_process_killed_while_waiting_leaves_a_run_that_resumes(environment):
 
 def test_the_bound_is_read_as_the_string_the_config_parser_produces(environment):
     """The parser coerces nothing, so the coordinator parses. Asserted against
-    the value the fixture configured, and against the absent case, which is the
-    one duration harness source is allowed to hold."""
+    the value the fixture configured, and against the absent case, whose zero
+    harness source holds as the bound of a target that configures none."""
     target, _ = environment(name="reads")
     config = harness_config.load_config(target)
     assert config["max_pause_wait_seconds"] == str(PAUSE_BOUND)
@@ -1141,7 +1214,7 @@ def test_an_absent_bound_waits_for_nothing_at_all(environment):
     runner = Runner(bounded, {0: stop(1, now=NOW)})
     waited: list[float] = []
     assert run(bounded, harness, runner, slept=waited, clock=fixed_clock) == 0
-    assert len(waited) == 1
+    assert sum(waited) == float(1 + MARGIN)
 
 
 def test_the_harness_obeys_a_bound_it_would_never_have_chosen(environment):
@@ -1157,11 +1230,11 @@ def test_the_harness_obeys_a_bound_it_would_never_have_chosen(environment):
     seconds either side of the bound is eleven seconds however long the
     machine took to reach the decision: the just-outside half is not turned
     into a wait by a slow machine, and the just-inside half waits exactly its
-    offset.
+    offset and the restart margin, in total.
     """
     inside, _, _, inside_code, waited = paused_at_the_first_invocation(
         environment, offset=INSIDE_THE_BOUND, name="just-inside")
-    assert waited == [float(INSIDE_THE_BOUND)] and inside_code == 0
+    assert sum(waited) == float(INSIDE_THE_BOUND + MARGIN) and inside_code == 0
 
     _, _, _, outside_code, not_waited = paused_at_the_first_invocation(
         environment, offset=BEYOND_THE_BOUND, name="just-outside")
@@ -1173,7 +1246,8 @@ def test_the_pause_decision_reads_the_clock_the_run_is_handed(environment):
 
     Three runs of one fixture, each stopped for capacity at its first
     invocation with a reset inside the bound. Set against the handed clock,
-    the reset is waited for exactly. Set against the real clock while the run
+    the reset is waited for exactly, with the restart margin after it. Set
+    against the real clock while the run
     is handed the fixed one — years earlier — the same offset lies far beyond
     the bound, so nothing is waited for: the decision is reading the clock it
     was handed and not the real one. And set against the real clock with no
@@ -1186,7 +1260,7 @@ def test_the_pause_decision_reads_the_clock_the_run_is_handed(environment):
     slept: list[float] = []
     assert run(handed, harness, Runner(handed, {0: stop(INSIDE_THE_BOUND, now=NOW)}),
                slept=slept, clock=fixed_clock) == 0
-    assert slept == [float(INSIDE_THE_BOUND)]
+    assert sum(slept) == float(INSIDE_THE_BOUND + MARGIN)
 
     real_reset, harness = environment(name="clock-handed-real-reset")
     not_slept: list[float] = []
@@ -1198,8 +1272,8 @@ def test_the_pause_decision_reads_the_clock_the_run_is_handed(environment):
     waited: list[float] = []
     assert run(defaulted, harness, Runner(defaulted, {0: stop(INSIDE_THE_BOUND)}),
                slept=waited) == 0
-    assert len(waited) == 1
-    assert 0.0 <= waited[0] <= INSIDE_THE_BOUND
+    assert waited
+    assert 0.0 <= sum(waited) <= INSIDE_THE_BOUND + MARGIN
 
 
 #: Where harness source lives, for the scan that must find no duration in it.
@@ -1233,8 +1307,11 @@ def durations_in(source: str) -> list[str]:
 
 
 def test_the_configured_bound_appears_as_a_duration_in_no_harness_source():
-    """Every wait the harness takes is read from configuration, so the only
-    duration written in its own source is the zero that means do not wait.
+    """The bound on a wait nobody answers is read from configuration, so the
+    value configured is written in no harness source. The durations the
+    source does hold are the harness's own — the zero that means do not wait,
+    the longest piece of a wait and the margin after a reset — and none of
+    them is a bound a deployment chooses.
 
     The control is the same scan over a copy of the coordinator with the
     duration planted into it, which reports it — so the empty answer is the

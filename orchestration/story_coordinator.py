@@ -66,6 +66,7 @@ import story_inspection
 import schema_validator
 import story_parser
 import suite_pass
+import usage_limit_question
 import worktrees
 
 
@@ -13338,28 +13339,316 @@ def _escalate(
 PAUSE_EXIT_CODE = 3
 
 
+#: How long after a limit's reset the stage is restarted automatically. A
+#: local clock slightly ahead of the service's would otherwise restart the
+#: stage a moment before the limit had reset there, into the same refusal.
+RESTART_MARGIN_SECONDS = 30
+
+#: The longest one piece of a capacity wait lasts. The wait is taken in pieces
+#: so it follows the wall clock — time the machine spent asleep counts toward
+#: it, and it ends as soon as the clock shows its reset or its bound has
+#: passed — and so an answer at the terminal is taken as soon as it is typed.
+PAUSE_POLL_SECONDS = 60
+
+#: The subject of the commit holding what a pause wrote into a tracked run
+#: directory after its pause commit — what it said about the refusal and what
+#: it chose to do — so the tree is left with nothing uncommitted while the run
+#: waits and once it exits, for the next l5-run to accept.
+PAUSE_RECORD_SUBJECT = (
+    "l5 recorded what {story_id}'s capacity pause wrote after its pause commit"
+)
+
+
+def future_reset(reset_at: float | None, now: float) -> float | None:
+    """The reset time if it is still to come at `now`, else None.
+
+    A reset at or before the present is no reset time, so nothing restarts
+    the stage at once into the refusal it is waiting out.
+    """
+    if reset_at is None or reset_at <= now:
+        return None
+    return reset_at
+
+
 def pause_wait_seconds(
     reset_at: float | None, now: float, bound: float
 ) -> float | None:
-    """How long to wait in place before re-entering, or None to exit.
+    """How long to wait unattended before restarting the stage, or None.
 
-    Three cases, and the third is the one that keeps the mechanism honest. A
-    known reset time within the configured bound is the wait. A known reset
-    time beyond it is None, because a run that would sit longer than the
-    developer authorized should exit and be resumed deliberately. And an
-    *unknown* reset time is None whatever the bound says: the bound is a
-    ceiling on a wait whose length the harness has been told, never a duration
-    it sleeps in the absence of one, and a harness that guessed would hang a
-    run on a signal it did not understand.
+    The bound is how long a run waits with nobody answering. A known reset
+    time still to come and within the bound is waited for, and the wait runs
+    to `RESTART_MARGIN_SECONDS` after it. A known reset time beyond the bound
+    is None, because a run that would sit longer than the developer authorized
+    stops and is restarted deliberately — or, at a terminal, waits on because
+    the developer said so. An *unknown* reset time is None whatever the bound
+    says: the bound is a ceiling on a wait whose length the harness has been
+    told, never a duration it sleeps in the absence of one. And a reset already
+    past is None too, rather than a wait of nothing: a stale reset would
+    restart the stage at once into the same refusal, again and again.
 
     A bound of zero — which is what a target configuring none has — never
-    waits, so the reset time is not even consulted. A reset time already past
-    is a wait of nothing rather than a negative one.
+    waits, so the reset time is not even consulted.
     """
-    if reset_at is None or not bound:
+    if not bound or future_reset(reset_at, now) is None:
         return None
-    wait = max(0.0, reset_at - now)
-    return wait if wait <= bound else None
+    until = reset_at - now
+    return until + RESTART_MARGIN_SECONDS if until <= bound else None
+
+
+def _clock_time(epoch: float) -> str:
+    """An epoch second as the local date and time an events.log line carries."""
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(epoch))
+
+
+def _capacity_choice(
+    run_dir: Path,
+    stage_name: str,
+    choice: str,
+    at: float,
+    *,
+    answered: str = "",
+    default: str = "",
+) -> None:
+    """Record what a capacity pause chose, when, and whether it was answered.
+
+    One `note` line in events.log, through `append_event` like every other
+    line: the choice, the time the run's clock read when it was taken, and
+    either who answered it or why it was taken by default. The choice is
+    acted on whether or not the line could be written; where it could not, the
+    terminal says so.
+    """
+    how = (f"answered {answered} at {_clock_time(at)}" if answered
+           else f"taken by default at {_clock_time(at)}: {default}")
+    try:
+        append_event(
+            run_dir, f"capacity-pause choice: {choice}, {how}",
+            stage=stage_name,
+        )
+    except Exception as problem:  # noqa: BLE001 - a record may not undo a choice
+        print(
+            f"the capacity-pause choice to {choice} is acted on, but it could "
+            f"not be recorded in events.log: {problem}",
+            file=sys.stderr,
+        )
+
+
+def _commit_pause_records(
+    run_dir: Path, state: RunState, target_root: Path
+) -> None:
+    """Commit what the pause wrote after its pause commit, where it is tracked.
+
+    Through `_commit_tracked_run_directory`, so a target that ignores its run
+    directory gets no commit, and one whose pause wrote nothing more gets none
+    either. A commit that could not be made is said on the terminal, and the
+    run goes on to wait or to stop exactly as it would have.
+    """
+    subject = PAUSE_RECORD_SUBJECT.format(story_id=state.story_id)
+    try:
+        changed, sha = _commit_tracked_run_directory(
+            run_dir, state, target_root, subject,
+            f"{subject}\n\n"
+            f"What the run wrote into its run directory after its pause "
+            f"commit — what it said about the refusal for capacity and what it "
+            f"chose to do — committed so the tree is left with nothing "
+            f"uncommitted while the run waits and once it exits.\n",
+        )
+        if changed and not sha:
+            print(
+                f"what the pause of {state.story_id} wrote after its pause "
+                f"commit could not be committed on {state.branch}",
+                file=sys.stderr,
+            )
+    except Exception as problem:  # noqa: BLE001 - recording may not stop a pause
+        print(
+            f"what the pause of {state.story_id} wrote after its pause commit "
+            f"could not be committed on {state.branch}: {problem}",
+            file=sys.stderr,
+        )
+
+
+def _can_ask(question) -> bool:
+    """Whether the question handed to the run has a terminal to ask on."""
+    if question is None:
+        return False
+    try:
+        return bool(question.can_ask())
+    except Exception:  # noqa: BLE001 - a question that cannot say asks nothing
+        return False
+
+
+def _wait_unattended(deadline: float, budget: float, clock, sleep) -> None:
+    """Sleep until the clock reads `deadline`, and never longer than `budget`.
+
+    In pieces of at most `PAUSE_POLL_SECONDS`, reading the clock before each,
+    so a clock that jumps forward — after the machine slept — ends the wait at
+    once, and a clock that does not move ends it once the pieces add up to
+    the budget.
+    """
+    spent = 0.0
+    while True:
+        left = min(budget - spent, deadline - clock())
+        if left <= 0:
+            return
+        piece = min(float(PAUSE_POLL_SECONDS), left)
+        sleep(piece)
+        spent += piece
+
+
+def capacity_wait(
+    run_dir: Path,
+    state: RunState,
+    capacity: agent_runner.CapacityStop,
+    *,
+    said: str,
+    bound: float,
+    clock,
+    sleep,
+    question,
+    target_root: Path,
+    again: bool = False,
+) -> bool:
+    """After a capacity pause is committed: restart the stage, or stop.
+
+    Answers True to restart the stage — through `resume_from_capacity`, which
+    the caller makes — and False to stop with the pause exit code, having
+    printed the command `resume_command` composes. Nothing here spends a retry,
+    a self-route or a verification iteration, and nothing here commits the
+    pause itself: that is done before this is called, exactly as before.
+
+    With a terminal to ask on — a question handed, its `can_ask` true, and a
+    bound above zero — the message and the choices are shown, and the run waits
+    up to `bound` seconds for whichever comes first of the reset and an answer.
+    The reset restarts the stage whether or not anyone answered. An answer is
+    acted on at once: wait waits for the reset however far off it is, still
+    taking stop and restart meanwhile; stop stops; restart restarts. An empty
+    or unrecognised answer changes nothing, and an interrupt is stop. With no
+    reset still to come, wait is not offered, and no answer within the bound
+    stops. End of input on the terminal is unattended from then on.
+
+    With no terminal to ask on, or a bound of zero, nothing is asked: the same
+    message is printed without the choices, and the run restarts at a reset
+    within the bound and otherwise stops at once.
+
+    Every wait follows the wall clock in pieces and never takes longer in total
+    than it was set for. Each choice, and when it was taken, is an events.log
+    line, and what this writes is committed before the run waits and before it
+    stops, where the target tracks its run directory.
+    """
+    stage = state.current_stage
+    story = story_named(run_dir, state.story_id)
+    resume = resume_command(state.story_id)
+    now = clock()
+    reset = future_reset(capacity.reset_at, now)
+    restart_at = None if reset is None else reset + RESTART_MARGIN_SECONDS
+    within = pause_wait_seconds(reset, now, bound) is not None
+    attended = bool(bound) and _can_ask(question)
+    offered = (
+        (usage_limit_question.WAIT, usage_limit_question.STOP,
+         usage_limit_question.RESTART) if reset is not None
+        else (usage_limit_question.STOP, usage_limit_question.RESTART)
+    ) if attended else ()
+
+    def show(unanswered: str) -> None:
+        text = usage_limit_question.message(
+            story=story, stage=stage, limit_record=capacity.limit_record,
+            reset_at=reset, now=now, said=said, unanswered=unanswered,
+            offered=offered, resume=resume, again=again,
+        )
+        if offered:
+            question.show(text)
+        else:
+            print(text, flush=True)
+
+    def stop(*, answered: str = "", default: str = "") -> bool:
+        _capacity_choice(run_dir, stage, usage_limit_question.STOP, clock(),
+                         answered=answered, default=default)
+        _commit_pause_records(run_dir, state, target_root)
+        print(f"{story} is paused at its {stage} stage; restart it with "
+              f"`{resume}`", flush=True)
+        return False
+
+    def restart(*, answered: str = "", default: str = "") -> bool:
+        _capacity_choice(run_dir, stage, usage_limit_question.RESTART, clock(),
+                         answered=answered, default=default)
+        return True
+
+    if not attended:
+        why = ("the configured wait is zero, so nothing is asked" if not bound
+               else "no terminal could be asked")
+        if not within:
+            show("the run stops now")
+            return stop(default=why)
+        show(f"the run waits and restarts the stage at "
+             f"{usage_limit_question.local_time(restart_at)}")
+        _capacity_choice(run_dir, stage, usage_limit_question.WAIT, now,
+                         default=why)
+        _commit_pause_records(run_dir, state, target_root)
+        try:
+            _wait_unattended(restart_at, restart_at - now, clock, sleep)
+        except KeyboardInterrupt:
+            return stop(answered="by an interrupt")
+        return restart(default="the reset came first")
+
+    if within:
+        deadline, to_reset = restart_at, True
+        show(f"the run waits and restarts the stage at "
+             f"{usage_limit_question.local_time(restart_at)}")
+    else:
+        deadline, to_reset = now + bound, False
+        show(f"the run stops at "
+             f"{usage_limit_question.local_time(deadline)}, "
+             f"{usage_limit_question.how_long(bound)} from now")
+    _commit_pause_records(run_dir, state, target_root)
+    asking, budget, spent = True, deadline - now, 0.0
+    try:
+        while True:
+            left = min(budget - spent, deadline - clock())
+            if left <= 0:
+                break
+            piece = min(float(PAUSE_POLL_SECONDS), left)
+            # Only a piece that ran its length is counted against the budget:
+            # a read that returned a line, or reached end of input, returned
+            # before its piece was over, and charging it the whole piece would
+            # bring the restart or the stop forward by that much for every
+            # line typed. Time a returned read did take is on the wall clock.
+            line = None
+            if asking:
+                try:
+                    line = question.read(piece)
+                except EOFError:
+                    asking = False
+                    if not to_reset:
+                        return stop(default="the terminal reached end of "
+                                            "input, so nothing more can be "
+                                            "asked")
+                    continue
+                if line is None:
+                    spent += piece
+            else:
+                sleep(piece)
+                spent += piece
+            choice = usage_limit_question.choice_of(line, offered)
+            if choice is None:
+                if line is not None and line.strip():
+                    question.show(usage_limit_question.reminder(offered))
+                continue
+            if choice == usage_limit_question.STOP:
+                return stop(answered="at the terminal")
+            if choice == usage_limit_question.RESTART:
+                return restart(answered="at the terminal")
+            _capacity_choice(run_dir, stage, usage_limit_question.WAIT, clock(),
+                             answered="at the terminal")
+            # Committed before the wait the answer starts, which may last
+            # days: a process ended during it leaves nothing uncommitted.
+            _commit_pause_records(run_dir, state, target_root)
+            if not to_reset:
+                deadline, to_reset = restart_at, True
+                budget, spent = restart_at - clock(), 0.0
+    except KeyboardInterrupt:
+        return stop(answered="by an interrupt")
+    if to_reset:
+        return restart(default="the reset came first")
+    return stop(default="the bound passed with no answer")
 
 
 def _capacity_paused(
@@ -13378,7 +13667,7 @@ def _capacity_paused(
     when = (
         time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(capacity.reset_at))
         if capacity.reset_at is not None
-        else "an unstated time"
+        else "no known time"
     )
     append_event(
         run_dir,
@@ -13419,14 +13708,20 @@ def pause_reason(
     """Why a stage's invocation paused the run, worded from the stop.
 
     A login stop decides where an invocation reports both, since waiting
-    cannot clear it. The capacity wording is the one a capacity pause has
-    always recorded.
+    cannot clear it. A capacity stop is worded from what came with the
+    refusal: a usage limit where it carried a record of the account's limit,
+    and the service refusing for capacity where it did not, with the flag the
+    CLI put on the refusal in either case.
     """
     if login is not None:
         return f"the {stage_name} stage's agent could not log in"
     if capacity is None:
         raise ValueError("a pause needs a capacity stop or a login stop")
-    return f"{stage_name} stopped because capacity ran out ({capacity.signal})"
+    if capacity.limit_record:
+        return (f"{stage_name} was refused because a usage limit was reached "
+                f"({capacity.signal})")
+    return (f"{stage_name} was refused by the service for capacity "
+            f"({capacity.signal})")
 
 
 def _pause(
@@ -14946,6 +15241,7 @@ def run_story(
     base: str | None = None,
     sleep=time.sleep,
     clock=time.time,
+    question=None,
 ) -> int:
     """Execute one story, from a fresh run or from where a run left off.
 
@@ -14960,17 +15256,26 @@ def run_story(
 
     `sleep` is how the run waits in place for capacity to come back, injected
     for the reason the agent runner is: a test observes the decision to wait
-    without taking it. Every duration handed to it comes from configuration.
+    without taking it. What it is handed is a piece of a wait, at most
+    `PAUSE_POLL_SECONDS` long; the wait it is a piece of is bounded by the
+    configured `max_pause_wait_seconds`, or runs to `RESTART_MARGIN_SECONDS`
+    after a reset the developer chose to wait for, and never sleeps longer in
+    total than it was set for.
 
-    `clock` is the wall clock that decision reads the current time from — the
-    moment `pause_wait_seconds` compares a capacity reset time against — and
-    is injected beside `sleep` for the same reason. In a real run it is the
-    wall clock and nothing changes; in a test a fixed clock lets a reset be
-    set exactly so many seconds from the moment the decision reads, so which
-    side of the configured bound the reset falls on, and how long the run
-    waits, depend on nothing the machine does in between. Only where the
-    current time comes from is injected: `pause_wait_seconds` and what the run
-    does with its answer are unchanged.
+    `clock` is the wall clock the wait reads the current time from — the
+    moment a capacity reset time is compared against, and the clock each piece
+    of the wait is checked against, so time the machine spent asleep counts
+    toward it — and is injected beside `sleep` for the same reason. In a real
+    run it is the wall clock; in a test a fixed clock lets a reset be set
+    exactly so many seconds from the moment the decision reads, and a clock
+    that jumps forward ends the wait as the wall clock would after a sleep.
+
+    `question` is what asks the developer, at a terminal, what a run refused
+    for capacity should do: wait for the reset, stop now, or restart now. It
+    is handed in as the runner, the sleep and the clock are, and only
+    `scripts/l5-run` hands one, so a run handed none asks nothing and behaves
+    as a run with no terminal does: it restarts at a reset within the bound
+    and otherwise stops. See `capacity_wait`.
 
     A run holds the git answers nothing it does can change, from git's first
     answer until it ends: `held_answers.for_the_run`, above, opens the holding
@@ -16030,6 +16335,11 @@ def run_story(
     # count is zeroed unless this is set.
     self_routed = False
 
+    # The stage last restarted after a capacity pause in this process, until
+    # the run moves on to another stage: a refusal of that stage then says it
+    # was refused again, and a first refusal of any other stage does not.
+    capacity_restarted: str | None = None
+
     # A re-run of the checks a stage's turn was put to, decided in the first
     # pass of resume decisions: the record the stop wrote, the check the loop
     # skips to, and the conditional-artifact answer the stop took over the
@@ -16069,6 +16379,8 @@ def run_story(
                 clear_unrun_check(run_dir, state)
             rerun, skip_to, rerun_conditional = None, None, None
         rerun_entered = True
+        if capacity_restarted != name:
+            capacity_restarted = None
         state.current_stage = name
         if not self_routed:
             state.self_route_count = 0
@@ -16542,12 +16854,16 @@ def run_story(
             # spend a self-route. Where an invocation reports both, the login stop
             # decides, since waiting cannot clear it.
             #
-            # The pause is written and committed before anything sleeps. What
-            # follows is opportunistic: a capacity stop whose known reset time is
-            # within the configured bound is slept to and this same stage
-            # re-entered, and anything else — every login stop among it, which
-            # carries no reset time — returns the pause exit code, leaving a run a
-            # fresh l5-run resumes at exactly this stage.
+            # The pause is written and committed before anything is shown or
+            # waited on. What follows a capacity pause is `capacity_wait`: at a
+            # terminal it says what stopped the run and offers to wait for the
+            # reset, stop now or restart now, and waits for whichever comes
+            # first of the reset and an answer; with nobody to ask it restarts
+            # at a reset within the configured bound and otherwise stops. A
+            # restart re-enters this same stage through resume_from_capacity; a
+            # stop — and every login stop, which never waits — returns the
+            # pause exit code, leaving a run a fresh l5-run resumes at exactly
+            # this stage.
             if not result.ok and (result.login or result.capacity):
                 reason = pause_reason(name, result.capacity, result.login)
                 _pause(
@@ -16564,20 +16880,21 @@ def run_story(
                 # `append_event` prints — has already said how to continue.
                 if result.login is not None:
                     return PAUSE_EXIT_CODE
-                wait = pause_wait_seconds(
-                    result.capacity.reset_at, clock(), pause_wait_bound(config)
-                )
-                if wait is None:
-                    return PAUSE_EXIT_CODE
-                append_event(
+                if not capacity_wait(
                     run_dir,
-                    f"waiting {round(wait)}s in place for capacity, within the "
-                    f"configured bound",
-                    kind="note",
-                    stage=name,
-                )
-                sleep(wait)
+                    state,
+                    result.capacity,
+                    said=result.capacity.message or result.result_text,
+                    bound=pause_wait_bound(config),
+                    clock=clock,
+                    sleep=sleep,
+                    question=question,
+                    target_root=target_root,
+                    again=capacity_restarted == name,
+                ):
+                    return PAUSE_EXIT_CODE
                 resume_from_capacity(run_dir, state, stages)
+                capacity_restarted = name
                 # Re-entered as the same attempt of the same stage: nothing was
                 # spent, so nothing moves. `self_routed` is set for its one effect
                 # here — it is what stops the loop's head zeroing self_route_count,

@@ -2865,10 +2865,9 @@ class PausingRunner(RecordingRunner):
             })
             return AgentResult(
                 ok=False,
-                result_text="Claude AI usage limit reached|"
-                            f"{int(PAUSE_PROOF_NOW) + self.offset}",
+                result_text="a usage limit was reached",
                 capacity=CapacityStop(
-                    signal="claude ai usage limit reached",
+                    signal="a capacity stop",
                     reset_at=PAUSE_PROOF_NOW + self.offset,
                 ),
             )
@@ -2915,12 +2914,15 @@ def test_max_pause_wait_seconds_is_the_only_bound_on_an_in_place_wait(tmp_path):
     configuration carries — and a harness that had stopped reading the key
     would fall back to never waiting and fail the first half.
 
-    Both resets are set against the clock the runs are handed, so the wait
-    is the offset exactly and neither half's verdict depends on how long the
-    machine took to reach the decision.
+    Both resets are set against the clock the runs are handed, so the whole
+    wait is the offset and the restart margin exactly, and neither half's
+    verdict depends on how long the machine took to reach the decision.
     """
     inside, slept = paused_run(tmp_path / "inside", WITHIN_THE_BOUND)
-    assert slept and slept[0] == float(WITHIN_THE_BOUND)
+    # The whole wait, taken in pieces: the offset to the reset and the margin
+    # the coordinator restarts after it.
+    assert sum(slept) == float(
+        WITHIN_THE_BOUND + story_coordinator.RESTART_MARGIN_SECONDS)
     assert inside.code == 0
     assert inside.state["status"] == "completed"
     # Re-entered at the same stage, and the run went on from there.

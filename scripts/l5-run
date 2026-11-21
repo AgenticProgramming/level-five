@@ -77,6 +77,21 @@ finished before it, so a pause after it sets nothing aside and makes no
 inspection again: the records, and every decision the earlier verdicts made
 on them, carry through the pause.
 
+A stage refused because the account reached a usage limit, or because the
+service had no room, is recognised from the flag the CLI puts on the refusal,
+whatever the refusal says, and pauses the run: committed exactly as above, and
+spending no retry. At a terminal, the run then says in plain words that a usage
+limit stopped it, in which stage, when the limit resets and what the CLI said,
+and offers three choices: wait for the reset, stop now (naming the command that
+restarts the run), or restart now because capacity was added. It waits up to
+max_pause_wait_seconds for whichever comes first of the reset and an answer;
+the reset restarts the stage, an answer of wait waits for the reset however far
+off it is, and with neither the run stops when that time is up. With no
+terminal to ask on — standard input or output not a terminal, or the run in a
+background process group — it asks nothing: it restarts at a reset within
+max_pause_wait_seconds and otherwise stops at once. Every choice, and when it
+was taken, goes into the run's events.log.
+
 --base declares what a new story branch is cut from. Unstated, it is the
 repository's own default branch, and the coordinator refuses a run that
 would cut the branch from somewhere else. --stage and --base apply to
@@ -119,7 +134,8 @@ A story with no such plan runs exactly as it did before.
 
 All of that lives in orchestration: this script parses its arguments, hands a
 brief key to story_lookup and a bare invocation to story_picker, and then makes
-one call into the run-time approval, passing --base through, before the run.
+one call into the run-time approval, passing --base through, before the run,
+which it hands the terminal question a usage limit asks.
 """
 import sys
 from pathlib import Path
@@ -135,6 +151,7 @@ import story_coordinator  # noqa: E402
 import story_ids  # noqa: E402
 import story_lookup  # noqa: E402
 import story_picker  # noqa: E402
+import usage_limit_question  # noqa: E402
 
 PROCESS = "l5-run"
 
@@ -211,6 +228,7 @@ def main() -> int:
         target_root,
         start_stage=options["--stage"],
         base=options["--base"],
+        question=usage_limit_question.TerminalQuestion(sys.stdin, sys.stdout),
     )
 
 

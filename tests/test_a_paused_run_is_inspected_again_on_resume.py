@@ -420,7 +420,10 @@ def test_a_capacity_pause_waited_out_in_place_is_inspected_again(story):
     run = subject.run()
 
     assert run.code == 0
-    assert len(subject.slept) == 1
+    # One wait, in pieces, and never longer than the offset to the reset and
+    # the margin the stage is restarted after it.
+    assert subject.slept
+    assert sum(subject.slept) <= capacity.INSIDE_THE_BOUND + capacity.MARGIN
     assert len(subject.inspector.invocations) == 2
     assert run.lines == BEFORE_THE_INSPECTED_STAGE + [
         INSPECTED_LINE, stopped(INSPECTED), INSPECTED_LINE, entered(INSPECTED)]
