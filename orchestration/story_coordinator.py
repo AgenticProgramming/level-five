@@ -13819,10 +13819,13 @@ def _findings_account_section(account) -> str:
     evidence is named in a sentence of its own beside the ones judged not
     worth filing, with the evidence, and a finding filed after a drop the
     verdict asked for and that could not be read says so in its clause. A
-    finding a verification left to be filed that the filing could not file,
+    routed finding the run left to be filed — declined by a verification, or
+    abandoned by a spent pass allowance — that the filing could not file,
     because its text could not be read, is named in a sentence of its own,
-    rendered only where it names something, and never among the findings sent
-    to the backlog; which record could not be read is the filing's to say.
+    rendered only where it names something, with the ground recorded for
+    leaving it, and never among the findings sent to the backlog; the sentence
+    does not say a verification left it, since an abandoned one was asked to
+    be fixed. Which record could not be read is the filing's to say.
     Where the run leaves a finding the judgement log gets a record for, the
     section says what the verification made of each is appended to that log
     as the run completes, and that events.log says where it could not be;
@@ -13910,14 +13913,18 @@ def _findings_account_section(account) -> str:
             )
         # Rendered only where it names something, so a run whose records all
         # read renders the section it rendered before. Such a finding was left
-        # to be filed by the verification, and the filing could not file it
-        # because its text could not be read: it is not among the findings sent
-        # to the backlog. Which record could not be read is the filing's to say,
-        # and this sentence does not say it.
+        # to be filed — declined by a verification, or abandoned by a spent
+        # pass allowance, which its ground says — and the filing could not file
+        # it because its text could not be read: it is not among the findings
+        # sent to the backlog. Worded so it says neither way of being left of
+        # every finding it names, since each finding's ground says which it
+        # was. Which record could not be read is the filing's to say, and this
+        # sentence does not say it.
         if getattr(account, "unfiled", ()):
             body.append(
-                "Left by the verification to be filed and not filed, because "
-                "its text could not be read: "
+                "Not filed and not sent to the backlog, because their text "
+                "could not be read, each with the ground recorded for leaving "
+                "it: "
                 + _named_findings(account.unfiled) + "."
             )
         if body:

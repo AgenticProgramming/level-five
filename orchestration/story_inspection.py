@@ -1121,6 +1121,40 @@ def held_artifact_file(artifact: str, attempt: int) -> str:
 #: record one that cannot be read.
 HELD_LIST_FIELDS = ("findings", "area_suggestions", "refused_area_suggestions")
 
+#: The fields of an entry of the held record's lists that the run reads as
+#: lists, keyed by the list holding the entry: a finding's paths, which the
+#: filing at completion reads to ask what is already filed and to work out
+#: the keys a brief is filed under. Declared beside the writer on the same
+#: terms as the list fields above: an entry that is a record and holds
+#: anything but a list in one of these makes the whole record one that
+#: cannot be read.
+HELD_ENTRY_LIST_FIELDS = {"findings": ("paths",)}
+
+#: The fields of a finding that the filing at completion hands
+#: `inspection.file_findings` unguarded, each with the JSON type
+#: `schemas/story-brief.schema.json` gives it: the floor compares a severity
+#: as a number, the keys a brief is filed under are worked out from its
+#: category and slug, and its title is read by name. The brief schema requires
+#: each of them of every brief, and the inspection holds every finding to that
+#: schema before it writes one, so a finding the held or findings record holds
+#: that lacks one of these, or holds another type there, is damage rather than
+#: a finding the inspection made. Both records hold findings, so this is
+#: declared once and both kinds name it: a finding entry that is a record and
+#: fails it makes the whole record one that cannot be read, on the terms of
+#: the entry list fields above. A severity of true or false is not an integer
+#: here, though the language the harness is written in counts it as one.
+FINDING_FIELD_TYPES = {
+    "slug": "string",
+    "title": "string",
+    "category": "string",
+    "severity": "integer",
+}
+
+#: The fields of an entry of the held record's lists that the run reads by
+#: their type, keyed by the list holding the entry, on
+#: `HELD_ENTRY_LIST_FIELDS`' terms except that a field missing is damage too.
+HELD_ENTRY_FIELDS = {"findings": FINDING_FIELD_TYPES}
+
 
 def write_held(run_dir: Path, artifact: str, attempt: int, story_id: str,
                findings=(), area_suggestions=(),
@@ -1171,6 +1205,15 @@ def write_held(run_dir: Path, artifact: str, attempt: int, story_id: str,
 #: The fields of the findings record the run reads as lists, declared once
 #: beside the writer that writes them, on `HELD_LIST_FIELDS`' terms.
 FINDINGS_LIST_FIELDS = ("findings",)
+
+#: The fields of an entry of the findings record's lists that the run reads
+#: as lists, on `HELD_ENTRY_LIST_FIELDS`' terms: a finding's paths.
+FINDINGS_ENTRY_LIST_FIELDS = {"findings": ("paths",)}
+
+#: The fields of an entry of the findings record's lists that the run reads
+#: by their type, on `HELD_ENTRY_FIELDS`' terms: a finding's slug, title,
+#: category and severity, as `FINDING_FIELD_TYPES` declares them.
+FINDINGS_ENTRY_FIELDS = {"findings": FINDING_FIELD_TYPES}
 
 
 def write_findings(run_dir: Path, artifact: str, attempt: int, story_id: str,
@@ -2739,10 +2782,15 @@ class RecordReading:
     Three states, told apart here and nowhere else. Absent: no file at the
     record's name, `record` None and `problem` empty. Unreadable: a file is
     there and cannot be read — its text cannot be read, it does not parse, it
-    holds a JSON value that is not a record, or a field the run reads as a
-    list holds something that is not a list — `record` None and `problem`
-    saying which of those it was. Readable: `record` is the record, and every
-    field the run reads as a list is a list where it is there at all.
+    holds a JSON value that is not a record, a field the run reads as a list
+    holds something that is not a list, whether the field is the record's own
+    or an entry's of one of its lists, or a finding a findings or held record
+    holds lacks a field the filing reads by its type, or holds another type
+    there — `record` None and `problem` saying which of those it was.
+    Readable: `record` is the record, every field the run reads as a list, at
+    either level, is a list where it is there at all, and every finding a
+    findings or held record holds carries its slug, title, category and
+    severity as `FINDING_FIELD_TYPES` gives them.
     `fields` is the record, or an empty mapping in the other two states, for
     a reader that takes an absent or unreadable record as having recorded
     nothing. `state` says, for a report, whether the record is missing or
@@ -2779,20 +2827,39 @@ class RecordReading:
 DecisionsReading = RecordReading
 
 
-def read_inspection_record(path: Path, list_fields=()) -> RecordReading:
+def read_inspection_record(path: Path, list_fields=(),
+                           entry_list_fields=None,
+                           entry_fields=None) -> RecordReading:
     """The one reading of an attempt's inspection records.
 
     Each kind of record — the decisions record, the findings record and the
     held record — is read through here, with the fields that kind of record
     is read as a list by, which each kind declares once beside its writer:
-    `ACCOUNTING_LIST_FIELDS`, `FINDINGS_LIST_FIELDS` and `HELD_LIST_FIELDS`.
-    So no reader can come to take a record that is present and cannot be read
-    for one that is absent, and none meets a list field holding a number and
-    raises: a field that is there and is not a list makes the whole record one
-    that cannot be read, saying which field it was, because nothing it holds
-    can be trusted to be what its writer wrote. A field that is not there at
-    all is read as holding nothing, as every record written before the field
-    existed says. Raises nothing.
+    `ACCOUNTING_LIST_FIELDS`, `FINDINGS_LIST_FIELDS` and `HELD_LIST_FIELDS`
+    for the record's own fields, and `ACCOUNTING_ENTRY_LIST_FIELDS`,
+    `FINDINGS_ENTRY_LIST_FIELDS` and `HELD_ENTRY_LIST_FIELDS` for the fields
+    of an entry of one of those lists — a left entry's `unreadable` and
+    `refused_files`, a finding's `paths`. So no reader can come to take a
+    record that is present and cannot be read for one that is absent, and
+    none meets a number where it reads a list and raises: a field at either
+    level that is there and is not a list makes the whole record one that
+    cannot be read, saying which field it was and, for an entry's field,
+    which entry, because nothing the record holds can be trusted to be what
+    its writer wrote. A field that is not there at all is read as holding
+    nothing, as every record written before the field existed says, and an
+    entry that is not a record is passed over here and left to the readers,
+    which skip it.
+
+    `entry_fields` names, by the list holding the entry, the fields an entry
+    must carry with the JSON type each is given — `FINDINGS_ENTRY_FIELDS` and
+    `HELD_ENTRY_FIELDS`, a finding's slug, title, category and severity as
+    `FINDING_FIELD_TYPES` declares them, which the filing at completion hands
+    on unguarded. Here a field missing is damage as well as a field of
+    another type, because the brief schema requires each of every finding
+    and the inspection writes no finding it did not hold to that schema: an
+    entry that is a record and lacks one, or holds another type there, makes
+    the whole record one that cannot be read, named as the entry list fields
+    are named. Raises nothing.
     """
     path = Path(path)
     if not path.is_file():
@@ -2814,7 +2881,68 @@ def read_inspection_record(path: Path, list_fields=()) -> RecordReading:
             kind = _JSON_KINDS.get(type(record[name]), "a value that is not a list")
             return RecordReading(
                 path, problem=f"its {name} field holds {kind}, which is not a list")
+    for name, inner in (entry_list_fields or {}).items():
+        entries = record.get(name)
+        if not isinstance(entries, list):
+            continue
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                continue
+            for field_name in inner:
+                if field_name in entry and not isinstance(entry[field_name], list):
+                    kind = _JSON_KINDS.get(type(entry[field_name]),
+                                           "a value that is not a list")
+                    slug = entry.get("slug")
+                    named = (f" ({slug})" if isinstance(slug, str) and slug
+                             else "")
+                    return RecordReading(
+                        path,
+                        problem=f"the {field_name} field of entry {index}"
+                                f"{named} of its {name} field holds {kind}, "
+                                f"which is not a list")
+    for name, types in (entry_fields or {}).items():
+        entries = record.get(name)
+        if not isinstance(entries, list):
+            continue
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                continue
+            for field_name, wanted in types.items():
+                problem = _entry_field_problem(entry, field_name, wanted)
+                if problem:
+                    slug = entry.get("slug")
+                    named = (f" ({slug})" if isinstance(slug, str) and slug
+                             else "")
+                    return RecordReading(
+                        path,
+                        problem=f"the {field_name} field of entry {index}"
+                                f"{named} of its {name} field {problem}")
     return RecordReading(path, record)
+
+
+#: What each JSON type a field may be declared with admits, and the words a
+#: report names it by. An integer is never true or false, though the language
+#: the harness is written in counts a boolean as one.
+_JSON_TYPES = {
+    "string": (lambda value: isinstance(value, str), "a string"),
+    "integer": (lambda value: isinstance(value, int)
+                and not isinstance(value, bool), "an integer"),
+}
+
+
+def _entry_field_problem(entry: dict, field_name: str, wanted: str) -> str:
+    """What is wrong with one field of an entry held to a declared JSON type,
+    worded to follow "the <field> field of entry N of its <list> field", or
+    "" where the field is there and of that type.
+    """
+    admits, words = _JSON_TYPES[wanted]
+    if field_name not in entry:
+        return f"is missing, where it should hold {words}"
+    value = entry[field_name]
+    if admits(value):
+        return ""
+    kind = _JSON_KINDS.get(type(value), "a value of another kind")
+    return f"holds {kind}, which is not {words}"
 
 
 def read_decisions(directory: Path, artifact: str,
@@ -2828,34 +2956,44 @@ def read_decisions(directory: Path, artifact: str,
     keeps it aside and says so, and the filing at completion reads it as one
     that decided nothing and says so, where both would otherwise have gone on
     as though the attempt had no verdict yet. A record one of whose lists was
-    replaced by something else is such a record. The directory is the run
-    root or an earlier entry's, for the reason `_attempts_holding` states.
-    Raises nothing.
+    replaced by something else is such a record, and so is one a left entry
+    of which holds something other than a list where its `unreadable` or
+    `refused_files` belongs. The directory is the run root or an earlier
+    entry's, for the reason `_attempts_holding` states. Raises nothing.
     """
     return read_inspection_record(
         Path(directory) / accounting_artifact_file(artifact, attempt),
-        ACCOUNTING_LIST_FIELDS)
+        ACCOUNTING_LIST_FIELDS, ACCOUNTING_ENTRY_LIST_FIELDS)
 
 
 def read_findings(directory: Path, artifact: str,
                   attempt: int) -> RecordReading:
     """The one reading of an attempt's findings record, on the terms
-    `read_decisions` reads the decisions record by. The directory is the run
-    root or an earlier entry's, as above. Raises nothing.
+    `read_decisions` reads the decisions record by: a findings list replaced
+    by something else, or a finding whose paths are, makes it one that cannot
+    be read, and so does a finding that lacks its slug, title, category or
+    severity, or holds another type there than `FINDING_FIELD_TYPES` gives.
+    The directory is the run root or an earlier entry's, as above. Raises
+    nothing.
     """
     return read_inspection_record(
         Path(directory) / findings_artifact_file(artifact, attempt),
-        FINDINGS_LIST_FIELDS)
+        FINDINGS_LIST_FIELDS, FINDINGS_ENTRY_LIST_FIELDS,
+        FINDINGS_ENTRY_FIELDS)
 
 
 def read_held(directory: Path, artifact: str, attempt: int) -> RecordReading:
     """The one reading of an attempt's held record, on the terms
-    `read_decisions` reads the decisions record by. The directory is the run
-    root or an earlier entry's, as above. Raises nothing.
+    `read_decisions` reads the decisions record by: one of its lists replaced
+    by something else, or a held finding whose paths are, makes it one that
+    cannot be read, and so does a held finding that lacks its slug, title,
+    category or severity, or holds another type there than
+    `FINDING_FIELD_TYPES` gives. The directory is the run root or an earlier
+    entry's, as above. Raises nothing.
     """
     return read_inspection_record(
         Path(directory) / held_artifact_file(artifact, attempt),
-        HELD_LIST_FIELDS)
+        HELD_LIST_FIELDS, HELD_ENTRY_LIST_FIELDS, HELD_ENTRY_FIELDS)
 
 
 #: The accounting's record of the fixes a verdict asked for that the run has
@@ -2905,6 +3043,17 @@ ACCOUNTING_LIST_FIELDS = (
     "abandoned_slugs", "own_left", "unreadable_restatement_slugs",
     NOT_STARTED, OWN_ACTED_ON,
 )
+
+#: The fields of an entry of the decisions record's lists that the run reads
+#: as lists, on `HELD_ENTRY_LIST_FIELDS`' terms: a left entry's
+#: `unreadable` and `refused_files`, written by `_left_entry` into both
+#: `declined` and `own_left`. The entries of `not_started` and
+#: `own_acted_on` carry no list the run reads — a slug, a marker and the
+#: finding as the checking stage wrote it, which no reader walks a list of.
+ACCOUNTING_ENTRY_LIST_FIELDS = {
+    "declined": ("unreadable", "refused_files"),
+    "own_left": ("unreadable", "refused_files"),
+}
 
 
 def write_accounting(run_dir: Path, artifact: str, attempt: int,
@@ -3212,8 +3361,9 @@ def declined_grounds(directory: Path, artifact: str, attempt: int) -> dict:
     record through `read_findings`, so none where that record is missing or
     cannot be read either — is a left entry carrying
     `UNREADABLE_DECISIONS_GROUND`, built by `_left_entry` like every other.
-    A record one of whose lists holds something that is not a list is such a
-    record, so no list here is iterated that is not one.
+    A record one of whose lists, or one of whose left entries' lists, holds
+    something that is not a list is such a record, so no list here is
+    iterated that is not one.
     """
     reading = read_decisions(directory, artifact, attempt)
     if reading.unreadable:
@@ -3415,8 +3565,9 @@ def account_after_verdict(run_dir: Path, target_root: Path, config: dict,
 
     A decisions record that is present and cannot be read — its text cannot be
     read, it does not parse, it holds a JSON value that is not a record, or a
-    field the run reads as a list holds something that is not a list — is not
-    taken for an absent one and written over, and no list in it is iterated.
+    field the run reads as a list, the record's own or a left entry's, holds
+    something that is not a list — is not taken for an absent one and written
+    over, and no list in it is iterated.
     The verdict keeps it unchanged in the next
     set-aside directory, says so on stderr and in events.log, and then
     accounts as the attempt's first. Each routed finding it then leaves
@@ -3703,7 +3854,7 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
              filed=0, dropped=0)
 
 
-def _keep_unreadable_decisions(run_dir: Path, reading: DecisionsReading,
+def _keep_unreadable_decisions(run_dir: Path, reading: RecordReading,
                                label: str) -> None:
     """Keep aside a decisions record a verdict cannot read, and say so.
 
@@ -4773,9 +4924,14 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
 
     Every record is read through its one reading, which tells a record that
     is missing from one that is present and cannot be read — its text cannot
-    be read, it does not parse, it holds a JSON value that is not a record, or
-    a field the run reads as a list holds something that is not a list — so no
-    damaged record can stop the filing. A decisions record it meets unable to
+    be read, it does not parse, it holds a JSON value that is not a record, a
+    field the run reads as a list holds something that is not a list, the
+    record's own or an entry's — a left entry's `unreadable` or
+    `refused_files`, a finding's `paths` — or a finding a findings or held
+    record holds lacks its slug, title, category or severity, or holds another
+    type there than `FINDING_FIELD_TYPES` gives, which this filing hands
+    `inspection.file_findings` unguarded — so no damaged record can stop the
+    filing. A decisions record it meets unable to
     be read is read as one that decided nothing: nothing it recorded counts as
     repaired, dropped or abandoned, and where it is the record of an attempt
     the filing files from — the last attempt of an entry — the findings routed
@@ -4967,9 +5123,12 @@ class UnreadRecord:
     change and the area suggestions it carried. A findings record of an
     attempt the filing files from (`filed_from`) costs `unfiled`, by slug, the
     findings its decisions record names as left that the filing would
-    otherwise have filed, or says in `unnamed` why none can be named. Of any
-    findings record, `wordless` is the drops the judgement log keeps without
-    the finding's own words, because they were to be read from it.
+    otherwise have filed, or says in `unnamed` why none can be named;
+    `filed_elsewhere` is the findings its decisions record names as left that
+    the filing files anyway, from another entry's record of the same finding,
+    so they are taken out of `unfiled` and said of apart. Of any findings
+    record, `wordless` is the drops the judgement log keeps without the
+    finding's own words, because they were to be read from it.
     """
 
     record: str
@@ -4979,6 +5138,7 @@ class UnreadRecord:
     unfiled: tuple = ()
     unnamed: str = ""
     wordless: tuple = ()
+    filed_elsewhere: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -5532,16 +5692,23 @@ def _assemble(run_dir: Path, artifact: str) -> _Assembly:
             as_written[slug] = dropped.finding
     current = _deduped(held + remainder)
     assembled = _deduped(held + remainder + earlier)
-    # A finding the filing could not file for want of its text is named once,
-    # and not at all where the same slug is filed from another entry's record.
+    # A finding the filing could not file for want of its text is named once
+    # in the account the report and the judgement log read, and not at all
+    # where the same slug is filed from another entry's record. Of each record
+    # it could not read, the line says which of the findings it names left
+    # could not be filed and, apart, which are filed from another entry's
+    # record instead, so a finding taken out for that reason is never said to
+    # have been dropped or repaired.
     filing = {_slug_of(one) for one in assembled}
     named_unfiled: list = []
     for slug, entry in unfiled:
         if slug not in filing and all(slug != one for one, _ in named_unfiled):
             named_unfiled.append((slug, entry))
-    kept_unfiled = {slug for slug, _ in named_unfiled}
-    unread = [replace(one, unfiled=tuple(
-        slug for slug in one.unfiled if slug in kept_unfiled)) for one in unread]
+    unread = [replace(
+        one,
+        unfiled=tuple(slug for slug in one.unfiled if slug not in filing),
+        filed_elsewhere=tuple(slug for slug in one.unfiled if slug in filing))
+        for one in unread]
     # The drops the judgement log keeps without the finding's own words: a
     # drop kept from an attempt whose findings record could not be read, and
     # whose finding no other record of the run holds as written. Said of the
@@ -5616,9 +5783,12 @@ def _records_not_read(run_dir: Path, directory: Path, artifact: str,
     decisions record names as left that the filing would otherwise have filed
     — `not_to_file` is the slugs a verdict dropped or a newer entry repaired,
     which are not among them — and where the decisions record names none, or
-    there is none that reads, it says why none can be named. A missing
-    findings record beside a decisions record that cannot be read is said by
-    that decisions record's own clause instead.
+    there is none that reads, it says why none can be named. The assembly
+    then moves out of `unfiled`, into `filed_elsewhere`, each of those the
+    filing files anyway from another entry's record of the same finding,
+    which only the whole assembly can tell. A missing findings record beside
+    a decisions record that cannot be read is said by that decisions record's
+    own clause instead.
     """
     found: list = []
     held = read_held(directory, artifact, attempt)
@@ -5656,7 +5826,9 @@ def _records_not_read(run_dir: Path, directory: Path, artifact: str,
 def _unreadable_decisions(run_dir: Path, directory: Path, artifact: str,
                           attempt: int, *,
                           filed_from: bool) -> UnreadableDecisions:
-    """What the assembly says of one decisions record it could not read.
+    """What the assembly says of one decisions record it could not read, and
+    of the same attempt's findings record: whether it is missing or what was
+    wrong with it, as `read_findings`' `state` says, empty where it reads.
     `filed_from` is whether the filing files routed findings from its attempt.
     """
     reading = read_decisions(directory, artifact, attempt)
@@ -5692,8 +5864,11 @@ def unreadable_records_note(label: str, unreadable=(), unread=()) -> str:
     are not read. Of a findings record: whether it is missing or what was
     wrong with it, then, of one the filing files from, each finding left that
     the filing could not file for it, named by slug — or why none can be named
-    — and, of any, the drops the judgement log keeps without the finding's own
-    words because they were to be read from it.
+    — and, apart, each finding left that is filed from another entry's record
+    of it instead; only where it names neither and none is unnamed does it say
+    that a verdict dropped or a later entry repaired every finding left. And,
+    of any, the drops the judgement log keeps without the finding's own words
+    because they were to be read from it.
     """
     clauses: list = []
     if unreadable:
@@ -5742,7 +5917,11 @@ def unreadable_records_note(label: str, unreadable=(), unread=()) -> str:
             elif one.unnamed:
                 said += (f", and none can be named among the findings it would "
                          f"have filed, because {one.unnamed}")
-            else:
+            if one.filed_elsewhere:
+                said += (f", and these findings its attempt's verifications "
+                         f"left were filed from another entry's record: "
+                         f"{', '.join(one.filed_elsewhere)}")
+            if not (one.unfiled or one.unnamed or one.filed_elsewhere):
                 said += (", and no finding its attempt's verifications left "
                          "was lost with it, since a verdict dropped or a later "
                          "entry repaired each")
@@ -6164,12 +6343,15 @@ class FindingsAccount:
     appends to it: a run that repaired everything it was asked about, or left
     only findings about files beside the change, appends nothing there.
 
-    `unfiled` is each routed finding a verification left to be filed that the
-    filing could not file, because its text could not be read from its
-    attempt's findings record, each carrying the ground the verification gave.
-    It is disjoint from the other dispositions: such a finding is not among
-    the findings sent to the backlog. The account says nothing of which
-    records could not be read — the filing at completion says that.
+    `unfiled` is each routed finding the run left to be filed — declined by a
+    verification, or abandoned by a spent pass allowance — that the filing
+    could not file, because its text could not be read from its attempt's
+    findings record, each carrying the ground the accounting recorded: the
+    verification's reason, or the coordinator's words for the abandonment. It
+    is disjoint from the other dispositions: such a finding is not among the
+    findings sent to the backlog, nor among the abandoned ones the report says
+    were sent there with the rest. The account says nothing of which records
+    could not be read — the filing at completion says that.
 
     Every field defaults to empty, so an account constructed without
     decisions means exactly what it meant before they were carried.
@@ -6387,12 +6569,13 @@ def account_for_the_report(run_dir: Path, stages, *,
     findings record, its accounting record and its held record, each through
     its one reading — through the one assembly the filing at completion
     reads, so the two agree about what is being sent on by construction
-    rather than by inspection. A routed finding a verification left to be
-    filed that the filing could not file, because its attempt's findings
-    record is missing or cannot be read, is put under `unfiled` with the
-    ground the verification gave, and never among the findings sent to the
-    backlog; the account says nothing of which records could not be read,
-    which the filing at completion says once. Nothing is
+    rather than by inspection. A routed finding the run left to be filed —
+    declined, or abandoned by a spent pass allowance — that the filing could
+    not file, because its attempt's findings record is missing or cannot be
+    read, is put under `unfiled` with the ground the accounting recorded, and
+    never among the findings sent to the backlog; the account says nothing of
+    which records could not be read, which the filing at completion says
+    once. Nothing is
     re-derived here: which findings were routed, which the verdict acted on,
     which it declined and on what ground, which it judged not worth filing,
     which a spent allowance abandoned and which fixes the run started were
@@ -6451,10 +6634,12 @@ def account_for_the_report(run_dir: Path, stages, *,
         unfiled: list = []
         for left in left_findings(read, vocabulary):
             if left.unfiled:
-                # A finding a verification left to be filed that the filing
-                # could not file, because its text could not be read: named in
-                # a sentence of its own with the ground the verification gave,
-                # and never among the findings sent to the backlog.
+                # A finding the run left to be filed — declined, or abandoned
+                # by a spent pass allowance — that the filing could not file,
+                # because its text could not be read: named in a sentence of
+                # its own with the ground the accounting recorded, and never
+                # among the findings sent to the backlog, whichever way the
+                # judgement log records it.
                 unfiled.append(AccountedFinding(
                     slug=left.slug, ground=_ground_of(left.entry)))
                 continue
@@ -6605,10 +6790,11 @@ def left_findings(read: _Assembly, vocabulary: dict) -> tuple:
     then the inspection's findings a verdict dropped, then the checking
     stage's own leftovers in the order the accounting kept them. After them
     come the routed findings the filing could not file for want of their
-    text, each `unfiled`, judged as the verification decided — left to be
-    filed — with the accounting's entry and no finding as written; a run
-    whose records all read has none, and is classified exactly as before.
-    Which drop a
+    text, each `unfiled`, judged as the verifications decided — left to be
+    filed, or abandoned and left to be filed where a spent pass allowance
+    abandoned it, by the rule the findings being sent on are judged by — with
+    the accounting's entry and no finding as written; a run whose records all
+    read has none, and is classified exactly as before. Which drop a
     finding took, and the words for it, are read through `dropped_findings`
     for both kinds of finding, so no reader decides a drop's kind or words for
     itself. `vocabulary` is the list of brief kinds a finding of the checking
@@ -6654,7 +6840,14 @@ def left_findings(read: _Assembly, vocabulary: dict) -> tuple:
             else LEFT_TO_BE_FILED,
             entry=own, finding=finding, own=True))
     for slug, entry in read.unfiled:
-        lefts.append(_Left(slug, LEFT_TO_BE_FILED, entry=entry, unfiled=True))
+        # Judged as the readable path judges the same finding: a spent pass
+        # allowance's abandonment is read off the decisions record, which can
+        # be read where the findings record holding the finding's text cannot.
+        lefts.append(_Left(
+            slug,
+            ABANDONED_AND_LEFT_TO_BE_FILED if slug in read.abandoned
+            else LEFT_TO_BE_FILED,
+            entry=entry, unfiled=True))
     return tuple(lefts)
 
 
