@@ -72,7 +72,7 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
     ANSWER_IN_PROMPT,
     APPROVES,
     CONFIRMS,
-    DECLINES,
+    REJECTS,
     PRESERVING,
     TARGET_LOGS_DIR,
     UNDEFINED,
@@ -316,7 +316,7 @@ def test_nothing_in_the_target_persists_the_fetched_brief(
     brief = a_brief()
     status, output = plan_on_a_terminal(
         briefed, planning_harness, "--brief", KEY,
-        reply=CONFIRMS + APPROVES + DECLINES,
+        reply=CONFIRMS + APPROVES,
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 
     assert status == 0, output
@@ -605,7 +605,7 @@ def test_a_fetch_that_answers_invokes_a_session_and_commits(
 
     status, output = plan_on_a_terminal(
         briefed, planning_harness, "--brief", KEY,
-        reply=CONFIRMS + APPROVES + DECLINES,
+        reply=CONFIRMS + APPROVES,
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 
     assert status == 0, output
@@ -628,7 +628,7 @@ def test_a_brief_planned_artifact_is_stamped_from_an_observed_approval(
     stamped, names its workflow, and is committed by l5-plan."""
     status, output = plan_on_a_terminal(
         briefed, planning_harness, "--brief", KEY,
-        reply=CONFIRMS + APPROVES + DECLINES,
+        reply=CONFIRMS + APPROVES,
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 
     assert status == 0, output
@@ -652,7 +652,7 @@ def test_a_rejected_brief_driven_session_stamps_nothing_and_commits_nothing(
 
     status, output = plan_on_a_terminal(
         briefed, planning_harness, "--brief", KEY,
-        reply=CONFIRMS + DECLINES,
+        reply=CONFIRMS + REJECTS,
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 
     assert status != 0, output

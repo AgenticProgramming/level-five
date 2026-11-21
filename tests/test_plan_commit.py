@@ -65,6 +65,7 @@ import conftest
 
 import harness_config
 import machine_load
+import plan_approval
 import plan_mandate
 import story_coordinator
 import worktrees
@@ -215,8 +216,8 @@ class Planning:
     # Where a plan lands since story-117
     #
     # The whole of planning happens in a worktree of its own, cut from the
-    # base, and a declined run offer removes that worktree and its local branch
-    # once the push has landed. So the invoked checkout's HEAD does not move,
+    # base, and approving and exiting removes that worktree and its local
+    # branch once the push has landed. So the invoked checkout's HEAD does not move,
     # and what survives an invocation is the story branch on the remote. These
     # three read the plan where it is: on the remote when the push landed, and
     # on the local branch when it did not — which is the state the two tests
@@ -255,8 +256,8 @@ class Planning:
         """One file's text as the plan commit holds it.
 
         Read out of the commit rather than off disk, because the worktree the
-        plan was committed in is gone by the time a caller asks: a declined
-        offer removes it once the push has landed.
+        plan was committed in is gone by the time a caller asks: approving and
+        exiting removes it once the push has landed.
         """
         repo, revision = self.planned_in(story_id)
         return subprocess.run(
@@ -402,13 +403,13 @@ def run_plan(planning: Planning, request: str = "add a thing",
              **stub) -> subprocess.CompletedProcess:
     """Run the real scripts/l5-plan against the throwaway repository.
 
-    Stdin is a terminal with a declining reply already in it. Since story-087
+    Stdin is a terminal with an approving reply already in it. Since story-087
     the script stamps the mandate a run resolves only where there is a terminal,
     because a terminal is where the developer who approved the plan was, and an
     artifact carrying no mandate is refused before it is committed. This
     module's subject is what a session commits and where, so its sessions need
-    the terminal that lets them get that far; the reply declines the offer to
-    run the story, which is the path a headless invocation already took.
+    the terminal that lets them get that far; the reply approves and exits, so
+    no run is started.
     """
     with conftest.a_terminal_for_stdin() as stdin:
         return subprocess.run(
@@ -1194,15 +1195,14 @@ def test_an_interrupt_still_commits_what_was_written_and_exits_130(
     """
     process, master = run_plan_on_a_pty(
         planning,
-        # The interrupted session's artifact is still committed and pushed, and
-        # since story-059 a successful push on a terminal ends by offering to
-        # run what was committed. This pty is a terminal, so both questions are
-        # asked and both have to be answered: since story-088 the plan is
-        # approved first, which is what lets an interrupted session's artifact
-        # be committed at all, and then the offer is declined so no run starts.
-        # They wait in the terminal from before the child exists, so no answer
-        # this invocation needs is racing the signal that follows.
-        reply=conftest.APPROVES + conftest.DECLINES,
+        # The interrupted session's artifact is still committed and pushed.
+        # This pty is a terminal, so the approval menu is asked and has to be
+        # answered: since story-088 the plan is approved, which is what lets an
+        # interrupted session's artifact be committed at all, and since
+        # story-262 the answer is approve and exit, so no run starts. It waits
+        # in the terminal from before the child exists, so no answer this
+        # invocation needs is racing the signal that follows.
+        reply=conftest.APPROVES,
         L5_STUB_WRITE=writes((".harness/stories/story-900.yaml", artifact())),
         # Longer than `drain`'s own deadline on purpose. The sleep is the
         # window the signal has to land in, and a window shorter than the
@@ -1252,7 +1252,8 @@ def test_an_interrupt_after_the_session_ends_exits_130_rather_than_dying_of_it(
         planning,
         L5_STUB_WRITE=writes((".harness/stories/story-900.yaml", artifact())),
     )
-    heard = wait_for_the_pty_to_say(master, "approve this plan?")
+    heard = wait_for_the_pty_to_say(
+        master, plan_approval.question(plan_mandate.RECORDED_BY))
     os.killpg(os.getpgid(process.pid), signal.SIGINT)
 
     status, output = drain(process, master)

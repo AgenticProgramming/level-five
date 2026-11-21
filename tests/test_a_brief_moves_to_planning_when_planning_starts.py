@@ -82,7 +82,6 @@ from test_plan_from_a_brief import KEY
 from test_workflow_proposal import (  # noqa: F401 - the fixture, used by name
     ADDING,
     APPROVES,
-    DECLINES,
     PLANNED_ID,
     planning_harness,
 )
@@ -196,7 +195,7 @@ def test_a_session_planned_from_request_text_sends_no_planning_move(
     session, side = a_target_recording_when(tmp_path, "from-text")
     status, output = plan_session(
         session, planning_harness, "--workflow", ADDING["name"], "add a thing",
-        reply=APPROVES + DECLINES)
+        reply=APPROVES)
     assert status == 0, output
     assert [one for one in noted(session, side)
             if one["document"].get("status") == PLANNING] == []

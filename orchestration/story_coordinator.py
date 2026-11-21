@@ -293,71 +293,44 @@ def story_title(story: dict | None) -> str:
 
 
 #: The top-level field a story plan records each gap it leaves in, with the
-#: developer's reason for leaving it. Spelled once here, where its one reader
-#: is, so plan validation and the approval display cannot name the list two
-#: ways. No check, routing or pre-flight decision in a run reads it; a stage
-#: sees it only in the story text it is handed whole.
+#: developer's reason for leaving it. Spelled once here, where its readers
+#: are, so plan validation and the approval's short screen cannot name the
+#: list two ways. No check, routing or pre-flight decision in a run reads it; a
+#: stage sees it only in the story text it is handed whole.
 GAPS_LEFT = "gaps_left"
 
 
-def gaps_left(story: dict | None) -> list[str]:
+def gaps_left(story: dict | None, *, strict: bool = False) -> list[str] | None:
     """The gaps a story plan leaves, each on one line, from a parse.
 
-    Beside story_title and for the same callers: the approval display takes
-    the gaps from the one reading of each artifact it already makes for the
-    title, and plan validation reads them here too, so what is checked is
-    what the developer is shown. Each entry is whole — nothing is cut — with
-    its whitespace runs collapsed so it prints as one line.
+    Beside story_title and for the same callers: the approval's short screen
+    counts the gaps from the one reading of each artifact it already makes for
+    the title, and plan validation reads them here too, so what is checked is
+    what the developer is told the plan leaves. Each entry is whole — nothing
+    is cut — with its whitespace runs collapsed so it reads as one line.
 
     Read defensively, as story_title reads a title: an absent parse, a parse
     that is not a mapping, a field that is not a list, and an entry that is
     not a string all read as nothing, so a story leaving no gap and a story
-    that could not be read both answer with an empty list. A parse failing
-    its schema is the validation's to report, not this reader's.
+    whose gaps could not be read both answer with an empty list. With
+    `strict`, which is how the approval's short screen asks, each of those
+    answers with None instead — a list holding anything but strings among
+    them — so the screen can say the gaps could not be read rather than count
+    them as none; a plan recording no gaps answers with an empty list either
+    way. A parse failing its schema is the validation's to report, not this
+    reader's.
     """
+    unreadable = None if strict else []
     if not isinstance(story, dict):
+        return unreadable
+    if GAPS_LEFT not in story:
         return []
-    entries = story.get(GAPS_LEFT)
+    entries = story[GAPS_LEFT]
     if not isinstance(entries, list):
-        return []
+        return unreadable
+    if strict and not all(isinstance(entry, str) for entry in entries):
+        return unreadable
     return [" ".join(entry.split()) for entry in entries if isinstance(entry, str)]
-
-
-#: The most paragraphs a description's plain-English opening runs to, as the
-#: story contract states the form: one to three, ahead of the paragraphs that
-#: name paths and checks. The approval display shows no more than this, so what
-#: a developer reads before approving is the opening and not the rest.
-OPENING_PARAGRAPHS_MAX = 3
-
-
-def opening_paragraphs(story: dict | None) -> list[str]:
-    """A description's opening paragraphs, each on one line, from a parse.
-
-    Beside story_title and gaps_left and for the same caller: the approval
-    display shows a plan's plain-English opening above the gaps it leaves, and
-    takes it from the one reading of each artifact it already makes. The
-    description is split on blank lines and at most the first three non-empty
-    paragraphs are returned, each whole — nothing is cut — with its whitespace
-    runs collapsed so it prints as one line.
-
-    Read defensively, as the two readers above read: an absent parse, a parse
-    carrying no story mapping, and a description that is not a string all
-    answer with an empty list, and the fault is the validation's to report.
-    """
-    if not isinstance(story, dict):
-        return []
-    inner = story.get("story")
-    if not isinstance(inner, dict):
-        return []
-    description = inner.get("description")
-    if not isinstance(description, str):
-        return []
-    paragraphs = [
-        " ".join(block.split()) for block in re.split(r"\n\s*\n", description)
-    ]
-    return [paragraph for paragraph in paragraphs if paragraph][
-        :OPENING_PARAGRAPHS_MAX
-    ]
 
 
 def story_digest(story_text: str) -> str:
@@ -3310,8 +3283,8 @@ def resolve_run_root(target_root: Path, config: dict, branch: str) -> RunRoot:
     """Which tree this run works in: the invoked one, an existing worktree, or a new one.
 
     Three answers, first winning. The invoked tree when it already stands on
-    the story branch — which is what an accepted plan-time run offer is, since
-    planning left the developer's session standing there, and there is nothing
+    the story branch — which is what approve and run at the end of planning
+    starts the run in, since planning left its worktree standing there, and there is nothing
     to create. An existing worktree for that branch when there is one, so a
     resume returns to the tree its earlier entry worked in and two runs of one
     story never stand in two trees on one branch. Otherwise a new worktree at
@@ -3401,7 +3374,7 @@ def fetch_story_branch(
     """Bring a story branch that exists only on the remote into this clone.
 
     A plan is pushed from the worktree it was written in and that worktree is
-    removed when its run offer is declined, so a story's artifact is routinely
+    removed when the developer chooses approve and exit, so a story's artifact is routinely
     on its branch on the remote and in no tree here. Fetching it is what makes
     `l5-run --story <story-id>` work from a clone that has never seen the
     story. A brief key given to `l5-run` finds only the stories this clone
@@ -15115,7 +15088,7 @@ def run_story(
         # The artifact is not in the invoked tree, which is the ordinary state
         # of a clone that did not plan the story: planning happens in a worktree
         # of its own, pushes the artifact on the story branch, and removes that
-        # worktree when its run offer is declined. So a story id whose artifact
+        # worktree when the developer chooses approve and exit. So a story id whose artifact
         # is not here is resolved through its branch — fetched from the remote
         # when this clone has never seen it — rather than refused, and the run
         # root below is cut from that branch.

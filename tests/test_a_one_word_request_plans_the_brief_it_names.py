@@ -114,7 +114,6 @@ from test_workflow_proposal import (  # noqa: F401 - the fixture, used by name
     ADDING,
     APPROVES,
     CONFIRMS,
-    DECLINES,
     PLANNED_ID,
     PRESERVING,
     invocations,
@@ -275,7 +274,7 @@ def test_a_one_word_request_s_approved_plan_carries_and_publishes_what_brief_s_d
     for form, request in FORMS.items():
         seen, session, output = a_session(
             tmp_path, planning_harness, form, *request,
-            reply=CONFIRMS + APPROVES + DECLINES)
+            reply=CONFIRMS + APPROVES)
         seen["artifact"] = recorded_on(
             committed_artifact(session.planning, PLANNED_ID))
         seen["published to"] = [one["environment_key"]
