@@ -56,6 +56,10 @@ file it happens to touch.
   run: the sync, query and item commands, the scripts that implement them and
   what reaches the board; the test command; a command's bound, its kill, its
   exit codes, and what its output is read as.
+- **remote-execution** — running the harness's commands on a server machine:
+  starting and stopping it, reaching it, the `l5r-*` commands that launch a
+  local command there in a tmux session, and attaching to, copying from and
+  cleaning up after what runs there.
 - **configuration** — what a target may declare, how it is read, what an
   undeclared or unusable value does, and what `l5-init` installs.
 - **observability** — what a run says about itself while it runs and
