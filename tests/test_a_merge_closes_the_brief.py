@@ -59,7 +59,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -67,6 +66,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import story_coordinator
 from test_filed_query import fixture_file
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -236,7 +236,7 @@ def a_target(tmp_path: Path, name: str, *, prefix: str, stories_dir: str,
     root = tmp_path / name
     (root / Path(SCRIPT_REL).parent).mkdir(parents=True, exist_ok=True)
     installed = root / SCRIPT_REL
-    shutil.copy2(SCRIPT, installed)
+    story_coordinator.copy_with_current_access_time(SCRIPT, installed)
     installed.chmod(0o755)
 
     (root / CONFIG_REL).write_text(
@@ -740,7 +740,7 @@ def test_the_same_reader_reports_a_fallback_planted_in_a_copy(key: str,
     """
     value = THIS_TARGETS_CONFIG[key]
     copy = tmp_path / SCRIPT.name
-    shutil.copy2(SCRIPT, copy)
+    story_coordinator.copy_with_current_access_time(SCRIPT, copy)
     # The copy is the shipped script, so the reader is silent about it too:
     # what the planting changes is the one line, and this is what says so.
     assert writing_down(copy.read_text(encoding="utf-8"), value) == []

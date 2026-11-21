@@ -66,6 +66,7 @@ import pytest
 import brief_filing
 import conftest
 import harness_config
+import story_coordinator
 import test_the_assist_agent_files_a_brief as filing
 from test_planning_declares_how_hard_it_thinks import (  # noqa: F401 - probe
     PLUGIN_ARGUMENT,                                     # is a fixture these
@@ -173,7 +174,8 @@ def carrying_the_plugin(planning_harness) -> Path:
     """
     shutil.copytree(harness_config.plugin_dir(HARNESS_ROOT),
                     harness_config.plugin_dir(planning_harness),
-                    dirs_exist_ok=True)
+                    dirs_exist_ok=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return planning_harness
 
 

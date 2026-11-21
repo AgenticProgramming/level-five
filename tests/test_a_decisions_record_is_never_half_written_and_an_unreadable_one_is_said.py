@@ -144,9 +144,12 @@ verdict = fixed.verdict
 repair_of = fixed.repair_of
 correction_of = fixed.correction_of
 
-#: What a decisions record may hold that a verdict cannot read, as the
-#: criterion names the two: text that does not parse, and a JSON value that is
-#: not a record.
+#: What a decisions record may hold that a verdict cannot read, as this
+#: story's criterion names it: text that does not parse, and a JSON value that
+#: is not a record. That is not all of it: since story-254 a record whose text
+#: cannot be read, and one with a field read as a list holding something that
+#: is not a list, cannot be read either, and those are held by
+#: tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py.
 UNREADABLE = {
     "text that does not parse": "{ this record was cut off mid-write",
     "a JSON value that is not a record": json.dumps(["not", "a", "record"]),

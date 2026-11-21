@@ -868,7 +868,8 @@ def test_the_reproduction_check_reports_an_artifact_copied_into_a_log(
     artifact's content must name it."""
     target_root, run_dir = completed
     copied = tmp_path / "copied-target"
-    shutil.copytree(target_root, copied)
+    shutil.copytree(target_root, copied,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     artifact = run_dir_of(copied) / conftest.IMPLEMENTATION_SUMMARY
     with open(segment_of(copied) / OUTCOME_LOG, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(
@@ -1210,7 +1211,8 @@ def test_no_routing_decision_changes_when_the_logs_already_hold_records(
     moves, because state.json is the coordinator's only routing source.
     """
     seeded = tmp_path / "seeded-target"
-    shutil.copytree(target_root, seeded)
+    shutil.copytree(target_root, seeded,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     # The history goes in the tree that run will work in, and that tree is
     # created as the run creates it: a plain directory at its path is exactly
     # what the run's `git worktree add` then refuses to write into.

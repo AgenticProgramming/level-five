@@ -41,6 +41,7 @@ from pathlib import Path
 
 import pytest
 
+import story_coordinator
 from conftest import (
     BASELINE,
     function_source,
@@ -584,7 +585,8 @@ def copy_repository(destination: Path, source: Path = REPO_ROOT) -> Path:
         return {name for name in names if f"{prefix}{name}" in excluded}
 
     shutil.copytree(source, destination, ignore=leave_behind,
-                    dirs_exist_ok=True)
+                    dirs_exist_ok=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     run_git(["reset", "--quiet"], cwd=destination)
     return destination
 

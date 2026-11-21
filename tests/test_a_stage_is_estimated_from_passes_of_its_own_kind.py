@@ -481,7 +481,8 @@ def test_a_history_seeded_by_kind_changes_what_a_run_says_and_nothing_it_does(
     the whole difference rather than two runs that said the same thing.
     """
     seeded = tmp_path / "seeded-target"
-    shutil.copytree(target_root, seeded, symlinks=True)
+    shutil.copytree(target_root, seeded, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     estimates.seed(seeded, {"story-000": seeded_by_kind()})
 
     plain_code, plain_runner, plain_dir = run(target_root, harness_root,

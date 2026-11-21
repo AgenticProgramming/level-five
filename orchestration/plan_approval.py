@@ -1,14 +1,19 @@
 """The one approval of a plan, asked when planning ends and again when it is run.
 
-A plan is approved by a person at a terminal answering a question, and until
-this module that question was asked in one place: at the end of `l5-plan`,
-once. A developer who pressed Enter there out of habit rejected the plan, and
-nothing could approve it afterwards — running the story refused it for the
-mandate it did not carry, and the only way back was a second planning session
-rebuilding a plan the developer had already read and accepted.
+A plan is approved by a person at a terminal choosing from a numbered menu,
+and until this module that choice was offered in one place: at the end of
+`l5-plan`, once. A developer who pressed Enter there out of habit rejected the
+plan, and nothing could approve it afterwards — running the story refused it
+for the mandate it did not carry, and the only way back was a second planning
+session rebuilding a plan the developer had already read and accepted.
 
 So the approval has two places now, and everything they share lives here so
-that it is written once: the screen that shows the plan, the question, and the
+that it is written once: the menu's choices, each with the number that answers
+it and the words it is shown with; the short screen above the menu, which
+names each plan, how many gaps it leaves and whether approving discards a
+mandate block nobody committed; the full view the first choice opens in the
+developer's pager, which holds each plan whole; the loop that shows the screen
+and the menu again after reading; and the
 wrappers that say what stamping, recording the approval, recording the brief
 key, validating, committing, pushing and publishing did. The acts beneath the
 wrappers are the modules that already did them — `plan_mandate`, `brief_key`,
@@ -54,10 +59,13 @@ item its committed artifact names, at either place, through one `publish`
 called the same way. A session planned from a brief moves that brief's item to
 planning just before it opens, through the coordinator's own status move.
 
-**The question still needs a person.** A stream that is not a terminal is
-never read, the end of input is never an approval, and no default, flag or
-environment value approves. A run with no terminal refuses a waiting plan, as
-it refused it before, and now says where the plan is and how to approve it.
+**The menu still needs a person.** A stream that is not a terminal is never
+shown the menu and never read, an empty answer or one naming no choice on
+offer asks again, the end of input rejects, reading the full plan approves
+nothing, and no default, flag or environment value approves: only an
+approving number typed at a terminal does. A run with no terminal refuses a
+waiting plan, as it refused it before, and says where the plan is and how to
+approve it.
 
 Everything a developer reads is printed here, prefixed with the name of the
 process asking, so the two places word each act identically. Refusals go
@@ -67,6 +75,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import pydoc
 import subprocess
 import sys
 import time
@@ -132,8 +141,45 @@ def _said(result: subprocess.CompletedProcess, fallback: str) -> str:
 
 
 # --------------------------------------------------------------------------
-# The screen and the question
+# The menu, the short screen and the full view
 # --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Choice:
+    """One choice on the approval menu: the number that answers it and the
+    words it is shown with."""
+
+    number: str
+    words: str
+
+
+#: The approval menu, declared once, in the order it is shown. Each place that
+#: asks names the choices it offers from these, and a choice a place does not
+#: offer is left out together with its number, so a number answers the same
+#: choice wherever the menu is shown: 3 always approves and runs, and 2 never
+#: runs anything.
+READ = Choice("1", "read the full plan")
+APPROVE_AND_EXIT = Choice("2", "approve and exit")
+APPROVE_AND_RUN = Choice("3", "approve and run")
+REJECT = Choice("4", "reject")
+MENU = (READ, APPROVE_AND_EXIT, APPROVE_AND_RUN, REJECT)
+
+#: What the end of planning offers a session that wrote one plan.
+PLANNING_MENU = MENU
+
+#: What the end of planning offers a session that wrote more than one plan:
+#: approving and running is left out, because there is no order to run several
+#: plans in.
+PLANNING_MENU_FOR_SEVERAL = (READ, APPROVE_AND_EXIT, REJECT)
+
+#: What `l5-run` offers for a plan waiting for approval, where approving
+#: already starts the run, so approving and exiting is left out.
+RUN_TIME_MENU = (READ, APPROVE_AND_RUN, REJECT)
+
+#: The choices that approve. Nothing else does: not an empty answer, not the
+#: end of input, not a number a place does not offer.
+APPROVING = (APPROVE_AND_EXIT, APPROVE_AND_RUN)
 
 
 @dataclass(frozen=True)
@@ -141,21 +187,27 @@ class Plan:
     """One artifact as the approval reads it.
 
     Every field comes from one reading of the artifact through the
-    coordinator's own reader, so the screen, the session-written-block check,
-    the titles the run offer names stories by and the brief key a publish uses
-    are all answers about the same text. An artifact that does not parse
-    answers with empty fields and is named by its id alone; the fault it
-    carries is the validation's to report.
+    coordinator's own reader, so the short screen, the full view, the
+    session-written-block check, the titles the printed commands name stories
+    by and the brief key a publish uses are all answers about the same text.
+    `text` is the artifact as that reading found it, which is what the full
+    view shows, so no artifact is read a second time to show it. An artifact
+    that does not parse answers with empty fields and `readable` false, and is
+    named by its id alone; one whose gaps cannot be read answers with
+    `gaps_readable` false. The fault either carries is the validation's to
+    report.
     """
 
     path: Path
     title: str
-    opening: tuple[str, ...]
     gaps: tuple[str, ...]
     carries_a_mandate: bool
     brief_key: str
     workflow: str
     brief_label: str = ""
+    text: str = ""
+    readable: bool = True
+    gaps_readable: bool = True
 
     @property
     def story_id(self) -> str:
@@ -177,15 +229,18 @@ def plan_of(path: Path, text: str, parsed: dict | None) -> Plan:
     """
     inner = (parsed or {}).get("story")
     declared = inner.get("workflow") if isinstance(inner, dict) else None
+    gaps = story_coordinator.gaps_left(parsed, strict=True)
     return Plan(
-        path,
-        story_coordinator.story_title(parsed),
-        tuple(story_coordinator.opening_paragraphs(parsed)),
-        tuple(story_coordinator.gaps_left(parsed)),
-        plan_mandate.carries_a_mandate(text),
-        brief_key_field.key_of(parsed),
-        declared if isinstance(declared, str) else "",
-        brief_key_field.label_of(parsed),
+        path=path,
+        title=story_coordinator.story_title(parsed),
+        gaps=tuple(gaps or ()),
+        carries_a_mandate=plan_mandate.carries_a_mandate(text),
+        brief_key=brief_key_field.key_of(parsed),
+        workflow=declared if isinstance(declared, str) else "",
+        brief_label=brief_key_field.label_of(parsed),
+        text=text,
+        readable=isinstance(parsed, dict),
+        gaps_readable=gaps is not None,
     )
 
 
@@ -198,33 +253,46 @@ def read_plans(artifacts: Sequence[Path]) -> list[Plan]:
     return plans
 
 
+def gaps_said(plan: Plan) -> str:
+    """What the short screen says about the gaps a plan leaves.
+
+    How many there are, none included, or — in place of a count — that the
+    artifact could not be read as a story, or that its gaps could not be read.
+    The checks after an approval refuse either, as they always did; this only
+    keeps the screen from stating a count nothing established.
+    """
+    if not plan.readable:
+        return (
+            "could not be read as a story, so how many gaps it leaves is not "
+            "known; the checks after approval say why"
+        )
+    if not plan.gaps_readable:
+        return (
+            "leaves gaps that could not be read, so how many is not known; the "
+            "checks after approval say why"
+        )
+    count = len(plan.gaps)
+    return f"leaves {count} gap{'' if count == 1 else 's'}"
+
+
 def show(
     process: str,
     plans: Sequence[Plan],
-    details: dict[Path, Sequence[str]] | None = None,
-    placement: Sequence[str] = (),
+    offered: Sequence[Choice] = PLANNING_MENU,
 ) -> None:
-    """Print what the developer is about to approve, above the question.
+    """Print the short screen and the menu beneath it.
 
     For each artifact: its name — the brief it was planned from first and its
-    story number in parentheses, or the number alone — and title, its
-    description's opening paragraphs,
-    each gap it leaves on a line of its own, its path, whatever `details` adds
-    for it, and — when it carries a mandate block nothing committed — a notice
-    that approving discards that block. `placement` is said beneath all of
-    them: where the plan will go and what it will be checked against, which
-    only the run-time approval has to say, because at planning both are the
-    session's own.
+    story number in parentheses, or the number alone — and title, how many
+    gaps it leaves or that they could not be read, and — only where it carries
+    a mandate block nothing committed — that approving discards that block.
+    Nothing else: the description, each gap's text and where the plan is are
+    the full view's, which the first choice opens. Beneath them, each choice
+    on `offered` by its number and words.
     """
     for plan in plans:
         print(f"{process}: {plan.name}" + (f": {plan.title}" if plan.title else ""))
-        for paragraph in plan.opening:
-            print(f"{process}:   {paragraph}")
-        for gap in plan.gaps:
-            print(f"{process}:   leaves a gap: {gap}")
-        print(f"{process}:   is at {plan.path}")
-        for line in (details or {}).get(plan.path, ()):
-            print(f"{process}:   {line}")
+        print(f"{process}:   {gaps_said(plan)}")
         if plan.carries_a_mandate:
             print(
                 f"{process}:   carries a {plan_mandate.MANDATE_KEY} block that was "
@@ -233,37 +301,105 @@ def show(
                 f"approving discards it and stamps the mandate this approval "
                 f"records."
             )
-    for line in placement:
-        print(f"{process}: {line}")
+    for choice in offered:
+        print(f"{process}:   {choice.number}  {choice.words}")
 
 
-def question(process: str) -> str:
-    """The approval question, naming every way it can be answered."""
+def _listed(numbers: Sequence[str]) -> str:
+    if len(numbers) < 2:
+        return "".join(numbers)
+    return f"{', '.join(numbers[:-1])} or {numbers[-1]}"
+
+
+def question(process: str, offered: Sequence[Choice] = PLANNING_MENU) -> str:
+    """The prompt beneath the menu, naming every way it can be answered."""
     return (
-        f"{process}: approve this plan? y or yes approves it and stamps the "
-        f"mandate; an empty answer asks again; any other answer, or the end of "
-        f"input, rejects it: "
+        f"{process}: choose {_listed([choice.number for choice in offered])}; "
+        f"an empty answer, or one naming no choice here, asks again, and the end "
+        f"of input rejects: "
     )
+
+
+def full_view(
+    plans: Sequence[Plan],
+    details: dict[Path, Sequence[str]] | None = None,
+    placement: Sequence[str] = (),
+) -> str:
+    """The whole of every plan, as the first choice shows it.
+
+    Each plan's text whole, from the reading made when the session ended,
+    then where the plan is and whatever `details` adds about it; after every
+    plan, `placement` — where the plan will go and what it will be checked
+    against, which only the run-time approval has to say.
+    """
+    blocks = []
+    for plan in plans:
+        heading = plan.name + (f": {plan.title}" if plan.title else "")
+        lines = [f"===== {heading} =====", plan.text.rstrip("\n"), ""]
+        lines.append(f"{plan.name} is at {plan.path}")
+        for line in (details or {}).get(plan.path, ()):
+            lines.append(f"{plan.name} {line}")
+        blocks.append("\n".join(lines))
+    if placement:
+        blocks.append("\n".join(f"Approving: {line}" for line in placement))
+    return "\n\n".join(blocks) + "\n"
+
+
+def read_full_plan(
+    process: str,
+    plans: Sequence[Plan],
+    details: dict[Path, Sequence[str]] | None = None,
+    placement: Sequence[str] = (),
+    page=None,
+) -> None:
+    """Show the full view, after a line naming each plan's file.
+
+    It opens through the standard library's pager — the developer's MANPAGER
+    or PAGER, otherwise a pager it finds — which prints the text whole where
+    stdin or stdout is not a terminal, waits for the pager to exit, and leaves
+    an interrupt pressed meanwhile to the pager. The line naming each file is
+    printed first, so a pager that cannot start still leaves a path to open.
+    `page` is the pager unless a caller names another.
+    """
+    for plan in plans:
+        print(f"{process}: the full plan of {plan.name} is {plan.path}", flush=True)
+    (pydoc.pager if page is None else page)(full_view(plans, details, placement))
+    sys.stdout.flush()
 
 
 def approve(
     process: str,
     plans: Sequence[Plan],
     *,
+    offered: Sequence[Choice] = PLANNING_MENU,
     details: dict[Path, Sequence[str]] | None = None,
     placement: Sequence[str] = (),
     stream: TextIO | None = None,
-) -> bool:
-    """Show the plan and ask whether the developer approves it.
+    page=None,
+) -> Choice:
+    """Show the short screen and the menu, and return the choice made.
 
-    The decision is `plan_mandate.approval_given`'s, and it asks again on an
-    empty answer; the screen and the wording are this module's. `stream` is
-    the standard input unless a caller names another.
+    Reading the full plan shows the full view and then the short screen and
+    the same menu again, so reading never approves or rejects anything. The
+    end of input answers `REJECT`, and so does a stream that is not a terminal,
+    which is never shown the menu and never read. The reading of each answer is
+    `plan_mandate.menu_choice`'s: an empty answer, or one naming no choice on
+    `offered`, asks again. `stream` is the standard input unless a caller names
+    another; `page` is passed to `read_full_plan`.
     """
-    show(process, plans, details, placement)
-    return plan_mandate.approval_given(
-        sys.stdin if stream is None else stream, question(process)
-    )
+    stream = sys.stdin if stream is None else stream
+    if not plan_run_offer.can_prompt(stream):
+        return REJECT
+    answers = {choice.number: choice for choice in offered}
+    while True:
+        show(process, plans, offered)
+        choice = plan_mandate.menu_choice(stream, question(process, offered), answers)
+        if choice is None:
+            return REJECT
+        if choice == READ:
+            read_full_plan(process, plans, details, placement, page=page)
+            continue
+        return choice
 
 
 def offer_sentence(harness_root: Path, story_id: str, base: str | None = None) -> str:
@@ -271,8 +407,8 @@ def offer_sentence(harness_root: Path, story_id: str, base: str | None = None) -
 
     Composed here and nowhere else, so for the same id and base it is the same
     sentence at planning and at the run-time approval. The command is
-    `plan_run_offer.run_command`'s, so what is printed is what the run offer
-    would have started, and the wording is the one the rejection has always
+    `plan_run_offer.run_command`'s, so what is printed is the command the
+    launch is built from, and the wording is the one the rejection has always
     used. `story_id` is the id the plan is offered under: the id its planning
     worktree holds, which is the id the plan carries wherever it is offered.
     The command names the story by `--story` and that id rather than by its
@@ -549,7 +685,8 @@ def publish(
     The key is read off the committed artifact, through the same reading of it
     the projection is taken from, so a plan is published onto the item it
     names and onto no other — whichever place approved it, and whatever key
-    --brief gave the session. An artifact carrying no key publishes nothing.
+    the session was planned from, whichever form named it. An artifact
+    carrying no key publishes nothing.
     What is published is the artifact as committed, read from disk after the
     stamp and the commit, so the projection carries what the run will read.
     The same invocation tells the tracker the story is planned.
@@ -710,8 +847,9 @@ class PlanningRecord:
     record existed, or one whose record could not be written. `problems` is
     non-empty for a record that is there and cannot be used: unreadable, not
     JSON, or not the declared shape. Only a present record with no problems
-    carries a workflow and, where --brief gave one, a brief key, and, where
-    planning claimed the id the plan carries, that id.
+    carries a workflow and, where the session was planned from a brief, that
+    brief's key — whichever form named it, the bare key or --brief — and,
+    where planning claimed the id the plan carries, that id.
     """
 
     present: bool
@@ -1237,7 +1375,7 @@ def approve_waiting_plan(
     base: str | None = None,
     stream: TextIO | None = None,
 ) -> Outcome:
-    """Offer a plan planning left unapproved for approval, and place it on y.
+    """Offer a plan planning left unapproved, and place it on approve and run.
 
     Called by `l5-run` before the run. A story with no plan waiting goes on to
     the run exactly as it always did. Otherwise the run refuses before asking,
@@ -1248,13 +1386,15 @@ def approve_waiting_plan(
     anything but the session's artifacts, when the planning record cannot be
     used, when the workflow cannot be loaded, when the base or the remote
     cannot be used, or when the story branch carries a commit the base does
-    not. Then it shows the plan and asks. A refusal for a plan carrying
+    not. Then it shows the short screen and a menu offering read, approve and
+    run, and reject — the key line and where the plan will be placed are in
+    the full view, which reading opens. A refusal for a plan carrying
     another id ends with the command that offers it: where its worktree also
     holds a plan under the held id, the held id's, which offers both together
     and needs no renaming; otherwise `RENAME_ADVICE`, naming the held id, and
     then that id's command.
 
-    On y the acts run in a fixed order: the planning worktree is stood on the
+    On approve and run the acts run in a fixed order: the planning worktree is stood on the
     story branch at the tip of the base, the mandate is stamped naming
     `l5-run`, the brief key is recorded, the plan is held to every plan-time
     check against that tree, the conferring record is written, the records
@@ -1268,7 +1408,7 @@ def approve_waiting_plan(
     A failure stops and starts no run. Before the commits the plan is left
     uncommitted on the story branch, where the next run offers it again; after
     a failed push the commits stay on the local branch, as planning leaves
-    them. Any answer but an approval changes nothing. An interrupt exits with
+    them. Reject, and the end of input, change nothing. An interrupt exits with
     `INTERRUPTED_EXIT_CODE` and undoes nothing.
     """
     process = plan_mandate.RUN_RECORDED_BY
@@ -1431,7 +1571,18 @@ def approve_waiting_plan(
             f"the run.",
             f"it is checked against the workflow {selected}, {source}.",
         ]
-        if not approve(process, plans, details=details, placement=placement, stream=stream):
+        # The menu here offers no approve-and-exit, because approving already
+        # starts the run; the key line and the placement lines are the full
+        # view's, so the short screen says what it says at planning.
+        choice = approve(
+            process,
+            plans,
+            offered=RUN_TIME_MENU,
+            details=details,
+            placement=placement,
+            stream=stream,
+        )
+        if choice != APPROVE_AND_RUN:
             print(
                 f"{process}: rejected; stamped nothing, committed nothing, "
                 f"pushed nothing and started no run."

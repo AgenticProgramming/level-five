@@ -94,6 +94,7 @@ import pytest
 import agent_runner
 import conftest
 import harness_config
+import story_coordinator
 from test_workflow_proposal import (  # noqa: F401 - planning_harness and
     ADDING,                           # planning are fixtures this module's
     ANSWER_IN_PROMPT,                 # cases request
@@ -341,7 +342,8 @@ def probe(tmp_path, planning_harness):
     """
     def make(mutate, *, name: str) -> Session:
         root = tmp_path / (name + "-harness")
-        shutil.copytree(planning_harness, root, symlinks=True)
+        shutil.copytree(planning_harness, root, symlinks=True,
+                        copy_function=story_coordinator.copy_with_current_access_time)
         script = root / SCRIPTS_DIR / SCRIPT_NAME
         script.write_text(mutate(script.read_text(encoding="utf-8")),
                           encoding="utf-8")
