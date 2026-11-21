@@ -13432,6 +13432,38 @@ def _capacity_choice(
         )
 
 
+def _pause_pair_base(target_root: Path, story_id: str) -> str:
+    """The commit this story's latest pause pair was made on, or "".
+
+    Walks the branch back from its tip, past the records commits a pause makes
+    above its pair, to the pair itself — the two commits `paused_story` reads
+    as this story's — and answers the parent of the earlier of the two. That
+    is the revision `PAUSE_UNDO_COMMAND` reaches while the pair is the tip,
+    named here rather than counted, so a records commit above the pair, now or
+    later, cannot move it. A history git cannot read, and a tip that is not
+    such a pair beneath records commits, answer "".
+    """
+    records = PAUSE_RECORD_SUBJECT.format(story_id=story_id)
+    log = _git(target_root, "log", "--first-parent",
+               "--format=%H%x1f%P%x1f%s%x1e", "HEAD")
+    if log.returncode != 0:
+        return ""
+    pair: list[str] = []
+    for entry in log.stdout.split("\x1e"):
+        fields = entry.strip("\n").split("\x1f")
+        if len(fields) != 3:
+            continue
+        _, parents, subject = fields
+        if not pair and subject == records:
+            continue
+        if paused_story(subject) != story_id:
+            break
+        pair.append(parents.split()[0] if parents.split() else "")
+        if len(pair) == 2:
+            break
+    return pair[-1] if pair else ""
+
+
 def _commit_pause_records(
     run_dir: Path, state: RunState, target_root: Path
 ) -> None:
@@ -13441,16 +13473,37 @@ def _commit_pause_records(
     directory gets no commit, and one whose pause wrote nothing more gets none
     either. A commit that could not be made is said on the terminal, and the
     run goes on to wait or to stop exactly as it would have.
+
+    The commit sits above the pause pair, so the undo the pause commit names,
+    which counts two commits back from the branch tip, no longer reaches the
+    commit the pair was made on. Its message therefore names that commit by
+    revision, found by `_pause_pair_base` as the commit is made, and says the
+    pause commit's own undo no longer applies; the pause commit is unchanged.
     """
     subject = PAUSE_RECORD_SUBJECT.format(story_id=state.story_id)
     try:
+        base = _pause_pair_base(target_root, state.story_id)
+        stale = (
+            f"The pause commit's own undo command ({PAUSE_UNDO_COMMAND}) "
+            f"counts two commits back from the branch tip, and no longer "
+            f"applies with this commit above it."
+        )
+        undo = (
+            f"To put the paused work back in the working tree, reset to the "
+            f"commit the pause's two commits were made on:\n"
+            f"    git reset --mixed {base}\n\n{stale}\n"
+            if base else
+            f"The commit the pause's two commits were made on could not be "
+            f"found on {state.branch}, so no undo is named here. {stale}\n"
+        )
         changed, sha = _commit_tracked_run_directory(
             run_dir, state, target_root, subject,
             f"{subject}\n\n"
             f"What the run wrote into its run directory after its pause "
             f"commit — what it said about the refusal for capacity and what it "
             f"chose to do — committed so the tree is left with nothing "
-            f"uncommitted while the run waits and once it exits.\n",
+            f"uncommitted while the run waits and once it exits.\n\n"
+            f"{undo}",
         )
         if changed and not sha:
             print(

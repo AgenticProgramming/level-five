@@ -27,7 +27,9 @@ stops at once. This module drives every route through that wait:
     be written;
   * **the tree each way of ending leaves**, in a target that commits its run
     directory and in one that ignores it, which the next run accepts and
-    resumes at the stage it paused on with every counter as it was;
+    resumes at the stage it paused on with every counter as it was, and
+    where the undo the commit at the branch tip names puts the refused
+    stage's work back;
   * **the terminal itself**: the real question on a real pseudo-terminal
     discards what was typed before it was shown, and `can_prompt` answers no
     for a process in a background process group.
@@ -63,6 +65,8 @@ report the violation it exists to catch:
     refusal falling on the restarted stage, which is;
   * "the next run accepts the tree" sits beside the same tree with one line
     of the run directory left uncommitted, which the next run refuses;
+  * "no pause commit is left once the undo the tip names is run" sits beside
+    the same branch before it is run, which carries the pause commit;
   * "what was typed before the question was shown is not read" sits beside
     the same terminal with the question never shown, where it is read;
   * "a process in a background group is not asked" sits beside the process
@@ -228,7 +232,9 @@ class Refused(capacity.Runner):
     clock's reading then, None for a refusal carrying no reset time. Every
     refusal says `SAID` and carries a record of the account's limit unless
     `limit_record` says otherwise. The counters the state records are read
-    as each invocation begins.
+    as each invocation begins, and `refused_on` notes the commit the run's
+    branch stood at as each refusal was made, which is the commit the pause
+    that refusal leads to is made on.
     """
 
     def __init__(self, target_root: Path, scene: Scene, refusals: dict,
@@ -238,11 +244,13 @@ class Refused(capacity.Runner):
         self.refusals = dict(refusals)
         self.limit_record = limit_record
         self.snapshots: list[dict] = []
+        self.refused_on: list[str] = []
 
     def __call__(self, prompt, **keywords):
         ordinal = len(self.calls)
         self.snapshots.append(capacity.counters(self.target_root))
         if ordinal in self.refusals:
+            self.refused_on.append(head(capacity.run_tree(self.target_root)))
             offset = self.refusals[ordinal]
             self.failures[ordinal] = CapacityStop(
                 signal=capacity.A_SIGNAL,
@@ -900,6 +908,8 @@ def test_a_choice_is_acted_on_where_its_record_cannot_be_written(
 #: Every way the process can end while paused, and the run that ends that way.
 ENDINGS = {
     "stop chosen": dict(reset=BEYOND, script=(typed(STOP),)),
+    "stop chosen after an answer of wait": dict(
+        reset=FAR_BEYOND, script=(typed(WAIT), typed(STOP))),
     "the bound passed": dict(reset=BEYOND, script=()),
     "a bound of zero": dict(reset=INSIDE, script=(), bound=0),
     "no terminal to ask": dict(reset=BEYOND, script=(), terminal=False),
@@ -926,7 +936,8 @@ def ignore_the_run_directory(target: Path) -> None:
 
 def end_while_paused(environment, ending: str, *, tracked: bool,
                      name: str = "ended"):
-    """A run that ends its process paused the way `ending` names."""
+    """A run that ends its process paused the way `ending` names: its target,
+    its harness, and the runner whose refusal paused it."""
     shape = dict(ENDINGS[ending])
     killed = shape.pop("killed", False)
     target, harness = environment(bound=shape.pop("bound", BOUND), name=name)
@@ -940,11 +951,16 @@ def end_while_paused(environment, ending: str, *, tracked: bool,
             run(target, harness, runner, scene)
     else:
         assert run(target, harness, runner, scene) == PAUSED
-    return target, harness
+    return target, harness, runner
 
 
 def uncommitted(target: Path) -> str:
     return capacity.git(capacity.run_tree(target), "status", "--porcelain")
+
+
+def head(tree: Path) -> str:
+    """The commit `tree`'s branch stands at."""
+    return capacity.git(tree, "rev-parse", "HEAD").strip()
 
 
 @pytest.mark.parametrize("tracked", [True, False],
@@ -956,7 +972,7 @@ def test_a_run_ended_while_paused_leaves_a_tree_the_next_run_accepts(
     run is accepted, resumes at the stage the run paused on with every counter
     as it was, and completes. The control is the next test, where one line of
     the run directory left uncommitted is refused."""
-    target, harness = end_while_paused(environment, ending, tracked=tracked)
+    target, harness, _ = end_while_paused(environment, ending, tracked=tracked)
 
     state = capacity.state_of(target)
     assert (state["status"], state["current_stage"]) == ("paused", WRITING)
@@ -974,8 +990,8 @@ def test_a_run_directory_left_with_a_line_uncommitted_is_refused(environment):
     line appended to events.log and left uncommitted: the next run refuses to
     start, so the acceptance above is a tree the check passed rather than one
     it never looked at."""
-    target, harness = end_while_paused(environment, "stop chosen",
-                                       tracked=True)
+    target, harness, _ = end_while_paused(environment, "stop chosen",
+                                          tracked=True)
     with open(capacity.run_dir_of(target) / "events.log", "a",
               encoding="utf-8") as log:
         log.write("a line nobody committed\n")
@@ -984,6 +1000,66 @@ def test_a_run_directory_left_with_a_line_uncommitted_is_refused(environment):
     refused = capacity.Runner(target, {})
     assert capacity.run(target, harness, refused) != 0
     assert refused.calls == []
+
+
+#: The file the borrowed runner half-writes when its stage is refused.
+HALF_WRITTEN = Path("src", "app.py")
+
+
+def undo_the_tip_names(tree: Path) -> list[str]:
+    """The undo the message of the commit at `tree`'s branch tip names, as the
+    words of its command: the line set on its own, indented, that runs the
+    program the pause commit's own undo runs. Read off the message rather than
+    typed here, so it is what the run told the developer to run."""
+    program = story_coordinator.PAUSE_UNDO_COMMAND.split()[0]
+    message = capacity.git(tree, "log", "-1", "--format=%B")
+    named = [line.split() for line in message.splitlines()
+             if line[:1].isspace() and line.split()[:1] == [program]]
+    assert len(named) == 1, f"the tip names no single undo:\n{message}"
+    return named[0]
+
+
+@pytest.mark.parametrize("tracked", [True, False],
+                         ids=["run directory committed", "run directory ignored"])
+@pytest.mark.parametrize("ending", sorted(ENDINGS))
+def test_the_undo_the_branch_tip_names_puts_the_paused_work_back(
+        environment, ending, tracked):
+    """Whatever ended the process, running the undo the commit at the branch
+    tip names puts the refused stage's half-written work back as an
+    uncommitted change, and leaves the branch where it stood when the stage
+    was refused, with no pause commit on it.
+
+    Where the target commits its run directory and the pause recorded a
+    choice, the tip is the commit of those records above the pause's two
+    commits, where the pause commit's own undo, which counts back from the
+    tip, no longer reaches; the records commit has to name one that does.
+    Where the run directory is ignored the tip is the pause commit itself,
+    whose own undo is the one named: the control showing the undo is read off
+    whichever commit is at the tip. Each absence after the undo is controlled
+    by the same check made before it, which finds the pause commit on the
+    branch and the half-written work committed."""
+    target, _, runner = end_while_paused(environment, ending, tracked=tracked)
+    tree = capacity.run_tree(target)
+    pause = story_coordinator.pause_commit_subject(STORY_ID, WRITING)
+    records = story_coordinator.PAUSE_RECORD_SUBJECT.format(story_id=STORY_ID)
+    half_written = HALF_WRITTEN.as_posix()
+
+    before = capacity.subjects(target)
+    assert before[0] == (records if tracked and choices_taken(target)
+                         else pause)
+    assert pause in before
+    committed = capacity.git(tree, "show", f"HEAD:{half_written}")
+    assert committed == capacity.APP_MID_STAGE
+
+    subprocess.run(undo_the_tip_names(tree), cwd=tree, check=True,
+                   capture_output=True, text=True)
+
+    assert head(tree) == runner.refused_on[0]
+    assert pause not in capacity.subjects(target)
+    back = (tree / HALF_WRITTEN).read_text(encoding="utf-8")
+    assert back == capacity.APP_MID_STAGE
+    changed = capacity.git(tree, "diff", "--name-only", "HEAD").split()
+    assert half_written in changed
 
 
 # --------------------------------------------------------------------------
