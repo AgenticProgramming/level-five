@@ -21,7 +21,12 @@ wait. This module is laid out along the four decisions the story turned on:
     that keeps the mechanism honest;
   * **what a capacity resume restores.** Nothing. No archive, no entry, no
     counter reset. That is where it differs from an escalated resume, and the
-    difference follows from what each is.
+    difference follows from what each is. Since story-255 that includes the
+    self-route counts of the stage it continues in: a paused run resumed in a
+    fresh process keeps them as the in-place wait does, so a self-route the
+    stage takes is numbered after those before the pause and spends what was
+    left of its budget, while a resume sent to another stage with `--stage`,
+    and a re-entry of an escalated run, start the stage with a full budget.
 
 The workflow these runs execute is built by the fixture in `tests/conftest.py`
 rather than resolved out of what this repository deploys. The subject here is
@@ -56,6 +61,9 @@ report the violation it exists to catch:
     planted in it, which reports it;
   * "the resumed pause opened no entry directory and archived no attempt" sits
     beside an escalated resume of the same fixture, which opens and archives;
+  * "the fresh-process resume wrote over none of the self-route records the
+    pause left" sits beside a mutant zeroing the counts on that resume, under
+    which the same reading finds a record the pause left written over;
   * "run_status.py names no status of its own" sits beside the same scan over a
     copy that names one, which reports it.
 
@@ -1410,6 +1418,255 @@ def test_the_capacity_resume_transitions_are_written_once(environment):
 
     assert len(in_place) == len(restarted) == 1
     assert in_place[0]["message"] == restarted[0]["message"]
+
+
+# --------------------------------------------------------------------------
+# What a resume keeps of a stage's self-route budget
+# --------------------------------------------------------------------------
+
+
+#: A budget of more than one self-route for the writing stage, this module's
+#: own beside `SELF_ROUTE_BUDGET`, for the cases below about what a resume
+#: keeps of it: a stage that took one self-route before a pause has one left
+#: to take after it.
+LONGER_BUDGET = 2
+
+
+def with_a_longer_budget(workflow: dict) -> dict:
+    """`workflow` under its own name with the writing stage given
+    `LONGER_BUDGET` self-routes and nothing else changed."""
+    built = json.loads(json.dumps(workflow))
+    for stage in built["stages"]:
+        if stage["name"] == WRITING:
+            stage[story_coordinator.SELF_ROUTE_BUDGET_KEY] = LONGER_BUDGET
+    return built
+
+
+LONGER_WORKFLOW = with_a_longer_budget(WORKFLOW)
+
+
+def budget_of(stage_name: str, workflow: dict = LONGER_WORKFLOW) -> int:
+    """A stage's self-route budget, as the definition the runs load declares
+    it."""
+    return next(stage for stage in workflow["stages"]
+                if stage["name"] == stage_name)[story_coordinator.SELF_ROUTE_BUDGET_KEY]
+
+
+#: How many self-routes the writing stage takes before the run pauses: fewer
+#: than its budget, so it has some left when the run resumes, and at least the
+#: judging stage's whole budget, so a count carried into that stage would
+#: leave it none.
+TAKEN_BEFORE_THE_PAUSE = 1
+assert 0 < TAKEN_BEFORE_THE_PAUSE < budget_of(WRITING)
+assert TAKEN_BEFORE_THE_PAUSE >= budget_of(VERIFYING)
+
+
+@pytest.fixture
+def longer(tmp_path):
+    """A builder for (target, harness) pairs whose harness loads the
+    definition with the writing stage's longer budget, under the name every
+    target here configures. Each target gitignores its run directory, the
+    shape this harness deploys in, so marking a record the run left there
+    leaves the tree a resume's clean-tree pre-flight reads as the run left
+    it."""
+    harness = conftest.materialize_workflow(
+        LONGER_WORKFLOW, tmp_path / "longer-harness", rules=RULES)
+    _init(harness, "harness")
+
+    def make(*, name: str):
+        target = build_target(tmp_path / name)
+        write(target / ".gitignore", ".harness/runs/\n")
+        conftest.commit_setup(target, "ignore the run directory")
+        return target, harness
+    return make
+
+
+def failing(count: int, *, then=None, start: int = 0) -> dict:
+    """Failures for a `Runner`: the `count` invocations from `start` fail with
+    no capacity classification, and the one after them is `then` where one is
+    given — a `CapacityStop` to pause there."""
+    failures = {start + offset: None for offset in range(count)}
+    if then is not None:
+        failures[start + count] = then
+    return failures
+
+
+def self_route_records(target: Path, stage_name: str = WRITING) -> dict[str, bytes]:
+    """Each self-route record a stage left at the run root for the first
+    attempt, by name, with its bytes — named through the coordinator's own
+    writer with the try number wildcarded."""
+    pattern = story_coordinator.self_route_result_file(stage_name, 1, "*")
+    return {path.name: path.read_bytes()
+            for path in sorted(run_dir_of(target).glob(pattern))}
+
+
+def records_through(last: int, stage_name: str = WRITING) -> list[str]:
+    """The names a stage's first `last` self-routes of the first attempt are
+    recorded under, in order."""
+    return [story_coordinator.self_route_result_file(stage_name, 1, number)
+            for number in range(1, last + 1)]
+
+
+def paused_after_its_self_routes(longer, name: str) -> tuple[Path, Path, dict]:
+    """A run whose writing stage took `TAKEN_BEFORE_THE_PAUSE` self-routes and
+    then paused for capacity with no reset time, so the process exited. Each
+    self-route record the pause left has a marker added to its reason, so a
+    record written again under the same name — which would otherwise read
+    exactly as the first did — shows. Answers the target, the harness and the
+    marked records, by name."""
+    target, harness = longer(name=name)
+    first = Runner(target, failing(TAKEN_BEFORE_THE_PAUSE, then=stop(None)))
+    assert run(target, harness, first) == story_coordinator.PAUSE_EXIT_CODE
+    assert first.calls == [WRITING] * (TAKEN_BEFORE_THE_PAUSE + 1)
+    state = state_of(target)
+    assert state["status"] == "paused"
+    assert state["self_route_count"] == TAKEN_BEFORE_THE_PAUSE
+    assert list(self_route_records(target)) == \
+        records_through(TAKEN_BEFORE_THE_PAUSE)
+    for record_name in self_route_records(target):
+        path = run_dir_of(target) / record_name
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["reason"] += f" MARKER-LEFT-BY-THE-PAUSE {record_name}"
+        write_json(path, record)
+    return target, harness, self_route_records(target)
+
+
+def escalation_reason_of(target: Path) -> str | None:
+    return story_coordinator.escalation_reason(run_dir_of(target))
+
+
+#: The coordinator zeroing the self-route counts on a paused run resumed in a
+#: fresh process, as it did before story-255. `load_mutant` fails if the
+#: anchor has moved.
+ZEROED_ON_A_PAUSED_RESUME = (
+    "        continuing_in_place = state.current_stage == paused_at\n",
+    "        continuing_in_place = False\n",
+)
+
+
+def test_a_paused_run_resumed_in_a_fresh_process_keeps_the_self_route_counts_the_wait_keeps(
+    longer, tmp_path,
+):
+    """The writing stage takes a self-route, then its next invocation stops
+    for capacity and the process exits. A fresh `run_story` resumes it in the
+    stage it paused in, and every invocation of that stage fails from then
+    on. The stage opens on the count it had, its next self-route is numbered
+    after the one before the pause, the record that one left is byte for byte
+    what the pause left, and it spends what was left of its budget: one
+    invocation for each self-route left and one more, after which it
+    escalates on the exhausted budget.
+
+    The control is the in-place wait over the identical failures: the stage
+    there opens on the same count after the wait, takes the same invocations,
+    leaves its records under the same names and escalates with the same
+    reason. A mutant zeroing the counts on the fresh-process resume is the
+    control for "wrote over none of the records": resuming the same pause, it
+    writes over a record the pause left and takes the whole budget again.
+    """
+    budget = budget_of(WRITING)
+    left_after = budget - TAKEN_BEFORE_THE_PAUSE
+
+    target, harness, marked = paused_after_its_self_routes(longer, "fresh-keeps")
+    resumed = SnapshottingRunner(target, failing(left_after + 1), cost=0.0)
+    assert run(target, harness, resumed) == 2
+    assert resumed.snapshots[0]["self_route_count"] == TAKEN_BEFORE_THE_PAUSE
+    assert resumed.calls == [WRITING] * (left_after + 1)
+    after = self_route_records(target)
+    assert list(after) == records_through(budget)
+    for name, text in marked.items():
+        assert after[name] == text, name
+    assert state_of(target)["status"] == "escalated"
+
+    waited, harness = longer(name="waits-keeps")
+    in_place = SnapshottingRunner(
+        waited,
+        {**failing(TAKEN_BEFORE_THE_PAUSE,
+                   then=stop(INSIDE_THE_BOUND, now=NOW)),
+         **failing(left_after + 1, start=TAKEN_BEFORE_THE_PAUSE + 1)},
+        cost=0.0)
+    assert run(waited, harness, in_place, clock=fixed_clock) == 2
+    after_the_wait = TAKEN_BEFORE_THE_PAUSE + 1
+    assert in_place.snapshots[after_the_wait]["self_route_count"] \
+        == TAKEN_BEFORE_THE_PAUSE                                     # control
+    assert in_place.calls[after_the_wait:] == resumed.calls
+    assert list(self_route_records(waited)) == list(after)
+    assert escalation_reason_of(waited) == escalation_reason_of(target)
+
+    zeroing = conftest.load_mutant(
+        REPO_ROOT / "orchestration" / "story_coordinator.py",
+        [ZEROED_ON_A_PAUSED_RESUME],
+        name="coordinator_zeroing_a_paused_resume", tmp_path=tmp_path)
+    zeroed, harness, marked = paused_after_its_self_routes(longer, "fresh-zeroed")
+    again = Runner(zeroed, failing(budget + 1))
+    assert zeroing.run_story(STORY_ID, harness, zeroed, again,
+                             sleep=[].append) == 2
+    written_over = self_route_records(zeroed)
+    assert [name for name, text in marked.items()
+            if written_over.get(name) != text] != []                 # control
+    assert again.calls == [WRITING] * (budget + 1)                   # control
+
+
+def test_a_paused_run_resumed_at_another_stage_starts_it_with_a_full_budget(
+    longer,
+):
+    """The same pause, resumed with `--stage` naming the judging stage: that
+    stage is entered as advancing enters it, opening on no self-route spent,
+    so the one self-route its budget allows is taken there — where the count
+    the writing stage carried would have left it none — and the run
+    completes.
+
+    The control is the same pause resumed with no `--stage`, which continues
+    in the stage it paused in and opens on the count that stage had.
+    """
+    target, harness, _ = paused_after_its_self_routes(longer, "elsewhere")
+    sent = SnapshottingRunner(target, failing(budget_of(VERIFYING)), cost=0.0)
+    assert story_coordinator.run_story(
+        STORY_ID, harness, target, sent, start_stage=VERIFYING,
+        sleep=[].append) == 0
+    assert sent.snapshots[0]["self_route_count"] == 0
+    assert sent.calls == [VERIFYING] * (budget_of(VERIFYING) + 1)
+    assert list(self_route_records(target, VERIFYING)) == \
+        records_through(budget_of(VERIFYING), VERIFYING)
+    assert state_of(target)["status"] == "completed"
+
+    kept, harness, _ = paused_after_its_self_routes(longer, "in-the-same-stage")
+    continued = SnapshottingRunner(kept, {}, cost=0.0)
+    assert run(kept, harness, continued) == 0
+    assert continued.calls[0] == WRITING
+    assert continued.snapshots[0]["self_route_count"] \
+        == TAKEN_BEFORE_THE_PAUSE                                     # control
+
+
+def test_a_reentered_stage_still_starts_with_its_full_budget(longer):
+    """A re-entry is not a continuation. The writing stage spends its whole
+    budget and the run escalates on it; resumed, the run is re-entered at that
+    stage, which opens on no self-route spent and takes its whole budget
+    again — one invocation for each self-route and one more — before
+    escalating once more, its records numbered from the first again at the
+    run root, the earlier ones having moved with the entry they belong to.
+
+    The control is the paused run resumed in a fresh process, whose stage
+    opens on the count it had and takes only what was left of its budget.
+    """
+    budget = budget_of(WRITING)
+    target, harness = longer(name="reentered")
+    assert run(target, harness, Runner(target, failing(budget + 1))) == 2
+    assert state_of(target)["status"] == "escalated"
+    assert state_of(target)["self_route_count"] == budget
+
+    reentered = SnapshottingRunner(target, failing(budget + 1), cost=0.0)
+    assert run(target, harness, reentered) == 2
+    assert state_of(target)["resume_count"] == 1
+    assert reentered.snapshots[0]["self_route_count"] == 0
+    assert reentered.calls == [WRITING] * (budget + 1)
+    assert list(self_route_records(target)) == records_through(budget)
+
+    paused, harness, _ = paused_after_its_self_routes(longer, "continued")
+    continued = SnapshottingRunner(paused, failing(budget + 1), cost=0.0)
+    assert run(paused, harness, continued) == 2
+    assert continued.snapshots[0]["self_route_count"] \
+        == TAKEN_BEFORE_THE_PAUSE                                     # control
+    assert len(continued.calls) == budget - TAKEN_BEFORE_THE_PAUSE + 1
 
 
 def refusable_by_the_guard(target: Path, harness: Path, status: str) -> None:

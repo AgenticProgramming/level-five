@@ -1,0 +1,501 @@
+story:
+  id: story-255
+  title: A resumed run starts where the verifier said the work picks up, tells the stage it re-enters why it is running, and carries on only the passes nothing has judged yet, and a run continued in place keeps the records a run that never stopped would
+  description: |
+    When a stopped run is resumed, several things go wrong. It can start at
+    the wrong stage. A verifier that stops a run because retrying cannot
+    finish it usually knows which stage should pick the work up once the
+    developer clears the blocker, but can only say so in its message, so
+    the resume starts at the verifier again and spends a whole verification
+    (about 26 minutes for story-241) rediscovering it. The stage that runs
+    again is not told why, although the branch already holds the earlier
+    work and perhaps the developer's own fixes. The small follow-up fixes
+    the earlier stretch asked for, called passes, are mishandled. One that
+    was finished and judged can come back to life and hand a stage
+    permission to edit files nobody asked it to touch. One that was
+    unfinished, and that the resumed run then completes, is still filed to
+    the backlog as work nobody did. A run continued in place, after a pause
+    or to re-run a check that could not run, can overwrite a stage's
+    earlier records and record a finding's outcome differently from a run
+    that never stopped. And the harness's description of when it refuses a
+    resume because nothing has changed is wrong for a run started from one
+    checkout and resumed from another.
+
+    This story lets the verifier name the stage a resume should start at,
+    and a resume given no stage starts there. Naming a stage still
+    overrides it, and the escalation summary and l5-run's help say where a
+    resume will start. A resume that would start at a stage the workflow
+    does not define is refused before anything is touched. Today it crashes
+    after it has already archived the run's records. The stage a resume
+    starts at is told why it is running: that this is a resume, what
+    stopped the earlier stretch, where that stretch's records are, and what
+    is still outstanding. Its most recent verifier finding becomes the
+    earlier stretch's last verdict, where today it is empty. Passes get one
+    rule. A pass a verification has already judged ends at the resume. One
+    nothing has judged yet carries on, and the fix made under it is
+    recorded as made. A run continued in place keeps a stage's records
+    exactly as a run that never stopped would. And the description of the
+    nothing-has-changed check says what it actually checks.
+
+    Some things are left alone. Stops the verifier does not decide, such
+    as a stage's budget running out or a check the coordinator runs, keep
+    resuming where they stopped. The nothing-has-changed check keeps
+    deciding as it does, erring towards letting a resume run. A paused run
+    and a re-run of a check that could not run still continue in place,
+    with nothing archived or reset. The pass counts stay cumulative, so a
+    resumed run never gets a pass twice. And a fix still counts as made
+    only once the run starts it.
+
+    Planned from brief 468, with briefs 309 (which carries 429), 87, 496
+    and 306 folded in. Also folded is the part of brief 294 that was filed
+    as 205: the sentence in ARCHITECTURE.md's resume section saying a
+    resume rewrites one field of state.json, which sits in a paragraph this
+    story edits.
+
+    The stage a resume enters (468). verification-result.json gains an
+    optional field beside unfinishable_by_retry, naming the stage a resume
+    should enter once the blocker the judgement describes is cleared. The
+    coordinator reads it in run_story's unfinishable_by_retry branch,
+    including the case where the verdict also asks for a retry, and checks
+    it against the loaded workflow's stage names. A stage the workflow
+    defines is recorded on RunState before _escalate saves, and named in an
+    events.log note. A name it does not define is recorded nowhere, and the
+    escalation reason gains a clause naming it as ignored. Otherwise the
+    reason stays the verifier's text verbatim. Recommended Investigation's
+    closing sentence, which says the resume command "resumes this run at
+    the stage it stopped at", names the recorded stage where there is one
+    and says the verifier named it. Where Execution Stopped is unchanged.
+
+    Where a resume enters is one decision, made in the first pass of resume
+    decisions above every act. It extends story-250's
+    decide_unrun_check_resume rather than sitting beside it. The order is
+    --stage, then the verifier's recorded stage, then state.current_stage.
+    The re-entry branch, the resumed line's note, the resume record below,
+    the escalation summary and the pre-flight all read that one answer. A
+    resume that re-enters clears the recorded stage, so a later stop
+    resumes where that stop recorded, and a refused resume leaves it in
+    place. The pre-flight refusal that today covers only an undefined
+    --stage is widened to whichever stage the resume will enter, naming
+    the stage and where it came from. Today an undefined recorded stage is
+    first met at stage_names.index(state.current_stage) at the head of the
+    stage loop, after the archive, the move and the counter reset.
+
+    What the re-entered stage is told (87). A re-entry is the resume of an
+    escalated or crashed run. At one, after the move and the counter reset
+    and before the stage loop, the coordinator composes a resume record. It
+    writes it as an artifact keyed by the entry, so a second resume never
+    overwrites the first, and reads it back into the prompt of the stage
+    the resume entered, on that stage's invocations before the run moves
+    past it. That is the write-then-read-back the self-route and pass
+    records already use. It says:
+    - that this is a resume of an earlier entry;
+    - why that entry stopped: the escalation's recorded reason, read only
+      where the state said escalated, because the summary at the run root
+      may be an older stop's, or, for a crashed run, that the process ended
+      without recording one;
+    - where that entry's retained artifacts are, its last verdict among
+      them;
+    - where the run re-entered and why there;
+    - where unshadowed_suite_failure is set, that a suite failure is
+      outstanding, from which stage and attempt, and where its retained
+      pair now is;
+    - which earlier pass, if any, carries into this entry;
+    - what the coordinator can establish changed since the stop: whether
+      the story artifact's digest moved, and the commits made on the
+      branch since the escalation commit.
+    Each of the six stage prompts carries a heading and the placeholder, as
+    it does for the self-route record, and what the record means is
+    written once, in the record. A paused resume and a re-run of a check
+    that could not run open no entry and write none. Before the entry's
+    first verdict, context_assembler.latest_verifier_finding falls back to
+    the latest verdict of the most recent earlier entry, read through the
+    existing entry layout. It also picks the latest by iteration number
+    rather than by name: today sorted() puts iteration-10.json before
+    iteration-2.json, and one entry can pass ten verifications, because
+    the workflow allows five correction and five repair passes.
+
+    Which passes a resume carries (309). A pass record gains the entry that
+    wrote it and the verification that routed it. pass_record_is_live stays
+    the one predicate every reader of a live record takes: the grants,
+    both prompt injections, judge_rejections, the story-code check and its
+    roll-back, postponed_repairs and own_findings_of's carried entries. A
+    record is live only in the entry that wrote it, or on the first attempt
+    of an entry it was carried into, and only while both pass counts equal
+    the state's, as today. At a re-entry, in the first pass, the resume
+    decides for the latest record of each kind. The record carries where
+    it is live at the stopped attempt, no verification has judged the work
+    since it was routed, and the resume enters at the pass's own stage or a
+    later one. Otherwise it ends. That includes a resume that --stage sends
+    to an earlier stage, so a stage before the pass is never told it runs
+    for one. The decision is recorded on the state and said in events.log,
+    one line per pass. A record the state names and cannot read refuses
+    the resume, naming the record; today it raises at the first stage
+    after the archive. A record written before this story says nothing
+    about its entry. It is read as the first entry's, and at a resume as
+    judged, so it ends: the direction that never grants an edit no pass
+    asked for. Records stay at the run root.
+
+    Recording a fix a resumed entry makes (429). The loop-local
+    fixes_to_start moves onto the state. It is saved where a correction
+    pass, a repair pass or a retry is routed, carrying the entry beside its
+    stage, attempt, artifact and findings. It is cleared, with a save,
+    where record_started_fixes is called, still from its one site in the
+    stage loop. So a stop no longer loses it. Where the noted stage passes
+    the run ceiling in a later entry, the start is recorded against the
+    accounting of the entry and attempt whose verdict asked for it. That
+    accounting is resolved from the note's entry: the run root while that
+    entry runs, and its resume directory after the resume that moved it.
+    Failure notes still go to the run's own events.log. A pass that ends at
+    a resume takes its note with it. The retry path is included because it
+    notes, and loses, its fix the same way. This closes the gap
+    ARCHITECTURE.md records under "A gap left: a pass the ceiling stopped
+    and a resume took up is reported as never started".
+
+    A run continued in place keeps what a first-time run would (496). On a
+    re-run of the clean-clone check, the replayed verdict's rejections are
+    worked out again without writing their events, decision records or
+    roll-backs a second time. So the accounting the re-run writes once the
+    check passes, where a spent repair allowance is met, is given the
+    rejections a first-time run gives it. That means separating
+    judge_rejections' facts from its record of them. And the loop no longer
+    zeroes the self-route counts on the first iteration of a continuation
+    that re-enters the stage it stopped in: a re-run of a check that could
+    not run, and a paused run resumed in a fresh process. The in-place wait
+    already keeps them through self_routed, and the fresh-process resume
+    disagreeing with it was found while reading 496. So a stage's
+    self-route evidence is numbered on from where it stopped, and its
+    budget is what it had. A continuation entering another stage, as a
+    paused resume given --stage does, starts that stage with a full budget,
+    as advancing does. A re-entry zeroes the counts as it always has.
+
+    The resume guard's harness leg (306). unchanged_since_escalation
+    decides as it does now. Its docstring, the harness leg's comment and
+    ARCHITECTURE.md say what the leg establishes. It compares the revision
+    of the harness root this resume was invoked from with the revision
+    recorded from the harness root the escalation was invoked from. So it
+    refuses only where those are one tree that has not moved, or two whose
+    revisions agree. A run escalated while invoked from inside its own
+    worktree and resumed from another checkout is admitted though nothing
+    changed, because the recorded revision is a story-branch commit the
+    other checkout cannot stand on. That is the permissive side of the
+    guard's bias.
+
+    Texts. ARCHITECTURE.md changes in these places:
+    - "Resuming a run": the step order, the recorded stage, the carry
+      decision, the resume record, and 205's sentence, which becomes:
+      state.json is state and every resume rewrites it, and
+      unshadowed_suite_failure is the path-carrying field that follows the
+      move.
+    - "A check that could not run is run again on resume": the replay and
+      self-route sentences.
+    - "When the harness is its own target", and the lesson near the end
+      that repeats its claim.
+    - The escalation summary section, the lifecycle lines and diagram,
+      "A verdict that says retrying cannot finish", and the pause section's
+      self-route sentence.
+    - The pass-liveness paragraphs, the started-fix paragraphs and the gap
+      paragraph.
+    - The --stage pre-flight sentence in "A run executes the workflow its
+      work item names".
+    README.md's verdict sentence gains the stage clause, and its resume
+    paragraph says where an escalated run resumes. scripts/l5-run's usage
+    text says the same.
+
+    What the change would break, asked before the tasks were written:
+
+    A second implementation. The resume record could have been a third way
+    of reaching a prompt; it uses the write-then-read-back path the
+    self-route and pass records use. Recording an earlier entry's start
+    reuses record_started_fixes and the entry-directory readers _assemble
+    already reads through, not a second writer of the accounting. The
+    entry-stage decision extends story-250's resume decision. The carry is
+    expressed through pass_record_is_live, not a second liveness check. The
+    latest-finding fallback reads the existing entry layout (entry_dir,
+    story_inspection.entry_directories). The replay's rejections come from
+    judge_rejections' own facts rather than a second derivation. The
+    tests build on the existing drivers rather than a new one: fresh and
+    drive with test_one_defect_found_on_several_attempts_is_filed_once's
+    ready_to_resume in tests/test_what_became_of_a_finding_is_true_on_every_path.py,
+    drive and documenting_harness in tests/test_pass_grants_expire_with_the_pass.py,
+    and the fixtures of tests/test_escalation_resume.py,
+    tests/test_unfinishable_retry_verdict.py, tests/test_escalation_summary.py,
+    tests/test_a_check_that_could_not_run_is_run_again_on_resume.py,
+    tests/test_capacity_pause.py and
+    tests/test_the_resume_guard_asks_about_the_tree_the_harness_is_read_from.py.
+    Two copies are accepted. The heading each stage prompt carries for the
+    resume record is repeated per prompt, as the self-route and pass
+    headings are; brief 381 carries stating such shared text once. The
+    stage-field instruction is written in both verifier prompts, as the
+    unfinishable_by_retry instruction is; brief 380 carries that. Searched:
+    orchestration/ (the statement composers, the entry readers, the resume
+    decisions) and tests/ (conftest.py and the test modules whose helpers
+    other modules import).
+
+    Another path doing the same job. The retry path notes and loses a fix
+    to start exactly as the passes do, so it moves with them. A crashed
+    run takes the same re-entry and the same rules, and its record says no
+    reason was recorded rather than reading an older summary. The paused
+    resume in a fresh process and the in-place wait disagreed about the
+    self-route counts, so both now keep them. The re-run's replay and a
+    first-time judging now give the accounting the same rejections. Both
+    workflows' verifier prompts and all six stage prompts move together.
+    Looked in the source directories, ARCHITECTURE.md, README.md, tests/,
+    plugin/skills, templates/ and hooks/. The last three carry no resume
+    rules, and the installed harness a run executes is the main checkout,
+    which the merge updates.
+
+    The second time through. A carried pass whose entry stops again before
+    any verification judged it carries again; judged there, it ends. The
+    recorded stage is used by one re-entry and survives a refused resume.
+    The fix note names its own entry, so a second resume needs no
+    repointing, and record_started_fixes already writes nothing the second
+    time. Each resume record is keyed by its entry. The latest unfinishable
+    verdict's stage replaces an earlier one. A re-run whose first iteration
+    re-runs its stage in place numbers its evidence on rather than from
+    one.
+
+    Whether the validation can fail. Each case stands beside a control
+    differing in one thing:
+    - a judged pass against an unjudged one, at the grant (the edit kept or
+      undone), the prompt (the record or None) and the filing (repaired or
+      filed);
+    - a resume entered within the pass against one entered before it;
+    - a verdict with the stage against one without, and a defined stage
+      against an undefined one;
+    - a recorded stage the workflow defines against one it does not;
+    - a resumed entry's prompt against a fresh run's and a paused
+      resume's;
+    - a re-run against a first-time run;
+    - the guard's mixed-tree resume against the same escalation resumed
+      from its own tree.
+    The existing pin in
+    test_a_run_resumed_after_the_ceiling_stopped_its_pass_names_the_finding_once,
+    filed with the not-started ground, flips to repaired and not filed, and
+    keeps its let-through control.
+
+    Values absent, unwritable or unreadable.
+    - The field absent: today's behaviour.
+    - A name the workflow does not define: named in the reason and ignored.
+    - An entry stage the workflow does not define at resume: refused with
+      nothing touched, and the developer told on stderr.
+    - A pass record the state names and cannot read: refused in the first
+      pass.
+    - A record written before this story: it ends, and the resume says so.
+    - The escalation summary missing: the resume record says the reason
+      could not be read.
+    - The resume record unwritable: the write fails loudly, as the
+      coordinator's other record writes do, before the stage is invoked.
+      Brief 320, being planned now, turns those into an orderly stop.
+    - The accounting unreadable: record_started_fixes is already total.
+
+    Statements the change makes untrue:
+    - In orchestration/: the docstrings of pass_record_is_live,
+      correction_pass_grants, own_findings_of, slugs_routed_before,
+      record_started_fixes, unchanged_since_escalation and run_story's
+      start_stage paragraph; RunState's self_route_count description; the
+      comments at the fixes_to_start declaration, at the accounting facts
+      ("live again only because the resume zeroed the attempt counter"),
+      at the loop head ("the first iteration after a resume ... starts
+      that stage with its full budget"), at the guard's harness leg and in
+      the resume branch; and story_inspection.py's module docstring.
+    - In schemas/: the two path descriptions in
+      verification-result.schema.json ("ends when a retry moves the attempt
+      or a pass of the other kind routes") and the count descriptions in
+      correction-pass.schema.json.
+    - scripts/l5-run's usage text, README.md's verdict sentence and its
+      resume paragraph.
+    - The ARCHITECTURE.md passages named above.
+    - In tests/test_what_became_of_a_finding_is_true_on_every_path.py, the
+      module docstring's account of a run resumed after the ceiling stopped
+      its pass, and that test's own docstring.
+    Left alone because they stay true: the workflows' reasons that say an
+    inspection runs again for a resumed stage; l5-status and the story
+    picker, which show and continue from the state a run recorded; the
+    history schemas' fix-never-started ground; and the frozen texts in
+    tests/history-fixtures/. Looked in the same places as for the question
+    about another path.
+  workflow: story-workflow
+
+tasks:
+  - Give each pass record the entry that wrote it and the verification that routed it, and make pass_record_is_live answer live only in that entry, or on the first attempt of an entry the record was carried into, while both pass counts equal the state's.
+  - At a re-entry, in the first pass of resume decisions, decide for the latest record of each kind whether it carries (live at the stopped attempt, judged by no verification since it was routed, the resume entering at its stage or a later one) or ends; record the decision on the state, say it in events.log, and refuse the resume naming any record the state names and cannot read.
+  - Keep the note of a fix to start on the state from where a correction pass, a repair pass or a retry is routed until its start is recorded, and record a start made in a later entry against the accounting of the entry and attempt that asked for it, wherever a resume moved that accounting; a pass that ends at a resume takes its note with it.
+  - Add the verdict field naming the stage a resume should enter, with its schema description; read it in the unfinishable_by_retry branch, record a defined stage on the state with an events.log note, name an undefined one in the escalation reason as ignored, and have the escalation summary's resume sentence name a recorded stage.
+  - Make where a resume enters one decision (--stage, then the verifier's recorded stage, then the stage the run stopped at) by extending story-250's resume decision; have the resumed line say when the verifier chose the stage, clear the record at a re-entry, and refuse before any act a resume whose entry stage the loaded workflow does not define, naming the stage and its source.
+  - In both verifier prompts, wherever unfinishable_by_retry is asked for, ask for the stage too, saying it names where the work resumes once the blocker is cleared and not which stage is at fault, without stating the field's shape.
+  - Compose the resume record at a re-entry, write it keyed by the entry, read it into the prompt of the stage the resume entered until the run moves past that stage, and add its heading and placeholder to the six stage prompts.
+  - Make latest_verifier_finding fall back, before an entry's first verdict, to the latest verdict of the most recent earlier entry, and choose the latest by iteration number.
+  - On a replayed verdict, work out its rejections again without recording them, so the accounting written after a re-run's clean-clone check is given the rejections a first-time run is given.
+  - Keep a stage's self-route counts on the first iteration of a continuation that re-enters the stage it stopped in (a re-run of a check that could not run, a paused run resumed in a fresh process), and start any other stage with a full budget.
+  - Correct the resume guard's docstring and the harness leg's comment to say what the leg establishes for a resume invoked from a different tree than the escalation, leaving every decision it makes as it is.
+  - Update scripts/l5-run's usage text and README.md, and correct the docstrings, comments and schema descriptions the sweep named.
+  - Update ARCHITECTURE.md's passages named in the description to say what the code now does.
+  - Write the validation each criterion needs and adapt the existing tests the change breaks, without loosening any assertion.
+
+acceptance_criteria:
+  - A pass a verification judged in an earlier entry is live in no later entry. No stage of the resumed entry gets a file grant, a grant event or a pass record in its prompt from it, and no other reader of a live pass record reads it, whether the resume enters where the run stopped, where the verifier named or where --stage names.
+  - A pass no verification judged before its entry stopped carries into the resumed entry when the resume enters at its stage or a later one. From its stage on it is granted, rendered and read as it was in the entry that routed it, until a retry or another pass ends it as within one entry. A resume entered at an earlier stage ends it.
+  - The resume says in events.log which earlier pass carries into the new entry and which end, and why. A pass record the state names and cannot read refuses the resume before anything is archived, moved, reset or invoked.
+  - A fix first started in a resumed entry, when its stage passes the run ceiling under a carried pass or under a retry the earlier entry routed, is recorded as started against the accounting of the entry and attempt whose verdict asked for it, so the finding is reported repaired and not filed. A run stopped before that stage and never resumed, or resumed past that stage, still files it as never started.
+  - A second resume decides the same way. A pass carried into an entry that stops again before any verification judged it carries again, one judged in that entry ends, and a noted fix not yet started survives both resumes.
+  - An unfinishable verdict may name the stage a resume should enter. A stage the loaded workflow defines is recorded on the run's state and named in events.log and in the escalation summary's resume sentence. A name it does not define is named in the escalation reason as ignored, nothing is recorded, and the run resumes where it stopped. A verdict without the field escalates with the verifier's text as the reason, exactly as today.
+  - Resumed with no --stage, such a run enters the recorded stage, and its resumed line names that stage and says the verifier chose it. --stage overrides the recorded stage. The record is gone after the resume that re-entered, so a later stop resumes where that stop recorded, and a refused resume leaves it in place.
+  - A run whose verdict named no stage, and every escalation the verifier did not author, resume at the stage they stopped at, as today.
+  - A resume whose entry stage is not one the loaded workflow defines is refused before anything is archived, moved, reset or invoked. The refusal names the stage and whether it was the --stage given, the stage the verifier named or the stage the run stopped at.
+  - Both verifier prompts ask for the stage wherever they ask for unfinishable_by_retry, saying it names where work resumes once the blocker is cleared and not which stage is at fault. No paragraph naming either field states its shape.
+  - On a re-entry of an escalated or crashed run, the stage the resume entered is given, on its invocations before the run moves past it, a record the coordinator wrote as an artifact and that its prompt carries as written. The record says that this is a resume of an earlier entry, why that entry stopped (its own recorded reason, or that none was recorded), where that entry's retained artifacts are, where the run re-entered and why there, that a suite failure is outstanding and where its retained record is when one is recorded, which earlier pass carries on, and whether the story artifact changed and which commits were made on the branch since the escalation commit.
+  - No stage other than the one a resume entered is given a resume record, and a fresh run, a paused resume and a re-run of a check that could not run give none. A second resume writes its own record and leaves the first.
+  - Until a resumed entry's first verdict, its stages see the latest verdict of the most recent earlier entry as the most recent verifier finding. Within an entry the most recent finding is the highest-numbered iteration, including from the tenth iteration on.
+  - A re-run of a clean-clone check, whose replayed verdict rejected a decision a repair pass carried while the repair allowance is spent, records in the accounting written after the check passes the grounds a run whose check ran the first time records. No rejection event, decision record or roll-back is written a second time.
+  - A stage a continuation re-enters in the stage it stopped in keeps its self-route counts. This covers a re-run of a check that could not run and a paused run resumed in a fresh process. A self-route it then takes is numbered after those it took before the stop, overwrites none of their evidence, and spends from the budget it had left. A paused run resumed at another stage with --stage starts that stage with a full budget, and a re-entry still starts the stage it enters with a full budget.
+  - The resume guard's docstring, its harness leg's comment and ARCHITECTURE.md say that the leg compares the revision of the harness root the resume was invoked from with the revision recorded from the harness root the escalation was invoked from. They also say that a run escalated while invoked from inside its own worktree and resumed from another checkout is admitted though nothing changed. A test drives that case beside the same escalation resumed from the tree it escalated from, which is refused, and the guard decides every case it decided before as it did.
+  - scripts/l5-run's usage text and README.md say where an escalated run resumes, including the stage the verifier named, and README's sentence on the verdict says it may name where to resume.
+  - The docstrings, comments, schema descriptions and ARCHITECTURE.md passages the description names state what the code now does. The resume section no longer says a resume rewrites one field of state.json, and the started-fix section describes no gap about a pass a resume took up.
+
+technical_plan:
+  implementation_steps:
+    - Add the entry and the routing verification to both pass records where they are written, extend pass_record_is_live and the schema, and add the RunState fields for the carry decision, the verifier's recorded stage and the note of a fix to start, each defaulted so an older state file loads.
+    - Extend the first pass of resume decisions (beside decide_unrun_check_resume) to work out the entry stage and its source, refuse an undefined one, read the latest pass record of each kind and decide carry or end, refusing an unreadable record, and hand that one decision to the second pass.
+    - In the re-entry branch, apply the decision (enter the stage, clear the recorded stage, record the carry, say it in events.log and the resumed line), then compose and write the resume record after the move and the reset.
+    - Move fixes_to_start onto the state at its three routing sites, clear it where record_started_fixes is called, and resolve the accounting directory from the note's entry; drop the note with a pass that ends.
+    - Read the new verdict field in the unfinishable_by_retry branch and change the summary's closing resume sentence; add the field to verification-result.schema.json and the instruction to both verifier prompts.
+    - Thread the resume record into build_context and the six stage prompts; change latest_verifier_finding's fallback and ordering.
+    - Separate judge_rejections' facts from its records and use the facts on a replay; keep the self-route counts on a continuation's first iteration in the stage it stopped in.
+    - Correct the guard's docstring and leg comment, then the other docstrings, comments, schema descriptions, scripts/l5-run and README.md the sweep named; then the tests, then ARCHITECTURE.md.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The pass-record fields and liveness, the resume decisions and the re-entry branch, the persisted fix note, the unfinishable branch and the summary sentence, the resume record, the replayed rejections, the continuation's self-route counts, the guard's docstring and comment, and the docstrings and comments the sweep named.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: Recording a start against an earlier entry's accounting with its failure noted in the run's own events.log, and the docstrings of record_started_fixes, slugs_routed_before and the module.
+    - file: orchestration/context_assembler.py
+      stage: implementer
+      reason: The resume record in the context, and latest_verifier_finding's fallback to the most recent earlier entry and its ordering by iteration number.
+    - file: schemas/verification-result.schema.json
+      stage: implementer
+      reason: The new field naming the stage a resume should enter, and the two path descriptions of a grant's bound.
+    - file: schemas/correction-pass.schema.json
+      stage: implementer
+      reason: The entry and routing verification the records now carry, and the count descriptions of what decides liveness.
+    - file: schemas/manifest.json
+      stage: implementer
+      reason: Registering the resume record's schema, if the record is JSON.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: The stage-field instruction beside unfinishable_by_retry, and the resume record's heading and placeholder.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same instruction and heading as the story verifier prompt.
+    - file: prompts/story-implementer.md
+      stage: implementer
+      reason: The resume record's heading and placeholder.
+    - file: prompts/refactor-implementer.md
+      stage: implementer
+      reason: The resume record's heading and placeholder.
+    - file: prompts/story-tester.md
+      stage: implementer
+      reason: The resume record's heading and placeholder.
+    - file: prompts/documenter.md
+      stage: implementer
+      reason: The resume record's heading and placeholder.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Its usage text on where an escalated run resumes.
+    - file: README.md
+      stage: implementer
+      reason: The verdict sentence and the resume paragraph.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The resume, re-run, guard, escalation-summary, lifecycle, unfinishable-verdict, pause, pass-liveness and started-fix passages, and the --stage pre-flight sentence.
+    - file: tests/test_a_resume_carries_a_pass_only_while_no_verification_has_judged_it.py
+      stage: tester
+      reason: New module holding the carry and end of each kind of pass across one and two resumes, at the grant, the prompt and the other readers, each with its control.
+    - file: tests/test_a_resume_enters_where_the_verifier_said_the_work_picks_up.py
+      stage: tester
+      reason: New module holding the recorded stage, its use and clearing, --stage overriding it, the undefined-name reason and the pre-flight refusal of an undefined entry stage.
+    - file: tests/test_a_resumed_stage_is_told_why_it_is_running_again.py
+      stage: tester
+      reason: New module holding the resume record's content, which stage receives it and which runs give none, and the most recent finding across entries.
+    - file: tests/test_what_became_of_a_finding_is_true_on_every_path.py
+      stage: tester
+      reason: The resumed-ceiling case now repaired and not filed, a retry the ceiling stopped before its stage resumed, and the docstrings that described the old outcome.
+    - file: tests/test_a_check_that_could_not_run_is_run_again_on_resume.py
+      stage: tester
+      reason: The replayed rejections and a re-run whose first iteration re-runs its stage in place, each beside a first-time run.
+    - file: tests/test_capacity_pause.py
+      stage: tester
+      reason: A paused run resumed in a fresh process keeping its self-route counts, beside the in-place wait and a resume given another stage.
+    - file: tests/test_the_resume_guard_asks_about_the_tree_the_harness_is_read_from.py
+      stage: tester
+      reason: The escalation from inside the story's worktree resumed from another checkout, beside the same escalation resumed from its own tree, and any reading of the guard's corrected prose.
+    - file: tests/test_pass_grants_expire_with_the_pass.py
+      stage: tester
+      reason: The predicate's cases for the entry and the carry.
+    - file: tests/test_context_assembler.py
+      stage: tester
+      reason: The ordering by iteration number and the fallback to an earlier entry.
+    - file: tests/test_escalation_summary.py
+      stage: tester
+      reason: The resume sentence naming a recorded stage, beside the shapes that record none.
+    - file: tests/test_unfinishable_retry_verdict.py
+      stage: tester
+      reason: The new field read with the judgement, its absence leaving the reason verbatim, and the prompt paragraphs stating no shape for it.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/story_inspection.py
+    - orchestration/context_assembler.py
+    - schemas/verification-result.schema.json
+    - schemas/correction-pass.schema.json
+    - schemas/manifest.json
+    - schemas/ (a new schema for the resume record, if the record is JSON)
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - prompts/story-implementer.md
+    - prompts/refactor-implementer.md
+    - prompts/story-tester.md
+    - prompts/documenter.md
+    - scripts/l5-run
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - workflows/ (the pass budgets, the retry routes and the stage lists stay as declared, and the reason texts that say an inspection runs again for a resumed stage stay true; this story changes what a resume carries and where it enters, not what a stage is or what a pass may spend)
+    - orchestration/run_status.py and scripts/l5-status (they show the stage a run stopped at and the state it recorded, which stay true, and neither says where a resume will enter)
+    - orchestration/story_picker.py (it continues a stopped or paused run from the state that run recorded, which is where the recorded resume stage now lives, so its account stays true)
+    - schemas/execution-history.schema.json and schemas/cross-run-history.schema.json (a fix never started is still a ground a finding is left on, which is all they say of it)
+    - tests/history-fixtures/ (each file is a frozen text of an earlier revision that a test compares against; it records what the code said then, which this story does not make untrue)
+
+verification_requirements:
+  - Each acceptance criterion is shown by a test that fails when the behaviour it states is removed, each beside a control differing from it in one thing.
+  - From the diff, no resume resets or lowers a pass count, no pass record is moved, and no reader decides whether a pass record is live by any predicate but pass_record_is_live.
+  - From the diff, an unfinishable verdict without the new field escalates with the verifier's text unchanged as its reason.
+  - The adapted resumed-ceiling case in tests/test_what_became_of_a_finding_is_true_on_every_path.py asserts the new outcome (repaired, not filed, and the earlier entry's accounting showing the start), still asserts the finding is named once, and is not loosened.
+  - The resume guard decides every case its existing tests drive as it did, and the mixed-tree case is driven beside its refused control.
+  - Each text the description names among the statements the change makes untrue was read and states the new rule.
+  - The whole suite passes under the configured test command, the new modules included.
+
+constraints:
+  - The pass counts stay cumulative, and no resume spends or restores a pass.
+  - A fix counts as made only once its stage passes the run ceiling, and record_started_fixes stays the one place a start is recorded, called from its one site in the stage loop as a bare statement.
+  - Pass records stay at the run root.
+  - Escalations the verifier does not author resume where they stopped. A paused resume and a re-run of a check that could not run open no entry, write no resume record and change no record's liveness.
+  - A re-entry starts the stage it enters with its full self-route budget and zeroes the retry count, the verification count and the allowance, as it does.
+  - The resume guard's decision in every case stays what it is; only what its docstring, comment and documents say about the harness leg changes.
+  - The Status, Reason, Where Execution Stopped and Where to Look sections of the escalation summary keep their text; where a resume enters is said in Recommended Investigation.
+  - No RunState field's name contains a stage name, and no state mapping is keyed by one.
+  - Every decision this story adds (the recorded stage, each pass's carry or end, a start recorded across entries) is reconstructable from state.json and events.log.
+  - Each stage prompt carries only a heading and the placeholder for the resume record; what the record means is written once, in the record, and a resume record written as JSON has a schema registered beside the other coordinator records.
+  - The coordinator makes no model call, and the tests use the fake runner and read declared values such as stage names and budgets from what they build, never a typed copy.
+
+brief_key: 468
+brief_label: #468
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-20 12:06:59
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan

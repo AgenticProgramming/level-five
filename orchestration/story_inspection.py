@@ -95,7 +95,11 @@ a rejected decision or an unanswered postponed repair leaves it. A fix a
 verdict asks for counts as made only once the run starts it: the accounting
 records it as not started, and `record_started_fixes` removes it from that
 record once the pass or retry carrying it is routed and its stage passes the
-run ceiling check, so a fix the run never started reads as left. Every
+run ceiling check, so a fix the run never started reads as left. The note of
+a fix to start is kept on the run's state, so a stop does not lose it: where
+the noted stage passes the ceiling in a later entry, the start is recorded in
+the accounting of the entry and attempt that asked for it, wherever the
+resume moved that accounting. Every
 finding the run leaves is the remainder, recorded in the attempt's accounting
 beside the routed and acted-on slugs, and an event says how many were acted
 on and how many were held and names every later move. A finding the checking
@@ -3207,9 +3211,9 @@ def slugs_routed_before(run_dir: Path, artifact: str) -> tuple:
     of a resumed run, read off each earlier entry's findings records.
 
     For the coordinator deciding which entries a live pass record carries are
-    findings of the checking stage's own. A resume zeroes the attempt counter,
-    so a pass an earlier stretch routed is live again on the resumed stretch's
-    first attempt, and the entries it carries name slugs that stretch's
+    findings of the checking stage's own. A pass an earlier stretch routed
+    that the resume carried into the resumed stretch is live on that
+    stretch's first attempt, and the entries it carries name slugs that stretch's
     inspection routed — slugs the resumed stretch's own findings record need
     not hold. Read against the current stretch's slugs alone, such an entry
     would be keyed by its location and counted as a finding of the checking
@@ -3952,6 +3956,43 @@ def _say_split(run_dir: Path, label: str, attempt: int, routed, acted,
          filed=0, dropped=0)
 
 
+def _accounting_directory(run_dir: Path, entry: int | None,
+                          current_entry: int | None) -> Path:
+    """Where the accounting of an entry's attempts is: the run root while that
+    entry runs, and the directory the resume that ended it moved it under once
+    a later entry is running. Omitted entries mean the run root, as it always
+    was.
+    """
+    if (entry is not None and current_entry is not None
+            and entry != current_entry):
+        from story_coordinator import entry_dir
+
+        return entry_dir(Path(run_dir), entry + 1)
+    return Path(run_dir)
+
+
+def fixes_never_started(run_dir: Path, artifact: str, attempt: int, *,
+                        entry: int | None = None,
+                        current_entry: int | None = None) -> tuple:
+    """The keys of the fixes one attempt's verdicts asked for that the run has
+    not started, read off that attempt's accounting wherever a resume moved it.
+
+    For the coordinator deciding what the findings a carried pass record
+    carries are evidence of. A pass an earlier entry routed that a resume
+    carried into this one, but entered past its stage, never starts its fix,
+    and the entry that routed it still records the fix as not started; the
+    findings such a record carries are then evidence of no fix any entry
+    made. `entry` and `current_entry` are resolved as `record_started_fixes`
+    resolves them. Empty where the accounting records none, is absent or
+    cannot be read; read by nothing that routes.
+    """
+    try:
+        directory = _accounting_directory(run_dir, entry, current_entry)
+        return tuple(_not_started(directory, artifact, attempt))
+    except Exception:  # noqa: BLE001 - reading a record may not become a failure
+        return ()
+
+
 # The same guarantee once more, for the caller in the stage loop that has just
 # let a stage the run routed a pass or a retry into through the run ceiling
 # check. It returns nothing, raises on no path, and declares no parameter by
@@ -3959,7 +4000,8 @@ def _say_split(run_dir: Path, label: str, attempt: int, routed, acted,
 # that record, is printed on stderr and said in events.log, and changes no
 # routing, status or exit code.
 def record_started_fixes(run_dir: Path, *, artifact: str, attempt: int,
-                         findings) -> None:
+                         findings, entry: int | None = None,
+                         current_entry: int | None = None) -> None:
     """Record that the fixes a routed pass or retry carries were started.
 
     `findings` are the verdict entries the pass or retry carries — a
@@ -3973,12 +4015,21 @@ def record_started_fixes(run_dir: Path, *, artifact: str, attempt: int,
     check, an escalation and a crash each leave the finding unfixed without
     having to say so.
 
+    `entry` is the entry whose verdict asked for the fixes and
+    `current_entry` the entry now running. Where they differ — a fix noted in
+    an earlier entry and started in a resumed one — the accounting is the one
+    the resume moved under that earlier entry's directory, so the start is
+    recorded against the entry and attempt that asked for it; the failure
+    note still goes to the run's own events.log. Omitted, the accounting is
+    the run root's, as it always was.
+
     A call that changes nothing writes nothing, so recording a started fix a
     second time changes nothing; an attempt with no accounting has nothing to
     start.
     """
     try:
-        _record_started_fixes(run_dir, artifact=artifact, attempt=attempt,
+        directory = _accounting_directory(run_dir, entry, current_entry)
+        _record_started_fixes(directory, artifact=artifact, attempt=attempt,
                               findings=findings)
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
         print(f"the record of the fixes a pass or retry started could not be "
