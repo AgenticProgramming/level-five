@@ -1,0 +1,164 @@
+story:
+  id: story-268
+  title: A planning session that ends with a draft and no story keeps the draft and offers to go back to the same session, and the planner's approval request says what leaving costs
+  description: |
+    Leaving a planning session at the wrong moment throws the whole interview away. The planner ends its work by showing a draft and asking for approval, and that question is the session's last message, so it looks like the end of the session. A developer who leaves there, as happened on #510, leaves before the story is written. l5-plan then sees a session that wrote no story, gives back the reserved story id and deletes the planning worktree. Nothing says this is about to happen, and nothing offers a way back once it has.
+
+    This story makes that mistake cheap and harder to make. The planner writes its draft to a file l5-plan knows about, and l5-plan starts the interview under a session id it records. When a session ends with a draft but no story, l5-plan keeps the worktree, the id and the draft, and asks whether to go back to the session, keep the draft for later, or discard it. Going back continues the same conversation inside l5-plan, so the approval menu, the commit and the run offer happen exactly as for any other session. A draft kept for later, or kept because there was no terminal to ask at, is gone back to with `l5-plan --resume` and the brief's key, or with `--resume --story` and the story number for a session planned from typed text. Planning a brief again while its earlier session is kept stops and names that command instead of starting a second session, and running such a story with l5-run says it is still being planned and how to go back to it. The planner's approval request says outright that the story is not written yet, what leaving now does, and that typing approve approves.
+
+    It leaves alone what happens once a story file exists (the approval menu and everything after it), a session that ends having written neither a draft nor a story (there is nothing to keep, so removing the worktree and giving the id back stays right), and how the interview runs up to the draft.
+
+    This story was planned from the brief filed under 520.
+
+    The decisions the planning made, each with its reason. The draft is one file under a fixed name in the planning worktree, declared once in orchestration and derived from the worktree by one function, and its path is rendered into the planner's prompt; git is told to ignore it through the repository's common exclude file, by the helper the build-state links already use, so it never dirties the worktree, never trips the run-time approval's clean-worktree check, never reaches a commit, and goes with the worktree. Once the session has written a story artifact l5-plan deletes the draft before the approval menu, so a run started in that worktree never reads a stale draft. The session id is a random UUID generated before the session, recorded as `session_id` in the planning record before the session starts and passed as `--session-id`; going back runs `claude --resume` with that id and every other argument the first launch carried except the request, built by one composition, with the worktree as its working directory and the harness root in its environment. Claude Code (2.1.311) reuses a conversation's recorded system prompt on resume until it compacts the conversation, and passing the planner prompt again covers compaction and older versions. The question offers 1 go back to the session, 2 keep the draft and leave, 3 discard the draft, read through the approval menu's reader, so an empty answer or one naming no choice on offer asks again. The end of input and an interrupt keep, because only the discard choice may remove anything; every keeping outcome names the draft and the worktree, prints the go-back command and exits non-zero as a rejection does, and discard gives back the claim and removes the worktree, exiting zero as a session that wrote nothing does today. With no terminal nothing is asked and the draft is kept. `l5-plan [--base <branch>] --resume <brief-key>` resolves the key through the lookup l5-run uses, so a key naming no story or several is refused as l5-run refuses it, and `--resume --story <number-or-id>` names a story by number; it refuses request text, `--brief` or `--workflow` beside it, a story with no planning worktree holding a recorded session, a worktree already holding a plan (naming the command that offers it for approval), a planning record that cannot be read or names no session, a session still open, no terminal, and a workflow the record names that has no definition, and otherwise renders the planner prompt again for that story and workflow, takes the planning lock, resumes, and handles the end like any other. A kept draft is discarded later by going back and choosing discard when that session ends. The printed go-back command names the brief only where no other story this clone knows records the key, and `--story` otherwise, the rule l5-plan already applies to the run commands it prints, and carries `--base` where the session was planned with one. The planner does not say that leaving discards the draft, because after this story it does not.
+
+    What changes. `scripts/l5-plan` generates and records the session id, derives, excludes and renders the draft path, handles the end of every session in one loop, asks the question, gains `--resume`, and refuses to plan a brief whose earlier session is kept; its usage, module docstring, the comment above the session launch and the docstrings of `report`, `release_claim` and `discard_worktree`, which say a session that wrote no story is always discarded, are rewritten. `orchestration/plan_approval.py` gains `session_id` in the planning record, kept through `hold_carried_id`'s rewrite, the draft's declared name and path, the question's choices declared beside the menu's, one reading of a kept planning session shared by `--resume`, the guard and l5-run, `approve_waiting_plan`'s refusal for a story still being planned, and the go-back sentence composed once. `orchestration/worktrees.py` extracts the exclude-file append from `link_build_state` so both call it. `orchestration/plan_run_offer.py` composes the go-back command beside `run_command`. `orchestration/plan_mandate.py` and `orchestration/brief_key.py` change docstrings only, because `menu_choice` now also reads a question where nothing chosen means keep, and `run_arguments` now names a story to `l5-plan --resume` too. `schemas/planning-record.schema.json` declares `session_id` and says what the record is for now. `prompts/planner.md` changes step 5 and its closing line. `scripts/l5-run`'s docstring stops saying a story with no waiting plan always runs as before. `README.md` and `.harness/docs/ARCHITECTURE.md` describe the draft, the question, `--resume`, the guard and l5-run's refusal. Tests that pin the interview's whole argument list and the planning record's exact content are adapted, the shared terminal fixture's docstring stops saying the script asks one thing, and a new module holds the behaviour.
+
+    Consequence questions. A second implementation: the question is read by `plan_mandate.menu_choice` with its choices declared as `plan_approval.Choice`, the first launch and the resume come from one composition, the exclusion uses the extracted exclude-file append, discard uses the release and removal the empty-session path uses, `--resume` reaches a story through `story_lookup.look_up`, `story_lookup.refuse` and `story_ids.story_id_of` as l5-run does, the go-back command is built from `brief_key.run_arguments` and `plan_run_offer`'s typed path, and the kept-session reading reads planning trees through `planning_trees` and `read_planning_record`. In the validating machinery the new tests reuse the stub session and target of `tests/test_plan_commit.py`, `conftest.a_terminal_for_stdin` and `conftest.menu_answer`, and the run-time approval module's fixtures; orchestration/, scripts/ and tests/, conftest and the planning modules among them, were searched for an existing resume or re-entry of a planning session, and there was none. Another path doing the same job: l5-run's run-time approval is the other place planning's leftovers are picked up and moves with this change, as does planning a brief again through the guard; l5-status already lists a kept worktree as being planned, which stays true, and is left as it is. Looked for it in every source directory, tests/, `.harness/docs/ARCHITECTURE.md`, README.md, plugin/, templates/, hooks/ and .github/. The second time through: every session end, the first, each resumed one and one entered with `--resume`, goes through the same check against the snapshot taken before the first session; the planning lock is held across every resume; the record is written once and rewritten whole only by the carried-id claim, which keeps the session id; a second keep, a second resume and a discard after a resume behave as the first; after a discard `--resume` and l5-run find nothing to go back to. Whether the validation can fail: each keeping outcome is asserted beside discard, which removes what keeping leaves, and beside the empty session, which asks nothing; the resume's argument list is compared with the first launch's whole; the draft's invisibility to git is asserted while the draft is on disk; and each refusal asserts nothing was created beside an invocation that does create. A value absent, unwritable or unreadable: a planning record that cannot be written leaves the session running under its id and going back inside the same l5-plan working, and a kept draft's lines then say it cannot be gone back to from a later l5-plan; an unreadable record, or one naming no session, refuses `--resume`, and l5-run falls back to what it does today; an exclude file that cannot be written and a draft that cannot be deleted are each said in one line; a conversation Claude Code no longer has ends the resumed session with Claude Code's own error and the question is asked again. Statements made untrue: those listed under what changes, looked for in the same places as the other path.
+  workflow: story-workflow
+
+tasks:
+  - Give the planning session an id l5-plan generates before the session starts, recorded in the planning record as `session_id` and declared in `schemas/planning-record.schema.json`, passed to Claude Code, and kept when `hold_carried_id` rewrites the record.
+  - Declare the draft's name and derive its path in the planning worktree in one place in orchestration, exclude it from git through one exclude-file helper extracted from `link_build_state` and called by both, render the path into the planner's prompt, and delete the draft once the session has written a story artifact, before the approval menu.
+  - Compose the session's launch once, as a start under the new id or as a resume of the recorded one, so a resume carries the first launch's permission mode, plugin directory, effort, planner prompt and harness root and no request.
+  - Handle the end of every session in one loop - a story artifact written goes to the approval flow unchanged, only a draft asks the question, and neither releases the claim and removes the worktree as today - with the end of input, an interrupt at the question and the absence of a terminal each keeping the draft.
+  - Add `--resume` to l5-plan, naming the session by a one-word brief key through the lookup l5-run uses or by `--story` and a story number or id, with the refusals the description lists, the planner prompt rendered by the same function a new session uses, and the end handled by the same loop.
+  - Compose the go-back sentence and command once, in orchestration, and print them from every line that names the way back.
+  - Make l5-plan, asked to plan a brief whose earlier planning session is kept with no story, stop before the reservation, naming that session's worktree, whether it is still open, and the go-back command.
+  - Make `plan_approval.approve_waiting_plan` refuse a story whose planning worktree holds no plan but records a session, before anything runs, saying whether the session is open or ended, naming the draft where one is kept and the go-back command.
+  - Rewrite step 5 of `prompts/planner.md` and its closing line so the planner writes the whole draft to the path it is given each time it presents one, says in its approval request that the story is not written yet, that leaving now ends the session before it is written and l5-plan then offers to bring the developer back, keep the draft or discard it, and that typing approve approves, and once the artifact is written says so with the story id and that leaving now brings up the approval menu.
+  - Rewrite the statements the change makes untrue, as the description lists them.
+  - Adapt the existing tests the change breaks, keeping every behaviour they hold that the change keeps, and write `tests/test_a_planning_session_that_ends_with_a_draft_can_be_gone_back_to.py` to hold the acceptance criteria the adapted modules do not.
+  - Record the draft, the session id, the question, `--resume`, the guard and l5-run's refusal in `.harness/docs/ARCHITECTURE.md`, in place of its account of a session that wrote no artifact as always removed and released.
+
+acceptance_criteria:
+  - A planning session is started under a session id l5-plan chose, the planning record holds that id from before the session starts, and the record still names the workflow and, where there is one, the brief key and label.
+  - The rendered planner prompt names the path of this session's draft file and tells the planner to write the whole draft there each time it presents one, and that path is the one l5-plan looks at when the session ends.
+  - While the draft exists git reports it in no working tree of the repository, and removing the planning worktree removes it.
+  - When a session ends having written a story artifact, the draft is gone before the approval menu is shown, and everything from the menu on happens exactly as before.
+  - When a session ends having written a draft and no story artifact, at a terminal, the worktree, the claim and the draft are kept and that is said, and the developer is offered go back to the session, keep the draft and leave, or discard the draft; an empty answer, or one naming no choice on offer, asks again.
+  - Going back resumes the same conversation in the planning worktree, with the same permission mode, plugin directory, effort, planner prompt and harness root as the first launch and no new request, and its end is handled as the first session's is - a story written brings the approval menu, commit, push and run offer of any other session, only a draft brings the question again, and neither releases the claim and removes the worktree.
+  - Keep and leave, the end of input at the question, an interrupt at the question, and a draft-only end with no terminal each leave the worktree, the claim, the planning record and the draft in place, name the draft and the worktree, print the command that goes back to the session, and exit non-zero, an interrupt with the interrupted status.
+  - Discard gives back the claim, removes the worktree with the draft in it, says the draft was discarded, and exits zero.
+  - A session that ends having written neither a draft nor a story is handled exactly as before - nothing asked, the claim released and the worktree removed.
+  - l5-plan --resume with a one-word brief key reaches the story l5-run's lookup reaches for that key, and with --story reaches the story it names, and either goes back to the session recorded there and handles its end as the first session's end is handled.
+  - l5-plan --resume refuses, invoking and changing nothing, where request text, --brief or --workflow is given beside it; where the key names no story or several, through the lookup's own refusal; where no planning worktree holds that story with a recorded session; where the worktree already holds a plan, naming the command that offers it for approval; where the planning record cannot be read or names no session; where the session is still open; where there is no terminal; and where the workflow the record names has no definition.
+  - The printed go-back command names the story by its brief where no other story this clone knows records that key and by --story otherwise, carries --base where the session was planned with one, and every line that names the way back takes it from one composition.
+  - l5-plan asked to plan a brief whose earlier planning session is kept with no story stops before anything is reserved, created or invoked, naming that session's worktree, whether its session is still open, and the go-back command.
+  - l5-run on a story whose planning worktree holds no plan but records a session refuses before anything runs or is written, saying whether the session is open or ended, naming the draft where one is kept and the go-back command; every other story is handled exactly as before.
+  - The planner prompt has the approval request say that the story is not written yet, that leaving the session now ends it before the story is written and l5-plan then offers to bring the developer back to the conversation, keep the draft or discard it, and that typing approve approves; and once the artifact is written it has the planner say so, give the story id, and say that leaving the session now brings up l5-plan's approval menu.
+  - Where the session id cannot be recorded, going back inside the same l5-plan still works and a kept draft's lines say it cannot be gone back to from a later l5-plan; where the exclusion cannot be written or the draft cannot be deleted, one line says so and planning carries on.
+  - No shipped text - the source, schemas, prompts, README.md and the architecture document - says that a session which wrote no story always has its worktree removed or its claim released, or that the planning record holds only the workflow and the brief.
+
+technical_plan:
+  implementation_steps:
+    - Add session_id to the planning record's write, read and schema, and carry it through hold_carried_id's rewrite.
+    - Declare the draft's name and its path function in plan_approval, extract the exclude-file append from worktrees.link_build_state into a helper both call, and exclude the draft right after the planning worktree is created.
+    - Extract the planner prompt render in scripts/l5-plan into one function taking the story id, the workflow and the draft path, used by a new session and by --resume.
+    - Compose the session's argument list once, with a start form carrying --session-id and the request and a resume form carrying --resume and no request.
+    - Replace the single session call and report's no-artifact branch with one loop over session ends - delete the draft and call report where artifacts exist, ask the question where only a draft exists, and release and remove where neither does.
+    - Declare the question's choices beside the approval menu's, read them through plan_mandate.menu_choice, and word the question and the kept-draft lines in plan_approval, with the go-back sentence and, beside plan_run_offer.run_command, the go-back command composed once.
+    - Add the kept-session reading over planning_trees and read_planning_record, and use it for --resume, for the guard on planning a brief again, and in approve_waiting_plan's no-plan path.
+    - Add --resume to l5-plan's argument parsing, resolving a key through story_lookup.look_up and a --story value through story_ids.story_id_of, with each refusal through the coordinator's shared refusal.
+    - Rewrite step 5 and the closing line of prompts/planner.md, and the statements the description lists as made untrue.
+    - Adapt the interview argument-list pin and the planning record's exact-content assertions.
+  likely_file_changes:
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The session id, the draft path, its exclusion and rendering, the loop over session ends, the question, --resume, the guard on planning a kept brief, and the usage, module docstring, launch comment and the docstrings of report, release_claim and discard_worktree.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: session_id in the planning record and hold_carried_id, the draft's name and path, the question's choices and wording, the kept-session reading, approve_waiting_plan's refusal for a story still being planned, the go-back sentence, and the docstrings that describe the record.
+    - file: orchestration/worktrees.py
+      stage: implementer
+      reason: The exclude-file append extracted from link_build_state into one helper that it and the draft exclusion call.
+    - file: orchestration/plan_run_offer.py
+      stage: implementer
+      reason: The go-back command composed beside run_command from brief_key.run_arguments and the same typed path, and the module docstring.
+    - file: orchestration/plan_mandate.py
+      stage: implementer
+      reason: Docstrings only, since menu_choice now also reads the go-back question, where choosing nothing keeps the draft rather than rejecting a plan.
+    - file: orchestration/brief_key.py
+      stage: implementer
+      reason: Docstring only, since run_arguments now also names a story to l5-plan --resume.
+    - file: schemas/planning-record.schema.json
+      stage: implementer
+      reason: The session_id property and a description saying the record also lets a session that ended with a draft be gone back to.
+    - file: prompts/planner.md
+      stage: implementer
+      reason: Step 5 gains the draft path and the approval request's statements, and the closing line gains what to say once the artifact is written.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Its docstring says a story with no waiting plan runs exactly as before, which is no longer true of a story still being planned.
+    - file: README.md
+      stage: implementer
+      reason: The planning paragraph, the l5-plan row and the examples gain the kept draft, the question and --resume.
+    - file: tests/test_planning_declares_how_hard_it_thinks.py
+      stage: implementer
+      reason: Its assertion of the interview's whole argument list gains the session id argument the launch now carries.
+      reverting_breaks_the_suite: The launch carries --session-id deliberately in this story, so the unadapted whole-list equality fails against every interview.
+    - file: tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+      stage: implementer
+      reason: Its assertions of the planning record's exact content gain the session id the record now holds.
+      reverting_breaks_the_suite: The planning record holds session_id deliberately in this story, so the unadapted exact-content equalities fail.
+    - file: tests/test_a_planning_session_that_ends_with_a_draft_can_be_gone_back_to.py
+      stage: tester
+      reason: Holds the acceptance criteria the adapted modules do not.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The shared terminal fixture's docstring says the script asks one thing, which the go-back question makes untrue.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The cleanup table, the paragraph on what releases a claim, the planning record paragraph, and a section on going back to a planning session.
+
+scope:
+  modify:
+    - scripts/l5-plan
+    - scripts/l5-run
+    - prompts/planner.md
+    - orchestration/plan_approval.py
+    - orchestration/worktrees.py
+    - orchestration/plan_run_offer.py
+    - orchestration/plan_mandate.py
+    - orchestration/brief_key.py
+    - schemas/planning-record.schema.json
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - orchestration/story_lookup.py (the one rule turning a typed brief key into a story is how --resume reaches a session, and its matching and its refusal must stay what l5-run and l5-status rely on)
+    - orchestration/run_status.py (l5-status already lists a kept planning worktree as being planned, which stays true, and its listing must stay the enumeration the lookup searches)
+    - orchestration/story_coordinator.py (run_story's refusal for an id no planning worktree holds stays right, and the refusal for a story still being planned is made before it, in the run-time approval)
+    - orchestration/plan_commit.py (what a session wrote is still decided by what appeared under the stories directory, and the draft lives outside that directory)
+    - orchestration/workflow_selection.py (the classifying turn is not a session anyone goes back to and must keep starting with no session id)
+    - scripts/l5-assist (its session is not a planning session and keeps no draft and no planning record)
+    - prompts/assist.md and plugin/skills/file-a-brief/SKILL.md (what they say about the mandate being conferred when the developer approves at the end of planning stays true)
+    - tests/history-fixtures/ (copies of earlier revisions that tests compare against, which must keep saying what those revisions said, the old no-artifact line included)
+
+verification_requirements:
+  - Confirm each acceptance criterion against the new module and the adapted ones.
+  - Confirm the adapted argument-list and planning-record assertions still compare every other argument and field they compared before.
+  - Confirm the existing assertion that a session writing nothing releases its claim and removes its worktree still stands unchanged.
+  - Confirm the new tests reuse the existing stub session, target and terminal fixtures rather than building new ones.
+  - Confirm `.harness/docs/ARCHITECTURE.md` and README.md describe the draft, the question, --resume, the guard and l5-run's refusal.
+
+constraints:
+  - For a session that wrote a story, on its first end or after going back, everything from the approval menu on is unchanged - the same acts, in the same order, with the same words.
+  - No default and no unanswered question discards anything; only the discard choice removes the worktree or gives back the claim.
+  - The planning lock is held from before the first session until l5-plan exits, across every resume.
+  - The approval menu, its numbers and its prompt are unchanged, and the go-back question is read through the menu's reader.
+  - The draft never reaches a commit, and nothing in the planner prompt tells the planner to commit.
+  - prompts/planner.md keeps every statement step 5 makes today and gains the new ones beside them, and its new text names the draft's place only through the placeholder l5-plan renders.
+  - New refusals go through the coordinator's shared refusal, and every line is prefixed with the process that prints it.
+  - The new decisions live in orchestration and scripts/l5-plan composes their order.
+  - The workflow-selection turn and the assist session are unchanged.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-21 12:07:00
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 520
+brief_label: #520
