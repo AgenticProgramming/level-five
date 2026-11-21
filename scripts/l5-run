@@ -107,13 +107,18 @@ it carries, uncommitted in whichever worktree l5-plan created holds it — never
 in the developer's own checkout — and is offered only where that is the id the
 worktree holds; a plan carrying another id, or one id held in more than one
 planning worktree, is refused before anything is asked, naming each. An
-offered plan is shown the way planning shows it and put to the developer with
-the same question: only a typed y or yes approves, an empty answer asks again,
-and anything else changes nothing and exits non-zero. On y the plan is
-stamped, checked, committed onto the story branch at the tip of the base and
-pushed exactly as planning would have done it, published onto the item its
-committed artifact names, and then the run starts there. With no terminal
-nothing is asked: the run is refused, naming where the plan is and saying, in
+offered plan is shown on the short screen planning shows, beneath the same
+numbered menu with the same numbers, offering read the full plan, approve and
+run, and reject — approving here already starts the run, so approve and exit
+is not offered and its number asks again. Reading opens the full plan in the
+pager, with where it will be committed, the workflow it is checked against
+and the brief key it will carry, and then shows the screen and the menu
+again; an empty answer asks again, and reject or the end of input changes
+nothing and exits non-zero. On approve and run the plan is stamped, checked,
+committed onto the story branch at the tip of the base and pushed exactly as
+planning would have done it, published onto the item its committed artifact
+names, and then the run starts there. With no terminal nothing is shown or
+asked: the run is refused, naming where the plan is and saying, in
 the sentence planning prints too, the command that offers it from a terminal.
 A story with no such plan runs exactly as it did before.
 

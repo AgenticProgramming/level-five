@@ -304,9 +304,10 @@ do, or a decision the developer chooses not to make now. It also names the
 brief that carries the gap — the one filed for it during planning, or one
 already filed that covers it — or says that none was filed and why. l5-plan
 refuses an artifact with a gaps_left entry carrying no reason when the session
-ends, and before the developer approves the plan it prints each entry on a
-line of its own beneath that story's id and title, so what the plan leaves is
-read before it is agreed to.
+ends, and before the developer approves the plan the short screen above its
+approval menu says how many entries the plan leaves, and the full plan the
+menu opens shows each one whole, so what the plan leaves is in front of the
+developer before it is agreed to.
 
 Repository standards:
 {{repository_standards}}

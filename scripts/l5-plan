@@ -62,8 +62,8 @@ recorded on the artifact: after the approval, so a rejected session's artifact
 is left exactly as the session wrote it, and before the validation, so what is
 checked and committed is what carries the key. Each committed artifact is then
 published onto the item its own brief key names, after the push has landed and
-before the run offer, so no projection ever names a story that exists only in
-one clone; an artifact carrying no key is published nowhere, and the run-time
+before the run starts or the worktree is removed, so no projection ever names
+a story that exists only in one clone; an artifact carrying no key is published nowhere, and the run-time
 approval publishes through the same call. What is published is a copy stamped
 with the story id it was taken from, saying that the artifact in the
 repository is what runs and that an edit made on the item reaches nothing; a
@@ -103,19 +103,28 @@ That confirmation needs a terminal, so an invocation with neither a terminal
 nor --workflow is refused before anything is invoked, written or committed. A
 call site that plans without a terminal names its workflow.
 
-When the session ends, this script asks the developer whether they approve the
-plan, and stamps the mandate the coordinator resolves before it will run
-anything only on their answer — so the block records an act this process
-watched happen rather than one it inferred from a terminal and a file. No
-agent is ever asked to write it. Only a typed y or yes approves; an empty
-answer asks the question again, so rejecting takes a deliberate answer too.
+When the session ends, this script shows one short screen and a numbered
+menu — read the full plan, approve and exit, approve and run, reject — and
+stamps the mandate the coordinator resolves before it will run anything only
+on an approving choice, so the block records an act this process watched
+happen rather than one it inferred from a terminal and a file. No agent is
+ever asked to write it. An empty answer, or one naming no choice on offer,
+asks again; the end of input rejects; reading the full plan shows it in the
+developer's pager and then the screen and the menu again, so reading approves
+nothing. A session that wrote more than one plan is not offered approve and
+run, because there is no order to run several plans in.
 
-Above that question it shows each artifact the way l5-run shows a plan it
-offers for approval, because both print the one screen orchestration holds:
-the story id and title, the description's plain-English opening, each gap the
-plan leaves on a line of its own, and where the artifact is. All of it is
-taken from the one reading of each artifact, through the coordinator's
-reader.
+The short screen names each plan the way l5-run's does, because both print
+the one screen orchestration holds: the story's name and title, how many gaps
+it leaves or that they could not be read, and a warning where approving
+discards a mandate block nobody committed. The full plan is each artifact
+whole. All of it is taken from the one reading of each artifact, through the
+coordinator's reader.
+
+Approve and run starts the story's run in the planning worktree once the plan
+is pushed and published, asking nothing further; approve and exit removes the
+worktree and its local branch once the push has landed and prints the command
+that runs each story later.
 
 Approval comes first, then the stamp, then the plan-time checks; the
 conferring record is written only once the checks pass, so a plan the checks
@@ -143,7 +152,7 @@ open. A record or a lock that cannot be made is said, and planning carries
 on.
 
 An artifact that came back from the session already carrying a block is put
-to the developer as part of that same question, since approving discards it;
+to the developer on that same short screen, since approving discards it;
 with no terminal there is nobody to ask, so such an artifact is refused with
 nothing stamped and nothing committed. An invocation with no terminal and no
 such block stamps nothing at all — its artifact is then refused for the block
@@ -976,11 +985,15 @@ def report(
     the sentence naming the command that offers the plan, for the id the
     run-time lookup will offer the session's plans under — the reserved id
     where any artifact carries it, and otherwise the id the first carries —
-    and whatever this outcome left that would stop that command.
+    and whatever this outcome left that would stop that command. Approve and
+    run is chosen before anything is stamped, checked, committed or pushed, so
+    after it every outcome below that returns before the run says it started
+    no run, as the run-time approval does; a push that failed also names the
+    command that starts the run once the commit is pushed.
 
     Cleanup is conditional on the push having landed, and nothing here removes
-    a worktree there is any reason to keep. A push that landed and a run offer
-    that was declined removes it; a push that failed keeps it and names it,
+    a worktree there is any reason to keep. A push that landed after approve
+    and exit removes it, and after approve and run keeps it for the run; a push that failed keeps it and names it,
     because the commit is only there; artifacts to repair keep it and name it,
     because that is where they are; a session that wrote nothing removes it,
     because there is nothing in it.
@@ -1007,13 +1020,15 @@ def report(
     # block reaches a commit no process observed.
     # Each artifact is read once here and that one read serves every reader of
     # it: the session-written-block check immediately below, the screen the
-    # approval question is asked beneath — built from this reading by the one
-    # builder the run-time approval uses too — and the titles the run offer
-    # names its stories by. The parse is the coordinator's own reader's, the
+    # approval menu is offered beneath and the full plan its first choice
+    # opens — both built from this reading by the one builder the run-time
+    # approval uses too — and the titles the printed commands name its
+    # stories by. The parse is the coordinator's own reader's, the
     # one reader of a story artifact this repository has, and the titles are
-    # its bounded titles. An artifact that does not parse is named by its id
-    # alone and shows nothing more; the fault it carries is the validation's to
-    # report, below.
+    # its bounded titles. An artifact that does not parse is named by its id,
+    # with a line beneath saying it could not be read as a story, and the full
+    # view shows its text; the fault it carries is the validation's to report,
+    # below.
     texts = {path: path.read_text(encoding="utf-8") for path in artifacts}
     parses = {
         path: story_coordinator.read_story(text).parsed
@@ -1109,6 +1124,10 @@ def report(
     # the schema fault, that what is missing is the human.
     stamping = plan_run_offer.can_prompt(sys.stdin)
     conferred: list = []
+    # What the developer chose from the menu, handed to the offer below. Only
+    # a session that wrote one plan is offered approve and run: several plans
+    # have no order to run in.
+    choice = plan_approval.REJECT
     if written and not stamping:
         status = refuse_session_block(written, artifacts)
         print("\n".join(plan_approval.offer_lines(
@@ -1124,7 +1143,16 @@ def report(
         # artifact can still be refused below for a fault — which leaves
         # everything in the tree to re-run from, and is cheaper than validating
         # against a second, relaxed spelling of the schema.
-        if not plan_approval.approve(PROCESS, plans):
+        choice = plan_approval.approve(
+            PROCESS,
+            plans,
+            offered=(
+                plan_approval.PLANNING_MENU
+                if len(plans) == 1
+                else plan_approval.PLANNING_MENU_FOR_SEVERAL
+            ),
+        )
+        if choice not in plan_approval.APPROVING:
             status = reject(artifacts, written, offered, base)
             keep_worktree(target_root, "the artifacts are in it, unstamped")
             return status
@@ -1145,6 +1173,7 @@ def report(
                 f"{', '.join(str(path) for path in artifacts)} "
                 "remain in the working tree."
             )
+            say_no_run_started(choice)
             print("\n".join(plan_approval.offer_lines(
                 PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
             )))
@@ -1202,6 +1231,7 @@ def report(
             f"{', '.join(str(path) for path in artifacts)} "
             "remain in the working tree."
         )
+        say_no_run_started(choice)
         print("\n".join(plan_approval.offer_lines(
             PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
         )))
@@ -1220,6 +1250,7 @@ def report(
             f"{', '.join(str(path) for path in artifacts)} "
             "remain in the working tree, stamped."
         )
+        say_no_run_started(choice)
         print("\n".join(plan_approval.offer_lines(
             PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
         )))
@@ -1252,6 +1283,7 @@ def report(
             "The plan is written and stamped and its conferring record is "
             "written, in that worktree; committed nothing and pushed nothing.",
         )
+        say_no_run_started(choice)
         print("\n".join(plan_approval.offer_lines(
             PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts
         )))
@@ -1259,8 +1291,9 @@ def report(
         return 1
     # The conferring records go in first, so the artifact commit is still the
     # branch tip and still says what it always said, and so the versioned
-    # history this process wrote is not left in the tree for the run this
-    # session is about to offer to be refused for.
+    # history this process wrote is not left in the tree for the run approve
+    # and run starts in the planning worktree, or a later l5-run, to be refused
+    # for.
     if not plan_approval.commit(
         PROCESS, target_root, config or {}, artifacts, conferred, HARNESS_ROOT
     ):
@@ -1268,6 +1301,7 @@ def report(
             f"l5-plan: pushed nothing; whatever was committed is on {branch} in "
             f"{target_root}, and the plan is there uncommitted."
         )
+        say_no_run_started(choice)
         print("\n".join(plan_approval.offer_lines(
             PROCESS, HARNESS_ROOT, offered, base, target_root, artifacts, cut_at
         )))
@@ -1278,14 +1312,24 @@ def report(
     # nothing, so resolving it again there would answer a different question.
     # A push that fails removes neither the worktree nor the branch: the commit
     # is only there, so removing either would be the one act that loses the
-    # plan, and both are named so a developer knows where to push from.
+    # plan, and both are named so a developer knows where to push from. After
+    # approve and run it also says the run was not started, and names the
+    # command that starts it once the commit is pushed — by --story and the
+    # story's id, as the command that offers a plan later is named.
     if not plan_approval.push(PROCESS, target_root, remote):
+        if choice == plan_approval.APPROVE_AND_RUN:
+            print(
+                f"l5-plan: started no run; once the commit is pushed, run "
+                f"{plan_run_offer.run_command(HARNESS_ROOT, story_id, base)} "
+                f"to start it."
+            )
         return 1
     # The projection goes onto the item here: after the push has landed, so no
     # projection ever names a story that exists only in one clone, and before
-    # the run offer, so it is done whether or not the developer runs the story
-    # now. A commit that failed and a push that failed each returned above and
-    # publish nothing. Each artifact is published onto the item its own
+    # the run starts or the worktree is removed, so it is done whichever
+    # approving choice the developer made. A commit that failed and a push
+    # that failed each returned above and publish nothing. Each artifact is
+    # published onto the item its own
     # committed brief key names, exactly as the run-time approval publishes:
     # one where the session wrote a key of its own goes onto that item, and
     # the item --brief named stays in planning, as an abandoned session's does.
@@ -1302,6 +1346,7 @@ def report(
         branch=branch,
         briefs={plan.path: (plan.brief_key, plan.brief_label) for plan in plans},
         config=config,
+        choice=choice,
     )
 
 
@@ -1314,6 +1359,19 @@ def keep_worktree(worktree: Path, why: str) -> None:
     happens.
     """
     print(f"l5-plan: kept the worktree {worktree}; {why}.")
+
+
+def say_no_run_started(choice: plan_approval.Choice) -> None:
+    """Say the run approve and run asked for was not started.
+
+    Approve and run is chosen before anything is stamped, checked, committed or
+    pushed, so a step between the approval and the run that fails leaves the
+    developer's request for a run unmet, and that is said in the words the
+    run-time approval says it in. After approve and exit, or a rejection, no
+    run was asked for, so nothing is said about one.
+    """
+    if choice == plan_approval.APPROVE_AND_RUN:
+        print("l5-plan: started no run.")
 
 
 def discard_worktree(
@@ -1419,39 +1477,36 @@ def offer(
     branch: str = "",
     briefs: dict | None = None,
     config: dict | None = None,
+    choice: plan_approval.Choice = plan_approval.APPROVE_AND_EXIT,
 ) -> int:
-    """Offer to run the story that was just committed, or say how to run it.
+    """Carry out the approving choice the developer made, asking nothing.
 
     Reached only on the path that reports success, so a commit that failed and
-    a push that failed each return before it and offer nothing. The offer never
-    unwinds or re-reports the commit and push that preceded it: the worst it
-    does is print a command.
+    a push that failed each return before it. It never unwinds or re-reports
+    the commit and push that preceded it.
 
-    A session that produced more than one artifact is told how to run each and
-    offered nothing, because the offer is run-or-skip for one story and there
-    is no order between them to pick from.
+    `choice` is what the developer chose from the approval menu. Approve and
+    run starts the story's run in the planning worktree, on the developer's
+    terminal. Approve and exit — and every session that wrote more than one
+    plan, which is never offered approve and run — removes the worktree and
+    its local branch and prints the command that runs each story later.
 
-    The prompt is written only to a terminal. When stdin is not one, nothing is
-    asked and nothing is read, and the skip path's command is printed exactly as
-    it would have been had the developer declined.
-
-    The prompt and each skip line name the story brief-first — its brief's
-    label, else its key, then its number in parentheses, through the one name
-    composition — with its title beside it, so a developer offered a run
-    recognises what they are being offered. The command a skip line hands over
-    names the story through the one argument composition: by its brief where
-    no other story records the same key, and by `--story` where another plan of
-    this session, or any other story this clone knows (merged ones included),
-    does — the enumeration `l5-run`'s lookup searches, so a printed command is
-    never one the lookup would refuse as naming several stories. Where that
-    enumeration cannot be read, `--story` is printed, which reaches the story
-    whatever else records the key. Enter starts the story by its number, which
-    the offer knows exactly.
+    Each line names the story brief-first — its brief's label, else its key,
+    then its number in parentheses, through the one name composition — with
+    its title beside it. The command a line hands over names the story
+    through the one argument composition: by its brief where no other story
+    records the same key, and by `--story` where another plan of this session,
+    or any other story this clone knows (merged ones included), does — the
+    enumeration `l5-run`'s lookup searches, so a printed command is never one
+    the lookup would refuse as naming several stories. Where that enumeration
+    cannot be read, `--story` is printed, which reaches the story whatever
+    else records the key. Approve and run starts the story by its number,
+    which the choice was made about exactly.
     """
     named = {artifact.stem: (titles or {}).get(artifact, "") for artifact in artifacts}
-    story_ids = list(named)
+    ids = list(named)
     keyed = {artifact.stem: (briefs or {}).get(artifact, ("", "")) for artifact in artifacts}
-    carried = [keyed[story_id][0] for story_id in story_ids if keyed[story_id][0]]
+    carried = [keyed[story_id][0] for story_id in ids if keyed[story_id][0]]
 
     def naming(story_id: str) -> str:
         key, label = keyed[story_id]
@@ -1459,24 +1514,16 @@ def offer(
         name = brief_key_field.story_name(story_id, key, label)
         return f"{name}: {title}" if title else name
 
-    if len(story_ids) == 1 and plan_run_offer.can_prompt(sys.stdin):
-        print(
-            f"l5-plan: run {naming(story_ids[0])} now? "
-            "Enter runs it, anything else skips: ",
-            end="",
-            flush=True,
-        )
-        if plan_run_offer.should_run(sys.stdin):
-            # Started *in* the planning worktree, so the run continues on the
-            # branch the plan was committed to rather than cutting a second
-            # worktree and re-cutting the branch: l5-run walks up from where it
-            # was started, finds this worktree as its target, and finds it
-            # already standing on the story branch. Neither the worktree nor the
-            # branch is removed on this path — a run is about to use both.
-            return plan_run_offer.launch_run(
-                HARNESS_ROOT, story_ids[0], base, cwd=worktree
-            )
-    # Declined, or more than one story to choose between. The push landed, so
+    if choice == plan_approval.APPROVE_AND_RUN and len(ids) == 1:
+        # Started *in* the planning worktree, so the run continues on the
+        # branch the plan was committed to rather than cutting a second
+        # worktree and re-cutting the branch: l5-run walks up from where it
+        # was started, finds this worktree as its target, and finds it
+        # already standing on the story branch. Neither the worktree nor the
+        # branch is removed on this path — a run is about to use both.
+        print(f"l5-plan: running {naming(ids[0])} now.", flush=True)
+        return plan_run_offer.launch_run(HARNESS_ROOT, ids[0], base, cwd=worktree)
+    # Approve and exit, or more than one story. The push landed, so
     # the plan survives on the remote and the worktree and the local branch have
     # nothing in them the remote does not have.
     if invoked_root is not None and worktree is not None:
@@ -1505,7 +1552,7 @@ def offer(
         except Exception:  # noqa: BLE001 — --story reaches the story whatever else records the key
             return True
 
-    for story_id in story_ids:
+    for story_id in ids:
         key = keyed[story_id][0]
         command = plan_run_offer.run_command(
             HARNESS_ROOT, story_id, base, key=key, shared=shared(story_id, key)

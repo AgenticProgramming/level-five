@@ -25,6 +25,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import harness_config  # noqa: E402
+import plan_approval  # noqa: E402
 import plan_mandate  # noqa: E402
 import story_coordinator  # noqa: E402
 import worktrees  # noqa: E402
@@ -682,21 +683,38 @@ def _committed(repo: Path, relative: str) -> bool:
 #: older one is not this constant's business.
 MANDATE_ERA_STORY = "story-088"
 
-#: What a pre-loaded reply says when the only question it may be asked is
-#: whether to run the story that was just committed. Anything that is not an
-#: empty line declines, which is the answer a headless invocation was already
-#: getting before a terminal was needed here.
-DECLINES = "no\n"
+def menu_answer(choice) -> str:
+    """The line that answers the approval menu with `choice`.
 
-#: What a pre-loaded reply says to the approval question l5-plan asks before it
-#: stamps anything. It is spelled as plan_mandate spells it rather than as a
-#: second literal, so a change to what answers that question yes reaches every
-#: module driving the script through a terminal.
-APPROVES = f"{plan_mandate.APPROVALS[0]}\n"
+    Composed from the menu's own declaration — the number the choice is
+    answered by — rather than typed, so a change to which number answers a
+    choice reaches every module that drives a script through a terminal.
+    """
+    return f"{choice.number}\n"
+
+
+#: What a pre-loaded reply says to the approval menu l5-plan offers at the end
+#: of planning, where approving and exiting is what lets a run reach a commit
+#: and push without starting a run of the story it committed.
+APPROVES = menu_answer(plan_approval.APPROVE_AND_EXIT)
+
+#: The answer that approves and starts the run — at the end of planning, and
+#: the only approving answer l5-run's menu for a waiting plan offers.
+APPROVES_AND_RUNS = menu_answer(plan_approval.APPROVE_AND_RUN)
+
+#: The answer that rejects the plan, at either place.
+REJECTS = menu_answer(plan_approval.REJECT)
+
+#: The answer that opens the full plan, after which the menu is offered again.
+READS = menu_answer(plan_approval.READ)
+
+#: What a pty delivers to a reader when Ctrl-D is typed at the start of a line:
+#: a read that returns nothing, which is the end of input.
+END_OF_INPUT = "\x04"
 
 
 @contextlib.contextmanager
-def a_terminal_for_stdin(reply: str = APPROVES + DECLINES):
+def a_terminal_for_stdin(reply: str = APPROVES):
     """A pty to hand a child as stdin, with the replies already waiting in it.
 
     l5-plan stamps a mandate only where stdin is a terminal, because a terminal
@@ -706,22 +724,23 @@ def a_terminal_for_stdin(reply: str = APPROVES + DECLINES):
     one, or the artifact is refused for the block nobody conferred and the
     module's own subject is never reached.
 
-    There are two replies rather than one because the script asks two
-    questions, and they are answered in the order it asks them: approval first,
-    which is what lets the run reach a commit at all, and then the offer to run
-    the story that was committed, which is declined so a module about
-    committing does not start a run. A single reply would land on the approval
-    question and reject it, so every such module would stop short of its own
-    subject.
+    There is one reply because the script asks one thing: the approval menu,
+    answered by default with approve and exit, which is what lets the run
+    reach a commit at all without starting a run of the story it committed —
+    a module about committing should not start a run.
 
     They are written before the child starts because a question nothing answers
-    is a test that hangs rather than one that fails. Nothing else about the
+    is a test that hangs rather than one that fails, and the end of input is
+    written after them for the same reason: the menu asks again on an answer
+    naming no choice on offer, so a reply that does not settle it meets the
+    end of input — which rejects — rather than a read that never returns. A
+    reply that settles the menu never reaches it. Nothing else about the
     invocation changes: stdout and stderr stay the caller's, so a module that
     captures them still captures them.
     """
     master, slave = pty.openpty()
     try:
-        os.write(master, reply.encode())
+        os.write(master, reply.encode() + END_OF_INPUT.encode())
         yield slave
     finally:
         os.close(slave)

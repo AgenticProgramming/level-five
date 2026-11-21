@@ -626,19 +626,18 @@ def offer_target(tmp_path) -> Planning:
     return planning
 
 
-def plan_and_answer(target: Planning, harness: Path, reply: bytes,
+def plan_and_answer(target: Planning, harness: Path, reply: str,
                     **stub) -> tuple[int, str]:
-    """Run the real `l5-plan` on a pty and answer its run offer.
+    """Run the real `l5-plan` on a pty and answer its approval menu.
 
     The reply is written to the terminal as soon as the process starts:
-    nothing between here and the offer reads stdin — the stub session does
-    not — so the bytes wait in the terminal's buffer until the offer reads
+    nothing between here and the menu reads stdin — the stub session does
+    not — so the bytes wait in the terminal's buffer until the menu reads
     them.
 
-    An approving reply is written ahead of it, because since story-088 the
-    offer is the second question the script asks and only an approved plan is
-    committed as far as it. `reply` therefore still means the answer to the
-    offer, which is what both callers here are about.
+    Since story-262 running the story is a choice on the approval menu rather
+    than a second question, so `reply` is one menu answer: approve and run,
+    or approve and exit, which is what the two callers here are about.
     """
     import pty
 
@@ -650,7 +649,7 @@ def plan_and_answer(target: Planning, harness: Path, reply: bytes,
         stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
     )
     os.close(slave)
-    os.write(master, conftest.APPROVES.encode() + reply)
+    os.write(master, reply.encode())
     return drain(process, master)
 
 
@@ -687,7 +686,7 @@ def test_a_run_started_from_the_planning_offer_announces_its_workflow(
     # the announcement is made before the first stage is invoked, which is
     # what makes it observable without a run that could complete.
     _, output = plan_and_answer(
-        offer_target, offer_harness, reply=b"\n",
+        offer_target, offer_harness, reply=conftest.APPROVES_AND_RUNS,
         L5_STUB_WRITE=writes((f".harness/stories/{PLANNED_ID}.yaml",
                               planned_artifact())))
 
@@ -701,9 +700,10 @@ def test_a_run_started_from_the_planning_offer_announces_its_workflow(
 def test_a_declined_offer_starts_no_run_and_announces_nothing(
     offer_target, offer_harness,
 ):
-    """The control the observation above needs."""
+    """The control the observation above needs: approve and exit, where the
+    plan is approved alike and no run is started."""
     status, output = plan_and_answer(
-        offer_target, offer_harness, reply=b"n\n",
+        offer_target, offer_harness, reply=conftest.APPROVES,
         L5_STUB_WRITE=writes((f".harness/stories/{PLANNED_ID}.yaml",
                               planned_artifact())))
 

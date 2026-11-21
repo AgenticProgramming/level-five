@@ -126,7 +126,7 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
     ADDING,
     APPROVES,
     CONFIRMS,
-    DECLINES,
+    REJECTS,
     PLANNED_ID,
     plan_on_a_terminal,
     planned,
@@ -1339,7 +1339,7 @@ def plan_session(session: Session, harness: Path, *args: str,
     written = artifacts or ((relative_artifact(), planned(ADDING["name"])),)
     return plan_on_a_terminal(
         session.planning, harness, *args,
-        reply=reply if reply is not None else CONFIRMS + APPROVES + DECLINES,
+        reply=reply if reply is not None else CONFIRMS + APPROVES,
         L5_STUB_WRITE=writes(*written))
 
 
@@ -1469,7 +1469,7 @@ def test_a_session_planned_from_request_text_publishes_nothing(
     from_text = a_publishing_target(tmp_path, "from-text")
     status, output = plan_session(
         from_text, planning_harness, "--workflow", ADDING["name"],
-        "add a thing", reply=APPROVES + DECLINES)
+        "add a thing", reply=APPROVES)
     assert status == 0, output
     assert questions_asked(from_text.questions) == []
 
@@ -1515,7 +1515,7 @@ def test_a_plan_that_was_rejected_publishes_nothing(publishing,
     """
     status, output = plan_session(publishing, planning_harness,
                                          "--brief", KEY,
-                                         reply=CONFIRMS + DECLINES)
+                                         reply=CONFIRMS + REJECTS)
 
     assert status != 0, output
     assert publishes_asked(publishing.questions) == []
