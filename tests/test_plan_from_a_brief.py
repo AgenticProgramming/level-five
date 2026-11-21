@@ -141,16 +141,46 @@ def a_brief(**overrides) -> dict:
 
 
 def answering_command(directory: Path, document: dict | str, *,
-                      name: str = "answers.sh") -> Path:
+                      name: str = "answers.sh",
+                      recording_to: Path | None = None) -> Path:
     """A fake filed-query command printing one document and exiting zero.
 
     Written by this module, like every command driven as a filed-query command
     in this suite: the document is written beside the script and printed with
     `cat`, so nothing about the answer depends on a shell's quoting.
+
+    Given `recording_to`, each invocation first writes the question it read on
+    stdin to a file of its own in that directory, so whether the command was
+    asked, how often and about what are read off what it saw rather than
+    inferred from the call. The directory is made here whether or not anything
+    is ever asked, so "never asked" is an empty directory rather than a missing
+    one. `questions_put_to` reads it back.
     """
     text = document if isinstance(document, str) else json.dumps(document)
     body = fixture_file(directory, f"{name}.document", text, executable=False)
-    return fixture_command(directory, name, f'cat "{body}"\n')
+    if recording_to is None:
+        return fixture_command(directory, name, f'cat "{body}"\n')
+    recording_to.mkdir(parents=True, exist_ok=True)
+    return fixture_command(
+        directory, name,
+        f'cat > "$(mktemp "{recording_to}/question.XXXXXX")"\n'
+        f'cat "{body}"\n')
+
+
+def questions_put_to(recorded: Path) -> list[dict]:
+    """Every question a command built with `recording_to=recorded` was asked.
+
+    Each is required to be one JSON document read whole -- `raw_decode` must
+    consume all of it -- so a second document or a trailing line is reported
+    rather than parsed past.
+    """
+    found = []
+    for path in sorted(recorded.iterdir()):
+        read = path.read_text(encoding="utf-8")
+        question, consumed = json.JSONDecoder().raw_decode(read)
+        assert read[consumed:].strip() == "", read
+        found.append(question)
+    return found
 
 
 def asking(tmp_path: Path, name: str, command: str | Path,
@@ -511,18 +541,23 @@ def refusing_targets(tmp_path: Path) -> dict[str, tuple[Planning, str]]:
     }
 
 
-def refusal_output(planning: Planning, harness: Path, key: str) -> str:
+def refusal_output(planning: Planning, harness: Path, *args: str) -> str:
     """One refused invocation, with everything it could have touched checked.
 
     The observations are made here rather than at each call site because they
     are the same observations for every way of failing: no session was
     invoked, the stories directory is unchanged, the working tree holds
     nothing new, and nothing was committed.
+
+    `args` are what `l5-plan` is run with -- `--brief` and the key here, and
+    the key as the whole request in
+    `tests/test_a_one_word_request_plans_the_brief_it_names.py` -- so either
+    way of naming a brief is driven through the same observations.
     """
     head = planning.head()
     before = planning.tree()
 
-    result = plan_without_a_terminal(planning, harness, "--brief", key,
+    result = plan_without_a_terminal(planning, harness, *args,
                                      L5_STUB_WRITE=writes(
                                          (relative_artifact(),
                                           planned(ADDING["name"]))))
@@ -542,7 +577,7 @@ def test_every_fetch_failure_refuses_before_anything_is_invoked_or_written(
     another wrong. Its control is the successful fetch elsewhere in this
     module, where the same fixture does invoke a session and does commit."""
     for way, (planning, key) in refusing_targets(tmp_path).items():
-        said = refusal_output(planning, planning_harness, key)
+        said = refusal_output(planning, planning_harness, "--brief", key)
         assert re.search(r"(?i)as text", said), (way, said)
 
 
@@ -550,7 +585,7 @@ def test_the_wording_of_the_refusals_tells_them_apart(tmp_path,
                                                       planning_harness):
     """A developer told only "the brief could not be fetched" cannot tell a key
     that did not resolve from a tracker that could not be reached."""
-    said = {way: refusal_output(planning, planning_harness, key)
+    said = {way: refusal_output(planning, planning_harness, "--brief", key)
             for way, (planning, key) in refusing_targets(tmp_path).items()}
 
     assert len(set(said.values())) == len(said), sorted(said)

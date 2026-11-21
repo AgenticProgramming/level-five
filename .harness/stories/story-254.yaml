@@ -1,0 +1,374 @@
+story:
+  id: story-254
+  title: The filing at a run's completion names every record it could not read and what that cost, and no damaged record can stop it
+  description: |
+    When a story's run finishes, it files the problems its checks left
+    unfixed as briefs for later work. To decide what to file, it reads the
+    files the run wrote for each attempt - the work between one retry and the
+    next. The decisions file records what each check decided about each
+    problem. The findings file holds the full text of each problem the
+    inspection handed to the checks. The held file holds the problems found
+    in files next to the change, with the inspection's suggestions of which
+    part of the system each concerns. #481 made the run say so when a
+    decisions file is damaged. A damaged findings file or held file is still
+    read as though it were empty: the problems it holds are never filed, and
+    nothing on the terminal or in events.log says they were lost. A file
+    damaged so that it still parses, but with one of its lists replaced by
+    something else such as a number, does worse. It crashes the end-of-run
+    filing, the completion report's account and the judgement log together,
+    so nothing from the run is filed at all.
+
+    This story has the end-of-run filing tell a missing file from one that is
+    there and cannot be read. It says once, on the terminal and in
+    events.log, which files it could not read and what each cost, and names
+    every problem it could not file wherever the decisions file names it. A
+    file whose list holds something other than a list counts as one that
+    cannot be read, whichever of these files it is, so no damaged file can
+    stop the filing. A decisions file damaged that way is handled the way
+    #481 handles one that does not parse. The completion report names the
+    problems that could not be filed, and the judgement log keeps what the
+    checks said about each. The completion line's count of what the checks
+    left again matches what the checks recorded. A later check that meets a
+    findings file it cannot use now says whether the file is missing or
+    damaged. And a findings file whose bytes are not text no longer stops the
+    run.
+
+    It leaves alone which problems are filed when the files can be read, and
+    what is done with a decisions file that cannot be read. It also leaves
+    alone the rule that, in each stretch of a run between one stop and the
+    next, only the last attempt is filed from.
+
+    This story was planned from brief 493. Line numbers below are as of main
+    at 35bcd25.
+
+    How it works today. read_decisions (orchestration/story_inspection.py:2766)
+    answers a DecisionsReading (:2736) that tells three states apart: an
+    absent decisions record, one that is present and cannot be read - its
+    text cannot be read, it does not parse, or it is not an object - and a
+    readable one. The findings record is read through _read_findings_record
+    (:2713) and the held record through _read_record (:4463), and each of
+    those answers None for a missing file and an unreadable one alike. At
+    completion, _assemble (:5029) reads the last attempt of the current entry
+    and of each earlier entry: held_findings (:4487), held_area_suggestions
+    (:4498) and held_refused_area_suggestions (:4518) off the held record, and
+    remainder_findings (:4545) off the findings record, by the slugs the
+    decisions record names as left - the remainder and the fixes never
+    started. An unreadable held record yields no held findings and no
+    suggestions; an unreadable or missing findings record yields no
+    remainder. _gather_drops (:3147) reads every attempt's findings record for
+    the finding as written of each drop, which the judgement log keeps.
+
+    _file_at_completion (:5383) writes unreadable_decisions_note (:5341) only
+    where a decisions record could not be read. Its clause about the same
+    attempt's findings record comes from UnreadableDecisions.findings_readable
+    (:4793), which _unreadable_decisions (:5321) sets from
+    `_read_findings_record(...) is not None`, so a missing findings record is
+    reported as one that "could not be read either". The completion line opens
+    with held_count and remainder_count (:5185-5199), which _Assembly's
+    docstring (:4700) says are the numbers the accounting event of the same
+    attempt recorded. They are counted from the findings actually read, so a
+    findings record that cannot be read makes "left by the verdict" zero where
+    the accounting event recorded more.
+
+    A list replaced. _findings_in (:4480) iterates `record.get("findings") or
+    ()`, so a number there raises TypeError. The decisions readers iterate
+    declined, own_left, not_started and own_acted_on the same way -
+    declined_grounds (:3109), dropped_findings (:2585) through _gather_drops,
+    own_left_entries (:4819) and _entries_by_slug (:3872) - while
+    _accounting_slugs (:3003) catches the error and reads nothing. Probed
+    against the current code: a held record whose findings is a number, or a
+    decisions record whose declined or own_left is, makes _assemble raise, and
+    a decisions record whose acted_on_slugs is a number is read as acting on
+    nothing. When _assemble raises, the filing's guard writes "it could not
+    run", account_for_the_report (:5980) reports the error as its problem, and
+    keep_judgements (:6313) says the records were not kept. At a verdict,
+    _account_after_verdict (:3354) iterates the same lists and its guard
+    reports the failure.
+
+    A later verdict that cannot rebuild its accounting from the findings
+    record leaves the accounting as the first verdict wrote it and, where a
+    cause it carries would have moved a finding, says the record "is absent or
+    cannot be read" (:3389-3410). account_for_the_report and judgement_records
+    (:6241) both read left_findings (:6185) over the same _assemble, so a
+    finding the decisions record names as left whose text cannot be read is in
+    neither. And run_story hands the verifier the findings record's text, read
+    by `record.read_text(encoding="utf-8")` (orchestration/story_coordinator.py:16147)
+    with no guard, so bytes that are not UTF-8 raise out of the run.
+
+    What changes. The three-state reading is lifted out of read_decisions into
+    one reader that every inspection record in orchestration/story_inspection.py
+    is read through. read_decisions stays the decisions record's reading,
+    built on it, and the findings and held records are read through it too. A
+    record cannot be read when its text cannot be read, it does not parse, it
+    is not a JSON object, or a field the run reads as a list holds something
+    that is not a list, and what is reported of it names which. Each kind of
+    record declares its list fields once, beside the writer that writes them.
+    held_findings and remainder_findings keep their parameters and keep
+    answering lists. A decisions record with a broken list field is
+    unreadable, and story-252's handling applies unchanged: a verdict keeps it
+    aside and accounts as the attempt's first, record_started_fixes and
+    record_undone_repairs refuse it and say so, and the filing at completion
+    files every routed finding of its attempt with UNREADABLE_DECISIONS_GROUND.
+
+    At completion, for every attempt the filing files from, _assemble reads
+    the findings record and the held record through the one reading. It
+    carries, with what each cost, every one of those it cannot read, and every
+    findings record that is missing where the attempt's readable decisions
+    record names findings left to be filed. A held record costs whatever it
+    held about files beside the change, and the area suggestions it carried. A
+    findings record costs, by slug, each finding the decisions record names as
+    left that the filing would otherwise have filed; a finding a verdict
+    dropped, or that a later entry repaired, is not among them, and where the
+    decisions record names none, or there is none, the report says that none
+    can be named. A findings record of any other attempt, read only for the
+    finding as written of a drop, is carried where it cannot be read, with the
+    drops the judgement log therefore keeps without their own words.
+    _file_at_completion says all of it once, on stderr and in events.log,
+    before anything can return, in the same line that names the decisions
+    records story-252's note names. Of a decisions record it says what that
+    note says, except that the clause about that attempt's findings record now
+    says whether the record is missing or what was wrong with it.
+
+    The completion line's "left by the verdict" counts what the final
+    attempt's decisions record names as left, whether or not their text could
+    be read, and the fixes never started likewise; a clause, written only
+    where it applies, counts the findings the filing could not file because
+    their text could not be read. left_findings carries each such finding,
+    judged left to be filed - the verification's decision - with the
+    accounting's entry and no finding as written, so the completion report
+    names them in a sentence of their own, rendered only where it names one,
+    and the judgement log keeps a record of each with the verification's
+    words. The verdict path's event says whether the findings record is
+    missing or what was wrong with it; when it speaks is unchanged. The stage
+    loop reads the findings record's text so that bytes that are not UTF-8
+    reach the verifier as text, as a record damaged any other way already
+    does. findings_slugs (:2953) and slugs_routed_before (:2975) read through
+    the one reading, and still answer no slugs from a record they cannot read.
+
+    What the change would break, question by question.
+
+    A second implementation. The three-state reading already exists in
+    read_decisions, so it is lifted rather than written again for the other
+    two records, and _read_findings_record and _read_record stop being second
+    ways of reading. The report on unreadable records is story-252's note
+    widened, not a second note beside it. What each kind of record holds as
+    lists is declared once, beside its writer. The report's new sentence goes
+    through left_findings, the one classification the report and the
+    judgement log already share. In the machinery that validates the system,
+    tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py
+    already plants unreadable records, and its damaging wrapper takes any
+    record name and any text; the accounting tests share drivers for whole,
+    retried and resumed runs in tests/test_inspection_findings_reach_the_story.py,
+    tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+    and tests/test_what_became_of_a_finding_is_true_on_every_path.py; and the
+    report's sentences are read through
+    tests/test_a_completed_run_says_what_became_of_its_findings.py. The new
+    tests build on those. Searched: orchestration/ and tests/, for every
+    reader of the three records and every driver that plants one.
+
+    Another path doing the same job. The completion report's account and the
+    judgement log read through the same _assemble, so they move with it. The
+    verdict path reads the findings record and reports what it cannot rebuild
+    from, so its wording moves. The coordinator's verdict-time readers,
+    findings_slugs and slugs_routed_before (orchestration/story_coordinator.py:17105,
+    :17328, :17647), move onto the one reading and keep answering no slugs from
+    a record they cannot read, because nothing can be named from it. The stage
+    loop's read of the findings record is the one reader that hands it to an
+    agent, and it moves so it cannot stop the run. The paused resume decides by
+    the decisions record's name alone, and _attempts_holding finds an attempt
+    by its records' names, so a held record that cannot be read still marks
+    its attempt; both stay as they are. Looked in: the source directories the
+    configuration names (orchestration/, scripts/, prompts/, schemas/,
+    workflows/, hooks/, templates/), plus .harness/docs/ARCHITECTURE.md,
+    README.md, plugin/ and tests/.
+
+    The second time through. A retried attempt's records are its own, named by
+    attempt. The filing files from the last attempt of each entry and reads
+    the others only for drops, so an earlier attempt's unreadable findings
+    record is reported only where a drop on that attempt lost its words. An
+    earlier entry's records are read from that entry's own directory through
+    the same reading, and reported in the same line. A later verdict of the
+    same attempt meets the same findings record and says the same thing, only
+    where a cause would have moved a finding, as today. A decisions record
+    broken in a list field is kept aside at the verdict, so the attempt's next
+    verdict finds none and accounts as the first, and one broken again goes to
+    the next unused set-aside directory. The filing, the report and the
+    judgement log each read through _assemble, but the line is said once, by
+    the filing.
+
+    Whether the validation can fail. Each damaged case sits beside the same
+    run with the record readable, which files the findings the damaged run
+    names as not filed and says nothing of the kind. The list-field cases are
+    planted where today's code raises, so their tests fail against the code as
+    it stands. The verdict path's wording is checked for a missing record and
+    for each way a record can be unreadable, each case against the others.
+
+    Absent, unwritable or unreadable values. A missing held record still reads
+    as holding nothing: the inspection writes one whenever it runs, and
+    story-252 chose that a held or findings record whose write fails costs only
+    that record, silently. A missing findings record reads as holding nothing,
+    except where the attempt's decisions record names findings left to be
+    filed from it, where it is reported as missing. The line is printed on
+    stderr before it is written to events.log, so a log that cannot be written
+    still leaves the terminal saying it.
+
+    Written statements the change makes untrue. In
+    orchestration/story_inspection.py, the docstrings and comments of
+    DecisionsReading, read_decisions, accounting_artifact_file (on what a
+    verdict finds unable to be read), _read_findings_record, _read_record,
+    _accounting_slugs, _not_started, own_acted_on_keys, declined_grounds,
+    _gather_drops, findings_slugs, slugs_routed_before, account_after_verdict
+    and the comment in _account_after_verdict, held_findings,
+    held_area_suggestions, held_refused_area_suggestions, remainder_findings
+    (including its "never a lost one"), file_at_completion (its paragraph on
+    unreadable records, its "never a lost one", and that a run with nothing to
+    file writes no event), _Assembly's held_count, remainder_count, unreadable
+    and unreadable_count, UnreadableDecisions, own_left_entries,
+    _unreadable_decisions, unreadable_decisions_note, the comment in
+    _file_at_completion on what is said once, left_findings, judgement_records
+    and account_for_the_report. In orchestration/story_coordinator.py,
+    _findings_account_section's docstring and the comment above the stage
+    loop's read of the findings record. In schemas/cross-run-history.schema.json,
+    the judgement log's description and its finding_as_written description, and
+    in schemas/execution-history.schema.json the finding_as_written
+    description, which say a dropped finding's words are kept and say nothing
+    of a record they could not be read from. In .harness/docs/ARCHITECTURE.md:
+    "Once per attempt, decided by a second file", on what unreadable means and
+    on the verdict's report of a findings record it cannot rebuild from; "The
+    filing is one call, at completion, from the final attempt", that a run with
+    nothing to file writes no event, already untrue since story-252; in "A
+    run's account of what became of each finding holds on every path", the
+    paragraphs "A verdict meeting an unreadable record", "The filing at
+    completion meeting an unreadable record" (the note, and "never a lost
+    one") and "What stayed" (that _read_record reads the held record alone);
+    "The judgement outlives the run in a seventh cross-run log", on the finding
+    as written; and the account of the report's sentences in "A completed run
+    says what became of every finding it made". The document also gains a
+    section for this story. In
+    tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py,
+    the comment on UNREADABLE presents its entries as everything a decisions
+    record may hold that a verdict cannot read.
+
+    Left alone, each correct as it stands: the two verifier prompts, which
+    tell the verifier how to read the findings record it is handed, and that
+    stays true; schemas/verification-result.schema.json, since the verdict's
+    shape does not change; orchestration/atomic_write.py, the one write of all
+    these records; orchestration/inspection.py, since a finding the filing
+    cannot file is said rather than added as a drop; and README.md, which says
+    nothing of these records.
+  workflow: story-workflow
+
+tasks:
+  - Lift the three-state reading out of read_decisions into one reader that the decisions, findings and held records are all read through. Declare each kind of record's list fields beside its writer, and move every reader of these records in orchestration/story_inspection.py onto it.
+  - Have the assembly at completion carry, with what each cost, each findings or held record it could not read for every attempt it files from, each findings record that is missing where that attempt's decisions record names findings left, and each findings record of another attempt that it could not read for a drop. Have the filing say all of it once, together with the decisions records story-252's note names.
+  - Count the completion line's "left by the verdict" and its fixes never started off the decisions record, with a clause counting those whose text could not be read.
+  - Have left_findings carry each finding the filing could not file for want of its text, so the completion report names them in a sentence of their own and the judgement log keeps a record of each.
+  - Have the verdict path's event say whether the findings record is missing or what was wrong with it.
+  - Have the stage loop hand the verifier a findings record whose bytes are not UTF-8 as text, rather than stopping the run.
+  - Correct the docstrings, comments and schema descriptions the description lists.
+  - Write the tests the criteria name, and correct the comment the description lists in tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py.
+  - Correct the statements in .harness/docs/ARCHITECTURE.md the description lists, and describe the change.
+
+acceptance_criteria:
+  - Each of an attempt's decisions, findings and held records is read one way, which tells a missing record from one that is present and cannot be read, and from one that can be read. A record cannot be read when its text cannot be read, it does not parse, it holds a JSON value that is not a record, or a field the run reads as a list holds something that is not a list, and what is said of it names which of these it was. Whatever any of these records holds, the accounting after a verdict, the filing at completion, the completion report's account and the judgement log all complete.
+  - When the filing at completion meets the held record of an attempt it files from present and unable to be read, the run says so once, on stderr and in events.log, naming the record and what was wrong with it, and saying that whatever the record held about files beside the change is not filed and that the area suggestions it carried are not read. Everything else the run left is filed as it would have been. The same run with that record readable files its held findings and says nothing of the kind, and a run whose held record is missing says nothing of it.
+  - When the filing at completion meets a findings record of an attempt it files from that is present and unable to be read, or that is missing while that attempt's decisions record names findings its verifications left, the run says so once, naming the record, saying whether it is missing or what was wrong with it, and naming by slug each finding left that the filing therefore could not file. A finding a verdict dropped, or that a later entry of the run repaired, is not named as one it could not file. Where the attempt's decisions record names no finding left, or there is none, the run says that none can be named, rather than naming any. The same run with the record readable files those findings and says nothing of the kind.
+  - A decisions record whose list field holds something that is not a list is handled as story-252 handles one that does not parse. A verdict meeting it says so, keeps it unchanged in the next unused set-aside directory and accounts as the attempt's first; the record of started fixes and the record of undone repairs say they cannot read it and leave it as it was; and the filing at completion files every routed finding of its attempt with the ground saying the record of what the verifications decided could not be read, and names the record. The same runs with the record readable do none of this.
+  - Where the filing at completion meets a decisions record it cannot read, what it says of that attempt's findings record says whether that record is missing or what was wrong with it.
+  - A finding a verdict dropped, on an attempt whose findings record cannot be read or is missing, is still dropped and named as dropped, and in the same report of the records it could not read the run says that the judgement log keeps that drop without the finding's own words. This holds on any attempt, including one the filing does not file from.
+  - Every criterion above holds for an earlier entry of a resumed run, whose records are read from that entry's own directory, and every record the filing could not read, of every entry, is named in the one report the run makes of them.
+  - The line the run writes at completion counts, as left by the final attempt's verdict, what that attempt's accounting event recorded as left, whether or not those findings' text could be read, and counts apart those the filing could not file because their text could not be read.
+  - The completion report names each finding the filing could not file because its text could not be read, in a sentence of its own that says so, and not among the findings sent to the backlog, and the judgement log keeps a record of each with the verification's decision and words. A run with none renders the report and writes the judgement log exactly as before.
+  - A later verdict that cannot rebuild its accounting from the attempt's findings record says whether the record is missing or what was wrong with it. When it speaks, and what it leaves the accounting as, are unchanged.
+  - A findings record whose bytes cannot be decoded as text does not stop the run. The stage that judges the attempt is still invoked and handed the record as text, and the run ends with the same routing, status and exit code as the same run with the record readable.
+  - A run whose records all read files exactly what it filed before and writes exactly the lines it wrote before.
+  - Every text the description lists as made untrue says what the code now does, and every text it lists as left alone still reads true.
+
+technical_plan:
+  implementation_steps:
+    - Lift the body of read_decisions into one reader of an inspection record, given the record's path and the fields that kind of record reads as lists, answering absent, unreadable with the problem, or the record. read_decisions calls it for the decisions record, and the findings and held records get readings built on it that replace _read_findings_record and _read_record. Declare each kind's list fields beside write_accounting, write_findings and write_held.
+    - Move every reader of the three records in orchestration/story_inspection.py onto those readings, keeping the parameters and answers of held_findings and remainder_findings.
+    - In _assemble, for the last attempt of the current entry and of each earlier entry, read the findings and held records through their readings and carry each it cannot read, and each findings record missing where the decisions record names findings left, with what it cost. Work out the findings left that could not be filed from the slugs remainder_findings asks for and the findings it got back, less the drops and the repairs a newer entry made. Have _gather_drops report a findings record it could not read for a drop's finding as written. Carry all of it on _Assembly beside unreadable.
+    - Widen unreadable_decisions_note into the one line naming every record the assembly could not read, keeping what it says of a decisions record, and have _file_at_completion say it before anything can return.
+    - Count remainder_count and never_started_count off the decisions record's slugs, and add the clause counting the findings that could not be filed.
+    - Have left_findings carry each finding that could not be filed for want of its text. Give FindingsAccount a field for them, filled by account_for_the_report and rendered by _findings_account_section in a sentence of its own, and let judgement_records keep a record of each.
+    - Word the verdict path's event off the reading's state and problem.
+    - In run_story, read the findings record's text so that bytes that are not UTF-8 are replaced rather than raised.
+    - Correct the docstrings, comments and schema descriptions the description lists.
+  likely_file_changes:
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The one reading and each kind of record's list fields, the completion's account of what it could not read and its one report, the line's counts, left_findings, the verdict path's wording, and the docstrings the description lists.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The report's new sentence, the stage loop's read of the findings record, and the docstring and comment the description lists.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The judgement log's description and its finding_as_written description, description text only.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The finding_as_written description, description text only.
+    - file: tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py
+      stage: tester
+      reason: New module holding the criteria, each case beside its control, built on the drivers the description names.
+    - file: tests/test_a_completed_run_says_what_became_of_its_findings.py
+      stage: tester
+      reason: Its table of the report's sentence openings gains the new sentence, where the new tests read the report through it.
+    - file: tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py
+      stage: tester
+      reason: The comment on UNREADABLE, and nothing else.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections the description lists as made untrue, and a section for this story.
+
+scope:
+  modify:
+    - orchestration/story_inspection.py
+    - orchestration/story_coordinator.py
+    - schemas/cross-run-history.schema.json
+    - schemas/execution-history.schema.json
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - prompts/story-verifier.md (it tells the verifier how to read the findings record it is handed - ran, reason, findings, and a record absent entirely - which stays true, because a damaged record is still handed as the text it holds and is the coordinator's to report at completion, so nothing it tells the verifier may change)
+    - prompts/refactor-verifier.md (the same passage stays the rule the refactor workflow's verifier reads the record by, and the passages it shares with prompts/story-verifier.md must stay as the parity tests hold them)
+    - schemas/verification-result.schema.json (the verdict's shape must not change, and nothing in this story changes what a verdict carries)
+    - orchestration/atomic_write.py (it is the one write of the decisions, findings and held records, which story-252 made whole; this story reads those records and must not change how any of them is written)
+    - orchestration/inspection.py (its filing call, floor, cap and drop reasons are the ones every producer files through; a finding the completion filing cannot file for want of its text is said by that filing rather than added as a drop, so none of them may change)
+    - tests/test_the_extension_bounds_account_and_walk_agree_with_the_coordinator.py (it holds that a later verdict that cannot rebuild from its findings record leaves the accounting as the first verdict wrote it and says so, naming the record; this story keeps that and only adds to what the line says, so its assertions must pass as they stand)
+    - tests/test_one_defect_found_on_several_attempts_is_filed_once.py (it holds that a failure inside the completion filing changes neither the run's status nor its exit code and is committed under the filing's subject, planting that failure by replacing held_findings, and that a later attempt's empty held record supersedes an earlier one; its assertions must pass as they stand)
+    - tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py (it holds that a paused resume keeps an attempt's records whenever the decisions record is a file, without opening it; this story keeps that rule, so its assertions must pass as they stand)
+    - tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py (it holds the judgement log's records for findings whose records read; this story adds records only for a finding whose text could not be read, so its assertions must pass as they stand)
+
+verification_requirements:
+  - Confirm each criterion is held by a test that fails when the behaviour is wrong, and name the test. Confirm each new assertion of an absence carries a control showing the same check reporting what it exists to catch.
+  - Confirm by reading that every reader of the decisions, findings and held records in orchestration/story_inspection.py reads through the one reading.
+  - Confirm by reading that the list fields each kind of record declares are the ones its readers take a list from, and that the suite's whole runs read every record they write.
+  - Confirm that the list-field cases' tests fail against the code before the change.
+  - Confirm by reading that each text the description lists as made untrue was corrected, and each it lists as left alone still reads true.
+  - Confirm the suite passes in a clean clone.
+
+constraints:
+  - What is filed from records that read is unchanged, and so is the rule that each entry files from its last attempt only.
+  - What is done with a decisions record that cannot be read is story-252's - kept aside at a verdict, refused by the record of started fixes and the record of undone repairs, and filed as having decided nothing at completion. This story widens which records count as unreadable and changes none of that handling.
+  - A paused resume still decides by the decisions record's name alone, and opens no record.
+  - held_findings and remainder_findings keep their parameters and keep answering lists, and the assembly still reads each attempt's held findings through held_findings, which tests/test_one_defect_found_on_several_attempts_is_filed_once.py replaces to plant a fault inside the filing.
+  - The report of records the filing could not read is made once per run, by the filing at completion. The completion report and the judgement log say nothing of which records could not be read.
+  - A finding the filing cannot file for want of its text is not a drop. The filing's drop count, its drop reasons and inspection.file_findings are unchanged.
+  - The decisions, findings and held records gain no field, and what their writers write is unchanged.
+  - No judgement value is added. A finding that could not be filed is recorded as left to be filed, the verification's decision.
+  - The accounting's and the filing's entry points stay total - they return nothing, raise on no path, and change no routing, status or exit code.
+  - state.json gains no field.
+  - The assertions of tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py pass as they stand. Of its text, only the comment on UNREADABLE changes.
+  - No test pins a configurable value or a shipped vocabulary, and none bounds wall-clock time. Tests read stage names, artifact names and ordinals off the workflow they build.
+  - New test modules are named for the behaviour they validate.
+
+brief_key: 493
+brief_label: #493
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-20 09:42:33
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan

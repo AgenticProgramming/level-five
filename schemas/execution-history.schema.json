@@ -231,7 +231,7 @@
       },
       "finding_as_written": {
         "type": "object",
-        "description": "The finding as the inspection or the checking stage wrote it, on a finding-judged entry wherever nothing else will hold it: a finding dropped either way, one of the checking stage's own left without a usable classification, and one whose words a restatement replaced. Absent where the filed brief carries the finding's own words."
+        "description": "The finding as the inspection or the checking stage wrote it, on a finding-judged entry wherever nothing else will hold it: a finding dropped either way, one of the checking stage's own left without a usable classification, and one whose words a restatement replaced. Absent where the filed brief carries the finding's own words, and where those words could not be read because the attempt's findings record is missing or cannot be read, which the filing at completion says, naming the record."
       }
     }
   }

@@ -1296,11 +1296,18 @@ NAMES_NONE = object()
 
 def a_publishing_target(tmp_path: Path, name: str, *,
                         command: str | object | None = None,
+                        answer: dict | None = None,
+                        asked: Path | None = None,
                         **settings) -> Session:
     """A target configured to fetch a brief and to publish what it planned.
 
     The questions directory is created whether or not anything is published, so
     "nothing was published" is an empty directory rather than a missing one.
+
+    `answer` is what the target's filed-query command answers, the brief alone
+    where it is not given; `asked`, where it is given, is the directory that
+    command records each question it is asked in, which `questions_put_to`
+    reads back.
     """
     questions = tmp_path / f"questions-{name}"
     questions.mkdir()
@@ -1314,7 +1321,9 @@ def a_publishing_target(tmp_path: Path, name: str, *,
         invoked = command
     planning = asking(
         tmp_path, name,
-        answering_command(tmp_path / f"query-{name}", {"brief": a_brief()}),
+        answering_command(tmp_path / f"query-{name}",
+                          {"brief": a_brief()} if answer is None else answer,
+                          recording_to=asked),
         **({} if invoked is None else {COMMAND_KEY: invoked}), **settings)
     if command is None:
         # Written after the target has its remote, and at the path already
