@@ -110,7 +110,6 @@ CHECKED = {"result": REVERT_ARTIFACT, "baseline": "stage-baseline",
 WORKFLOW = conftest.build_workflow(
     writing_stage(may_not_create=(GOVERNED_PREFIX,), revert_check=CHECKED),
     verifying_stage(),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="refused-edit-workflow")
 
 #: The same shape with the other sense of restriction, so the disposition can
@@ -118,7 +117,6 @@ WORKFLOW = conftest.build_workflow(
 CONFINED_WORKFLOW = conftest.build_workflow(
     writing_stage(may_only_change=("src/",), revert_check=CHECKED),
     verifying_stage(),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="refused-edit-confinement-workflow")
 
 #: And the same shape with neither restriction and no check at all: the
@@ -126,7 +124,6 @@ CONFINED_WORKFLOW = conftest.build_workflow(
 #: repository ships looks like from the coordinator's side.
 UNGOVERNED_WORKFLOW = conftest.build_workflow(
     writing_stage(), verifying_stage(),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="ungoverned-workflow")
 
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]

@@ -440,7 +440,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="estimated-run-time-workflow",
 )
 
@@ -735,7 +734,6 @@ EVERY_TIMED = conftest.build_workflow(
                       "baseline": "stage-baseline",
                       "paths": [suite.GOVERNED_PREFIX]}),
     suite.verifying_stage(),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="every-timed-operation-workflow")
 
 TIMED_STAGES = [stage["name"] for stage in EVERY_TIMED["stages"]]

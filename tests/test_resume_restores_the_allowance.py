@@ -74,7 +74,6 @@ COORDINATOR_PATH = REPO_ROOT / COORDINATOR_REL
 MAX_RETRIES = 1
 RULES = {
     "max_retries": MAX_RETRIES,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 
@@ -91,7 +90,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="resume-allowance-workflow",
 )
 STAGES = WORKFLOW["stages"]

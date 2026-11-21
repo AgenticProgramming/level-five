@@ -336,7 +336,7 @@ def judged_under(name: str) -> dict:
     stages = list(effort.stages(levels=False, inspection_level=None))
     stages[JUDGING_INDEX] = {**stages[JUDGING_INDEX], "name": name}
     return build_workflow(
-        *stages, escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
+        *stages,
         name="a-judge-under-another-name-workflow")
 
 

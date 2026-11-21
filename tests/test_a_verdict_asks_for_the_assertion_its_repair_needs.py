@@ -618,7 +618,6 @@ WORKFLOW = conftest.build_workflow(
                 "stage": StageRef(1),
                 "when": "the validation does not hold the behaviour"},
         }),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="assertion-request-workflow",
 )
 
