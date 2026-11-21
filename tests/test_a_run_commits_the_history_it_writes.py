@@ -476,11 +476,11 @@ def invert_completion(tmp_path):
             # rather than what else happens on the way out of the function.
             (
                 '    else:\n'
-                '        _git(target_root, "commit", "--allow-empty", "-m",\n'
-                '             completion_commit_message(state, title))\n',
+                '        committed = _git(target_root, "commit", "--allow-empty", "-m",\n'
+                '                         completion_commit_message(state, title))\n',
                 '    else:\n'
-                '        _git(target_root, "commit", "--allow-empty", "-m",\n'
-                '             completion_commit_message(state, title))\n'
+                '        committed = _git(target_root, "commit", "--allow-empty", "-m",\n'
+                '                         completion_commit_message(state, title))\n'
                 '    append_event(\n'
                 '        run_dir,\n'
                 '        f"story completed on branch {state.branch}",\n'
@@ -501,23 +501,25 @@ def invert_escalation(tmp_path):
     return conftest.load_mutant(
         COORDINATOR_PATH,
         [
+            # Since story-256 every part of the escalation's recording is
+            # attempted through `part`, so the event is moved past the
+            # wrapper's commit of the work in that form.
             (
-                '    append_event(\n'
-                '        run_dir,\n'
-                '        f"escalated: {reason}",\n'
-                '        kind="escalated",\n'
-                '        stage=state.current_stage or None,\n'
-                '        **event_fields,\n'
-                '    )\n'
-                '    state.escalation_commit = commit_escalated_work(\n',
-                '    state.escalation_commit = commit_escalated_work(\n',
+                '    part(\n'
+                '        "the escalated event",\n'
+                '        lambda: append_event(\n'
+                '            run_dir,\n'
+                '            f"escalated: {reason}",\n'
+                '            kind="escalated",\n'
+                '            stage=state.current_stage or None,\n'
+                '            **event_fields,\n'
+                '        ),\n'
+                '    )\n',
+                '',
             ),
             (
-                '        if state.escalation_commit:\n'
-                '            commit_escalated_tree(target_root, state, reason)\n'
+                '        recording.report(run_dir)\n'
                 '        return code\n',
-                '        if state.escalation_commit:\n'
-                '            commit_escalated_tree(target_root, state, reason)\n'
                 '        append_event(\n'
                 '            run_dir,\n'
                 '            f"escalated: {reason}",\n'
@@ -525,6 +527,7 @@ def invert_escalation(tmp_path):
                 '            stage=state.current_stage or None,\n'
                 '            **event_fields,\n'
                 '        )\n'
+                '        recording.report(run_dir)\n'
                 '        return code\n',
             ),
         ],
@@ -582,30 +585,37 @@ def invert_capacity_pause(tmp_path):
     return conftest.load_mutant(
         COORDINATOR_PATH,
         [(
+            # Since story-256 every part of the pause's recording is attempted
+            # through `part`; the record is moved past both commits in that
+            # form.
+            '    if login is not None:\n'
+            '        part(\n'
+            '            "the pause event",\n'
+            '            lambda: _login_paused(\n'
+            '                run_dir, state.story_id, state.current_stage, login, reason\n'
+            '            ),\n'
+            '        )\n'
+            '    else:\n'
+            '        part(\n'
+            '            "the pause event",\n'
+            '            lambda: _capacity_paused(run_dir, state.current_stage, capacity, reason),\n'
+            '        )\n',
+            '',
+        ), (
+            '    recording.report(run_dir)\n'
+            '\n'
+            '\n'
+            'def _resumed(',
             '    if login is not None:\n'
             '        _login_paused(\n'
             '            run_dir, state.story_id, state.current_stage, login, reason\n'
             '        )\n'
             '    else:\n'
             '        _capacity_paused(run_dir, state.current_stage, capacity, reason)\n'
-            '    message = pause_commit_message(state, reason, login)\n'
-            '    committed = commit_escalated_work(\n'
-            '        target_root, state, reason, run_dir=run_dir, message=message\n'
-            '    )\n'
-            '    if committed:\n'
-            '        commit_escalated_tree(target_root, state, reason, message=message)\n',
-            '    message = pause_commit_message(state, reason, login)\n'
-            '    committed = commit_escalated_work(\n'
-            '        target_root, state, reason, run_dir=run_dir, message=message\n'
-            '    )\n'
-            '    if committed:\n'
-            '        commit_escalated_tree(target_root, state, reason, message=message)\n'
-            '    if login is not None:\n'
-            '        _login_paused(\n'
-            '            run_dir, state.story_id, state.current_stage, login, reason\n'
-            '        )\n'
-            '    else:\n'
-            '        _capacity_paused(run_dir, state.current_stage, capacity, reason)\n',
+            '    recording.report(run_dir)\n'
+            '\n'
+            '\n'
+            'def _resumed(',
         )],
         name="coordinator_pausing_before_it_records", tmp_path=tmp_path)
 

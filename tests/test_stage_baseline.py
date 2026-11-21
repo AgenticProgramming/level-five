@@ -522,9 +522,14 @@ OLD_CAPTURE_SIGNATURE = """def capture_stage_baseline(
     prefixes: list[str],
 ) -> Path:"""
 
+#: Re-anchored by story-256, which routed the directory's making through the
+#: coordinator's helper that names a directory it cannot make, and which reads
+#: whether a capture is a re-capture through the helper that marks a capture in
+#: progress. The mutation's meaning is unchanged: it puts back the attempt
+#: keying and the capture-once return.
 NEW_CAPTURE_HEAD = """    directory = stage_baseline_dir(run_dir, baseline, stage_name)
-    recapture = directory.exists()
-    directory.mkdir(parents=True, exist_ok=True)
+    recapture = _capture_begun(run_dir, baseline, stage_name)
+    _make_directory(directory)
 """
 OLD_CAPTURE_HEAD = """    directory = stage_baseline_dir(run_dir, baseline, stage_name, attempt)
     if directory.exists():
@@ -990,6 +995,12 @@ def test_a_resumed_stage_captures_nothing_new_and_decides_against_the_stored_one
     The control is a fresh capture taken at the moment of the resume, which
     holds the interrupted stage's edit — so an overwriting capture would have
     produced a different baseline and reversed the decision.
+
+    Since story-256 a resume of a run whose process ended without recording a
+    stop is refused over what it left uncommitted, until the developer has
+    committed what the resumed run should start from, so the interrupted
+    stage's edits are committed before the resume — which leaves them in the
+    tree the stage is re-entered on, as before.
     """
     with pytest.raises(KeyboardInterrupt):
         run(target, harness_root, {WRITING: [forced_repair]},
@@ -1006,6 +1017,7 @@ def test_a_resumed_stage_captures_nothing_new_and_decides_against_the_stored_one
     # reason that has nothing to do with the reuse under test.
     fresh = contents_of(capture(worked_in(target), tmp_path / "at-the-resume"))
     assert fresh["tests/test_app.py"] == TEST_APP_REPAIRED
+    conftest.commit_setup(worked_in(target), "what the resumed run starts from")
 
     code, resumed = run(target, harness_root, {WRITING: [forced_repair]})
     assert code == 0

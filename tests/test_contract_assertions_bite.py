@@ -116,8 +116,8 @@ def failing_tests(output: str) -> set[str]:
 #: reader of a failure here needs to know.
 VIOLATIONS = {
     "a separator inserted into the events.log line format": (
-        [('log.write(f"[{stamp}] {message}\\n")',
-          'log.write(f"[{stamp}] :: {message}\\n")')],
+        [('_append_text(run_dir / "events.log", f"[{stamp}] {message}\\n")',
+          '_append_text(run_dir / "events.log", f"[{stamp}] :: {message}\\n")')],
         ("test_every_events_log_line_matches_the_frozen_format",),
     ),
     # The contract reads RunState's fields rather than a typed copy of them, so
@@ -179,7 +179,7 @@ VIOLATIONS = {
         ("test_the_escalation_summary_holds_its_five_parts",),
     ),
     "a required artifact a completed run stops writing": (
-        [('(run_dir / "completion-report.md").write_text(report, encoding="utf-8")',
+        [('part("completion-report.md", lambda: _write_text(run_dir / "completion-report.md", report))',
           "report  # deliberately not written")],
         ("test_a_completed_run_produces_the_artifacts_it_must",),
     ),

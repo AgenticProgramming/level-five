@@ -821,9 +821,12 @@ def test_a_run_paused_elsewhere_and_resumed_at_the_inspected_stage_is_inspected_
 
 def test_a_set_aside_that_cannot_be_made_stops_the_run_before_the_stage(
         story, monkeypatch):
-    """Moving the records fails, and the resume raises rather than letting the
+    """Moving the records fails, and the resume stops rather than letting the
     stage read the interrupted record: no stage is invoked, no inspection is
-    made, the record is where it was and the run is still paused.
+    made and the record is where it was. Until story-256 the resume raised;
+    since then a write the run cannot make stops it the way every other stop
+    does, so it returns the escalation's status, recorded as escalated, with a
+    reason naming the move that failed.
 
     The control is the next process, with the move working again: it sets the
     record aside, inspects again and invokes the stage — so "no stage was
@@ -843,17 +846,20 @@ def test_a_set_aside_that_cannot_be_made_stops_the_run_before_the_stage(
 
     with monkeypatch.context() as patched:
         patched.setattr(story_coordinator.shutil, "move", refusing)
-        with pytest.raises(OSError):
-            subject.run()
+        stopped = subject.run()
 
     # What failed was a move of the interrupted attempt's own records, so the
-    # raise is the set-aside's rather than some other move's.
+    # stop is the set-aside's rather than some other move's.
     assert asked
     assert set(asked) <= {findings_name(), held_name()}
+    assert stopped.code == 2
     assert subject.runner.invoked == invoked
     assert len(subject.inspector.invocations) == 1
     assert paused.findings_record(1)["findings"] == [FIRST[0]]
-    assert paused.state["status"] == "paused"
+    assert stopped.state["status"] == "escalated"
+    escalated = [line for line in stopped.messages
+                 if line.startswith("escalated:")]
+    assert escalated and "move" in escalated[-1]
 
     resumed = subject.run()
     assert resumed.code == 0

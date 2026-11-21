@@ -77,6 +77,28 @@ finished before it, so a pause after it sets nothing aside and makes no
 inspection again: the records, and every decision the earlier verdicts made
 on them, carry through the pause.
 
+A run that cannot write one of its files — most often because the disk has
+filled — stops the way every other stop does: recorded as escalated, with a
+reason naming what it was writing, where, and what the operating system said,
+and with an escalation summary. Where the stop itself cannot be recorded, the
+run says so on the terminal, part by part, including any commit git refused,
+and exits with the escalation's status. Once the disk is freed, running the
+story again is not refused for nothing having changed, and re-enters the
+stage it stopped at; where the stop could not commit the work the run left,
+that work is named and the resume is refused until it is committed, as for
+any escalated run whose tree holds uncommitted work.
+
+A run recorded as running whose process died — killed, or the machine
+restarted — is resumed only over a committed tree: where it left changes
+uncommitted outside the harness's own record directories, they are named and
+the run is refused until what it should start from is committed and the rest
+discarded. A run holds a lock for its story for as long as its process
+lives, so a second l5-run of a story still going, from this working tree or any
+other of the repository, is refused; once that process has exited, however it
+exited, the story runs. While the run goes, the machine is held from idle sleep
+(caffeinate on macOS, systemd-inhibit on Linux); a closed lid still sleeps it,
+and where nothing can hold it the run says so once and carries on.
+
 --base declares what a new story branch is cut from. Unstated, it is the
 repository's own default branch, and the coordinator refuses a run that
 would cut the branch from somewhere else. --stage and --base apply to
@@ -129,6 +151,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import brief_key  # noqa: E402
 import harness_config  # noqa: E402
+import keep_awake  # noqa: E402
 import plan_approval  # noqa: E402
 import plan_run_offer  # noqa: E402
 import story_coordinator  # noqa: E402
@@ -205,13 +228,14 @@ def main() -> int:
     )
     if not approval.go_on:
         return approval.status
-    return story_coordinator.run_story(
-        story_id,
-        HARNESS_ROOT,
-        target_root,
-        start_stage=options["--stage"],
-        base=options["--base"],
-    )
+    with keep_awake.held_awake(PROCESS):
+        return story_coordinator.run_story(
+            story_id,
+            HARNESS_ROOT,
+            target_root,
+            start_stage=options["--stage"],
+            base=options["--base"],
+        )
 
 
 if __name__ == "__main__":

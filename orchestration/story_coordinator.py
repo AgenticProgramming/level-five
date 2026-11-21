@@ -50,11 +50,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import agent_runner
+import atomic_write
+import exclusive_lock
 import brief_key
 import context_assembler
 import git_remote
@@ -225,6 +228,21 @@ class RunState:
     #: Defaulted, so a state file written before it existed loads as carrying
     #: none and resumes exactly as it always did.
     unrun_check: dict = field(default_factory=dict)
+    #: Whether this run stopped on an operating-system error from its first
+    #: write onward: something it had to write could not be written — a full
+    #: disk, most often — or any other OSError the run met, such as an agent
+    #: executable that could not be started; and whether a completion ended
+    #: escalated because a write before its commit failed or git refused the
+    #: commit. Recorded by the stop at run_story's boundary and by the
+    #: completion so the unchanged-since-escalation guard's call site exempts
+    #: the resume: what clears such a stop — freeing the disk, putting the
+    #: executable back — changes nothing the guard compares, and the resume is
+    #: exactly what the stop exists to allow. A completion stopped by a defect
+    #: in the harness's own code is not recorded here. Read off this record and
+    #: never off the reason's text, and cleared where a resume re-enters the
+    #: recorded stage. Defaulted, so an older state file loads as carrying no
+    #: such stop.
+    stopped_on_failed_write: bool = False
 
 
 @dataclass(frozen=True)
@@ -1228,10 +1246,115 @@ def _state_path(run_dir: Path) -> Path:
     return run_dir / "state.json"
 
 
-def save_state(run_dir: Path, state: RunState) -> None:
-    _state_path(run_dir).write_text(
-        json.dumps(asdict(state), indent=2) + "\n", encoding="utf-8"
+#: Marks an OSError composed by `failed_write`, so a failure already naming
+#: its operation and path is not wrapped a second time on its way out, and so
+#: the stop at run_story's boundary can tell a write the run could not make
+#: from any other operating-system error. The agent runner marks a failed
+#: write to the run log the same way, which is why the mark is its constant.
+_NAMED_FAILURE = agent_runner.WRITE_FAILURE_MARK
+
+
+def failed_write(operation: str, path, error: BaseException) -> OSError:
+    """An OSError naming the operation, the path it was made on and the error.
+
+    A failed `write()` carries no file name, so a disk that fills partway
+    through a record would otherwise reach the developer as an error naming
+    nothing. Every write the run makes goes through one of the helpers below,
+    which raise this in place of what they met; the stop at run_story's
+    boundary puts its words in the escalation's reason. A failure already
+    composed here is returned unchanged.
+    """
+    if getattr(error, _NAMED_FAILURE, False):
+        return error  # type: ignore[return-value]
+    words = (
+        error.strerror if isinstance(error, OSError) and error.strerror
+        else str(error) or type(error).__name__
     )
+    failure = OSError(f"could not {operation} {path}: {words}")
+    failure.errno = getattr(error, "errno", None)
+    setattr(failure, _NAMED_FAILURE, True)
+    return failure
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Write a file of the run whole, through a temporary replaced into place.
+
+    A reader finds the previous version or the new one and never part of
+    either; a failure is raised naming the file.
+    """
+    try:
+        atomic_write.write_text(path, text)
+    except OSError as error:
+        raise failed_write("write", path, error) from error
+
+
+def _append_text(path: Path, text: str) -> None:
+    """Append to a log a later run reads, leaving it as it was on failure."""
+    try:
+        atomic_write.append_text(path, text)
+    except OSError as error:
+        raise failed_write("append to", path, error) from error
+
+
+def _copy_into_run(source: Path, destination: Path) -> None:
+    """Copy a file into the run directory whole, naming the destination where it fails.
+
+    Through `atomic_write.copy_file`, the harness's one whole-file write, so a
+    copy the disk cuts off partway leaves the destination as it was, or absent
+    where there was none, and never part of the file.
+    """
+    try:
+        atomic_write.copy_file(source, destination)
+    except OSError as error:
+        raise failed_write(f"copy {source} to", destination, error) from error
+
+
+def _copy_file(source: Path, destination: Path) -> None:
+    """Copy a file into a working tree, naming the destination where it fails.
+
+    For a file restored in the tree or carried into a clone, which no reader
+    of a run directory reads; a copy into the run directory goes through
+    `_copy_into_run` instead.
+    """
+    try:
+        shutil.copy2(source, destination)
+    except OSError as error:
+        raise failed_write(f"copy {source} to", destination, error) from error
+
+
+def _remove_file(path: Path) -> None:
+    """Remove a file of the run where it exists, naming it where that fails."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as error:
+        raise failed_write("remove", path, error) from error
+
+
+def _move_path(source: Path, destination: Path) -> None:
+    """Move a path within the run, naming the destination where it fails."""
+    try:
+        shutil.move(str(source), str(destination))
+    except OSError as error:
+        raise failed_write(f"move {source} to", destination, error) from error
+
+
+def _make_directory(path: Path) -> None:
+    """Make a directory of the run and its parents, naming it where it fails."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise failed_write("make the directory", path, error) from error
+
+
+def save_state(run_dir: Path, state: RunState) -> None:
+    """Write the run's state whole, so a reader never finds half of it.
+
+    Through a temporary replaced into place, so a write cut off partway —
+    the disk filling, the process killed — leaves the previous state where
+    it was, and a failure is raised naming the file rather than as an error
+    that names nothing.
+    """
+    _write_text(_state_path(run_dir), json.dumps(asdict(state), indent=2) + "\n")
 
 
 def load_state(run_dir: Path) -> RunState | None:
@@ -1427,13 +1550,16 @@ COMPLETED_EXECUTION_STATUS = "completed"
 
 #: The recorded run statuses `l5-run` continues when a developer runs the story
 #: again: an escalated run is re-entered and a paused one continued. Declared
-#: once, and read by `run_story`'s clean-tree check, which refuses a run or a
-#: resume of a run in these statuses over uncommitted work, and by
-#: `story_picker`, which offers exactly the stories in these statuses beside
-#: the ones waiting for approval or approved and not yet run. The resume
-#: decision itself spells the statuses it branches on and does not read this.
-#: A run recorded as running is continued too after a crash, but nothing local
-#: tells it from a run still going, so it is not offered from a list.
+#: once, and read by `run_story`'s clean-tree check, which refuses a resume of
+#: a run in these statuses over any uncommitted work, and by `story_picker`,
+#: which offers exactly the stories in these statuses beside the ones waiting
+#: for approval or approved and not yet run. The resume decision itself spells
+#: the statuses it branches on and does not read this. A run recorded as
+#: running is resumed too once its process has died — the run lock tells a run
+#: still going from a dead one, refusing a second run while the first holds
+#: it — and its resume meets the same clean-tree check, leaving out only the
+#: harness's record directories. It is not offered from the list, which reads
+#: no lock; telling the two apart there is other work.
 CONTINUED_RUN_STATUSES = ("escalated", "paused")
 
 #: The fixed operation names for the checks and the inspection. A stage's
@@ -2113,8 +2239,10 @@ def append_history_records(
     caller staging what it wrote stages exactly that rather than re-deriving
     a moment it cannot know.
 
-    Opened for appending and never for writing: a record already written is
-    never rewritten by an append, and the single point at which a log is
+    Opened for appending and never for writing, through the append that cuts
+    a log back to the length it had where the append fails, so a log a later
+    run reads is left as it was rather than ending in half a line: a record
+    already written is never rewritten by an append, and the single point at which a log is
     rewritten is `prune_history` below, invoked only by `l5-prune` on the
     default branch, which prints each file it dropped from. A run itself only
     reads and, at its end, reports what a set bound would drop.
@@ -2127,9 +2255,8 @@ def append_history_records(
             continue
         if segment is None:
             segment = harness_config.history_segment(history_directory, story_id)
-            segment.mkdir(parents=True, exist_ok=True)
-        with open(segment / log, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record) + "\n")
+            _make_directory(segment)
+        _append_text(segment / log, json.dumps(record) + "\n")
         written.append(segment / log)
     return tuple(written)
 
@@ -2505,10 +2632,14 @@ def append_event(
     History is evidence, never state. Nothing here is read back to make a
     routing decision; state.json remains the coordinator's only routing
     source.
+
+    events.log is appended to so that a failed append leaves it as it was, and
+    execution-history.json is rewritten whole through a temporary replaced into
+    place, so a reader finds either rendering as it was or with the new entry
+    and never half of either; a failure is raised naming the file.
     """
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-    with open(run_dir / "events.log", "a", encoding="utf-8") as log:
-        log.write(f"[{stamp}] {message}\n")
+    _append_text(run_dir / "events.log", f"[{stamp}] {message}\n")
 
     history = load_history(run_dir)
     entry: dict = {
@@ -2632,9 +2763,7 @@ def append_event(
     }
     entry.update({key: value for key, value in optional.items() if value is not None})
     history.append(entry)
-    _history_path(run_dir).write_text(
-        json.dumps(history, indent=2) + "\n", encoding="utf-8"
-    )
+    _write_text(_history_path(run_dir), json.dumps(history, indent=2) + "\n")
     _append_history_records(run_dir, entry, history)
 
     print(f"[{stamp}] {message}")
@@ -4161,14 +4290,14 @@ def archive_attempt(run_dir: Path, artifacts: list[str], attempt: int) -> list[s
     that exists inside the run directory, is copied exactly as before.
     """
     destination = attempt_dir(run_dir, attempt)
-    destination.mkdir(parents=True, exist_ok=True)
+    _make_directory(destination)
     archived = []
     for artifact in artifacts:
         source = run_dir / artifact
         if not source.is_file():
             continue
         archived_copy = destination / artifact
-        shutil.copy2(source, archived_copy)
+        _copy_into_run(source, archived_copy)
         archived.append(artifact)
         companion = _archive_companion_output(run_dir, archived_copy, destination)
         if companion is not None:
@@ -4205,9 +4334,9 @@ def _archive_companion_output(
     if not inside or not output.is_file():
         return None
     companion = destination / output.name
-    shutil.copy2(output, companion)
+    _copy_into_run(output, companion)
     record["output_path"] = str(companion)
-    archived_copy.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    _write_text(archived_copy, json.dumps(record, indent=2) + "\n")
     return output.name
 
 
@@ -4375,8 +4504,8 @@ def move_entry_artifacts(
         if not source.exists():
             continue
         target = destination / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(source), str(target))
+        _make_directory(target.parent)
+        _move_path(source, target)
         moved.append(name)
     return moved
 
@@ -4566,7 +4695,8 @@ def write_output_baseline(
     run_dir: Path, stage_name: str, signatures: dict[str, tuple]
 ) -> None:
     """Persist the snapshot the coordinator has just taken, for the stage to read."""
-    output_baseline_file(run_dir).write_text(
+    _write_text(
+        output_baseline_file(run_dir),
         json.dumps(
             {
                 "stage": stage_name,
@@ -4577,8 +4707,7 @@ def write_output_baseline(
             },
             indent=2,
         )
-        + "\n",
-        encoding="utf-8",
+        + "\n"
     )
 
 
@@ -4690,8 +4819,9 @@ def append_retry_record(
 
     records = load_retry_records(run_dir)
     records.append(entry)
-    _retry_record_file(run_dir).write_text(
-        json.dumps(records, indent=2) + "\n", encoding="utf-8"
+    _write_text(
+        _retry_record_file(run_dir),
+        json.dumps(records, indent=2) + "\n"
     )
     return entry
 
@@ -4735,8 +4865,9 @@ def append_cost_record(
     record["total_usd"] = sum(
         invocation["cost_usd"] for invocation in record["invocations"]
     )
-    _cost_record_file(run_dir).write_text(
-        json.dumps(record, indent=2) + "\n", encoding="utf-8"
+    _write_text(
+        _cost_record_file(run_dir),
+        json.dumps(record, indent=2) + "\n"
     )
     return record
 
@@ -5053,8 +5184,8 @@ def restore_from_baseline(
     for rel in paths:
         source, destination = baseline / rel, tree / rel
         if source.is_file():
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
+            _make_directory(destination.parent)
+            _copy_file(source, destination)
             restored.append(rel)
         else:
             if destination.is_file():
@@ -5072,8 +5203,8 @@ def _write_suite_output(destination: Path | None, output: str) -> str | None:
     """
     if destination is None:
         return None
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(output, encoding="utf-8")
+    _make_directory(destination.parent)
+    _write_text(destination, output)
     return str(destination)
 
 
@@ -5177,8 +5308,8 @@ def _build_clone(
         if not source.is_file():
             continue
         destination = clone / rel
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
+        _make_directory(destination.parent)
+        _copy_file(source, destination)
 
     if revert:
         if baseline is None or not baseline.is_dir():
@@ -5762,8 +5893,9 @@ def clean_clone_check(
         shutil.rmtree(scratch, ignore_errors=True)
     if result.ran:
         result = replace(result, duration_seconds=_measured(started))
-    (run_dir / artifact).write_text(
-        json.dumps(result.as_record(), indent=2) + "\n", encoding="utf-8"
+    _write_text(
+        run_dir / artifact,
+        json.dumps(result.as_record(), indent=2) + "\n"
     )
     return result
 
@@ -6098,11 +6230,13 @@ def suite_run_check(
         canonical_record.pop("output_path", None)
     else:
         canonical_record["output_path"] = canonical_output
-    (run_dir / artifact).write_text(
-        json.dumps(canonical_record, indent=2) + "\n", encoding="utf-8"
+    _write_text(
+        run_dir / artifact,
+        json.dumps(canonical_record, indent=2) + "\n"
     )
-    (run_dir / retained).write_text(
-        json.dumps(retained_record, indent=2) + "\n", encoding="utf-8"
+    _write_text(
+        run_dir / retained,
+        json.dumps(retained_record, indent=2) + "\n"
     )
     return decided
 
@@ -6170,6 +6304,45 @@ def stage_baseline_dir(run_dir: Path, baseline: str, stage_name: str) -> Path:
     not the question the revert check asks.
     """
     return run_dir / baseline / stage_name
+
+
+#: What a capture marker says the interrupted capture was: a first capture,
+#: which admits every governed file, or a re-capture, which admits only what
+#: another stage's record accounts for.
+_FIRST_CAPTURE, _RECAPTURING = "first capture", "re-capture"
+
+
+def capture_marker(run_dir: Path, baseline: str, stage_name: str) -> Path:
+    """The file marking a stage's baseline capture as still in progress.
+
+    Beside the stage's directory rather than inside it, so nothing reading the
+    baseline's files — the clone a check builds, the census — ever meets it.
+    """
+    return run_dir / baseline / f".{stage_name}.capturing"
+
+
+def _capture_begun(run_dir: Path, baseline: str, stage_name: str) -> bool:
+    """Mark a stage's baseline capture in progress; say whether it is a re-capture.
+
+    A marker left by a capture the run did not finish says what that capture
+    was, and the capture now beginning is taken on the same terms. With no
+    marker, an existing directory is a capture that finished, so this one is
+    a re-capture; no directory, and it is the first. The marker is written
+    before the directory is made, so a capture that could not even begin
+    leaves nothing to be mistaken for a finished one.
+    """
+    marker = capture_marker(run_dir, baseline, stage_name)
+    if marker.is_file():
+        recapture = marker.read_text(encoding="utf-8").strip() == _RECAPTURING
+    else:
+        recapture = stage_baseline_dir(run_dir, baseline, stage_name).exists()
+    _write_text(marker, (_RECAPTURING if recapture else _FIRST_CAPTURE) + "\n")
+    return recapture
+
+
+def _capture_ended(run_dir: Path, baseline: str, stage_name: str) -> None:
+    """Remove a stage's capture marker once the last copy is in place."""
+    _remove_file(capture_marker(run_dir, baseline, stage_name))
 
 
 def recorded_by_all_stages(run_dir: Path, stages: list[dict]) -> set[str]:
@@ -6271,13 +6444,25 @@ def capture_stage_baseline(
     answers "was a baseline taken" and its absence is a distinct, reportable
     condition rather than an empty capture.
 
+    A capture in progress is marked beside the directory, by a file
+    `capture_marker` names, written before the directory is made and removed
+    once the last copy is in place. A capture the disk stopped partway is
+    therefore not taken, when the run is resumed, for the baseline the stage
+    first found: the marker says whether that capture was a first one or a
+    re-capture, and the next capture is taken on the same terms, keeping every
+    file already copied whole (each copy goes through the harness's one
+    whole-file write, so none is part of a file) and adding the rest. A first
+    capture cut short is completed as a first capture, so the re-entered stage
+    is decided against everything the tree held before it first ran.
+
     It names no stage and no prefix: both come from the loaded workflow. The
     result is evidence — nothing routes on it, and it is not in state.json.
     """
     directory = stage_baseline_dir(run_dir, baseline, stage_name)
-    recapture = directory.exists()
-    directory.mkdir(parents=True, exist_ok=True)
+    recapture = _capture_begun(run_dir, baseline, stage_name)
+    _make_directory(directory)
     if not prefixes:
+        _capture_ended(run_dir, baseline, stage_name)
         return directory
     # One listing over every pathspec asked for, rather than one per pathspec
     # whose results are unioned. For a set of plain prefixes the two are the
@@ -6303,8 +6488,9 @@ def capture_stage_baseline(
             continue
         if recapture and rel not in accounted_for:
             continue
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
+        _make_directory(destination.parent)
+        _copy_into_run(source, destination)
+    _capture_ended(run_dir, baseline, stage_name)
     return directory
 
 
@@ -6523,12 +6709,12 @@ def capture_tree_signature(
                 else:
                     signature.pop(path, None)
             signature = dict(sorted(signature.items()))
-    destination.write_text(
+    _write_text(
+        destination,
         json.dumps(
             {"attempt": attempt, "entry": entry, "paths": signature}, indent=2
         )
-        + "\n",
-        encoding="utf-8",
+        + "\n"
     )
     return signature
 
@@ -7167,8 +7353,9 @@ def _record_revert_check(
     One writer, so the record the check leaves and the record a refusal
     rewrites with what it undid are the same serialization rather than two.
     """
-    (run_dir / artifact).write_text(
-        json.dumps(decided.as_record(), indent=2) + "\n", encoding="utf-8"
+    _write_text(
+        run_dir / artifact,
+        json.dumps(decided.as_record(), indent=2) + "\n"
     )
     return decided
 
@@ -7203,8 +7390,8 @@ def revert_refused_edits(
             if not source.is_file():
                 continue
             destination = run_dir / discarded / rel
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
+            _make_directory(destination.parent)
+            _copy_into_run(source, destination)
             kept.append(rel)
     restoration = restore_from_baseline(baseline, target_root, paths)
     return RevertedEdits(
@@ -7617,8 +7804,9 @@ def suite_census_check(
 
 
 def _record_census(run_dir: Path, artifact: str, decided: CensusResult) -> CensusResult:
-    (run_dir / artifact).write_text(
-        json.dumps(decided.as_record(), indent=2) + "\n", encoding="utf-8"
+    _write_text(
+        run_dir / artifact,
+        json.dumps(decided.as_record(), indent=2) + "\n"
     )
     return decided
 
@@ -8038,8 +8226,9 @@ def claim_support_check(
 def _record_claim_support(
     run_dir: Path, artifact: str, result: ClaimSupportResult
 ) -> ClaimSupportResult:
-    (run_dir / artifact).write_text(
-        json.dumps(result.as_record(), indent=2) + "\n", encoding="utf-8"
+    _write_text(
+        run_dir / artifact,
+        json.dumps(result.as_record(), indent=2) + "\n"
     )
     return result
 
@@ -8476,8 +8665,9 @@ def self_route(
     # none rather than that naming one does not apply.
     if artifacts:
         record["artifacts"] = list(artifacts)
-    (run_dir / self_route_result_file(name, attempt, state.self_route_count)).write_text(
-        json.dumps(record, indent=2) + "\n", encoding="utf-8"
+    _write_text(
+        run_dir / self_route_result_file(name, attempt, state.self_route_count),
+        json.dumps(record, indent=2) + "\n"
     )
     # The same rule the escalation reason follows: an unsplit stage's event
     # reads as it always did, and a split one says which budget it spent.
@@ -10918,7 +11108,7 @@ def _restore_paths(target_root: Path, checkpoint: str, paths) -> str:
                 if shown.returncode != 0:
                     return (f"{path} could not be read at the checkpoint: "
                             f"{shown.stderr.decode(errors='replace').strip()}")
-                destination.parent.mkdir(parents=True, exist_ok=True)
+                _make_directory(destination.parent)
                 destination.write_bytes(shown.stdout)
             elif destination.exists() or destination.is_symlink():
                 destination.unlink()
@@ -11048,8 +11238,9 @@ def _story_lines_of(entry) -> StoryLines:
 def _write_pass_record(run_dir: Path, declared: str, number: int,
                        record: dict) -> None:
     """Rewrite one repair pass record in place."""
-    (run_dir / repair_pass_result_file(declared, number)).write_text(
-        json.dumps(record, indent=2) + "\n", encoding="utf-8"
+    _write_text(
+        run_dir / repair_pass_result_file(declared, number),
+        json.dumps(record, indent=2) + "\n"
     )
 
 
@@ -11138,8 +11329,8 @@ def check_story_code_repairs(
             if source.is_file():
                 destination = kept / path
                 try:
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source, destination)
+                    _make_directory(destination.parent)
+                    _copy_into_run(source, destination)
                 except OSError as error:
                     append_event(
                         run_dir,
@@ -11535,11 +11726,12 @@ def sent_back_for_postponed(
 # regression — it would commit a tree no stage validated and silently drop a
 # real change no record happened to name.
 #
-# The guarantee has exactly one gap, and it is the pre-flight's one exclusion
-# rather than a looseness here: a resume of a *crashed* run is not held to a
-# clean tree, because nothing commits when a process dies and that working
-# tree holds the run's own unfinished work. So a resumed crashed run is the
-# one case where a terminal commit can stage more than the run produced.
+# The guarantee holds for every entry. A resume of a run whose process died is
+# held to a clean tree too: nothing commits when a process dies, so its tree
+# holds the run's unfinished work, and the pre-flight refuses the resume until
+# the developer has committed what it should start from and discarded the
+# rest. Only the harness's own record directories are left out of that
+# question, and no stage may write the history among them.
 #
 # The escalation ends in *two* commits, and the second one is not bookkeeping
 # for its own sake. Everything the escalation writes — state.json, both
@@ -12054,7 +12246,10 @@ def commit_escalated_work(
 
     Returns the commit, or "" when the escalated run left nothing to commit at
     all — an escalation with a clean tree records no commit, commits nothing
-    further, and is not an error. It establishes nothing about the tree it
+    further, and is not an error. A commit git refuses — a hook, a full disk,
+    an identity it cannot find — is not that: it raises `RefusedCommit`
+    carrying git's own words, so the caller reports the refusal rather than
+    reading it as a clean tree. It establishes nothing about the tree it
     commits, exactly as _complete does not: both stage whatever the working
     tree holds.
 
@@ -12063,9 +12258,14 @@ def commit_escalated_work(
     undo command named in the message names one revision and has to be right in
     both shapes.
     """
-    if not _git(target_root, "status", "--porcelain").stdout.strip():
+    status = _git(target_root, "status", "--porcelain")
+    if status.returncode != 0:
+        raise RefusedCommit(f"git status could not be read: {_git_words(status)}")
+    if not status.stdout.strip():
         return ""
     if run_dir is not None:
+        # Staged where the target tracks its run directory; git refuses the
+        # add of an ignored one, which is the ordinary case and no refusal.
         _git(target_root, "add", "-A", "--", str(run_dir))
     committed = _git(
         target_root,
@@ -12074,7 +12274,9 @@ def commit_escalated_work(
         "-m",
         message if message is not None else escalation_commit_message(state, reason),
     )
-    return _revision(target_root) if committed.returncode == 0 else ""
+    if committed.returncode != 0:
+        raise RefusedCommit(_git_words(committed))
+    return _revision(target_root)
 
 
 def commit_escalated_tree(
@@ -12090,16 +12292,21 @@ def commit_escalated_tree(
     carries the same message as the commit it sits on, because it is the same
     escalation: a reader scanning the branch should meet the escalation rather
     than a bookkeeping entry. `message` is that message, defaulted to the
-    escalation's own for the reason it is on `commit_escalated_work`.
+    escalation's own for the reason it is on `commit_escalated_work`. A commit
+    git refuses raises `RefusedCommit` with git's words, as there.
     """
-    _git(target_root, "add", "-A")
-    _git(
+    added = _git(target_root, "add", "-A")
+    if added.returncode != 0:
+        raise RefusedCommit(_git_words(added))
+    committed = _git(
         target_root,
         "commit",
         "--allow-empty",
         "-m",
         message if message is not None else escalation_commit_message(state, reason),
     )
+    if committed.returncode != 0:
+        raise RefusedCommit(_git_words(committed))
 
 
 def _readable_json(path: Path):
@@ -12195,6 +12402,11 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     where this stop committed nothing, it says first that the resume compares
     the branch against the last escalation commit the run made, and that a run
     none of whose stops has committed re-enters the stage.
+
+    Every other summary ends with the same split, and a stop recorded as
+    `stopped_on_failed_write` names its own kind of stop inside it too, since
+    the guard's call site exempts it on that record; an ordinary escalation's
+    summary names no further stop.
     """
     # The summary itself is left off the list it renders. It exists on a
     # re-escalation and not on a first one, and a report naming itself as
@@ -12302,11 +12514,18 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
             + _which_stops_resume_unchanged(UNRUN_STOP_RESUMES_UNCHANGED)
         )
         return "\n\n".join(blocks)
+    # A stop on a failed write is exempt from the guard at the same call site,
+    # read off its own record, so its summary names it inside the split too
+    # rather than leaving it under the sentence saying every other escalation
+    # is refused. Chosen from the record and never from the reason's text.
     blocks.append(
         f"`{resume_command(state.story_id)}` resumes this run at the stage it stopped "
         f"at ({state.current_stage}); `--stage <stage>` overrides that and "
         f"enters somewhere else. "
-        + _which_stops_resume_unchanged()
+        + _which_stops_resume_unchanged(
+            FAILED_WRITE_STOP_RESUMES_UNCHANGED
+            if state.stopped_on_failed_write else ""
+        )
     )
     return "\n\n".join(blocks)
 
@@ -12320,6 +12539,20 @@ UNRUN_STOP_RESUMES_UNCHANGED = (
     "So does a run stopped, as this one was, because a check after its stage "
     "could not run, since its resume runs that check again rather than the "
     "stage."
+)
+
+#: The sentence the summary of a stop recorded as `stopped_on_failed_write`
+#: puts between the two sentences `_which_stops_resume_unchanged` returns, so
+#: that a run stopped on a failed write, or a completion whose commit git
+#: refused, is named among the stops that resume with nothing changed and is
+#: not covered by the sentence saying every other escalation is refused.
+FAILED_WRITE_STOP_RESUMES_UNCHANGED = (
+    "So does a run stopped, as this one was, because the operating system "
+    "refused something it was doing, most often a write on a full disk, or "
+    "because git refused the commit that would have completed it, since what "
+    "clears that changes nothing the guard compares; where the stop could not "
+    "commit the work the run left, that work is committed first, as the "
+    "clean-tree check asks."
 )
 
 #: What the could-not-run form adds where this stop committed nothing: the
@@ -12342,15 +12575,20 @@ def _which_stops_resume_unchanged(also: str = "") -> str:
     the same thing about every other kind of stop that every other summary
     does. It is the split the guard's call site in `run_story` makes: a spent
     retry allowance, a spent self-route budget and a cost ceiling are exempt
-    because the resume restores what stopped them, and every other stop
-    carrying no record is refused while nothing has changed.
+    because the resume restores what stopped them; a stop recorded as a check
+    that could not run and a stop recorded as `stopped_on_failed_write` are
+    exempt, each read off its own record; and every other stop is refused
+    while nothing has changed.
 
-    Called with no argument it returns exactly those two sentences, which is
-    what every summary but the could-not-run form ends with. Given `also`, it
-    puts that sentence between the two, so a form naming one more kind of stop
-    that resumes with nothing changed names it before the sentence saying
-    every other escalation is refused; the could-not-run form passes
-    `UNRUN_STOP_RESUMES_UNCHANGED`.
+    Called with no argument it returns exactly its two sentences — the stops
+    that resume because the resume restores what stopped them, and every other
+    escalation refused — which is what an ordinary summary ends with. Given
+    `also`, it
+    puts that sentence between the two, so a summary naming one more kind of
+    stop that resumes with nothing changed names it before the sentence saying
+    every other escalation is refused: the could-not-run form passes
+    `UNRUN_STOP_RESUMES_UNCHANGED`, and the summary of a stop on a failed write
+    passes `FAILED_WRITE_STOP_RESUMES_UNCHANGED`.
     """
     resumes = (
         "A run stopped because its retries were spent, its self-route budget "
@@ -13113,6 +13351,46 @@ def _refuse_dirty_tree(target_root: Path, paths: list[str]) -> int:
     )
 
 
+def _refuse_dead_run_tree(target_root: Path, paths: list[str]) -> int:
+    """Refuse to resume a run whose process died over the work it left.
+
+    A run recorded as running with no process holding its lock is one whose
+    process ended without recording a stop, and the changes named are its
+    unfinished work and anything changed in the tree since. Resuming over them
+    would carry them into the run's commits unexamined, so the developer
+    decides which of them the resumed run starts from.
+    """
+    return refuse(
+        f"The run recorded in {target_root} as running is not running: its "
+        f"process died without recording a stop, and left these changes "
+        f"uncommitted — its unfinished work, and anything changed since:",
+        paths,
+        "Commit what the resumed run should start from and discard the rest, "
+        "then run the story again.",
+    )
+
+
+def _refuse_unknown_run_tree(
+    target_root: Path, paths: list[str], lock_problem: str
+) -> int:
+    """Refuse to resume a run recorded as running when its lock could not be taken.
+
+    The lock is what tells a run whose process died from one still going, and
+    where it could not be taken neither can be established, so the refusal
+    says that rather than calling the run dead, names every uncommitted path,
+    and says what clears it in either case.
+    """
+    return refuse(
+        f"The run recorded in {target_root} as running may still be going: its "
+        f"run lock could not be taken ({lock_problem}), so whether a run of it "
+        f"is still going cannot be told, and these changes are uncommitted:",
+        paths,
+        "If a run of this story is still going in another terminal, let it "
+        "finish or stop it. If its process died, commit what the resumed run "
+        "should start from and discard the rest. Then run the story again.",
+    )
+
+
 def _refuse_checkout(branch: str, problems: list[str]) -> int:
     """Refuse a run that cannot stand on its story branch.
 
@@ -13256,16 +13534,22 @@ def _commits_the_tree_it_ends_on(escalate):
         harness_root: Path,
         **event_fields,
     ) -> int:
+        recording = StopRecording("escalation")
         code = escalate(
             run_dir,
             state,
             reason,
             target_root=target_root,
             harness_root=harness_root,
+            recording=recording,
             **event_fields,
         )
         if state.escalation_commit:
-            commit_escalated_tree(target_root, state, reason)
+            recording.attempt(
+                "the escalation's commit of the work",
+                lambda: commit_escalated_tree(target_root, state, reason),
+            )
+        recording.report(run_dir)
         return code
 
     return escalate_and_commit
@@ -13280,9 +13564,18 @@ def _escalate(
     target_root: Path,
     harness_root: Path,
     keeps_unrun_check: bool = False,
+    recording: StopRecording | None = None,
     **event_fields,
 ) -> int:
     """End the run, recording the escalation in both renderings.
+
+    Every part of the recording is attempted, and none raises: a part that
+    fails — the state cannot be saved, the event cannot be appended, git
+    refuses a commit, the summary cannot be written — is named in `recording`
+    with its cause and the next part is attempted, and the wrapper above
+    reports them all on stderr and in events.log where that is writable. A
+    commit git refuses is reported in git's words; a commit not made because
+    nothing was uncommitted is not an error.
 
     A run that failed must be as reconstructable as one that passed, so the
     history ends with this entry. Callers forward whatever structured fields
@@ -13304,30 +13597,45 @@ def _escalate(
     is not that check failing to run again, and the record it would otherwise
     carry would send the next resume past the check that actually stopped it.
     """
-    state.harness_revision = _revision(harness_root)
+    part = (recording or StopRecording("escalation")).attempt
+    state.harness_revision = part(
+        "the harness revision",
+        lambda: _revision(harness_root),
+        default=state.harness_revision,
+    )
     if not keeps_unrun_check:
         state.unrun_check = {}
     state.status = "escalated"
-    save_state(run_dir, state)
+    part("state.json", lambda: save_state(run_dir, state))
     # What the startup read counted past the retention bound, said before the
     # escalation's own entry so the history still ends with that entry, and
     # before the commit below so the note is inside it, as every record this
     # path writes is; nothing when nothing was counted.
-    _report_history_past_bound(run_dir)
-    append_event(
-        run_dir,
-        f"escalated: {reason}",
-        kind="escalated",
-        stage=state.current_stage or None,
-        **event_fields,
+    part("the retention note", lambda: _report_history_past_bound(run_dir))
+    part(
+        "the escalated event",
+        lambda: append_event(
+            run_dir,
+            f"escalated: {reason}",
+            kind="escalated",
+            stage=state.current_stage or None,
+            **event_fields,
+        ),
     )
-    state.escalation_commit = commit_escalated_work(
-        target_root, state, reason, run_dir=run_dir
+    state.escalation_commit = part(
+        "the escalation's commit of its record",
+        lambda: commit_escalated_work(target_root, state, reason, run_dir=run_dir),
+        default="",
     )
     if state.escalation_commit:
-        save_state(run_dir, state)
-    summary = escalation_summary(run_dir, state, reason)
-    (run_dir / "escalation-summary.md").write_text(summary, encoding="utf-8")
+        part("state.json", lambda: save_state(run_dir, state))
+    part(
+        "escalation-summary.md",
+        lambda: _write_text(
+            run_dir / "escalation-summary.md",
+            escalation_summary(run_dir, state, reason),
+        ),
+    )
     return 2
 
 
@@ -13466,21 +13774,41 @@ def _pause(
     `pause_commit_subject`. The commit's sha is not recorded, because
     `state.json` gains no field for a pause: the status is the whole of it,
     and which kind of pause it was is not stored there either.
+
+    Every part of that recording is attempted and none raises: a part that
+    fails is reported with its cause on stderr and in events.log where that is
+    writable, and a commit git refuses is reported in git's own words.
     """
+    recording = StopRecording("pause")
+    part = recording.attempt
     state.status = "paused"
-    save_state(run_dir, state)
+    part("state.json", lambda: save_state(run_dir, state))
     if login is not None:
-        _login_paused(
-            run_dir, state.story_id, state.current_stage, login, reason
+        part(
+            "the pause event",
+            lambda: _login_paused(
+                run_dir, state.story_id, state.current_stage, login, reason
+            ),
         )
     else:
-        _capacity_paused(run_dir, state.current_stage, capacity, reason)
+        part(
+            "the pause event",
+            lambda: _capacity_paused(run_dir, state.current_stage, capacity, reason),
+        )
     message = pause_commit_message(state, reason, login)
-    committed = commit_escalated_work(
-        target_root, state, reason, run_dir=run_dir, message=message
+    committed = part(
+        "the pause's commit of its record",
+        lambda: commit_escalated_work(
+            target_root, state, reason, run_dir=run_dir, message=message
+        ),
+        default="",
     )
     if committed:
-        commit_escalated_tree(target_root, state, reason, message=message)
+        part(
+            "the pause's commit of the work",
+            lambda: commit_escalated_tree(target_root, state, reason, message=message),
+        )
+    recording.report(run_dir)
 
 
 def _resumed(run_dir: Path, state: RunState, *, note: str = "") -> None:
@@ -14152,13 +14480,193 @@ def removed_tests_section(run_dir: Path) -> str:
         )
 
 
+class _UnrecordedCompletion(Exception):
+    """A completion whose record or commit could not be made, saying which.
+
+    `failed_write` is whether what stopped it was a write that failed or a
+    commit git refused — which freeing the disk or putting git right clears,
+    so the resume is exempt from the unchanged-since-escalation guard — rather
+    than a defect in the harness's own code, which would only be met again.
+    """
+
+    def __init__(self, reason: str, *, failed_write: bool):
+        super().__init__(reason)
+        self.failed_write = failed_write
+
+
+#: Where state.json is kept, as it stood before a completion began, while the
+#: completion records itself: in the repository's common git directory beside
+#: the run lock, where no commit can carry it and no reader of the run
+#: directory meets it.
+STATE_BEFORE_COMPLETION_TEMPLATE = "l5-run-{story_id}.state-before-completion"
+
+
+def _state_before_completion_places(run_dir: Path, target_root: Path,
+                                    story_id: str) -> list[Path]:
+    """Where the state kept through a completion may be, in the order tried.
+
+    The common git directory first. A hard link cannot cross filesystems, so
+    where that directory is on another one — or there is none — the run
+    directory itself, which is on the state file's filesystem by definition.
+    """
+    common, _ = worktrees.common_git_dir(target_root)
+    places = []
+    if common is not None:
+        places.append(common / STATE_BEFORE_COMPLETION_TEMPLATE.format(story_id=story_id))
+    places.append(run_dir / f".{_state_path(run_dir).name}.before-completion")
+    return places
+
+
+def _keep_state_before_completion(run_dir: Path, target_root: Path,
+                                  story_id: str) -> tuple[Path | None, str]:
+    """Keep state.json as it stands under a second name; the name, or why not."""
+    state_file = _state_path(run_dir)
+    if not state_file.is_file():
+        return None, f"there was no {state_file} to keep"
+    problems = []
+    for place in _state_before_completion_places(run_dir, target_root, story_id):
+        try:
+            return atomic_write.keep_previous(state_file, place), ""
+        except OSError as error:
+            problems.append(f"{place}: {error}")
+    return None, "; ".join(problems)
+
+
+def _put_back_state_before_completion(kept: Path | None, not_kept: str,
+                                      run_dir: Path) -> str:
+    """Put state.json back as it was before the completion; '' or why it could not be.
+
+    Never raises: what could not be done is said, and the escalation that
+    follows is still attempted.
+    """
+    if kept is None:
+        return (
+            f"state.json could not be kept as it was before the completion "
+            f"({not_kept}), so it could not be put back"
+        )
+    try:
+        atomic_write.put_back(kept, _state_path(run_dir))
+    except OSError as error:
+        return (
+            f"state.json could not be put back as it was before the completion "
+            f"from {kept}: {error}"
+        )
+    return ""
+
+
+def _drop_state_before_completion(run_dir: Path, target_root: Path,
+                                  story_id: str) -> None:
+    """Remove the state kept through a completion, wherever it was kept.
+
+    Best effort: a name left behind is replaced by the next completion's keep
+    and read by nothing.
+    """
+    for place in _state_before_completion_places(run_dir, target_root, story_id):
+        try:
+            place.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _escalates_a_completion_it_cannot_record(complete):
+    """End a completion that could not be recorded as an escalation instead.
+
+    A completion records itself and then commits, and the commit is how a
+    finished run is recognised. Where a write before that commit fails, or git
+    refuses the commit, the run has not finished in any sense a later run can
+    read, so it ends escalated at the stage it finished, with a reason saying
+    which, and the stop is recorded on the state as a write failure so running
+    the story again re-enters that stage rather than being refused for nothing
+    having changed. A part of the record that met a defect in the harness's
+    own code ends the completion escalated the same way, its traceback already
+    printed, but is not recorded as a write failure: nothing outside the
+    harness clears it, so a resume with nothing changed is refused as any
+    ordinary escalation's is. A failure after the completion commit was made
+    is not this wrapper's: the run is finished, and the failure goes on to
+    run_story's boundary as any other would.
+
+    The completion's first write is its state, recorded as completed, so that
+    the commit carries it. On a disk that stays full the escalation cannot
+    write its own state over that, and a completed status left by a
+    completion that never committed would have the next run refuse the story
+    as finished. So before the completion begins, state.json is kept under a
+    second name (`atomic_write.keep_previous`), and where the completion does
+    not commit it is put back (`atomic_write.put_back`) before the escalation
+    writes: both need no space. The escalation's own state then lands over it
+    where it can be written, and where it cannot, state.json holds byte for
+    byte what it held before the completion began — the run recorded as
+    running at the stage it finished, which the next run resumes as a run
+    whose process stopped without recording it, once what the run left
+    uncommitted is committed. On each of those paths stderr then says what
+    state.json records, read rather than assumed. An error of any other kind
+    that escapes the completion before its commit has the kept state put back
+    too, and is then raised with its traceback, with nothing printed about
+    the state; the next run resumes it as a run whose process died.
+    """
+
+    @functools.wraps(complete)
+    def complete_or_escalate(run_dir, state, story, target_root, **kwargs):
+        finished_stage = state.current_stage
+        head_before = _revision(target_root)
+
+        def committed() -> bool:
+            return bool(head_before) and _revision(target_root) != head_before
+
+        kept, not_kept = _keep_state_before_completion(
+            run_dir, target_root, state.story_id)
+        try:
+            try:
+                return complete(run_dir, state, story, target_root, **kwargs)
+            except _UnrecordedCompletion as stopped:
+                reason = str(stopped)
+                on_a_failed_write = stopped.failed_write
+            except OSError as error:
+                if committed():
+                    raise
+                reason = (
+                    f"the completion could not be recorded before its commit, "
+                    f"so the run did not complete: {error}"
+                )
+                on_a_failed_write = True
+            except BaseException:
+                if not committed():
+                    _put_back_state_before_completion(kept, not_kept, run_dir)
+                raise
+            put_back = _put_back_state_before_completion(kept, not_kept, run_dir)
+            state.current_stage = finished_stage
+            state.stopped_on_failed_write = on_a_failed_write
+            code = _escalate(
+                run_dir, state, reason,
+                target_root=target_root, harness_root=kwargs.get("harness_root"),
+            )
+            if put_back:
+                print(f"l5-run: {put_back}", file=sys.stderr)
+            print(f"l5-run: {_what_the_state_file_records(run_dir)}.", file=sys.stderr)
+            return code
+        finally:
+            _drop_state_before_completion(run_dir, target_root, state.story_id)
+
+    return complete_or_escalate
+
+
+@_escalates_a_completion_it_cannot_record
 def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
               *, config: dict | None = None,
               harness_root: Path | None = None,
               stages: list[dict] | None = None) -> int:
+    # Every part of the completion's record up to its commit is attempted and
+    # none raises: a part that fails is named with its cause, reported, and
+    # the completion is not committed — the wrapper above ends the run
+    # escalated at the stage it finished instead. The state is written as
+    # completed first, so the commit carries it; the wrapper kept state.json
+    # as it stood before this write, and puts that back where the completion
+    # does not commit, so a completed status never outlives a completion that
+    # did not commit, even where the escalation cannot write its own state.
+    recording = StopRecording("completion")
+    part = recording.attempt
     state.status = "completed"
     state.current_stage = ""
-    save_state(run_dir, state)
+    part("state.json", lambda: save_state(run_dir, state))
     # The schema marks title required and the run cannot reach here without
     # having passed validation, so a missing title is a loud failure rather
     # than a silently empty report.
@@ -14243,7 +14751,7 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
         f"{branch_report}"
         f"## Next Step\n{next_step}\n"
     )
-    (run_dir / "completion-report.md").write_text(report, encoding="utf-8")
+    part("completion-report.md", lambda: _write_text(run_dir / "completion-report.md", report))
     _git(target_root, "add", "-A")
     # The staging question is asked about the *work* and answered before
     # anything is appended, then held. Appending first and looking at the index
@@ -14272,14 +14780,17 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # The end-of-run note about records past the retention bound goes first,
     # for the same reason and so the completion entry stays the last thing the
     # history says; it appends nothing when the startup read counted nothing.
-    _report_history_past_bound(run_dir)
+    part("the retention note", lambda: _report_history_past_bound(run_dir))
     # Beside it, and for the same reason, the line saying the item-update
     # command moved under the run. It was appended after the completion commit
     # until story-226, which left a target that tracks its run directory with
     # that one line uncommitted; written here it is inside the commit with
     # everything else. Its content and the condition that writes it are
     # unchanged, and it appends nothing where the command did not move.
-    _report_moved_item_command(run_dir, config or {}, target_root)
+    part(
+        "the moved-command note",
+        lambda: _report_moved_item_command(run_dir, config or {}, target_root),
+    )
     # And, where the account could not be derived, why — where the rest of the
     # inspection machinery reports its failures. The report already says it,
     # and this is what a reader of the run's own record meets; it goes before
@@ -14294,11 +14805,14 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
         # A note, which is append_event's default kind: one kind is spelled
         # in one function, and `note` is already run_story's to spell — the
         # same reason the end-of-run note above names no kind either.
-        append_event(
-            run_dir,
-            f"the account of what became of this run's findings could not be "
-            f"derived: {account.problem}; the completion report says so in "
-            f"place of the account",
+        part(
+            "the note that the account could not be derived",
+            lambda: append_event(
+                run_dir,
+                f"the account of what became of this run's findings could not "
+                f"be derived: {account.problem}; the completion report says so "
+                f"in place of the account",
+            ),
         )
     # What each verification made of every finding the run left, kept in the
     # judgement log the cross-run history declares — the run directory that
@@ -14312,6 +14826,14 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     story_inspection.keep_judgements(
         run_dir, stages or [], target_root=target_root, config=config
     )
+    if recording.failures:
+        recording.report(run_dir)
+        raise _UnrecordedCompletion(
+            "the completion could not be recorded before its commit, so the run "
+            "did not complete: " + "; ".join(recording.failures),
+            failed_write=not recording.defect,
+        )
+    head_before = _revision(target_root)
     append_event(
         run_dir,
         f"story completed on branch {state.branch}",
@@ -14341,14 +14863,39 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # its position or by counting — because rewriting anyone else's commit,
     # including another story's escalation, is not this run's to do.
     if stages_left_work:
-        _git(target_root, "commit", "--allow-empty", "-m",
-             completion_commit_message(state, title))
+        committed = _git(target_root, "commit", "--allow-empty", "-m",
+                         completion_commit_message(state, title))
     elif _head_escalated(target_root) == state.story_id:
-        _git(target_root, "commit", "--amend", "--allow-empty", "-m",
-             completion_commit_message(state, title, amended=True))
+        committed = _git(target_root, "commit", "--amend", "--allow-empty", "-m",
+                         completion_commit_message(state, title, amended=True))
     else:
-        _git(target_root, "commit", "--allow-empty", "-m",
-             completion_commit_message(state, title))
+        committed = _git(target_root, "commit", "--allow-empty", "-m",
+                         completion_commit_message(state, title))
+    # A commit git refused leaves HEAD where it stood, and a run whose
+    # completion commit was not made has not finished in the sense a later run
+    # reads — `completion_commits` finds nothing — so it ends escalated at the
+    # stage it finished rather than recording itself completed. Where HEAD
+    # could not be read before the commit, nothing is established either way
+    # and the completion stands. Whether the commit was made is decided by
+    # HEAD; why it was not is what git said, recorded in git's words as a
+    # refused escalation or pause commit is.
+    if head_before and _revision(target_root) == head_before:
+        refused = (
+            f"git refused the completion commit on {state.branch}: "
+            f"{_git_words(committed)}"
+            if committed.returncode != 0
+            else f"git did not make the completion commit on {state.branch}"
+        )
+        raise _UnrecordedCompletion(
+            f"{refused}; HEAD is still {head_before[:12]}, so the run did not "
+            f"complete",
+            failed_write=True,
+        )
+    # The commit is made, so the completed state stands and the state kept
+    # in case it had to be put back is no longer needed. Dropped here rather
+    # than only when the wrapper returns, so a copy the run directory had to
+    # hold is gone before the record commits below look at that directory.
+    _drop_state_before_completion(run_dir, target_root, state.story_id)
     # The post-story inspection, between the completion commit above and the
     # sweep below, and both halves of that position are load-bearing. It is
     # below the commit so that a slow inspection cannot delay the durability of
@@ -14721,12 +15268,12 @@ def _record_push_account(
             file=sys.stderr,
         )
     try:
-        (run_dir / "completion-report.md").write_text(
+        _write_text(
+            run_dir / "completion-report.md",
             report.replace(
                 branch_report, branch_section(remote, state.branch, account),
                 1,
-            ),
-            encoding="utf-8",
+            )
         )
     except Exception as problem:  # noqa: BLE001 - reporting may not fail a completion
         print(
@@ -14935,7 +15482,279 @@ def _report_moved_item_command(
         pass
 
 
+# --------------------------------------------------------------------------
+# One run of a story at a time
+#
+# A run holds a lock for its story for as long as its process lives, in the
+# repository's common git directory, so every working tree of the repository
+# resolves the same file. A second l5-run of a story whose lock another process
+# holds is refused before it reads anything about the run's recorded state;
+# once that process has exited, however it exited, the lock is free. The lock
+# is the harness's one exclusive lock taken without waiting, the one the
+# planning lock is also taken through.
+# --------------------------------------------------------------------------
+
+#: The run lock's file name in the repository's common git directory.
+RUN_LOCK_TEMPLATE = "l5-run-{story_id}.lock"
+
+
+def take_run_lock(target_root: Path, story_id: str) -> exclusive_lock.ExclusiveLock:
+    """Take the run lock for `story_id` without waiting for it."""
+    name = f"the run lock for {story_id}"
+    common, problems = worktrees.common_git_dir(target_root)
+    if common is None:
+        return exclusive_lock.ExclusiveLock(
+            None,
+            problem=f"{name} could not be located: "
+            f"{'; '.join(problems) or 'git named no common directory'}",
+        )
+    return exclusive_lock.take(common / RUN_LOCK_TEMPLATE.format(story_id=story_id), name)
+
+
+def _refuse_run_still_going(story_id: str, problem: str) -> int:
+    """Refuse a run of a story another process is still running."""
+    return refuse(
+        f"A run of {story_id} is still going in another process:",
+        [problem],
+        "Let it finish, or stop it, then run the story again.",
+    )
+
+
+def _one_run_of_a_story_at_a_time(run):
+    """Hold the story's run lock for as long as `run` runs, and refuse if held.
+
+    Taken first thing, before any decision about a recorded state, and
+    released when the run returns however it returns. A lock that cannot be
+    taken for any reason other than another holder is said once on stderr and
+    the run proceeds, which is the pre-flight's existing bias of refusing only
+    for what it can establish. Why it could not be taken is kept for the length
+    of the run in `_run_lock_untaken`, so the pre-flight does not call a run
+    recorded as running dead on the strength of a lock it never held.
+    """
+
+    @functools.wraps(run)
+    def run_holding_the_lock(story_id, harness_root, target_root, *args, **kwargs):
+        lock = take_run_lock(Path(target_root), story_id)
+        if lock.held_elsewhere:
+            return _refuse_run_still_going(story_id, lock.problem)
+        if lock.problem:
+            print(
+                f"l5-run: {lock.problem}; the run proceeds without it, so "
+                f"nothing here refuses a second run of {story_id} beside it.",
+                file=sys.stderr,
+            )
+        _run_lock_untaken["problem"] = lock.problem
+        try:
+            return run(story_id, harness_root, target_root, *args, **kwargs)
+        finally:
+            _run_lock_untaken.clear()
+            lock.release()
+
+    return run_holding_the_lock
+
+
+#: Why the run lock could not be taken, for the run now going, where it could
+#: not for a reason other than another holder; empty where it was taken. The
+#: pre-flight reads it so a run recorded as running is called dead only where
+#: the lock showed no process holds it. Set by the wrapper above for the
+#: length of the run and dropped however it ends.
+_run_lock_untaken: dict = {}
+
+
+# --------------------------------------------------------------------------
+# A run that cannot write stops the way every other stop does
+#
+# From the run's first write onward an OSError ends the run through the
+# escalation path rather than as a traceback: the reason names what the error
+# carries — for a write the run made, the operation, the path and the
+# operating system's words — and the stop is recorded on the state so a resume
+# once the disk is freed is not refused for nothing having changed. A reason
+# says the run could not write only where a write failed; any other OSError
+# is named in words that claim no write. Where the run has no state yet to
+# record, the terminal is told and the process exits with the escalation's
+# status. Any other error raised out of the run still raises with its
+# traceback, which is the account a defect in the harness needs. One raised
+# while a stop is being recorded is not allowed to raise — the stop's other
+# parts are still attempted — but its traceback is printed on stderr, and a
+# completion it ends escalated is not recorded as a stop on a failed write.
+# --------------------------------------------------------------------------
+
+#: The run registered with the boundary once its first write is made: its
+#: directory, its state once there is one, the tree it commits and the harness
+#: root. Set by run_story and dropped however run_story ends.
+_live_run: dict = {}
+
+#: What the stop's reason opens with, ahead of what the error carries, where
+#: the error names a write the run could not make.
+WRITE_FAILURE_REASON = "the run could not write, so it stopped"
+
+#: What the stop's reason opens with for any other operating-system error —
+#: an agent executable that could not be started, a file that could not be
+#: read — which says nothing about a write.
+OPERATION_FAILURE_REASON = (
+    "the operating system refused an operation the run needed, so it stopped"
+)
+
+
+def _register_live_run(**facts) -> None:
+    """Record what the boundary needs to stop this run, as it becomes known."""
+    _live_run.update(facts)
+
+
+@dataclass
+class StopRecording:
+    """Each part of recording a stop that could not be made, with its cause.
+
+    The escalation, the pause and the completion each attempt every part of
+    their recording through `attempt`, which never raises: a part that fails
+    is named here and the next part is attempted, so a full disk costs the
+    parts it touches and nothing else, and every failure is reported.
+
+    A part that fails with neither an OSError nor a refused commit has met a
+    defect in the harness's own code rather than a disk or git, and its
+    traceback is printed on stderr as it is met, because that is the account
+    needed to fix it; `defect` then says so, which is what keeps a completion
+    ended by it from being recorded as a stop on a failed write.
+    """
+
+    stop: str
+    failures: list[str] = field(default_factory=list)
+    defect: bool = False
+
+    def attempt(self, part: str, action, default=None):
+        try:
+            return action()
+        except RefusedCommit as refused:
+            self.failures.append(f"{part}: git refused the commit: {refused}")
+        except OSError as error:
+            self.failures.append(f"{part} could not be recorded: {error}")
+        except Exception as error:  # noqa: BLE001 - reported, never raised
+            self.defect = True
+            self.failures.append(f"{part} could not be recorded: {error}")
+            print(
+                f"l5: recording the {self.stop} met a defect in the harness at "
+                f"{part}; its traceback follows:",
+                file=sys.stderr,
+            )
+            traceback.print_exception(
+                type(error), error, error.__traceback__, file=sys.stderr
+            )
+        return default
+
+    def report(self, run_dir: Path) -> None:
+        """Say each failure on stderr, and in events.log where that is writable."""
+        if not self.failures:
+            return
+        for failure in self.failures:
+            print(f"l5: {self.stop} not fully recorded: {failure}", file=sys.stderr)
+        try:
+            append_event(
+                run_dir,
+                f"{self.stop} not fully recorded: " + "; ".join(self.failures),
+            )
+        except Exception as error:  # noqa: BLE001 - the terminal is the last place left
+            print(
+                f"l5: and events.log could not be written either: {error}",
+                file=sys.stderr,
+            )
+
+
+class RefusedCommit(Exception):
+    """A commit git refused, carrying git's own words."""
+
+    def __init__(self, words: str):
+        super().__init__(words)
+        #: What git said, as the refusal is reported.
+        self.words = words
+
+
+def _git_words(result: subprocess.CompletedProcess) -> str:
+    """What git said about a command that did not succeed."""
+    said = " ".join(
+        part.strip() for part in (result.stderr or "", result.stdout or "") if part.strip()
+    )
+    return said or f"git exited {result.returncode}"
+
+
+def _what_the_state_file_records(run_dir: Path) -> str:
+    """A sentence naming what state.json now says, read rather than assumed."""
+    try:
+        recorded = load_state(run_dir)
+    except Exception as error:  # noqa: BLE001 - said, not raised
+        return f"{_state_path(run_dir)} could not be read: {error}"
+    if recorded is None:
+        return f"there is no state file at {_state_path(run_dir)}"
+    stage = f" at stage {recorded.current_stage}" if recorded.current_stage else ""
+    return f"{_state_path(run_dir)} records the run as {recorded.status}{stage}"
+
+
+def stop_reason(error: OSError) -> str:
+    """The reason a stop on `error` records, opened by what kind of error it was.
+
+    A write the run could not make — one `failed_write` composed, or a write
+    to the run log the agent runner names — opens with
+    `WRITE_FAILURE_REASON`; any other OSError opens with
+    `OPERATION_FAILURE_REASON`, which claims no write. Decided from the mark
+    the error carries and never from its words.
+    """
+    opening = (
+        WRITE_FAILURE_REASON if getattr(error, _NAMED_FAILURE, False)
+        else OPERATION_FAILURE_REASON
+    )
+    return f"{opening}: {error}"
+
+
+def _stop_on_failed_write(error: OSError) -> int:
+    """End the run that met `error`, recording the stop where it can be."""
+    reason = stop_reason(error)
+    run_dir = _live_run.get("run_dir")
+    state = _live_run.get("state")
+    target_root = _live_run.get("target_root")
+    harness_root = _live_run.get("harness_root")
+    print(f"l5-run: {reason}", file=sys.stderr)
+    if state is None or run_dir is None:
+        print(
+            "l5-run: the run had no state to record the stop on, so nothing "
+            "but this terminal records it; "
+            + (_what_the_state_file_records(run_dir) if run_dir else "no run directory exists")
+            + ".",
+            file=sys.stderr,
+        )
+        return 2
+    state.stopped_on_failed_write = True
+    code = _escalate(
+        run_dir, state, reason, target_root=target_root, harness_root=harness_root
+    )
+    recorded = _what_the_state_file_records(run_dir)
+    print(f"l5-run: {recorded}.", file=sys.stderr)
+    return code
+
+
+def _stops_when_it_cannot_write(run):
+    """End the run through the escalation path on an OSError, from its first write.
+
+    Below run_story's pre-flight: an OSError raised before the run's first
+    write is the pre-flight's to report, and propagates as it always did.
+    """
+
+    @functools.wraps(run)
+    def run_and_stop(*args, **kwargs):
+        _live_run.clear()
+        try:
+            return run(*args, **kwargs)
+        except OSError as error:
+            if not _live_run.get("writing"):
+                raise
+            return _stop_on_failed_write(error)
+        finally:
+            _live_run.clear()
+
+    return run_and_stop
+
+
 @held_answers.for_the_run
+@_one_run_of_a_story_at_a_time
+@_stops_when_it_cannot_write
 def run_story(
     story_id: str,
     harness_root: Path,
@@ -14976,6 +15795,29 @@ def run_story(
     answer until it ends: `held_answers.for_the_run`, above, opens the holding
     as the run starts and drops it however the run ends — completed, refused,
     escalated, paused or raising. A resume is a new run and asks again.
+
+    A run holds its story's run lock for as long as it runs, taken by the
+    wrapper above before anything about the recorded state is read, so a second
+    run of a story still going is refused; a run recorded as running that finds
+    the lock free is one whose process died, and it is resumed only over a tree
+    holding nothing uncommitted outside the harness's record directories. Where
+    the lock could not be taken for a reason other than another holder, the run
+    proceeds without it, and the same tree is refused in words saying whether a
+    run of the story is still going cannot be told, rather than calling it dead.
+
+    From the run's first write onward an OSError ends the run through the
+    escalation path rather than as a traceback, through the wrapper that
+    `_register_live_run` tells what to record the stop on: the reason names
+    what the error carries — for a write the run could not make, the
+    operation, the path and the operating system's error, opened by words
+    saying the run could not write, and for any other OSError words that claim
+    no write — the stop is recorded on the state so the resume is not refused
+    for nothing having changed, and where the run has no state yet the terminal
+    is told and the escalation's status returned. Any other error raised out of
+    the run still raises with its traceback. One met while a stop or a
+    completion is being recorded does not raise — every other part of the
+    record is still attempted — but its traceback is printed on stderr, and a
+    completion it ends escalated is not recorded as a stop on a failed write.
     """
     config = harness_config.load_config(target_root)
 
@@ -15348,12 +16190,16 @@ def run_story(
     # tree it can account for. Which runs this applies to is decided by the
     # state the run is *starting from*, which is already loaded above for the
     # resume decision. No state is a fresh run; an escalated state is a resume
-    # of a run that left the tree clean when it escalated, so anything
-    # uncommitted now is the developer's own fix and committing it deliberately
-    # is what this check is for. A `running` state is the one exclusion, and it
-    # is not an exception to the rule so much as a different tree: nothing
-    # commits when a process dies, so that working tree holds the run's own
-    # unfinished work and refusing it would refuse the run its own state.
+    # of a run whose stop committed what it left or, where git refused that
+    # commit, reported the refusal and left the work uncommitted. So anything
+    # uncommitted now is the developer's own fix, the work a refused stop
+    # commit left, or both, and having it committed deliberately before the
+    # run goes on is what this check is for. A `running` state is asked too: the run lock
+    # taken before anything was read says no process is running it, so its
+    # process died, and nothing commits when a process dies — the tree holds
+    # its unfinished work and anything changed since, which the developer
+    # commits or discards before the resume, as every other entry requires.
+    # Only the harness's record directories are left out of that question.
     #
     # It sits above the run-directory creation and the branch checkout, so a
     # refusal leaves no run directory, no state.json, no log, no new branch,
@@ -15361,8 +16207,10 @@ def run_story(
     # or configuration key that skips it: a bypass on a correctness guard
     # becomes the default invocation.
     # A `paused` state joins `escalated` here on the same reasoning: a pause
-    # commits what the run left, so the tree it leaves is clean and anything
-    # uncommitted now is the developer's own. Leaving it out would have the
+    # commits what the run left or, where git refuses that commit, reports the
+    # refusal and leaves the work uncommitted, so anything uncommitted now is
+    # the developer's own, the work a refused pause commit left, or both.
+    # Leaving it out would have the
     # clean-tree check refuse the very resume the pause exists to allow.
     #
     # Read against the run root rather than against the invoked tree, because
@@ -15375,6 +16223,30 @@ def run_story(
         dirty = dirty_paths(run_root.path)
         if dirty:
             return _refuse_dirty_tree(run_root.path, dirty)
+    elif state.status != "completed":
+        # A run recorded as running whose process is gone — the run lock taken
+        # above says no process holds it — left whatever its stages had
+        # written uncommitted, because nothing commits when a process dies. A
+        # resume over that tree would carry on over work the harness cannot
+        # account for, so it is asked the same question every other entry is,
+        # leaving out only the harness's own record directories: no stage may
+        # write the history, and the run and log directories are the run's own
+        # record of itself.
+        #
+        # Where the lock could not be taken for a reason other than another
+        # holder, nothing establishes that no process holds the run, so the
+        # same tree is refused in words that say so rather than calling the
+        # run dead: its process may still be going in another terminal.
+        records = suite_pass.record_directories(run_root.path, config)
+        dirty = [
+            path for path in dirty_paths(run_root.path)
+            if not any(_inside(f"{record}/", path) for record in records)
+        ]
+        if dirty:
+            untaken = _run_lock_untaken.get("problem", "")
+            if untaken:
+                return _refuse_unknown_run_tree(run_root.path, dirty, untaken)
+            return _refuse_dead_run_tree(run_root.path, dirty)
 
     if state and state.status == "completed":
         # Name the branch as well as the run directory. resolve_run_root and
@@ -15433,6 +16305,7 @@ def run_story(
         if (
             state.status == "escalated"
             and not state.stopped_on_cost
+            and not state.stopped_on_failed_write
             and state.retry_count < rules["max_retries"]
             and not state.unrun_check
         ):
@@ -15476,6 +16349,11 @@ def run_story(
             # environment alone is what its resume needs and the guard cannot
             # see one. A re-run never reaches here; a re-entry of such a run —
             # one naming --stage, say — is exempted on the same terms.
+            #
+            # A run that stopped because something it had to write could not be
+            # written is exempted on those terms as well, read off the record
+            # the stop wrote on the state: freeing the disk changes nothing the
+            # guard compares, and the resume is what the stop exists to allow.
             evidence = unchanged_since_escalation(
                 state, story_text, run_root.path, harness_root, config
             )
@@ -15534,6 +16412,18 @@ def run_story(
     # either way: nothing here checks a branch out in the invoked tree unless
     # that tree was already standing on the story branch, in which case there is
     # nothing to create.
+    #
+    # From here on the run writes, so from here on an OSError ends it through
+    # the escalation path rather than as a traceback: the boundary around
+    # run_story is told what it needs to record the stop — the run directory,
+    # the tree the run commits, and the state once there is one.
+    _register_live_run(
+        writing=True,
+        run_dir=run_dir,
+        target_root=run_root.path,
+        harness_root=harness_root,
+        state=state,
+    )
     if run_root.create:
         # A base that does not resolve establishes nothing — the harness
         # guessed, or a target names a branch it does not have — and the branch
@@ -15590,8 +16480,8 @@ def run_story(
         # reports for a command that could not be run exactly as they are.
         link_configured_build_state(invoked_root, run_root.path, config)
 
-    run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "verification").mkdir(exist_ok=True)
+    _make_directory(run_dir)
+    _make_directory(run_dir / "verification")
     # Derived rather than spelled here, so this site and the inspection that
     # appends its detail to the same file — whichever of the two this run
     # makes — cannot disagree about which file that is.
@@ -15604,7 +16494,7 @@ def run_story(
     # makes of `.harness/logs/` — is simply not in a fresh worktree. Without
     # this the first stage's log append raises FileNotFoundError before any
     # agent is invoked.
-    log_path.parent.mkdir(parents=True, exist_ok=True)
+    _make_directory(log_path.parent)
 
     # The cross-run history, established once for the whole run rather than
     # handed to each append_event call: a keyword argument with a default can
@@ -15789,6 +16679,9 @@ def run_story(
         state.entry_cost_usd = 0.0
         stopped_on_cost = state.stopped_on_cost
         state.stopped_on_cost = False
+        # A stop on a failed write is exempt from the guard only for the resume
+        # it exists to allow; re-entering the recorded stage spends it.
+        state.stopped_on_failed_write = False
         # Record what this entry loaded. For a run resumed from a state file
         # written before the field existed this is the first time the run says
         # so; for every other resume it is the name the resume resolved from,
@@ -15857,6 +16750,7 @@ def run_story(
             # amended.
             workflow=workflow_name,
         )
+        _register_live_run(state=state)
         save_state(run_dir, state)
         # The first line on the console and the first line of events.log both
         # say which definition is executing as well as which story, because two
@@ -16303,8 +17197,9 @@ def run_story(
             # actually given — the evidence a re-run exists to build on. The try
             # suffix appears only when a self-route occurred; a first invocation
             # writes exactly the filename it has always written.
-            (run_dir / prompt_file(name, attempt, state.self_route_count)).write_text(
-                prompt, encoding="utf-8"
+            _write_text(
+                run_dir / prompt_file(name, attempt, state.self_route_count),
+                prompt
             )
 
         # What this stage's artifacts looked like before it ran. One snapshot,
@@ -17267,7 +18162,7 @@ def run_story(
             if not replaying:
                 state.verification_iterations += 1
                 archive = run_dir / "verification" / f"iteration-{state.verification_iterations}.json"
-                archive.write_text(json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
+                _write_text(archive, json.dumps(verdict, indent=2) + "\n")
             # Every finding the pre-stage inspection routed to this story, and
             # every finding the checking stage raised itself that the run
             # leaves, is accounted for below on every verdict of the attempt,
@@ -17756,13 +18651,13 @@ def run_story(
                         }
                         if repair_artifact and repairable:
                             record[DEFERRED_REPAIRABLE_FINDINGS] = repairable
-                        (
+                        _write_text(
                             run_dir
                             / correction_pass_result_file(
                                 correction_artifact, state.correction_pass_count
                             )
-                        ).write_text(
-                            json.dumps(record, indent=2) + "\n", encoding="utf-8"
+                        ,
+                            json.dumps(record, indent=2) + "\n",
                         )
                         # The passing verdict that routed this wrote no
                         # guidance, so none is in force for the verification
@@ -18072,13 +18967,13 @@ def run_story(
                         }
                         if story_code_entry is not None:
                             record[STORY_CODE] = story_code_entry
-                        (
+                        _write_text(
                             run_dir
                             / repair_pass_result_file(
                                 repair_artifact, state.repair_pass_count
                             )
-                        ).write_text(
-                            json.dumps(record, indent=2) + "\n", encoding="utf-8"
+                        ,
+                            json.dumps(record, indent=2) + "\n",
                         )
                         # Cleared for the reason the correction block clears
                         # it: the passing verdict that routed this wrote no
