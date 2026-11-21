@@ -126,7 +126,6 @@ import test_escalation_summary as summaries
 #: the retry ceiling.
 RULES = {
     "max_retries": 3,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 
@@ -159,7 +158,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="a-run-that-cannot-write-workflow",
 )
 
