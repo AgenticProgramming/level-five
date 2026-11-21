@@ -9,9 +9,11 @@ because a failed check, an escalation or the spending limit sent the run
 elsewhere — was still reported as made. A decline written by a later check of
 the same attempt was ignored, so a finding the last check said could not be
 fixed stayed recorded as fixed. A resumed run filed a copy of a defect the
-checking stage had raised before the interruption and fixed after it. And a
-finding lost only because the checking stage gave it no classification was
-reported as one somebody judged not worth filing.
+checking stage had raised before the interruption and fixed after it, and a
+fix the earlier stretch asked for and the resumed stretch made was still
+filed as never started. And a finding lost only because the checking stage
+gave it no classification was reported as one somebody judged not worth
+filing.
 
 This module drives whole runs under the fake runner down each of those paths,
 every case beside a control run that differs from it in the one thing the case
@@ -33,17 +35,25 @@ its report says. The subjects:
     escalated stretch whose last verdict asked for a fix it never started files
     the finding from that stretch on resume, with the ground saying so; a
     pass the run ceiling stops before its stage runs leaves its fix not
-    started; and a run resumed after that stop, which re-enters the stage it
-    refused with the pass routed there, still names the finding once — sent
-    to the backlog, as it is filed — and keys the entry that pass carries as
-    no finding of the checking stage's own, as does a run whose ceiling
-    stopped the stage after the one the pass entered;
+    started; a run resumed after that stop re-enters the stage it refused
+    with the pass carried into the new entry, because no verification judged
+    it, so the start is recorded against the accounting of the entry and
+    attempt that asked for it and the finding is named once, among the
+    findings repaired, and not filed, while the same run resumed past that
+    stage files it as never started; a retry the ceiling stopped before its
+    stage is started the same way by the resume that runs its stage, and its
+    note survives a resume that stops again before that stage; and the entry
+    a carried pass carries is keyed as no finding of the checking stage's
+    own, as it is in a run whose ceiling stopped the stage after the one the
+    pass entered;
   * **the completion line counts what the accounting event counted**, a fix
     never started in a clause of its own;
   * **a resumed run recognises the checking stage's own finding** by its key,
     whether the later stretch's checking stage raised it again or its
     inspection routed it under that slug, and neither files it nor names it as
-    sent on;
+    sent on; resumed at the stage of the pass the ceiling stopped, it starts
+    that pass's fix and names the finding repaired, while resumed past that
+    stage and left alone it files the finding with the not-started ground;
   * **the report's clause for a finding left without a classification**, which
     names it as left unfixed with nothing filed and never among the findings a
     verdict judged not worth filing;
@@ -63,7 +73,10 @@ shows the same reading can see the thing it says is absent:
     beside the control run differing in the one thing, where the same readers
     find the filing, the name or the move;
   * "no fix recorded as not started" beside the subject run whose record holds
-    one, read by the same readers;
+    one, read by the same readers — for a resumed run, the stopped entry's
+    own accounting read before the resume moved it;
+  * "the stage a resume entered past never ran" beside the same stop resumed
+    at that stage, whose first invocation is that stage;
   * "no record keys the carried entry's location" beside an artifact keying
     it in every such record, which the same reading reports, and beside the
     keying rule keying that entry by its location where the earlier
@@ -83,7 +96,7 @@ Nothing here reaches a model: the sibling module's guard on
 `agent_runner.run_agent` is installed for every test, and every stage runs
 through its fake runner. Every stage, category and artifact name is derived
 from the workflows the sibling modules build, extended here only by a run
-ceiling and a retry ceiling this module chooses. What cannot be tested is
+ceiling, a retry ceiling and one retry route this module chooses. What cannot be tested is
 whether a real verifier declines, leaves unnamed or names its own slug as it
 is told: that judgement is the verifier's, and the reviewer's.
 """
@@ -202,14 +215,20 @@ SPENT = 1.0
 
 
 def fresh(tmp_path: Path, name: str, *, ceiling: float | None = None,
-          max_retries: int | None = None) -> tuple[Path, Path]:
+          max_retries: int | None = None,
+          routes: dict | None = None) -> tuple[Path, Path]:
     """A target and a harness of their own for the sibling module's checking
     workflow, with a run ceiling and a retry ceiling of this module's choosing
-    where a case needs one, and nothing else changed — the templates and the
-    rules are story-219's."""
+    where a case needs one, and `routes` added to the judging stage's retry
+    routing where a case needs a retry entering somewhere else, and nothing
+    else changed — the templates and the rules are story-219's."""
     workflow = fixed.checking_workflow()
     if ceiling is not None:
         workflow["max_run_cost_usd"] = ceiling
+    if routes:
+        judging = next(stage for stage in workflow["stages"]
+                       if stage["name"] == JUDGING)
+        judging["on_failure"]["retry_routing"].update(routes)
     rules = dict(decided.RULES)
     if max_retries is not None:
         rules["max_retries"] = max_retries
@@ -238,19 +257,21 @@ class Spending(inspected.Runner):
 
 
 def drive(target: Path, harness: Path, tmp_path: Path, *, per_attempt,
-          verdicts, costs=None, name: str) -> inspected.Run:
+          verdicts, costs=None, name: str,
+          start_stage: str | None = None) -> inspected.Run:
     """One run whose inspection answers `per_attempt[n]` on its n-th
     invocation — the filed-once module's Inspector — and whose stages report
-    what `costs` says they spent. Installed in place of the guard the imported
-    autouse fixture put there, which restores the original when the test
-    ends."""
+    what `costs` says they spent, entered at `start_stage` where a resume
+    names one. Installed in place of the guard the imported autouse fixture
+    put there, which restores the original when the test ends."""
     journal = tmp_path / f"{name}.txt"
     inspector = filed_once.Drifting(target, journal, per_attempt)
     agent_runner.run_agent = inspector
     runner = Spending(target, journal, [copied(one) for one in verdicts],
                       costs=costs)
     code = story_coordinator.run_story(
-        STORY_ID, harness, target, runner, sleep=lambda _seconds: None)
+        STORY_ID, harness, target, runner, start_stage,
+        sleep=lambda _seconds: None)
     return inspected.Run(code, target, journal, inspector, runner)
 
 
@@ -741,6 +762,149 @@ def test_the_same_stretch_whose_retry_was_routed_is_not_filed(
     assert SLUG not in fixed.named(resumed, "backlog")
 
 
+#: The ceiling that stops the stage a retry enters: the first attempt spends
+#: two invocations' worth, so the retry its verdict routes is refused at its
+#: stage before the fix it carries is started.
+BEFORE_THE_RETRY = 2 * SPENT
+
+#: Where a resume of that stop enters, by the stage the retry was noted for:
+#: that stage, where no --stage is given, or the stage after it.
+RETRY_RESUMES = {"at the retry's stage": 0, "past the retry's stage": 1}
+
+
+def stopped_before_the_retry(tmp_path: Path, name: str, failing: dict, *,
+                             routes: dict | None = None):
+    """A stretch whose one verdict fails naming the routed finding and routes
+    its retry, and whose ceiling refuses the stage that retry enters, so the
+    stretch stops with the fix asked for and never started. Answers the
+    target, the harness and the stopped run."""
+    target, harness = fresh(tmp_path, name, ceiling=BEFORE_THE_RETRY,
+                            routes=routes)
+    stopped = drive(target, harness, tmp_path, per_attempt=[[FOUND]],
+                    verdicts=[failing], costs=STRETCH_COSTS, name=name)
+    assert stopped.code == 2
+    assert stopped.state["stopped_on_cost"] is True
+    assert stopped.state["retry_count"] == 1
+    assert stopped.runner.calls == list(inspected.STAGE_NAMES)
+    assert owed(inspected.accounting(stopped)) == [SLUG]
+    return target, harness, stopped
+
+
+def stage_after(stage: str, steps: int) -> str:
+    return inspected.STAGE_NAMES[inspected.STAGE_NAMES.index(stage) + steps]
+
+
+@pytest.mark.parametrize("where", sorted(RETRY_RESUMES))
+def test_a_retry_the_ceiling_stopped_before_its_stage_is_started_by_the_resume_that_runs_it(
+        tmp_path, filings, where):
+    """The stretch's failed verdict names the routed finding and its retry is
+    routed, but the ceiling refuses the stage the retry enters, so the fix is
+    noted and never started there. Resumed at that stage, the stage passes
+    the ceiling in the new entry and the start is recorded against the
+    accounting of the entry and attempt whose verdict asked for it — which
+    the resume moved into the earlier entry's directory — so the finding is
+    not filed and is named among the findings repaired within the run.
+    Resumed past that stage — the control, differing in where the resume
+    enters — the stage is never run again, the fix is never started, and the
+    finding is filed once with the not-started ground."""
+    name = where.replace(" ", "-").replace("'", "")
+    target, harness, stopped = stopped_before_the_retry(
+        tmp_path, name, inspected.failing_naming(FOUND))
+    stopped_at = stopped.state["current_stage"]
+    past = RETRY_RESUMES[where]
+    filed_once.ready_to_resume(stopped, f"MARKER-RESUMED {name}")
+    resumed = drive(target, harness, tmp_path, per_attempt=[[]],
+                    verdicts=[PASS], name=f"{name}-resumed",
+                    start_stage=stage_after(stopped_at, past) if past else None)
+    assert resumed.code == 0
+    assert resumed.state["status"] == "completed"
+    assert resumed.state["resume_count"] == 1
+    earlier = accounting_in(earlier_entry(resumed))
+    if past:
+        assert stopped_at not in resumed.runner.calls
+        assert owed(earlier) == [SLUG]
+        assert fixed.filed_once(filings, SLUG) == 1
+        assert fixed.named(resumed, "backlog") == {SLUG: NOT_STARTED_GROUND}
+        assert SLUG not in fixed.named(resumed, "repaired")
+    else:
+        assert resumed.runner.calls[0] == stopped_at
+        assert owed(earlier) == []
+        assert story_inspection.acted_on_slugs(
+            earlier_entry(resumed), ARTIFACT, 1) == (SLUG,)
+        assert fixed.filed_once(filings, SLUG) == 0
+        assert SLUG in fixed.named(resumed, "repaired")
+        assert SLUG not in fixed.named(resumed, "backlog")
+
+
+#: A route this module adds to the judging stage's table, entering the stage
+#: after the first, so a retry can be noted for a stage a resume can enter
+#: before.
+LATER_CATEGORY = "zzz-the-validation"
+LATER_ROUTES = {LATER_CATEGORY: {
+    "stage": VALIDATING,
+    "when": "the validation the story asked for is missing"}}
+
+
+@pytest.mark.parametrize("where", sorted(RETRY_RESUMES))
+def test_a_noted_fix_survives_a_resume_that_stops_again_before_its_stage(
+        tmp_path, filings, where):
+    """The stretch's failed verdict routes its retry to the stage after the
+    first, and the ceiling refuses that stage, so the fix is noted and never
+    started. The first resume enters before the noted stage with --stage,
+    and that entry's first stage spends the whole allowance, so the ceiling
+    refuses the noted stage again: the note is still on the state, naming
+    the stage and the entry whose verdict asked for it, and that entry's
+    accounting still records the fix as never started. The second resume
+    enters at the noted stage, which passes the ceiling, so the start is
+    recorded against the first entry's accounting and the finding is not
+    filed. The control enters the second resume past the noted stage, so the
+    fix is never started and the finding is filed with the not-started
+    ground."""
+    name = where.replace(" ", "-").replace("'", "")
+    failing = {**inspected.failing_naming(FOUND), "retry_target": LATER_CATEGORY}
+    target, harness, stopped = stopped_before_the_retry(
+        tmp_path, name, failing, routes=LATER_ROUTES)
+    noted_stage = stopped.state["current_stage"]
+    assert noted_stage == VALIDATING
+    first_entry = stopped.state["resume_count"]
+    note = stopped.state["fix_to_start"]
+    assert note[story_coordinator.FIX_STAGE] == noted_stage
+    assert note[story_coordinator.FIX_ENTRY] == first_entry
+
+    filed_once.ready_to_resume(stopped, f"MARKER-RESUMED {name} once")
+    again = drive(target, harness, tmp_path, per_attempt=[], verdicts=[],
+                  costs={WRITING: BEFORE_THE_RETRY}, name=f"{name}-once",
+                  start_stage=WRITING)
+    assert again.code == 2
+    assert again.state["stopped_on_cost"] is True
+    assert again.state["resume_count"] == first_entry + 1
+    assert again.runner.calls == [WRITING]
+    assert again.state["current_stage"] == noted_stage
+    assert again.state["fix_to_start"] == note
+    assert owed(accounting_in(earlier_entry(again))) == [SLUG]
+
+    past = RETRY_RESUMES[where]
+    filed_once.ready_to_resume(again, f"MARKER-RESUMED {name} twice")
+    resumed = drive(target, harness, tmp_path, per_attempt=[[]],
+                    verdicts=[PASS], name=f"{name}-twice",
+                    start_stage=stage_after(noted_stage, past) if past else None)
+    assert resumed.code == 0
+    assert resumed.state["status"] == "completed"
+    assert resumed.state["resume_count"] == first_entry + 2
+    earlier = accounting_in(earlier_entry(resumed))
+    if past:
+        assert noted_stage not in resumed.runner.calls
+        assert owed(earlier) == [SLUG]
+        assert fixed.filed_once(filings, SLUG) == 1
+        assert fixed.named(resumed, "backlog") == {SLUG: NOT_STARTED_GROUND}
+    else:
+        assert resumed.runner.calls[0] == noted_stage
+        assert owed(earlier) == []
+        assert fixed.filed_once(filings, SLUG) == 0
+        assert SLUG in fixed.named(resumed, "repaired")
+        assert SLUG not in fixed.named(resumed, "backlog")
+
+
 #: The pass the ceiling stops: only the judging stage reports spending, so the
 #: first verdict brings the run to one invocation's worth. A ceiling of one
 #: refuses the stage the pass would enter; a ceiling of two lets it through.
@@ -815,25 +979,29 @@ def test_a_run_resumed_after_the_ceiling_stopped_its_pass_names_the_finding_once
         tmp_path, filings, ceiling):
     """The run of the case above, resumed: the later stretch's inspection
     routes nothing and its verdict passes. A run the ceiling stopped re-enters
-    the stage it refused with the pass that was routed there, so the repair
-    entry naming the finding is in front of the later stretch's verdict; and
-    whatever the account decides became of the finding — repaired by that
-    pass, or sent on because the fix the earlier stretch asked for was never
-    started there — it names the finding once, as every finding is named.
-    The run the ceiling let through, resumed by nothing, is the control: the
-    same reading finds the finding named once there too.
+    the stage it refused, and the pass routed there carries into the resumed
+    entry, because no verification judged its work before the stop; so the
+    stage passes the ceiling with the pass live and the repair entry naming
+    the finding is in front of the later stretch's verdict. The run the
+    ceiling let through, resumed by nothing, is the control: the same reading
+    finds the finding named once there too.
 
-    What the account decides is the plan's: the earlier stretch never started
-    the fix, so the finding is filed from it with the not-started ground and
-    named among the findings sent to the backlog, and among the repaired
-    nowhere. The repair entry the resumed stretch's verdict meets names a slug
-    the earlier stretch routed, so it is keyed as no finding of the checking
-    stage's own: no record of the resumed stretch's accounting carries its
-    location. A finding is named among those sent to the backlog exactly when
-    it is filed, in both runs. The controls for the absent records are the
-    two tests after the next: the keying rule keys this entry by its location
-    where the earlier stretch's slugs are not read, and the record reading
-    sees a location keyed in each record."""
+    What the account decides is that the pass the resume carried made the
+    fix the earlier stretch asked for: the start is recorded against the
+    accounting of the entry and attempt whose verdict asked for it, which the
+    resume moved into the earlier entry's directory, so the fix that
+    accounting recorded as owed before the resume is owed no longer there.
+    The finding is named once, among the findings repaired within the run,
+    and is not filed. The control for "not filed" is the run resumed past the
+    pass's stage, in the test below, where the same readers find it
+    filed with the not-started ground. The repair entry the resumed stretch's
+    verdict meets names a slug the earlier stretch routed, so it is keyed as
+    no finding of the checking stage's own: no record of the resumed
+    stretch's accounting carries its location. A finding is named among those
+    sent to the backlog exactly when it is filed, in both runs. The controls
+    for the absent records are the keying rule keying this entry by its
+    location where the earlier stretch's slugs are not read, and the record
+    reading seeing a location keyed in each record, both below."""
     name = ceiling.replace(" ", "-")
     target, harness = fresh(tmp_path, name, ceiling=CEILINGS[ceiling])
     run = drive(target, harness, tmp_path, per_attempt=[[FOUND]],
@@ -841,10 +1009,17 @@ def test_a_run_resumed_after_the_ceiling_stopped_its_pass_names_the_finding_once
                 costs=PASS_COSTS, name=name)
     if ceiling == "stopped by the ceiling":
         assert run.code == 2
+        # The premise, read by the reader the resumed entry is read by below:
+        # the stretch the ceiling stopped never started the fix.
+        assert owed(inspected.accounting(run)) == [SLUG]
+        stopped_at = run.state["current_stage"]
         filed_once.ready_to_resume(run, f"MARKER-RESUMED {name}")
         run = drive(target, harness, tmp_path, per_attempt=[[]],
                     verdicts=[PASS], name=f"{name}-resumed")
         assert run.state["resume_count"] == 1
+        # The resumed entry ran the stage the ceiling refused, which the run
+        # resumed past it, below, never runs.
+        assert run.runner.calls[0] == stopped_at
     assert run.code == 0
     assert run.state["status"] == "completed"
     account = "\n\n".join(reported.account_body(reported.report_of(run)))
@@ -853,17 +1028,50 @@ def test_a_run_resumed_after_the_ceiling_stopped_its_pass_names_the_finding_once
     filed = fixed.filed_once(filings, SLUG)
     assert (SLUG in fixed.named(run, "backlog")) is (filed == 1)
     assert records_keying(run.run_dir, CARRIED_LOCATION) == []
+    assert filed == 0
+    assert fixed.named(run, "repaired") == {SLUG: ""}
+    assert fixed.named(run, "backlog") == {}
     if ceiling == "stopped by the ceiling":
         assert story_inspection.slugs_routed_before(run.run_dir, ARTIFACT) == \
             (SLUG,)
-        assert filed == 1
-        assert fixed.named(run, "backlog") == {SLUG: NOT_STARTED_GROUND}
-        assert fixed.named(run, "repaired") == {}
+        earlier = accounting_in(earlier_entry(run))
+        assert owed(earlier) == []
+        assert NOT_STARTED not in earlier
+        assert story_inspection.acted_on_slugs(
+            earlier_entry(run), ARTIFACT, 1) == (SLUG,)
     else:
         assert story_inspection.slugs_routed_before(run.run_dir, ARTIFACT) == ()
-        assert filed == 0
-        assert fixed.named(run, "repaired") == {SLUG: ""}
-        assert fixed.named(run, "backlog") == {}
+
+
+def test_a_run_resumed_past_the_stage_of_the_pass_the_ceiling_stopped_files_it_as_never_started(
+        tmp_path, filings):
+    """The run the ceiling stopped before its pass's stage, resumed with
+    --stage at the stage after that one: the pass's stage is never run again,
+    so the fix the earlier stretch asked for is never started, and the
+    finding is filed once from that stretch with the not-started ground and
+    named among the findings sent to the backlog and never among the
+    repaired. This is the control for "not filed" in the case above, which
+    differs from it only in where the resume enters."""
+    name = "resumed-past-the-pass"
+    target, harness = fresh(tmp_path, name, ceiling=CEILINGS["stopped by the ceiling"])
+    stopped = drive(target, harness, tmp_path, per_attempt=[[FOUND]],
+                    verdicts=[verdict(repair=[repair_of(FOUND)]), PASS],
+                    costs=PASS_COSTS, name=name)
+    assert stopped.code == 2
+    assert stopped.state["stopped_on_cost"] is True
+    entered = stopped.state["current_stage"]
+    past = inspected.STAGE_NAMES[inspected.STAGE_NAMES.index(entered) + 1]
+
+    filed_once.ready_to_resume(stopped, f"MARKER-RESUMED {name}")
+    resumed = drive(target, harness, tmp_path, per_attempt=[[]],
+                    verdicts=[PASS], name=f"{name}-resumed", start_stage=past)
+    assert resumed.code == 0
+    assert resumed.state["status"] == "completed"
+    assert entered not in resumed.runner.calls
+    assert owed(accounting_in(earlier_entry(resumed))) == [SLUG]
+    assert fixed.filed_once(filings, SLUG) == 1
+    assert fixed.named(resumed, "backlog") == {SLUG: NOT_STARTED_GROUND}
+    assert SLUG not in fixed.named(resumed, "repaired")
 
 
 def test_a_run_resumed_after_the_ceiling_stopped_a_later_stage_of_its_pass_names_the_finding_once(
@@ -1048,9 +1256,10 @@ LATER_STRETCHES = {
 #: and the second attempt's verdict repairs the checking stage's own finding.
 #: Only the judging stage reports spending, so the second verdict brings the
 #: run to two invocations' worth and a ceiling of two refuses the stage the
-#: pass would enter. The pass is routed on the second attempt so that the
-#: resumed stretch, which starts again at its first, does not take that pass
-#: up again: what the later stretch does with the defect is then its own.
+#: pass would enter, so the leftover is recorded under the entry's second
+#: attempt. The resume below enters past the stage the pass would have
+#: entered, so the resumed stretch never runs that stage and never starts the
+#: pass's fix: what the later stretch does with the defect is then its own.
 STOPPED_ON_A_LATER_ATTEMPT = {
     "per_attempt": [[], []],
     "verdicts": [inspected.failing_into(inspected.RETRY_CATEGORY),
@@ -1066,7 +1275,8 @@ def test_a_resumed_run_files_its_own_leftover_only_where_no_later_stretch_fixed_
     """The first stretch's last verdict repairs a finding of the checking
     stage's own and the run ceiling refuses the stage the pass would enter,
     so the stretch stops with that finding left and its fix never started.
-    Resumed, the later stretch either fixes the same defect under the same
+    Resumed past that stage, so the fix is never started in the later
+    stretch either, the later stretch either fixes the same defect under the same
     key — its checking stage raising it again, or its inspection routing it
     under that slug — and the earlier stretch's copy is neither filed nor
     named as sent on, while the report names the key among the findings
@@ -1074,7 +1284,9 @@ def test_a_resumed_run_files_its_own_leftover_only_where_no_later_stretch_fixed_
     the copy is filed once from its classification and named among the
     findings sent to the backlog with the not-started ground. Every
     stretch's own record of the earlier leftover is the same, so what differs
-    is what the later stretch did."""
+    is what the later stretch did. The test after this one resumes the same
+    stop at the pass's stage instead, where the fix is started and nothing is
+    filed."""
     name = later.replace(" ", "-")
     target, harness = fresh(tmp_path, name, ceiling=2 * SPENT)
     stopped = drive(target, harness, tmp_path, name=f"{name}-stopped",
@@ -1095,14 +1307,20 @@ def test_a_resumed_run_files_its_own_leftover_only_where_no_later_stretch_fixed_
     filed_once.ready_to_resume(stopped, f"MARKER-RESUMED {name}")
     per_attempt, verdicts = LATER_STRETCHES[later]
     resumed = drive(target, harness, tmp_path, per_attempt=per_attempt,
-                    verdicts=verdicts, name=f"{name}-resumed")
+                    verdicts=verdicts, name=f"{name}-resumed",
+                    start_stage=stage_after(stopped.state["current_stage"], 1))
     assert resumed.code == 0
     assert resumed.state["status"] == "completed"
     assert [one["slug"] for one in story_inspection.own_left_entries(
         earlier_entry(resumed), ARTIFACT, STOPPED_ATTEMPT)] == [OWN_SLUG]
 
     if later == "left alone":
-        assert fixed.filed_once(filings, OWN_SLUG) == 1
+        # The pass the resume carried never ran its stage in either entry, so
+        # nothing started its fix: the account names it as repaired only if
+        # the entry the carried pass carries is taken for a fix this stretch
+        # made.
+        assert fixed.filed_once(filings, OWN_SLUG) == 1, \
+            fixed.named(resumed, "repaired")
         assert fixed.own_brief_in_the_queue(resumed)["title"] == \
             OWN_CLASSIFICATION["title"]
         assert fixed.named(resumed, "backlog") == {OWN_SLUG: NOT_STARTED_GROUND}
@@ -1112,6 +1330,49 @@ def test_a_resumed_run_files_its_own_leftover_only_where_no_later_stretch_fixed_
         assert OWN_SLUG in fixed.named(resumed, "repaired")
         assert OWN_SLUG not in fixed.named(resumed, "backlog")
         assert named_anywhere(resumed).count(OWN_SLUG) == 1
+
+
+def test_a_resumed_run_that_starts_the_fix_its_carried_pass_asked_for_reports_it_repaired(
+        tmp_path, filings):
+    """The first stretch of the case above, resumed where it stopped — at the
+    stage its repair pass enters — rather than past it, and left alone after
+    that, as the control case above leaves it. No verification judged the pass
+    before the stop, so it carries; its stage passes the run ceiling in the
+    resumed entry, so the fix of the checking stage's own finding is started,
+    and the start is recorded against the earlier entry's second attempt,
+    which then owes nothing and leaves nothing of the checking stage's own.
+    The finding is named once, among the findings repaired within the run,
+    and is not filed. The "left alone" case above differs from this only in
+    where the resume enters, and is the control: there the same readers find
+    it filed once with the not-started ground."""
+    name = "own-carried-and-started"
+    target, harness = fresh(tmp_path, name, ceiling=2 * SPENT)
+    stopped = drive(target, harness, tmp_path, name=f"{name}-stopped",
+                    **STOPPED_ON_A_LATER_ATTEMPT)
+    assert stopped.code == 2
+    assert stopped.state["stopped_on_cost"] is True
+    assert stopped.state["retry_count"] == STOPPED_ATTEMPT - 1
+    # The premise, read by the readers the earlier entry is read by below:
+    # the stretch the ceiling stopped left the finding with its fix unstarted.
+    assert owed(inspected.accounting(stopped, STOPPED_ATTEMPT)) == [OWN_SLUG]
+    assert [one["slug"] for one in story_inspection.own_left_entries(
+        stopped.run_dir, ARTIFACT, STOPPED_ATTEMPT)] == [OWN_SLUG]
+    stopped_at = stopped.state["current_stage"]
+
+    filed_once.ready_to_resume(stopped, f"MARKER-RESUMED {name}")
+    resumed = drive(target, harness, tmp_path, per_attempt=[[]],
+                    verdicts=[PASS], name=f"{name}-resumed")
+    assert resumed.code == 0
+    assert resumed.state["status"] == "completed"
+    assert resumed.runner.calls[0] == stopped_at
+    earlier = accounting_in(earlier_entry(resumed), STOPPED_ATTEMPT)
+    assert owed(earlier) == []
+    assert story_inspection.own_left_entries(
+        earlier_entry(resumed), ARTIFACT, STOPPED_ATTEMPT) == []
+    assert fixed.filed_once(filings, OWN_SLUG) == 0
+    assert OWN_SLUG in fixed.named(resumed, "repaired")
+    assert OWN_SLUG not in fixed.named(resumed, "backlog")
+    assert named_anywhere(resumed).count(OWN_SLUG) == 1
 
 
 # ==========================================================================

@@ -3,10 +3,12 @@
 A plan now records each gap it leaves — a problem its planning found and the
 developer chose not to fix in this story — in a list of its own, gaps_left,
 each entry carrying the developer's reason. What the developer approves is what
-they read first, so when `l5-plan` asks whether they approve the plan it prints
-each of those entries, whole and one to a line, beneath the line naming that
-artifact's story and above the question. An artifact leaving no gap prints
-what it printed before this story.
+they read first. Since story-262 `l5-plan` asks with a short screen and a
+numbered menu: the screen says, beneath the line naming each artifact's story,
+how many gaps it leaves — none included — or that they could not be read, and
+the menu's first choice opens the full view, which holds each artifact whole,
+its gaps among it, one to a line. An artifact leaving no gap prints the same
+screen with a count of none.
 
 Written from the story's acceptance criteria rather than from the
 implementation, at three altitudes:
@@ -20,9 +22,8 @@ implementation, at three altitudes:
     called in process with a stream that claims to be a terminal and keeps
     what had been printed at the moment it was read, so "the question is the
     last thing printed before the answer is read" is observed at the read
-    rather than inferred from an ordering of lines afterwards. Since story-225
-    each artifact's gaps sit beneath its description's opening paragraphs and
-    above the line giving its path.
+    rather than inferred from an ordering of lines afterwards, and with a
+    pager that keeps what it was handed, so the full view is read whole.
   * **the session** is driven end to end: the real `scripts/l5-plan` run as a
     subprocess against the throwaway planning repository and stub `claude`
     that `tests/test_plan_commit.py` builds, the reply read from a terminal the
@@ -34,9 +35,11 @@ Every absence asserted here carries a demonstration that it can fail:
 
   * "a parse the reader cannot read answers with no gaps" sits beside the same
     call on a list of strings, which answers with each entry;
-  * "an artifact leaving no gap prints nothing between its line and the next"
-    sits beside the same artifact carrying a gap, where that gap's line is
-    printed there;
+  * "the short screen prints no gap's text" sits beside the full view of the
+    same artifacts, where each gap is printed whole;
+  * "an artifact leaving no gap prints the screen less nothing but its count"
+    sits beside the same artifact carrying a gap, where only that count
+    differs;
   * "nothing was stamped before the answer" is a rejected session compared by
     the artifact's own bytes, beside the same fixture approved, where the
     mandate is stamped and the plan committed;
@@ -53,6 +56,8 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -63,6 +68,8 @@ import plan_mandate
 import story_coordinator
 
 from test_plan_commit import (
+    L5_PLAN,
+    PLANNED_WORKFLOW,
     Planning,
     bare_remote,
     give_back_a_kept_session,
@@ -91,9 +98,14 @@ from test_the_approval_is_observed import Answering
 #: coordinator spells it once rather than written here.
 GAPS_LEFT = story_coordinator.GAPS_LEFT
 
-#: The words the question is recognised by, as the modules beside this one
-#: recognise it.
-QUESTION = "approve this plan?"
+#: The prompt beneath the menu, composed by the approval for each menu
+#: planning offers — one plan's and several plans' — and the first as the
+#: in-process cases below are asked it. Trailing whitespace is dropped,
+#: because the printed-line reader drops it.
+QUESTION = plan_approval.question(plan_mandate.RECORDED_BY)
+QUESTIONS = tuple(
+    plan_approval.question(plan_mandate.RECORDED_BY, offered).rstrip()
+    for offered in (plan_approval.PLANNING_MENU, plan_approval.PLANNING_MENU_FOR_SEVERAL))
 
 #: Gaps a plan might leave, each the gap and the developer's reason. The
 #: second runs past the bound a title is cut at, so "printed whole" is a claim
@@ -118,15 +130,15 @@ def leaving(text: str, *gaps: str) -> str:
     return text + f"\n{GAPS_LEFT}:\n" + "".join(f"  - {gap}\n" for gap in gaps)
 
 
-#: The description every artifact here carries, which is the whole of its
-#: opening: one paragraph, shown on the line beneath the artifact's own.
+#: The description every artifact here carries: one paragraph, which since
+#: story-262 is the full view's and not the short screen's.
 DESCRIPTION = "A stand-in story written by the stub session."
-OPENING = (DESCRIPTION,)
 
 
 def test_the_artifacts_here_open_with_the_one_paragraph_this_module_expects():
-    """Every index below counts the opening's lines, so an artifact whose
-    description changed would move them for a reason that is not the gaps."""
+    """The cases below hold the description off the short screen and in the
+    full view, so an artifact that did not carry it would make both claims
+    about nothing."""
     assert f"  description: |\n    {DESCRIPTION}\n\n" in titled(TITLE)
 
 
@@ -165,9 +177,11 @@ def planning(tmp_path: Path) -> Planning:
     pytest.param({GAPS_LEFT: [7, None, ["nested"]]}, id="entries that are not strings"),
 ])
 def test_a_gaps_value_the_reader_cannot_read_answers_with_no_gaps(story):
-    """So a story leaving no gap and a story whose gaps could not be read both
-    show nothing at the question; the fault, where there is one, is the
-    validation's to report. The control is the test below."""
+    """So no text is ever shown as a gap that is not one; since story-262 the
+    short screen tells a story leaving no gap from one whose gaps could not be
+    read by asking this same reader strictly, and the fault,
+    where there is one, is the validation's to report. The control is the
+    test below."""
     assert story_coordinator.gaps_left(story) == []
 
 
@@ -188,16 +202,17 @@ def test_the_same_reader_answers_with_each_entry_whole_on_one_line():
 
 
 class KeepingWhatWasPrinted(Answering):
-    """A terminal that answers no, and keeps what had been printed to stdout
-    at the moment it was read."""
+    """A terminal that answers with `replies` — reject unless a caller names
+    others — and keeps what had been printed to stdout at the moment of each
+    read."""
 
-    def __init__(self, capsys):
-        super().__init__(conftest.DECLINES)
+    def __init__(self, capsys, *replies: str):
+        super().__init__(*(replies or (conftest.REJECTS,)))
         self.capsys = capsys
-        self.printed: str | None = None
+        self.printed: list[str] = []
 
     def readline(self) -> str:
-        self.printed = self.capsys.readouterr().out
+        self.printed.append(self.capsys.readouterr().out)
         return super().readline()
 
 
@@ -221,14 +236,41 @@ def asked(capsys):
     the moment its answer was read, as lines, and what it returned."""
     def ask(plans):
         stream = KeepingWhatWasPrinted(capsys)
-        approved = plan_approval.approve(plan_mandate.RECORDED_BY, plans,
-                                         stream=stream)
+        chosen = plan_approval.approve(plan_mandate.RECORDED_BY, plans,
+                                       stream=stream)
         assert stream.reads == 1
         assert capsys.readouterr().out == "", \
             "something was printed after the read"
-        return stream.printed.split("\n"), approved
+        return stream.printed[0].split("\n"), chosen
 
     return ask
+
+
+@pytest.fixture
+def read_in_full(capsys):
+    """Ask the question in process and answer it by reading the full plan and
+    then rejecting: the full view the pager was handed, as lines, and the
+    screen printed before each of the two reads, as lines."""
+    def read(plans):
+        paged: list[str] = []
+        stream = KeepingWhatWasPrinted(capsys, conftest.READS, conftest.REJECTS)
+        chosen = plan_approval.approve(plan_mandate.RECORDED_BY, plans,
+                                       stream=stream, page=paged.append)
+        assert chosen == plan_approval.REJECT
+        assert stream.reads == 2 and len(paged) == 1
+        return paged[0].split("\n"), [printed.split("\n") for printed in stream.printed]
+
+    return read
+
+
+def said(line: str) -> str:
+    """A printed line less the name of the process that printed it."""
+    return line.removeprefix(plan_mandate.RECORDED_BY + ":")
+
+
+def says_a_count(line: str, count: int) -> bool:
+    """Whether `line` states `count` as the number of gaps, and no other number."""
+    return re.findall(r"\d+", said(line)) == [str(count)] and "gap" in line
 
 
 def gap_lines(lines: list[str], gaps: tuple[str, ...]) -> list[int]:
@@ -241,64 +283,79 @@ def gap_lines(lines: list[str], gaps: tuple[str, ...]) -> list[int]:
     return found
 
 
-def test_each_gap_is_printed_whole_beneath_its_artifacts_line_and_the_question_is_last(
+def test_the_short_screen_counts_each_artifacts_gaps_beneath_its_line_and_the_question_is_last(
         asked):
-    """Each gap of the first artifact on a line of its own, whole, beneath
-    that artifact's line and its opening paragraph and in the order the plan
-    gives them, with the artifact's path on the line after them; the second
-    artifact, which leaves none, is named on the line after that; and the
-    question is the last thing printed before the answer is read. A gap's
-    line carries nothing that could be read as another story's line."""
-    lines, approved = asked(plans_of((FIRST, FIRST_TEXT), (SECOND, SECOND_TEXT)))
+    """Beneath the first artifact's line, how many gaps it leaves; beneath
+    the second's, which leaves none, a count of none; neither gap's text, nor
+    the description, nor where either artifact is; and the question is the
+    last thing printed before the answer is read. The control for the absent
+    gaps is the full view below, where each is printed whole."""
+    lines, chosen = asked(plans_of((FIRST, FIRST_TEXT), (SECOND, SECOND_TEXT)))
 
-    assert approved is False
-    assert QUESTION in lines[-1]
+    assert chosen == plan_approval.REJECT
+    assert lines[-1] == QUESTION
     first = lines.index(subject_line(PLANNED_ID, TITLE))
     second = lines.index(subject_line(SECOND_ID, SECOND_TITLE))
-    below_the_opening = first + 1 + len(OPENING)
-    assert lines[first + 1].endswith(DESCRIPTION)
-    assert gap_lines(lines, GAPS) == [below_the_opening, below_the_opening + 1]
-    assert lines[below_the_opening + len(GAPS)].endswith(str(FIRST))
-    assert second == below_the_opening + len(GAPS) + 1
-    assert lines[second + 1 + len(OPENING)].endswith(str(SECOND))
-    assert second + 1 + len(OPENING) + 1 == len(lines) - 1
-    for index in gap_lines(lines, GAPS):
-        assert lines[index].startswith("l5-plan:")
-        assert PLANNED_ID not in lines[index] and SECOND_ID not in lines[index]
+    assert says_a_count(lines[first + 1], len(GAPS)), lines
+    assert second == first + 2
+    assert says_a_count(lines[second + 1], 0), lines
+    screen = "\n".join(lines)
+    for absent in (*GAPS, DESCRIPTION, str(FIRST), str(SECOND)):
+        assert absent not in screen, absent
 
 
-def test_artifacts_leaving_no_gap_print_exactly_what_the_same_artifacts_print_less_the_gap_lines(
+def test_each_gap_is_printed_whole_on_a_line_of_its_own_in_the_full_view(read_in_full):
+    """The first choice opens the full view, which holds each artifact's text
+    whole: each gap of the first artifact on a line of its own, whole, in the
+    order the plan gives them, within that artifact's text and above the
+    second's. The short screen is printed again, unchanged, once it closes."""
+    view, screens = read_in_full(plans_of((FIRST, FIRST_TEXT), (SECOND, SECOND_TEXT)))
+
+    joined = "\n".join(view)
+
+    def lines_of(text: str) -> tuple[int, int]:
+        whole = text.rstrip("\n")
+        assert whole in joined
+        starts = joined[:joined.index(whole)].count("\n")
+        return starts, starts + whole.count("\n")
+
+    first, second = lines_of(FIRST_TEXT), lines_of(SECOND_TEXT)
+    found = gap_lines(view, GAPS)
+    assert first[0] < found[0] < found[1] <= first[1] < second[0]
+    assert screens[1][-len(screens[0]):] == screens[0]
+
+
+def test_artifacts_leaving_no_gap_print_exactly_what_the_same_artifacts_print_less_the_count(
         asked):
     """What an artifact leaving no gap prints, asked of the question itself:
-    the same screen the artifact leaving gaps prints, with exactly the gap
-    lines missing and nothing else changed.
+    the same screen the artifact leaving gaps prints, with only the line
+    counting its gaps changed — from a count of none to the number it leaves.
 
-    The comparison is shown reporting in both directions: the screen with
-    gaps is longer by the gaps and differs from the screen without them only
-    at the gap lines."""
+    The comparison is shown reporting: the two screens are the same length
+    and differ at exactly that line."""
     before, _ = asked(plans_of((FIRST, titled(TITLE)), (SECOND, SECOND_TEXT)))
 
     with_gaps, _ = asked(plans_of((FIRST, FIRST_TEXT), (SECOND, SECOND_TEXT)))
-    added = gap_lines(with_gaps, GAPS)
-    assert [line for index, line in enumerate(with_gaps)
-            if index not in added] == before
-    assert len(with_gaps) == len(before) + len(GAPS)
-    assert with_gaps != before
+    first = with_gaps.index(subject_line(PLANNED_ID, TITLE))
+    assert len(with_gaps) == len(before)
+    assert [index for index, (one, other) in enumerate(zip(before, with_gaps))
+            if one != other] == [first + 1]
+    assert says_a_count(before[first + 1], 0)
+    assert says_a_count(with_gaps[first + 1], len(GAPS))
 
 
 def test_a_session_written_block_is_still_told_of_before_the_question(asked):
-    """The other thing the question carries: where the session wrote a mandate
-    block, the developer is told so beneath that artifact's path — gaps above
-    it — and before the question, which is still last."""
+    """The other thing the screen carries: where the session wrote a mandate
+    block, the developer is told so beneath that artifact's count of gaps and
+    before the next artifact's line, and the question is still last."""
     lines, _ = asked(plans_of((FIRST, FIRST_TEXT + conftest.MANDATE_BLOCK),
                               (SECOND, SECOND_TEXT)))
     told = [index for index, line in enumerate(lines)
             if f"carries a {plan_mandate.MANDATE_KEY} block" in line]
     assert len(told) == 1, lines
-    assert lines[told[0] - 1].endswith(str(FIRST))
-    assert max(gap_lines(lines, GAPS)) < told[0] < len(lines) - 1
-    assert told[0] < lines.index(subject_line(SECOND_ID, SECOND_TITLE))
-    assert QUESTION in lines[-1]
+    assert says_a_count(lines[told[0] - 1], len(GAPS))
+    assert told[0] + 1 == lines.index(subject_line(SECOND_ID, SECOND_TITLE))
+    assert lines[-1] == QUESTION
 
 
 # ==========================================================================
@@ -306,36 +363,58 @@ def test_a_session_written_block_is_still_told_of_before_the_question(asked):
 # ==========================================================================
 
 
+def question_indexes(lines: list[str]) -> list[int]:
+    return [index for index, line in enumerate(lines)
+            if any(question in line for question in QUESTIONS)]
+
+
 def question_index(lines: list[str]) -> int:
-    asked_at = [index for index, line in enumerate(lines) if QUESTION in line]
+    asked_at = question_indexes(lines)
     assert len(asked_at) == 1, lines
     return asked_at[0]
 
 
-def test_the_approval_prints_each_gap_beneath_its_artifacts_line_before_anything_is_stamped(
+def read_then_reject(planning: Planning, **stub) -> subprocess.CompletedProcess:
+    """The real script on a terminal, the menu answered by reading the full
+    plan and then rejecting. Stdout is not a terminal, so the pager prints the
+    full view into it."""
+    with conftest.a_terminal_for_stdin(reply=conftest.READS + conftest.REJECTS) as stdin:
+        return subprocess.run(
+            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
+             "a story request"],
+            cwd=planning.root, env=planning.env(**stub), stdin=stdin,
+            capture_output=True, text=True)
+
+
+def test_the_full_view_prints_each_gap_whole_before_anything_is_stamped(
         planning: Planning):
-    """Two artifacts, one leaving gaps and one leaving none, and the answer
-    no: each gap is printed whole on a line of its own directly beneath its
-    artifact's line, the other artifact's line follows them, and the question
-    follows that. Nothing was stamped: the artifact is the session's own bytes
-    and no story branch carries a commit.
+    """Two artifacts, one leaving gaps and one leaving none, read in full and
+    then rejected: the short screen counts each artifact's gaps beneath its
+    line and prints no gap's text; the full view, between the first asking
+    and the second, holds each artifact whole with each gap whole on a line of
+    its own. Nothing was stamped: the artifact is the session's own bytes and
+    no story branch carries a commit.
 
     The control is the test below: the same session approved stamps and
-    commits, having printed the same lines."""
+    commits, having printed the same screen."""
     head = planning.head()
-    result = decline_plan(planning, L5_STUB_WRITE=writes(
-        (PLANNED_REL, leaving(titled(TITLE), *GAPS)),
+    first_text = leaving(titled(TITLE), *GAPS)
+    result = read_then_reject(planning, L5_STUB_WRITE=writes(
+        (PLANNED_REL, first_text),
         (SECOND_REL, titled(SECOND_TITLE, SECOND_ID))))
 
     assert result.returncode == 1
     lines = printed_lines(result.stdout)
+    asked = question_indexes(lines)
+    assert len(asked) == 2, result.stdout
     first = lines.index(subject_line(PLANNED_ID, TITLE))
-    below_the_opening = first + 1 + len(OPENING)
-    assert gap_lines(lines, GAPS) == [below_the_opening, below_the_opening + 1]
-    path_line = below_the_opening + len(GAPS)
-    assert lines[path_line].endswith(PLANNED_REL)
-    assert lines[path_line + 1] == subject_line(SECOND_ID, SECOND_TITLE)
-    assert question_index(lines) == path_line + 1 + len(OPENING) + 2
+    assert says_a_count(lines[first + 1], len(GAPS))
+    assert lines[first + 2] == subject_line(SECOND_ID, SECOND_TITLE)
+    assert says_a_count(lines[first + 3], 0)
+    assert all(asked[0] < index < asked[1] for index in gap_lines(lines, GAPS))
+    viewed = result.stdout.index(first_text.rstrip("\n"))
+    assert result.stdout.index(QUESTIONS[1]) < viewed \
+        < result.stdout.rindex(QUESTIONS[1])
 
     assert planning.head() == head
     written = (kept_worktree(result) / PLANNED_REL).read_text(encoding="utf-8")
@@ -349,9 +428,9 @@ def test_the_approval_prints_each_gap_beneath_its_artifacts_line_before_anything
 def test_the_same_session_approved_stamps_and_commits_what_it_showed(
         planning: Planning):
     """The control the rejection above needs: the answer is what decided
-    whether anything was stamped, and the gaps were printed above the
-    question either way. What is committed carries the gaps as the session
-    wrote them, beside the mandate the approval stamped."""
+    whether anything was stamped, and the count of gaps was printed above the
+    menu either way. What is committed carries the gaps as the session wrote
+    them, beside the mandate the approval stamped."""
     head = planning.head()
     result = run_plan(planning, L5_STUB_WRITE=session_writing(
         leaving(titled(TITLE), *GAPS)))
@@ -359,9 +438,8 @@ def test_the_same_session_approved_stamps_and_commits_what_it_showed(
     assert result.returncode == 0, result.stdout + result.stderr
     lines = printed_lines(result.stdout)
     first = lines.index(subject_line(PLANNED_ID, TITLE))
-    below_the_opening = first + 1 + len(OPENING)
-    assert gap_lines(lines, GAPS) == [below_the_opening, below_the_opening + 1]
-    assert question_index(lines) == below_the_opening + len(GAPS) + 1
+    assert says_a_count(lines[first + 1], len(GAPS))
+    assert question_index(lines) == first + 2 + len(plan_approval.PLANNING_MENU)
     assert planning.planned_head(PLANNED_ID) != head
     committed = planning.planned_file(PLANNED_REL)
     assert plan_mandate.carries_a_mandate(committed)
@@ -371,15 +449,16 @@ def test_the_same_session_approved_stamps_and_commits_what_it_showed(
 
 def test_an_artifact_leaving_no_gap_shows_no_gap_line_before_the_question(
         planning: Planning):
-    """An artifact with no gaps_left: its line, its opening, its path, and
+    """An artifact with no gaps_left: its line, a count of none, the menu, and
     then the question, with no gap line among them. The control is the same
-    artifact leaving one gap, where that gap's line — and only it — is added
-    between the opening and the path."""
+    artifact leaving one gap, where only the count changes, to one."""
     bare = decline_plan(planning, L5_STUB_WRITE=session_writing(titled(TITLE)))
     lines = printed_lines(bare.stdout)
     first = lines.index(subject_line(PLANNED_ID, TITLE))
-    assert lines[first + len(OPENING) + 1].endswith(PLANNED_REL)
-    assert question_index(lines) == first + len(OPENING) + 2
+    assert says_a_count(lines[first + 1], 0)
+    asked = question_index(lines)
+    assert asked == first + 2 + len(plan_approval.PLANNING_MENU)
+    bare_screen = lines[first:asked]
 
     # Since story-231 a declined session keeps its worktree and the claim on
     # the id its plan carries, which is the id the control's plan carries too;
@@ -389,9 +468,12 @@ def test_an_artifact_leaving_no_gap_shows_no_gap_line_before_the_question(
         leaving(titled(TITLE), SHORT_GAP)))
     lines = printed_lines(leaving_one.stdout)
     first = lines.index(subject_line(PLANNED_ID, TITLE))
-    assert gap_lines(lines, (SHORT_GAP,)) == [first + len(OPENING) + 1]
-    assert lines[first + len(OPENING) + 2].endswith(PLANNED_REL)
-    assert question_index(lines) == first + len(OPENING) + 3
+    assert says_a_count(lines[first + 1], 1)
+    screen = lines[first:question_index(lines)]
+    assert len(screen) == len(bare_screen)
+    assert [index for index, (one, other) in enumerate(zip(bare_screen, screen))
+            if one != other] == [1]
+    assert SHORT_GAP not in leaving_one.stdout
 
 
 @pytest.mark.parametrize("tail", [
@@ -402,11 +484,12 @@ def test_an_artifact_leaving_no_gap_shows_no_gap_line_before_the_question(
 def test_an_artifact_whose_gaps_cannot_be_read_shows_none_and_is_refused(
         planning: Planning, tail: str):
     """A gaps value that fails its schema, and one the dialect cannot parse,
-    show no gap at the question — between the artifact's line and the
-    question there is nothing but its opening, where it can be read, and its
-    path — and the validation that follows refuses the artifact with its
-    problem printed and nothing committed, which is how the developer is
-    told. Neither text is printed as though it were a gap.
+    show no count at the question — between the artifact's line and the menu
+    there is one line, and it states no number — and the validation that
+    follows refuses the artifact with its problem printed and nothing
+    committed, which is how the developer is told why. Neither text is printed
+    as though it were a gap. The control for the missing number is every
+    readable artifact above, whose line states its count.
 
     What the refusal must print is what the coordinator's own reader says of
     the artifact once a mandate is on it, which is the artifact the
@@ -424,9 +507,9 @@ def test_an_artifact_whose_gaps_cannot_be_read_shows_none_and_is_refused(
              if line.startswith(subject_line(PLANNED_ID))]
     assert len(named) == 1, lines
     between = lines[named[0] + 1:question_index(lines)]
-    assert between and between[-1].endswith(PLANNED_REL), lines
-    assert all(line.endswith((DESCRIPTION, PLANNED_REL)) for line in between), lines
-    assert SHORT_GAP not in result.stdout.split(QUESTION)[0]
+    assert len(between) == 1 + len(plan_approval.PLANNING_MENU), lines
+    assert not re.findall(r"\d", said(between[0])), lines
+    assert SHORT_GAP not in result.stdout.split(QUESTIONS[0])[0]
     assert result.returncode == 1
     for fault in faults:
         assert fault in result.stderr, fault
@@ -498,14 +581,17 @@ def test_the_reading_reports_gaps_read_a_second_time_or_not_at_all():
     claim is about where the gaps come from rather than a reading that answers
     yes to anything."""
     report, builder = report_source(), plan_builder_source()
+    # The call is matched with whatever it passes after the parse, which since
+    # story-262 is how the approval asks the reader to tell unreadable gaps
+    # from none.
     reread, count = re.subn(
-        rf"story_coordinator\.{GAPS_READER}\(\w+\)",
+        rf"story_coordinator\.{GAPS_READER}\(\w+[^)]*\)",
         f"story_coordinator.{GAPS_READER}("
         f"story_coordinator.read_story(text).parsed)", builder)
     assert count == 1
     assert not takes_both_from_one_reading(report, reread)
 
     unread, count = re.subn(
-        rf"story_coordinator\.{GAPS_READER}\((\w+)\)", r"[]", builder)
+        rf"story_coordinator\.{GAPS_READER}\((\w+)[^)]*\)", r"[]", builder)
     assert count == 1
     assert not takes_both_from_one_reading(report, unread)

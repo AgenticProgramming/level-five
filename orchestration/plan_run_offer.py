@@ -1,22 +1,23 @@
-"""Offer to run the story a planning session just committed.
+"""Start the story a planning session just committed, or say how to run it.
 
 `l5-plan` commits the artifact its session wrote and pushes it, and the
-script that just committed the artifact is the thing best placed to offer to
-run it, so this module holds the mechanism: deciding whether there is a
-terminal to ask at all, deciding run or skip from the developer's reply,
-launching the run, and rendering the command a skipped run would have been
-started with. A launch starts the story it was offered by its number, through
-`--story`, because the offer knows exactly which story it means and a brief
-split across stories must not turn the run the developer just chose into a
-refusal; the command printed names the story the way every printed `l5-run`
-command does, through `brief_key.run_arguments` — by its brief where the
-caller passes its recorded key and knows of no other story carrying it, and by
-`--story` otherwise.
+approval menu that ended the session has already said whether to run the story
+now: approve and run starts it, approve and exit does not. So this module holds
+the mechanism both answers need: deciding whether there is a terminal to ask
+at all, launching the run, and rendering the command a run started later is
+started with. A launch starts the story by its number, through `--story`,
+because the choice was made about exactly that story and a brief split across
+stories must not turn the run the developer just chose into a refusal; the
+command printed names the story the way every printed `l5-run` command does,
+through `brief_key.run_arguments` — by its brief where the caller passes its
+recorded key and knows of no other story carrying it, and by `--story`
+otherwise.
 
 Every function returns what happened rather than printing it, the way
 `plan_commit` does, so `l5-plan`'s `report()` remains the one place the
-developer-facing wording lives. Nothing here prompts, and nothing here decides
-what the offer is worth: the script asks, this module answers.
+developer-facing wording lives. Nothing here prompts and nothing here reads a
+reply: the approval menu is `plan_approval`'s and the reading of its answers
+`plan_mandate`'s.
 """
 from __future__ import annotations
 
@@ -30,16 +31,17 @@ import brief_key
 
 
 def can_prompt(stream: TextIO) -> bool:
-    """Whether there is a terminal on `stream` for the offer to be made to.
+    """Whether there is a terminal on `stream` for a person to be asked at.
 
-    Both halves of the offer ask this — the script, to decide whether to write
-    the prompt at all, and `should_run` below, to decide whether to read — so it
-    is answered here once rather than spelled in each. Two spellings of one
-    question are two answers that can disagree.
+    Everything that asks a person asks this first — the approval menu, before
+    it shows anything, and its reader, before it reads, and the scripts, to
+    decide whether to stamp, to propose a workflow or to list stories at all —
+    so it is answered here once rather than spelled in each. Two spellings of
+    one question are two answers that can disagree.
 
     A stream that cannot say whether it is a terminal is treated as not one, the
     same one-directional bias the rest of the harness takes: the cost of
-    answering no is a command printed instead of a prompt, and the cost of
+    answering no is a command printed instead of a menu, and the cost of
     answering yes wrongly is a read that never returns.
     """
     isatty = getattr(stream, "isatty", None)
@@ -52,31 +54,12 @@ def can_prompt(stream: TextIO) -> bool:
         return False
 
 
-def should_run(stream: TextIO) -> bool:
-    """Whether the developer's reply on `stream` asks for the run to start.
-
-    An empty line — Enter alone — runs it; any other reply skips. The reply is
-    read once and never re-asked, so a developer who types something the offer
-    does not recognise is not held at a prompt.
-
-    A stream that is not a terminal skips *without reading*, and so does a read
-    that reaches end of input, which is what keeps a scripted or cron
-    invocation from blocking on a prompt nothing can answer.
-    """
-    if not can_prompt(stream):
-        return False
-    reply = stream.readline()
-    if reply == "":
-        return False
-    return reply.strip() == ""
-
-
 def run_script(harness_root: Path) -> Path:
-    """The `l5-run` sibling of the `l5-plan` this offer was made from.
+    """The `l5-run` sibling of the `l5-plan` the approval was made in.
 
     The launch and the rendered command take the executable from here rather
-    than each spelling it, so what is printed on the skip path is what the run
-    path would have started.
+    than each spelling it, so what is printed after approve and exit is what
+    approve and run would have started.
     """
     return harness_root / "scripts" / "l5-run"
 
@@ -105,12 +88,13 @@ def launch_run(
 ) -> int:
     """Run the story as a child process, by its number, returning its status.
 
-    The story is named by `--story` and its id, never by its brief: the offer
-    knows exactly which story it means. No stdout, stderr or capture argument is passed at all, so the run inherits
-    the terminal `l5-plan` was given and nothing buffers its output.
+    The story is named by `--story` and its id, never by its brief: approve
+    and run was chosen about exactly that story. No stdout, stderr or capture
+    argument is passed at all, so the run inherits the terminal `l5-plan` was
+    given and nothing buffers its output.
 
-    `cwd` is the directory the run is started in, and it is what makes an
-    accepted offer *continue* in the planning worktree rather than start
+    `cwd` is the directory the run is started in, and it is what makes approve
+    and run *continue* in the planning worktree rather than start
     somewhere else: `l5-run` finds the target repository by walking up from
     where it was started, so a run started in the worktree the plan was written
     and committed in is a run whose invoked tree already stands on the story

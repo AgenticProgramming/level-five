@@ -700,8 +700,8 @@ def a_turn_of(target: Path, workflow: dict, name: str, document: dict) -> Path:
         story_coordinator.artifact_signatures(run_dir, watched))
     record = run_dir / name
     record.write_text(json.dumps(document), encoding="utf-8")
-    later = record.stat().st_mtime_ns + 1_000_000_000
-    os.utime(record, ns=(later, later))
+    conftest.set_modification_time(
+        record, ns=record.stat().st_mtime_ns + 1_000_000_000)
     return run_dir
 
 
@@ -1462,11 +1462,13 @@ def harness_with_the_path_moved(root: Path) -> Path:
     the list, and nothing else changed: the copy of l5-init, the programs it
     imports, the schemas and the templates as they ship, with that one line
     of the template rewritten."""
+    copy = story_coordinator.copy_with_current_access_time
     for tree in ("orchestration", "schemas", "templates"):
         shutil.copytree(REPO_ROOT / tree, root / tree,
-                        ignore=shutil.ignore_patterns("__pycache__"))
+                        ignore=shutil.ignore_patterns("__pycache__"),
+                        copy_function=copy)
     (root / "scripts").mkdir()
-    shutil.copy2(L5_INIT, root / "scripts" / L5_INIT.name)
+    copy(L5_INIT, root / "scripts" / L5_INIT.name)
     lines = TEMPLATE.read_text(encoding="utf-8").splitlines(keepends=True)
     naming = [index for index, line in enumerate(lines)
               if line.startswith(f"{KEY}:")]

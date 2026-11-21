@@ -97,8 +97,11 @@ class RunState:
     #: How many times the stage named by current_stage has re-run itself in
     #: place after a mechanical failure. The *live* count only, scoped
     #: implicitly by current_stage: it is reset every time a stage is entered
-    #: other than by a self-route, so nothing here accumulates across stages
-    #: and nothing reads it to learn what happened earlier. How many times a
+    #: other than by a self-route or by a continuation re-entering the stage it
+    #: stopped in — a re-run of a check that could not run, or a paused run
+    #: resumed in the stage it paused in, which keep the count the stage had —
+    #: so nothing here accumulates across stages and nothing reads it to learn
+    #: what happened earlier. A re-entry still zeroes it. How many times a
     #: stage self-routed over the run is a query against the history, where
     #: one `self-routed` entry per self-route names its stage.
     self_route_count: int = 0
@@ -243,6 +246,33 @@ class RunState:
     #: recorded stage. Defaulted, so an older state file loads as carrying no
     #: such stop.
     stopped_on_failed_write: bool = False
+    #: The stage a verdict judging the work unfinishable by retry named as
+    #: where a resume should enter once its blocker is cleared, where the
+    #: loaded workflow defines it; empty where no verdict named one, and where
+    #: one named a stage the workflow does not define. A resume given no
+    #: --stage enters it, ahead of the stage the run stopped at; the resume
+    #: that re-enters clears it, so a later stop resumes where that stop
+    #: recorded, and a refused resume leaves it in place. Defaulted, so a
+    #: state file written before it existed loads as naming none.
+    recorded_resume_stage: str = ""
+    #: What the latest re-entry decided for the latest pass record of each
+    #: kind: one mapping per record, naming the kind, the pass, the entry that
+    #: wrote it, the two pass counts it recorded, the entry it was carried
+    #: into, whether it carries, and why. A carried record is live on the
+    #: first attempt of that entry while both counts equal the state's, which
+    #: `pass_record_is_live` reads here; an ended one is live nowhere. Empty
+    #: where no re-entry has decided anything. Defaulted, so an older state
+    #: file loads as carrying none.
+    pass_carry: list = field(default_factory=list)
+    #: The note of a fix to start: where a correction pass, a repair pass or
+    #: a retry is routed, the stage it enters, the entry and attempt whose
+    #: verdict asked for the fixes, the inspection artifact accounting them,
+    #: and the entries that carry them. Saved where routed and cleared, with a
+    #: save, where `story_inspection.record_started_fixes` is called, so a
+    #: stop no longer loses it; a pass that ends at a resume takes its note
+    #: with it. Empty where no fix is waiting to start. Defaulted, so an older
+    #: state file loads as noting none.
+    fix_to_start: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -311,71 +341,44 @@ def story_title(story: dict | None) -> str:
 
 
 #: The top-level field a story plan records each gap it leaves in, with the
-#: developer's reason for leaving it. Spelled once here, where its one reader
-#: is, so plan validation and the approval display cannot name the list two
-#: ways. No check, routing or pre-flight decision in a run reads it; a stage
-#: sees it only in the story text it is handed whole.
+#: developer's reason for leaving it. Spelled once here, where its readers
+#: are, so plan validation and the approval's short screen cannot name the
+#: list two ways. No check, routing or pre-flight decision in a run reads it; a
+#: stage sees it only in the story text it is handed whole.
 GAPS_LEFT = "gaps_left"
 
 
-def gaps_left(story: dict | None) -> list[str]:
+def gaps_left(story: dict | None, *, strict: bool = False) -> list[str] | None:
     """The gaps a story plan leaves, each on one line, from a parse.
 
-    Beside story_title and for the same callers: the approval display takes
-    the gaps from the one reading of each artifact it already makes for the
-    title, and plan validation reads them here too, so what is checked is
-    what the developer is shown. Each entry is whole — nothing is cut — with
-    its whitespace runs collapsed so it prints as one line.
+    Beside story_title and for the same callers: the approval's short screen
+    counts the gaps from the one reading of each artifact it already makes for
+    the title, and plan validation reads them here too, so what is checked is
+    what the developer is told the plan leaves. Each entry is whole — nothing
+    is cut — with its whitespace runs collapsed so it reads as one line.
 
     Read defensively, as story_title reads a title: an absent parse, a parse
     that is not a mapping, a field that is not a list, and an entry that is
     not a string all read as nothing, so a story leaving no gap and a story
-    that could not be read both answer with an empty list. A parse failing
-    its schema is the validation's to report, not this reader's.
+    whose gaps could not be read both answer with an empty list. With
+    `strict`, which is how the approval's short screen asks, each of those
+    answers with None instead — a list holding anything but strings among
+    them — so the screen can say the gaps could not be read rather than count
+    them as none; a plan recording no gaps answers with an empty list either
+    way. A parse failing its schema is the validation's to report, not this
+    reader's.
     """
+    unreadable = None if strict else []
     if not isinstance(story, dict):
+        return unreadable
+    if GAPS_LEFT not in story:
         return []
-    entries = story.get(GAPS_LEFT)
+    entries = story[GAPS_LEFT]
     if not isinstance(entries, list):
-        return []
+        return unreadable
+    if strict and not all(isinstance(entry, str) for entry in entries):
+        return unreadable
     return [" ".join(entry.split()) for entry in entries if isinstance(entry, str)]
-
-
-#: The most paragraphs a description's plain-English opening runs to, as the
-#: story contract states the form: one to three, ahead of the paragraphs that
-#: name paths and checks. The approval display shows no more than this, so what
-#: a developer reads before approving is the opening and not the rest.
-OPENING_PARAGRAPHS_MAX = 3
-
-
-def opening_paragraphs(story: dict | None) -> list[str]:
-    """A description's opening paragraphs, each on one line, from a parse.
-
-    Beside story_title and gaps_left and for the same caller: the approval
-    display shows a plan's plain-English opening above the gaps it leaves, and
-    takes it from the one reading of each artifact it already makes. The
-    description is split on blank lines and at most the first three non-empty
-    paragraphs are returned, each whole — nothing is cut — with its whitespace
-    runs collapsed so it prints as one line.
-
-    Read defensively, as the two readers above read: an absent parse, a parse
-    carrying no story mapping, and a description that is not a string all
-    answer with an empty list, and the fault is the validation's to report.
-    """
-    if not isinstance(story, dict):
-        return []
-    inner = story.get("story")
-    if not isinstance(inner, dict):
-        return []
-    description = inner.get("description")
-    if not isinstance(description, str):
-        return []
-    paragraphs = [
-        " ".join(block.split()) for block in re.split(r"\n\s*\n", description)
-    ]
-    return [paragraph for paragraph in paragraphs if paragraph][
-        :OPENING_PARAGRAPHS_MAX
-    ]
 
 
 def story_digest(story_text: str) -> str:
@@ -1317,7 +1320,7 @@ def _copy_file(source: Path, destination: Path) -> None:
     `_copy_into_run` instead.
     """
     try:
-        shutil.copy2(source, destination)
+        copy_with_current_access_time(source, destination)
     except OSError as error:
         raise failed_write(f"copy {source} to", destination, error) from error
 
@@ -3439,8 +3442,8 @@ def resolve_run_root(target_root: Path, config: dict, branch: str) -> RunRoot:
     """Which tree this run works in: the invoked one, an existing worktree, or a new one.
 
     Three answers, first winning. The invoked tree when it already stands on
-    the story branch — which is what an accepted plan-time run offer is, since
-    planning left the developer's session standing there, and there is nothing
+    the story branch — which is what approve and run at the end of planning
+    starts the run in, since planning left its worktree standing there, and there is nothing
     to create. An existing worktree for that branch when there is one, so a
     resume returns to the tree its earlier entry worked in and two runs of one
     story never stand in two trees on one branch. Otherwise a new worktree at
@@ -3530,7 +3533,7 @@ def fetch_story_branch(
     """Bring a story branch that exists only on the remote into this clone.
 
     A plan is pushed from the worktree it was written in and that worktree is
-    removed when its run offer is declined, so a story's artifact is routinely
+    removed when the developer chooses approve and exit, so a story's artifact is routinely
     on its branch on the remote and in no tree here. Fetching it is what makes
     `l5-run --story <story-id>` work from a clone that has never seen the
     story. A brief key given to `l5-run` finds only the stories this clone
@@ -4262,6 +4265,11 @@ def entry_dir(run_dir: Path, entry: int) -> Path:
     is named, in attempt_dir's shape and for attempt_dir's reason: the move
     that writes it and the refusal that guards it both derive it from here, so
     the two cannot disagree about where an entry's evidence went.
+
+    The directory is numbered by the re-entry that opens it, and an entry of
+    the run by the resume_count it ran under, starting at 0, so re-entry K
+    holds the records of entry K - 1, the entry it ends. A reader resolving an
+    entry's records from its number adds one.
     """
     return run_dir / "resumes" / f"resume-{entry}"
 
@@ -5159,6 +5167,63 @@ class Restoration:
     removed: tuple[str, ...]
 
 
+def copy_with_current_access_time(
+    source: str | Path, destination: str | Path
+) -> Path:
+    """Copy a file keeping its content, permission bits and modification time,
+    and give the copy the moment of copying as its access time.
+
+    Why not `shutil.copy2`, which keeps the access time as well: the clean-clone
+    and revert checks build their clones in the temporary folder, and macOS
+    empties that folder once a day, deleting every file whose creation time
+    and last access time are both more than three days old. A copy keeping its
+    source's modification time has its creation time moved back to match on
+    APFS, and a copy keeping its source's access time as well looks abandoned
+    from the moment it is written whenever its source is more than three days
+    old -- a file in a checkout planned days ago, a resumed run, a stage
+    baseline captured on an earlier entry. The cleaner can then delete it from
+    a clone before the suite reads it. A current access time is what keeps the
+    copy; the modification time is kept because it is what an output's
+    freshness signature and any age read from the copy are taken from, so
+    those are what they would have been.
+
+    Two of the coordinator's copies go through this: the untracked files
+    `_build_clone` carries into a clone, and every file `restore_from_baseline`
+    puts back, whether into a clone or into the working tree. The copies into
+    a run's own directory keep `shutil.copy2`, because nothing cleans the
+    repository a run directory lives in. Where the suite copies a file into a
+    temporary directory and the copy's modification time matters, it reaches
+    for this one -- as `shutil.copytree`'s `copy_function`, or in place of
+    `shutil.copy2` -- rather than a second copy written beside it.
+
+    A `destination` that is a directory receives the copy under the source's
+    name, which is where `shutil.copy2` would put it, and the path written is
+    returned. A copy that cannot be made, or whose times cannot be set, raises
+    `OSError` naming both paths, rather than leaving behind a file that looks
+    unused or carries times its source did not have.
+    """
+    # `utime` is imported by name rather than reached through `os`, so this
+    # module still names no environment reader at all -- the same reason
+    # `_kill_group` imports what it needs by name. Setting a file's times
+    # reads no environment.
+    from os import utime
+
+    source, destination = Path(source), Path(destination)
+    if destination.is_dir():
+        destination = destination / source.name
+    try:
+        shutil.copyfile(source, destination)
+        shutil.copymode(source, destination)
+        modified = source.stat().st_mtime_ns
+        utime(destination, ns=(time.time_ns(), modified))
+    except OSError as error:
+        raise OSError(
+            f"Could not copy {source} to {destination} with a current access "
+            f"time: {error}"
+        ) from error
+    return destination
+
+
 def restore_from_baseline(
     baseline: Path, tree: Path, paths: list[str] | tuple[str, ...]
 ) -> Restoration:
@@ -5176,6 +5241,16 @@ def restore_from_baseline(
     identically, because reproducing the content the proof was taken on is the
     whole of why reverting the working tree is safe — two copies of this rule
     could leave a tree the proof does not cover.
+
+    A restored file keeps the content, permission bits and modification time
+    the baseline holds and takes the moment of restoring as its access time,
+    through copy_with_current_access_time, for both callers. A baseline keeps
+    the times of its first capture, which on a re-entered stage, a resumed run
+    or a plan run days after it was made can be days old, and a clone built in
+    the temporary folder holding a file with both an old creation time and an
+    old access time can lose it to macOS's daily cleaner before the suite
+    reads it. The working tree takes the same copy so that it ends
+    holding what the clone the proof was taken on held.
 
     The baseline is asserted to exist by the caller: this reports nothing and
     decides nothing about a baseline that is not there.
@@ -5264,6 +5339,15 @@ def _build_clone(
     and untracked-but-not-ignored files — so the clone holds the same set of
     files _complete's `git add -A` would commit. The target repository is only
     read: every write happens inside the clone.
+
+    The untracked files are copied through copy_with_current_access_time, so
+    each keeps its content, permission bits and modification time and takes
+    the moment of copying as its access time. The clone is built in the
+    temporary folder, which macOS empties daily of files whose creation time
+    and access time are both more than three days old, and a
+    copy keeping the access time of a file in a checkout that old would look
+    abandoned the moment it was written. Every other file reaches the clone by
+    git, which writes it now.
 
     `revert` names repository-relative paths to restore from `baseline`
     *inside the clone*, after the working tree has been applied and before the
@@ -8859,23 +8943,112 @@ def _pass_record(run_dir: Path, artifact: str, number: int) -> PassRecord:
     return PassRecord(parsed, text)
 
 
+#: The key a pass record carries the entry that wrote it under.
+PASS_RECORD_ENTRY = "entry"
+#: The key a pass record carries the verification iteration whose verdict
+#: routed it under, counted within the entry that wrote it.
+PASS_RECORD_ROUTED_BY = "routed_by"
+
+
+#: The keys of the note of a fix to start, `RunState.fix_to_start`.
+FIX_STAGE = "stage"
+FIX_ENTRY = "entry"
+FIX_ATTEMPT = "attempt"
+FIX_ARTIFACT = "artifact"
+FIX_FINDINGS = "findings"
+FIX_PASS_KIND = "pass_kind"
+
+
+def note_fix_to_start(
+    run_dir: Path, state: RunState, stage_name: str, *, artifact: str,
+    attempt: int, findings, pass_kind: str = "",
+) -> None:
+    """Note, on the state and with a save, the fixes a routed pass or retry
+    carries, to be recorded as started once `stage_name` passes the run
+    ceiling check. Beside the stage, the attempt and the findings it carries
+    the entry whose verdict asked for them, so the start is recorded against
+    that entry's accounting wherever a resume has since moved it.
+    """
+    state.fix_to_start = {
+        FIX_STAGE: stage_name,
+        FIX_ENTRY: state.resume_count,
+        FIX_ATTEMPT: attempt,
+        FIX_ARTIFACT: artifact,
+        FIX_FINDINGS: list(findings or ()),
+    }
+    if pass_kind:
+        state.fix_to_start[FIX_PASS_KIND] = pass_kind
+    save_state(run_dir, state)
+
+
+def fix_to_start_arguments(state: RunState) -> dict:
+    """The keywords `story_inspection.record_started_fixes` is called with for
+    the note the state carries: the inspection artifact, the attempt and the
+    entry whose verdict named the fixes, the entry now running, and the
+    entries that carry them.
+    """
+    note = state.fix_to_start
+    return dict(
+        artifact=note.get(FIX_ARTIFACT, ""),
+        attempt=note.get(FIX_ATTEMPT, 0),
+        findings=note.get(FIX_FINDINGS) or [],
+        entry=note.get(FIX_ENTRY, state.resume_count),
+        current_entry=state.resume_count,
+    )
+
+
+def pass_record_entry(record: dict) -> int:
+    """The entry that wrote a pass record; the first entry for one that says
+    nothing, which is every record written before the field existed.
+    """
+    entry = record.get(PASS_RECORD_ENTRY)
+    return entry if isinstance(entry, int) and not isinstance(entry, bool) else 0
+
+
+def _carried_into_this_entry(record: dict, state: RunState) -> bool:
+    """Whether the latest re-entry decided this record carries into it."""
+    for decision in state.pass_carry or ():
+        if not isinstance(decision, dict) or not decision.get("carries"):
+            continue
+        if (
+            decision.get("into") == state.resume_count
+            and decision.get("entry") == pass_record_entry(record)
+            and decision.get("pass") == record.get("pass")
+            and decision.get("correction_pass_count")
+            == record.get("correction_pass_count")
+            and decision.get("repair_pass_count")
+            == record.get("repair_pass_count")
+        ):
+            return True
+    return False
+
+
 def pass_record_is_live(record: dict, state: RunState, attempt: int) -> bool:
     """Whether a pass record still applies to the stage now running.
 
-    One predicate decides it for both kinds of record, for the grants and for
-    the prompt injection alike: the record's attempt is the attempt now
-    running, and the correction and repair pass counts it recorded equal the
-    state's. A pass's permission therefore ends when another pass routes — a
-    correction grant does not linger into a repair pass's re-entry of the
-    same stage, and the reverse — and when a retry moves the attempt. A
-    record carrying no counts, which no coordinator since this predicate
-    existed writes, is not live.
+    One predicate decides it for both kinds of record, and every reader of a
+    live record takes it: the grants, both prompt injections, the rejections
+    a verdict is matched against, the story-code check and its roll-back, the
+    postponed repairs and the entries carried into the checking stage's own
+    findings. Both pass counts the record recorded must equal the state's, so
+    a pass's permission ends when another pass routes — a correction grant
+    does not linger into a repair pass's re-entry of the same stage, and the
+    reverse. And the record must be in force for the attempt now running:
+    the attempt it records, in the entry that wrote it, or the first attempt
+    of an entry the latest re-entry decided it carries into. So a retry ends
+    it, and so does a resume unless that resume carried it; a record written
+    before entries were recorded is read as the first entry's. A record
+    carrying no counts, which no coordinator since this predicate existed
+    writes, is not live.
     """
-    return (
-        record.get("attempt") == attempt
-        and record.get("correction_pass_count") == state.correction_pass_count
-        and record.get("repair_pass_count") == state.repair_pass_count
-    )
+    if (
+        record.get("correction_pass_count") != state.correction_pass_count
+        or record.get("repair_pass_count") != state.repair_pass_count
+    ):
+        return False
+    if pass_record_entry(record) == state.resume_count:
+        return record.get("attempt") == attempt
+    return attempt == 1 and _carried_into_this_entry(record, state)
 
 
 def _live_pass_record(
@@ -8910,7 +9083,10 @@ def correction_pass_grants(
     The grant is bounded to the stage and to the record being live, decided
     by `pass_record_is_live`: a documenter re-entered by a later retry runs at
     a later attempt, and one re-entered by a repair pass runs under a moved
-    repair count, so the grant is inherited by neither. A record for another
+    repair count, so the grant is inherited by neither; a resume ends it too,
+    unless the resume carried the pass because no verification had judged
+    its work, in which case it applies on the first attempt of the resumed
+    entry from the pass's own stage on. A record for another
     stage grants nothing here either. A run that has taken no pass and a
     workflow that declares none grant nothing; a record the state says exists
     and that is absent or unreadable raises.
@@ -10521,10 +10697,20 @@ def judge_rejections(
     attempt: int,
     verdict: dict,
     routed_slugs=(),
+    *,
+    recording: bool = True,
 ) -> dict[str, str]:
     """Record each rejection the verdict makes of a decision the repair pass
     it returned from carried, and return the routed slugs whose decision was
     rejected, each with the ground it is left on.
+
+    The facts and the record of them are separate: with `recording` false
+    nothing is written — no rejection event, no decision record, no note —
+    and the same rejections are returned. That is how a re-run of a
+    clean-clone check, whose replayed verdict was judged and recorded on the
+    run's first pass through it, works the rejections out again so the
+    accounting it writes once the check passes is given the grounds a
+    first-time run gives it, without writing any of them a second time.
 
     The pass the verdict returned from is the live repair pass record, read
     through `_live_pass_record` on the terms every reader of a pass record
@@ -10580,6 +10766,8 @@ def judge_rejections(
             if story_inspection.entry_names_key(finding, slug)
         ]
         if not matched:
+            if not recording:
+                continue
             where = ("the repair pass this verification returned from"
                      if record is not None else
                      "any repair pass this verification returned from")
@@ -10591,7 +10779,8 @@ def judge_rejections(
             )
             continue
         for finding in matched:
-            _decision_rejected(run_dir, stage_name, finding, reason)
+            if recording:
+                _decision_rejected(run_dir, stage_name, finding, reason)
             for routed in routed_slugs:
                 if (isinstance(routed, str) and routed and routed not in rejected
                         and story_inspection.names_a_slug(
@@ -11608,8 +11797,8 @@ def own_findings_of(
 
     A carried entry is read against `routed_before` as well as
     `routed_slugs`: the slugs earlier stretches of a resumed run routed. A
-    resume zeroes the attempt counter, so a pass an earlier stretch routed is
-    live again on the resumed stretch's first attempt, carrying entries that
+    pass an earlier stretch routed that the resume carried into this stretch
+    is live on the resumed stretch's first attempt, carrying entries that
     name that stretch's routed findings. Such an entry is the inspection's
     finding in the stretch that routed it, never a finding of the checking
     stage's own, and is keyed by nothing here. The verdict's own entries are
@@ -12518,10 +12707,21 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     # read off its own record, so its summary names it inside the split too
     # rather than leaving it under the sentence saying every other escalation
     # is refused. Chosen from the record and never from the reason's text.
+    if state.recorded_resume_stage:
+        where = (
+            f"resumes this run at {state.recorded_resume_stage}, the stage the "
+            f"verifier named as where the work picks up once the blocker is "
+            f"cleared, rather than at the stage it stopped at "
+            f"({state.current_stage})"
+        )
+    else:
+        where = (
+            f"resumes this run at the stage it stopped at "
+            f"({state.current_stage})"
+        )
     blocks.append(
-        f"`{resume_command(state.story_id)}` resumes this run at the stage it stopped "
-        f"at ({state.current_stage}); `--stage <stage>` overrides that and "
-        f"enters somewhere else. "
+        f"`{resume_command(state.story_id)}` {where}; `--stage <stage>` "
+        f"overrides that and enters somewhere else. "
         + _which_stops_resume_unchanged(
             FAILED_WRITE_STOP_RESUMES_UNCHANGED
             if state.stopped_on_failed_write else ""
@@ -12815,17 +13015,194 @@ def branch_moved_since_escalation(
     return ""
 
 
+#: The field of a verdict naming the stage a resume should enter once the
+#: blocker an unfinishable_by_retry judgement describes is cleared.
+RESUME_STAGE_FIELD = "resume_stage"
+
+#: Where the stage a run is entered at came from, in the words a refusal and
+#: the resume record name it by.
+ENTRY_FROM_FLAG = "the --stage given"
+ENTRY_FROM_VERIFIER = "the stage the verifier named"
+ENTRY_FROM_STOP = "the stage the run stopped at"
+ENTRY_FRESH = "the workflow's first stage"
+
+
+@dataclass(frozen=True)
+class EntryStage:
+    """Where a run is entered, and where that answer came from."""
+
+    stage: str
+    source: str
+
+    @property
+    def chosen_by_verifier(self) -> bool:
+        return self.source == ENTRY_FROM_VERIFIER
+
+
+def resume_entry_stage(
+    state: RunState | None, start_stage: str | None, stage_names: list[str]
+) -> EntryStage:
+    """The one answer to where a run enters.
+
+    A stage the developer named with --stage, then the stage a verdict that
+    judged the work unfinishable by retry recorded as where it picks up —
+    read only for a run that would be re-entered, which is the only kind that
+    can carry one — then the stage the run stopped at. A fresh run enters at
+    the workflow's first stage. Decided from the state and the argument
+    alone, so the pre-flight, the first and second passes of the resume, the
+    resumed line and the resume record all read one answer.
+    """
+    if start_stage is not None:
+        return EntryStage(start_stage, ENTRY_FROM_FLAG)
+    if state is None:
+        return EntryStage(stage_names[0] if stage_names else "", ENTRY_FRESH)
+    if state.status in ("escalated", "running") and state.recorded_resume_stage:
+        return EntryStage(state.recorded_resume_stage, ENTRY_FROM_VERIFIER)
+    return EntryStage(state.current_stage, ENTRY_FROM_STOP)
+
+
+def entry_stage_refusal(
+    entry: EntryStage, workflow_name: str, stage_names: list[str]
+) -> str:
+    """Why a run whose entry stage the loaded workflow does not define is
+    refused, naming the stage and where it came from.
+    """
+    return (
+        f"'{entry.stage}' is not a stage the loaded workflow defines, and it is "
+        f"{entry.source}, which is where this run would enter. "
+        f"{workflow_name} defines: {', '.join(stage_names)}."
+    )
+
+
+#: The two kinds of pass whose records a resume decides to carry or end, with
+#: the reader every other reader of that kind's record finds its declaration
+#: through, and the count the record is keyed by.
+PASS_KINDS = (
+    ("correction", correction_pass_declaration, "correction_pass_count"),
+    ("repair", repair_pass_declaration, "repair_pass_count"),
+)
+
+
+@dataclass(frozen=True)
+class PassCarry:
+    """What a re-entry decided for the latest pass record of each kind.
+
+    `decisions` are the mappings recorded on `RunState.pass_carry`; `problem`
+    names a record the state says exists and that cannot be read, which
+    refuses the resume above every act.
+    """
+
+    decisions: tuple
+    problem: str = ""
+
+
+def decide_pass_carry(
+    run_dir: Path, state: RunState, stages: list[dict], entry: EntryStage
+) -> PassCarry:
+    """Carry or end the latest pass record of each kind at a re-entry.
+
+    A record carries where it is live at the attempt the run stopped in, no
+    verification has judged the work since its pass was routed, and the
+    resume enters at the pass's own stage or a later one; otherwise it ends,
+    which includes a resume --stage sends to an earlier stage, so a stage
+    before the pass is never told it runs for one. A record written before
+    records carried their entry and routing verification says nothing about
+    either, and is read as judged, so it ends: the direction that never
+    grants an edit no pass asked for. Decided from the state and the records
+    alone; the latest record of each kind is the only one that could be live,
+    because both pass counts must equal the state's.
+    """
+    stage_names = [stage["name"] for stage in stages]
+    stopped_attempt = state.retry_count + 1
+    decisions = []
+    for kind, declaration_of, count_field in PASS_KINDS:
+        number = getattr(state, count_field)
+        # The declaration every other reader of this kind's record takes, so
+        # the carry is decided for the record the grants and the prompt read.
+        declared = declaration_of(stages).get("result")
+        if not number or not declared:
+            continue
+        try:
+            record = _pass_record(run_dir, declared, number).parsed
+        except RuntimeError as error:
+            return PassCarry(tuple(decisions), str(error))
+        routed_by = record.get(PASS_RECORD_ROUTED_BY)
+        pass_stage = record.get("stage")
+        if not pass_record_is_live(record, state, stopped_attempt):
+            carries, why = False, "it was no longer live where the run stopped"
+        elif PASS_RECORD_ENTRY not in record or not isinstance(routed_by, int):
+            carries, why = False, (
+                "it was written before a pass record said which entry and "
+                "which verification routed it, so it is read as judged"
+            )
+        elif (
+            # In the entry that wrote it, any verification after the one that
+            # routed it has judged its work; in an entry it was carried into,
+            # any verification of that entry has.
+            state.verification_iterations > routed_by
+            if pass_record_entry(record) == state.resume_count
+            else state.verification_iterations > 0
+        ):
+            carries, why = False, (
+                f"a verification judged the work after verification "
+                f"{routed_by} of entry {pass_record_entry(record)} routed it"
+            )
+        elif (
+            pass_stage not in stage_names
+            or entry.stage not in stage_names
+            or stage_names.index(entry.stage) < stage_names.index(pass_stage)
+        ):
+            carries, why = False, (
+                f"the resume enters at {entry.stage}, before the pass's own "
+                f"stage {pass_stage}"
+            )
+        else:
+            carries, why = True, (
+                f"no verification judged its work before the entry stopped and "
+                f"the resume enters at {entry.stage}, at or after its stage "
+                f"{pass_stage}"
+            )
+        decisions.append({
+            "kind": kind,
+            "pass": record.get("pass"),
+            "record": correction_pass_result_file(declared, number),
+            "stage": pass_stage,
+            "entry": pass_record_entry(record),
+            "correction_pass_count": record.get("correction_pass_count"),
+            "repair_pass_count": record.get("repair_pass_count"),
+            "into": state.resume_count + 1,
+            "carries": carries,
+            "reason": why,
+        })
+    return PassCarry(tuple(decisions))
+
+
+def pass_carry_line(decision: dict) -> str:
+    """The events.log line saying what a re-entry decided for one pass."""
+    verb = "carries into" if decision.get("carries") else "ends at"
+    return (
+        f"{decision.get('kind')} pass {decision.get('pass')} "
+        f"({decision.get('record')}) {verb} entry {decision.get('into')}: "
+        f"{decision.get('reason')}"
+    )
+
+
 @dataclass(frozen=True)
 class UnrunCheckResume:
     """How a resume treats a run whose stop recorded a check that could not run.
 
     `rerun` is whether the resume runs that check again without the stage's
     turn; `note` is what the resumed line says about it, and is empty for a
-    run carrying no record, whose line is exactly what it always was.
+    run carrying no record, whose line is exactly what it always was. `entry`
+    is where the resume enters, the one answer every later reading takes, and
+    `carry` what a re-entry decided for each pass record, filled in by the
+    first pass of the resume decisions.
     """
 
     rerun: bool
     note: str
+    entry: EntryStage | None = None
+    carry: PassCarry | None = None
 
 
 def decide_unrun_check_resume(
@@ -12835,6 +13212,8 @@ def decide_unrun_check_resume(
     stages: list[dict],
     start_stage: str | None,
     config: dict | None = None,
+    *,
+    entry: EntryStage | None = None,
 ) -> UnrunCheckResume:
     """Re-run the recorded check, or re-enter the stage, and say why.
 
@@ -12845,11 +13224,21 @@ def decide_unrun_check_resume(
     declares the recorded check on that stage. Otherwise it is re-entered, and
     the note says which condition sent it there or what could not be
     established. Decided from `state.json`, the story artifact and git alone.
+
+    It is also where the resume's entry stage is settled: `entry` is the one
+    answer `resume_entry_stage` gives — --stage, then the stage the verifier
+    recorded, then the stage the run stopped at — computed here where the
+    caller hands none, and returned on the decision so every later reading of
+    where the resume enters reads it. A run entering anywhere but the stage it
+    stopped at is re-entered rather than re-run.
     """
+    if entry is None:
+        stage_names = [stage["name"] for stage in stages]
+        entry = resume_entry_stage(state, start_stage, stage_names)
     if state is None or not state.unrun_check:
-        return UnrunCheckResume(False, "")
+        return UnrunCheckResume(False, _entered_note(entry), entry)
     if state.status not in ("escalated", "running"):
-        return UnrunCheckResume(False, "")
+        return UnrunCheckResume(False, "", entry)
     check = state.unrun_check.get(UNRUN_CHECK, "")
     stage_name = state.unrun_check.get(UNRUN_STAGE, "")
     words = unrun_check_words(check)
@@ -12860,6 +13249,8 @@ def decide_unrun_check_resume(
         )
     elif start_stage is not None:
         reason = f"--stage {start_stage} was given"
+    elif entry.stage != state.current_stage:
+        reason = f"the resume enters at {entry.stage}, {entry.source}"
     elif not state.story_digest:
         reason = "the run recorded no digest of the story artifact to compare"
     elif state.story_digest != story_digest(story_text):
@@ -12875,7 +13266,8 @@ def decide_unrun_check_resume(
             False,
             f"; re-entering {stage_name}, whose turn is taken again with its "
             f"allowance restored, rather than re-running {words}, because "
-            f"{reason}",
+            f"{reason}" + _entered_note(entry),
+            entry,
         )
     return UnrunCheckResume(
         True,
@@ -12883,6 +13275,19 @@ def decide_unrun_check_resume(
         f"as it stands, without invoking its agent, because that check could "
         f"not run and the story and the branch are exactly as the run left "
         f"them",
+        entry,
+    )
+
+
+def _entered_note(entry: EntryStage | None) -> str:
+    """What the resumed line adds where the verifier chose the entry stage;
+    nothing otherwise, so every other resume writes the line it always did.
+    """
+    if entry is None or not entry.chosen_by_verifier:
+        return ""
+    return (
+        f"; entering {entry.stage} because the verifier named it as where the "
+        f"work picks up once the blocker is cleared"
     )
 
 
@@ -12938,12 +13343,21 @@ def unchanged_since_escalation(
     evidence and returns. Otherwise — a separate checkout, or a worktree of the
     same repository, which is the ordinary shape of a run here — the recorded
     revision of `harness_root` is compared, character for character as the
-    separate-repository deployment always had it. Under a worktree that
-    comparison is sound because the escalation commits land in the run root
-    and move the harness tree's revision not at all: a developer who fixes the
-    harness on the base and re-runs has moved it, and is admitted; one who
-    re-runs with nothing changed has not, and is refused naming the recorded
-    revision.
+    separate-repository deployment always had it. What that leg establishes is
+    exactly this: the revision of the harness root this resume was invoked
+    from equals the revision recorded from the harness root the escalation
+    was invoked from. So it refuses only where those are one tree that has not
+    moved, or two trees whose revisions agree. Under a worktree the comparison
+    is sound for a resume invoked from the same tree the escalation was,
+    because the escalation commits land in the run root and move the harness
+    tree's revision not at all: a developer who fixes the harness on the base
+    and re-runs has moved it, and is admitted; one who re-runs with nothing
+    changed has not, and is refused naming the recorded revision. A run
+    escalated while invoked from inside its own worktree and resumed from
+    another checkout is admitted though nothing changed: the recorded revision
+    is a story-branch commit the other checkout cannot stand on, so the two
+    never agree. That is the permissive side of the guard's bias, kept as it
+    is.
 
     The branch comparison resolves `state.branch~1` rather than `HEAD~1`,
     because the story branch is what it means and HEAD is only the same thing
@@ -13014,8 +13428,15 @@ def unchanged_since_escalation(
     # repository, which `same_repository` answers False for because it decides
     # by toplevel — the recorded revision of `harness_root` is compared below.
     # Under a worktree the escalation commits land in the run root and do not
-    # move the harness tree, so the recorded revision is exactly what to compare
-    # against. A tree hash over the harness's source directories was rejected
+    # move the harness tree, so the recorded revision is what to compare
+    # against. What this leg compares is the revision of the harness root this
+    # resume was invoked from with the revision recorded from the harness root
+    # the escalation was invoked from, so it refuses only where those are one
+    # unmoved tree or two whose revisions agree. A run escalated while invoked
+    # from inside its own worktree records a story-branch commit, which a
+    # resume invoked from another checkout cannot stand on, so that resume is
+    # admitted though nothing changed — the permissive side of the guard's
+    # bias, deliberately left. A tree hash over the harness's source directories was rejected
     # rather than reached for: it is a second definition of "has the harness
     # changed" beside the one already answering it, and it would have to choose
     # which directories count.
@@ -13825,7 +14246,9 @@ def _resumed(run_dir: Path, state: RunState, *, note: str = "") -> None:
     which records none. A run whose stop recorded a check that could not run
     is told which of the two it gets and why — a re-run, or a re-entry and the
     condition that sent it there — and a run carrying no record writes exactly
-    the line it always did.
+    the line it always did. A re-entry the verifier chose the stage of says
+    so, naming the stage; one entering where the run stopped, or where --stage
+    sent it, adds nothing for that.
     """
     append_event(
         run_dir,
@@ -13834,6 +14257,172 @@ def _resumed(run_dir: Path, state: RunState, *, note: str = "") -> None:
         kind="resumed",
         stage=state.current_stage,
     )
+
+
+def resume_record_file(entry: int) -> str:
+    """The name the record of re-entry `entry` is written under at the run
+    root: keyed by the entry, so a second resume never overwrites the first,
+    and named by no counter a later resume resets, so it is never moved.
+    """
+    return f"resume-record-{entry}.md"
+
+
+def _read_resume_record(run_dir: Path, name: str) -> str | None:
+    """The resume record read back off the file, as the prompt carries it."""
+    try:
+        return (run_dir / name).read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _fix_note_after_resume(
+    note: dict, decisions: list, stage_names: list[str], entered: str
+) -> dict:
+    """The note of a fix to start a re-entry keeps, or nothing.
+
+    A note made for a pass that ends at this resume goes with it, and so does
+    a note for a stage the resume enters past, whose start the new entry can
+    never record. A retry's note, and a carried pass's, stay, so the start is
+    recorded against the entry and attempt whose verdict asked for it once
+    the noted stage passes the run ceiling.
+    """
+    if not note:
+        return {}
+    stage = note.get(FIX_STAGE)
+    if (
+        stage not in stage_names
+        or entered not in stage_names
+        or stage_names.index(entered) > stage_names.index(stage)
+    ):
+        return {}
+    kind = note.get(FIX_PASS_KIND)
+    if kind:
+        for decision in decisions:
+            if decision.get("kind") == kind and not decision.get("carries"):
+                return {}
+    return dict(note)
+
+
+def _commits_since_escalation(target_root: Path, state: RunState) -> list[str]:
+    """The commits made on the story branch since the escalation commit,
+    leaving out the harness's own holding commits, or nothing where that
+    cannot be read.
+    """
+    if not state.escalation_commit:
+        return []
+    listing = _git(
+        target_root, "log", "--reverse", "--format=%h %s",
+        f"{state.escalation_commit}..{state.branch}",
+    )
+    if listing.returncode != 0:
+        return []
+    return [
+        line for line in listing.stdout.splitlines()
+        if line.strip()
+        and escalated_story(line.partition(" ")[2]) != state.story_id
+    ]
+
+
+def resume_record(
+    run_dir: Path,
+    state: RunState,
+    target_root: Path,
+    *,
+    story_text: str,
+    stopped_entry: int,
+    stopped_status: str,
+    stopped_at: str,
+    entry: EntryStage,
+    opened: Path,
+    decisions: list,
+    outstanding: dict,
+) -> str:
+    """What the stage a re-entry entered is told about why it is running.
+
+    Composed by the coordinator at a re-entry of an escalated or crashed run,
+    after the move and the reset, from the state, the run directory and git:
+    that this is a resume, why the earlier entry stopped — the escalation's
+    recorded reason, read only where the state said escalated, because the
+    summary at the run root may be an older stop's — where that entry's
+    retained artifacts and last verdict are, where the run re-entered and
+    why, any suite failure still outstanding — `outstanding`, the record the
+    run loop hands in already repointed by the move — which earlier pass
+    carries on,
+    and what can be established as changed since the stop. What the record
+    means is written here, once; each stage prompt carries only its heading
+    and placeholder.
+    """
+    lines = [
+        f"This is a resume of {state.story_id}: entry {state.resume_count} of "
+        f"the run, continuing entry {stopped_entry}, which stopped at "
+        f"{stopped_at}. The coordinator wrote this record; no agent did. The "
+        f"branch already holds the earlier entry's work, and any fixes the "
+        f"developer committed since.",
+    ]
+    if stopped_status == "escalated":
+        reason = escalation_reason(run_dir)
+        lines.append(
+            f"Why entry {stopped_entry} stopped: {reason}" if reason else
+            f"Why entry {stopped_entry} stopped: the escalation's recorded "
+            f"reason could not be read from escalation-summary.md."
+        )
+    else:
+        lines.append(
+            f"Why entry {stopped_entry} stopped: its process ended without "
+            f"recording a reason, so nothing says why it stopped."
+        )
+    retained = opened.relative_to(run_dir)
+    last = context_assembler._latest_iteration(opened)
+    lines.append(
+        f"Entry {stopped_entry}'s retained artifacts are under {retained}"
+        + (f"; its last verdict is {last.relative_to(run_dir)}." if last
+           else "; it recorded no verdict.")
+    )
+    lines.append(f"The run re-entered at {entry.stage}, {entry.source}.")
+    if outstanding:
+        lines.append(
+            f"A suite failure is outstanding: the declared suite run after "
+            f"{outstanding.get('stage')} on attempt {outstanding.get('attempt')} "
+            f"failed, and its retained record is "
+            f"{outstanding.get('result_path')} with its output at "
+            f"{outstanding.get('output_path')}."
+        )
+    carried = [one for one in decisions if one.get("carries")]
+    if carried:
+        for one in carried:
+            lines.append(
+                f"The {one.get('kind')} pass {one.get('pass')} routed in entry "
+                f"{one.get('entry')} carries into this entry: no verification "
+                f"judged its work before the entry stopped, so its record "
+                f"{one.get('record')} still applies from its stage "
+                f"{one.get('stage')} on."
+            )
+    else:
+        lines.append("No earlier pass carries into this entry.")
+    if not state.story_digest:
+        # Nothing was recorded to compare against, so nothing is claimed
+        # about whether the artifact moved.
+        lines.append(
+            "The story artifact could not be compared with the one the run "
+            "first read: the run recorded no digest of it."
+        )
+    elif story_digest(story_text) != state.story_digest:
+        lines.append("The story artifact has changed since the run first read it.")
+    else:
+        lines.append("The story artifact is the one the run first read.")
+    if stopped_status == "escalated":
+        commits = _commits_since_escalation(target_root, state)
+        if commits:
+            lines.append(
+                "Commits made on the branch since the escalation commit: "
+                + "; ".join(commits) + "."
+            )
+        else:
+            lines.append(
+                "No commit was made on the branch since the escalation commit, "
+                "or none could be read."
+            )
+    return "\n\n".join(lines) + "\n"
 
 
 def set_aside_dir(run_dir: Path, number: int) -> Path:
@@ -14146,7 +14735,14 @@ def _findings_account_section(account) -> str:
     since nobody judged it. A finding a verdict dropped as wrong on the
     evidence is named in a sentence of its own beside the ones judged not
     worth filing, with the evidence, and a finding filed after a drop the
-    verdict asked for and that could not be read says so in its clause.
+    verdict asked for and that could not be read says so in its clause. A
+    routed finding the run left to be filed — declined by a verification, or
+    abandoned by a spent pass allowance — that the filing could not file,
+    because its text could not be read, is named in a sentence of its own,
+    rendered only where it names something, with the ground recorded for
+    leaving it, and never among the findings sent to the backlog; the sentence
+    does not say a verification left it, since an abandoned one was asked to
+    be fixed. Which record could not be read is the filing's to say.
     Where the run leaves a finding the judgement log gets a record for, the
     section says what the verification made of each is appended to that log
     as the run completes, and that events.log says where it could not be;
@@ -14231,6 +14827,22 @@ def _findings_account_section(account) -> str:
                 "sent to the backlog because nothing can be filed for it "
                 "without a classification: "
                 + _named_findings(account.unclassified) + "."
+            )
+        # Rendered only where it names something, so a run whose records all
+        # read renders the section it rendered before. Such a finding was left
+        # to be filed — declined by a verification, or abandoned by a spent
+        # pass allowance, which its ground says — and the filing could not file
+        # it because its text could not be read: it is not among the findings
+        # sent to the backlog. Worded so it says neither way of being left of
+        # every finding it names, since each finding's ground says which it
+        # was. Which record could not be read is the filing's to say, and this
+        # sentence does not say it.
+        if getattr(account, "unfiled", ()):
+            body.append(
+                "Not filed and not sent to the backlog, because their text "
+                "could not be read, each with the ground recorded for leaving "
+                "it: "
+                + _named_findings(account.unfiled) + "."
             )
         if body:
             # Where the verification's judgement of each finding outlives the
@@ -15768,8 +16380,12 @@ def run_story(
 ) -> int:
     """Execute one story, from a fresh run or from where a run left off.
 
-    `start_stage` overrides where execution enters — the recorded stage on a
-    resume, the workflow's first stage on a fresh run. It is named
+    `start_stage` overrides where execution enters. Without it a fresh run
+    enters at the workflow's first stage, and a resume enters at the stage a
+    verdict judging the work unfinishable named as where it picks up, where
+    one is recorded, and otherwise at the stage the run stopped at; that one
+    answer is `resume_entry_stage`'s, and a stage the loaded workflow does not
+    define is refused before anything is touched. It is named
     `start_stage` rather than `stage` because `stage` is the loop's name for
     the stage being executed, and one name for two things is how this
     repository has repeatedly confused itself.
@@ -15858,7 +16474,7 @@ def run_story(
         # The artifact is not in the invoked tree, which is the ordinary state
         # of a clone that did not plan the story: planning happens in a worktree
         # of its own, pushes the artifact on the story branch, and removes that
-        # worktree when its run offer is declined. So a story id whose artifact
+        # worktree when the developer chooses approve and exit. So a story id whose artifact
         # is not here is resolved through its branch — fetched from the remote
         # when this clone has never seen it — rather than refused, and the run
         # root below is cut from that branch.
@@ -15992,17 +16608,23 @@ def run_story(
     stages = workflow["stages"]
     stage_names = [s["name"] for s in stages]
 
-    # A stage the developer named overrides where execution enters, which is
-    # what makes a resume useful: an escalation caused by an amended story is
+    # Where a resume enters is one decision, the first of the resume decisions
+    # and above every act: a stage the developer named, then the stage a
+    # verdict judging the work unfinishable recorded as where it picks up,
+    # then the stage the run stopped at. A stage the developer named is what
+    # makes a resume useful — an escalation caused by an amended story is
     # re-entered at the implementer rather than at the verifier that recorded
-    # it. Refused above everything else, in the shape the other pre-flight
-    # refusals take — exit 1, one message, nothing created and no agent run.
-    if start_stage is not None and start_stage not in stage_names:
-        print(
-            f"'{start_stage}' is not a stage the loaded workflow defines. "
-            f"{workflow['name']} defines: {', '.join(stage_names)}.",
-            file=sys.stderr,
-        )
+    # it. Whichever stage that is, one the loaded workflow does not define is
+    # refused above everything else, in the shape the other pre-flight
+    # refusals take — exit 1, one message naming the stage and where it came
+    # from, nothing created, nothing archived, moved or reset, and no agent
+    # run. Every later reading of where the resume enters reads this answer.
+    entry = resume_entry_stage(state, start_stage, stage_names)
+    # A completed run enters nowhere — it is refused below with the message it
+    # always had — so only a run that would execute is held to the entry.
+    if (state is None or state.status != "completed") and entry.stage not in stage_names:
+        print(entry_stage_refusal(entry, workflow["name"], stage_names),
+              file=sys.stderr)
         return 1
 
     # Pre-flight: the routing table is checked when the workflow loads, not
@@ -16298,10 +16920,26 @@ def run_story(
     resume_attempt: int | None = None
     resume_entry: int | None = None
     unrun_resume = decide_unrun_check_resume(
-        state, story_text, run_root.path, stages, start_stage, config
+        state, story_text, run_root.path, stages, start_stage, config,
+        entry=entry,
     )
     rerunning_checks = unrun_resume.rerun
     if state and state.status != "paused" and not rerunning_checks:
+        # A re-entry decides, for the latest pass record of each kind, whether
+        # it carries into the entry about to open or ends there. Decided here
+        # with the other resume decisions, above every act, so a record the
+        # state names and that cannot be read refuses the resume before
+        # anything is archived, moved, reset or invoked.
+        carry = decide_pass_carry(run_dir, state, stages, entry)
+        if carry.problem:
+            print(
+                f"resuming {story_shown} needs a pass record that cannot be "
+                f"read, so nothing was archived, moved, reset or invoked: "
+                f"{carry.problem}",
+                file=sys.stderr,
+            )
+            return 1
+        unrun_resume = replace(unrun_resume, carry=carry)
         if (
             state.status == "escalated"
             and not state.stopped_on_cost
@@ -16532,6 +17170,12 @@ def run_story(
         duration_estimates(history_duration_records(history_read),
                            stage_names))
 
+    # Set by the resume branches below: the resume record a re-entry wrote and
+    # the stage it entered, and whether a continuation re-enters the stage it
+    # stopped in, which keeps that stage's self-route counts.
+    resume_record_name: str | None = None
+    resume_record_stage: str | None = None
+    continuing_in_place = False
     if state and state.status == "paused":
         # A resume of a run that paused — because capacity ran out, or because
         # a stage's agent could not log in — which is the third interruption
@@ -16554,6 +17198,11 @@ def run_story(
         paused_at = state.current_stage
         if start_stage:
             state.current_stage = start_stage
+        # Continued in a fresh process in the stage it paused in, the stage
+        # keeps the self-route counts it had, as the in-place wait keeps them;
+        # entered at another stage with --stage, it starts that stage with a
+        # full budget, as advancing does.
+        continuing_in_place = state.current_stage == paused_at
         resume_from_capacity(run_dir, state, stages, paused_at=paused_at)
     elif state and rerunning_checks:
         # A re-run of the check that could not run, decided in the first pass.
@@ -16569,6 +17218,11 @@ def run_story(
         if state.status == "escalated":
             state.status = "running"
             save_state(run_dir, state)
+        # The re-run's first iteration re-enters the stage it stopped in, so
+        # the stage keeps its self-route counts: a self-route it takes is
+        # numbered after those it took before the stop and overwrites none of
+        # their evidence.
+        continuing_in_place = True
         _resumed(run_dir, state, note=unrun_resume.note)
     elif state:
         # A resume, of a crashed run or an escalated one. Chapter 18 treats
@@ -16603,8 +17257,26 @@ def run_story(
         # It is the re-entry: a run whose stop recorded a check that could not
         # run comes here only where the first pass decided against re-running
         # that check, and the resumed line says why.
-        if start_stage:
-            state.current_stage = start_stage
+        #
+        # Where it enters is the one answer the first pass settled: --stage,
+        # then the stage the verifier recorded, then the stage the run stopped
+        # at. The recorded stage is used by this one re-entry and cleared, so a
+        # later stop resumes where that stop recorded.
+        stopped_at = state.current_stage
+        stopped_status = state.status
+        stopped_entry = state.resume_count
+        state.current_stage = unrun_resume.entry.stage
+        state.recorded_resume_stage = ""
+        # What the first pass decided for each pass record, recorded on the
+        # state so the liveness of a carried record is reconstructable from
+        # state.json, and said in events.log below. A pass that ends takes its
+        # note of a fix to start with it; so does a note for a stage this
+        # resume enters past.
+        carry_decisions = list(unrun_resume.carry.decisions) if unrun_resume.carry else []
+        state.pass_carry = carry_decisions
+        state.fix_to_start = _fix_note_after_resume(
+            state.fix_to_start, carry_decisions, stage_names, state.current_stage
+        )
         # A resumed stage starts with its full self-route budget. The count is
         # the live count for one stage invocation and nothing carries it across
         # a resume: the stage is being entered afresh, not re-running itself.
@@ -16697,6 +17369,31 @@ def run_story(
             state.status = "running"
             save_state(run_dir, state)
         _resumed(run_dir, state, note=unrun_resume.note)
+        for decision in carry_decisions:
+            append_event(run_dir, pass_carry_line(decision),
+                         stage=state.current_stage)
+        # The record the stage this resume entered is told why it is running:
+        # composed after the move and the reset, written keyed by this entry
+        # so a second resume never overwrites it, and read back off the file
+        # into that stage's prompt until the run moves past it.
+        resume_record_name = resume_record_file(entry)
+        resume_record_stage = state.current_stage
+        _write_text(
+            run_dir / resume_record_name,
+            resume_record(
+                run_dir,
+                state,
+                target_root,
+                story_text=story_text,
+                stopped_entry=stopped_entry,
+                stopped_status=stopped_status,
+                stopped_at=stopped_at,
+                entry=unrun_resume.entry,
+                opened=opened,
+                decisions=carry_decisions,
+                outstanding=state.unshadowed_suite_failure,
+            ),
+        )
         # What moved and where, said once. A retry record written before the
         # move names its archive as a path relative to the run directory, and
         # that path is now one directory further down; the record is evidence
@@ -16705,7 +17402,7 @@ def run_story(
         # written out rather than counted so the resolution needs nothing else.
         append_event(
             run_dir,
-            f"entry {entry} archived under {opened.relative_to(run_dir)}: "
+            f"entry {stopped_entry} archived under {opened.relative_to(run_dir)}: "
             + ", ".join(moved),
             kind="note",
             stage=state.current_stage,
@@ -16901,28 +17598,32 @@ def run_story(
     routed_category: str | None = None
     routed_stage: str | None = None
 
-    # The fixes a routed correction pass, repair pass or retry carries, noted
-    # where it is routed and recorded as started only once the stage it enters
-    # has passed the run ceiling check below: the stage to be entered, and the
-    # arguments `story_inspection.record_started_fixes` is called with — the
-    # inspection artifact, the attempt whose verdict named the fixes, and the
-    # entries that carry them.
-    # Recorded where the start happens rather than corrected at each place the
-    # run can leave, so a failed clean-clone check, an escalation, the ceiling
-    # stopping the run first and a crash all leave the fix not started without
-    # any of them having to say so. Nothing reads it back to route.
-    fixes_to_start: tuple | None = None
+    # The fixes a routed correction pass, repair pass or retry carries are
+    # noted on the state, `state.fix_to_start`, where it is routed, and
+    # recorded as started only once the stage it enters has passed the run
+    # ceiling check below. Recorded where the start happens rather than
+    # corrected at each place the run can leave, so a failed clean-clone
+    # check, an escalation, the ceiling stopping the run first and a crash
+    # all leave the fix not started without any of them having to say so —
+    # and, being saved, the note survives a stop, so a resumed entry that
+    # takes the stage past the ceiling records the start against the entry
+    # and attempt whose verdict asked for it. Nothing reads it back to route.
 
     def elapsed() -> float | None:
         if stage_started_at is None:
             return None
         return round(time.monotonic() - stage_started_at, 3)
 
-    # Whether the iteration about to begin is a stage re-running itself. Every
-    # other way of entering a stage — advancing, a retry's reroute, the first
-    # iteration after a resume — starts that stage with its full budget, so the
-    # count is zeroed unless this is set.
-    self_routed = False
+    # Whether the iteration about to begin is a stage re-running itself, or a
+    # continuation re-entering the stage it stopped in. Every other way of
+    # entering a stage — advancing, a retry's reroute, the first iteration
+    # after a re-entry, a continuation that --stage sends elsewhere — starts
+    # that stage with its full budget, so the count is zeroed unless this is
+    # set. A re-run of a check that could not run and a paused run resumed in
+    # a fresh process keep the counts the stage had, as the in-place wait
+    # keeps them, so a self-route it then takes is numbered after the ones it
+    # took before the stop.
+    self_routed = continuing_in_place
 
     # A re-run of the checks a stage's turn was put to, decided in the first
     # pass of resume decisions: the record the stop wrote, the check the loop
@@ -16963,6 +17664,11 @@ def run_story(
                 clear_unrun_check(run_dir, state)
             rerun, skip_to, rerun_conditional = None, None, None
         rerun_entered = True
+        # The resume record is read into the stage the resume entered on that
+        # stage's invocations before the run moves past it, and on no other:
+        # the first iteration that runs any other stage ends it for the run.
+        if resume_record_name and name != resume_record_stage:
+            resume_record_name = None
         state.current_stage = name
         if not self_routed:
             state.self_route_count = 0
@@ -17004,7 +17710,11 @@ def run_story(
         #
         # Nothing below branches on any of this. The inspection returns nothing,
         # raises on no path, and what it wrote is read only to be rendered: the
-        # verifier decides and the inspection supplies.
+        # verifier decides and the inspection supplies. Its text is read with
+        # bytes that are not UTF-8 replaced rather than raised on, so a record
+        # damaged that way reaches the stage as text, as a record damaged any
+        # other way already does, and cannot stop the run; what it costs at the
+        # run's completion is the filing's to say.
         #
         # The inspection runs before this stage's start line and before its
         # clock starts, so its announcement and summary come first, its time is
@@ -17038,7 +17748,8 @@ def run_story(
                     effort=declaration.get("effort"),
                 )
             if record.is_file():
-                inspection_findings = record.read_text(encoding="utf-8")
+                inspection_findings = record.read_text(
+                    encoding="utf-8", errors="replace")
 
         # The stage's start line, and the start of its clock. Bare where the
         # history holds too few observations of this stage's kind of pass, and
@@ -17178,6 +17889,11 @@ def run_story(
                     suite_run_result=suite_run_result,
                     revert_check_result="\n".join(revert_records) or None,
                     inspection_findings=inspection_findings,
+                    resume_record=(
+                        _read_resume_record(run_dir, resume_record_name)
+                        if resume_record_name and name == resume_record_stage
+                        else None
+                    ),
                     stage=name,
                 )
             except schema_validator.UnloadableVocabulary as unloadable:
@@ -17315,9 +18031,11 @@ def run_story(
             # verdict that asked for them was accounted. The arguments were noted
             # where the pass or retry was routed. Total, and read back by nothing
             # that routes.
-            if fixes_to_start is not None and fixes_to_start[0] == name:
-                story_inspection.record_started_fixes(run_dir, **fixes_to_start[1])
-                fixes_to_start = None
+            if state.fix_to_start.get(FIX_STAGE) == name:
+                story_inspection.record_started_fixes(
+                    run_dir, **fix_to_start_arguments(state))
+                state.fix_to_start = {}
+                save_state(run_dir, state)
 
             # The allowance this one invocation is handed: the stage's declared
             # ceiling, unmodified by what the stage or the run has already spent.
@@ -18466,8 +19184,12 @@ def run_story(
             # accounting both run before the passed and failed routing. The
             # change itself is not undone here: that is the verification's
             # own job, with the routes it already has.
-            rejected = {} if replaying else judge_rejections(
-                run_dir, name, stages, state, attempt, verdict, routed_named
+            # A replayed verdict's rejections are worked out again and not
+            # recorded again, so the accounting a re-run writes is given the
+            # grounds a first-time run is given.
+            rejected = judge_rejections(
+                run_dir, name, stages, state, attempt, verdict, routed_named,
+                recording=not replaying,
             )
             # The exception to the paragraph above: a rejected decision that
             # rests on the story's own code is rolled back here, by the
@@ -18508,9 +19230,13 @@ def run_story(
             # verdict leaves without naming again is recorded in the words
             # that described it. A carried entry naming a slug an earlier
             # stretch of a resumed run routed is that stretch's routed finding,
-            # live again only because the resume zeroed the attempt counter,
-            # and is never taken for one of the checking stage's own. The
-            # accounting applies one rule to every
+            # live in this stretch only because the resume carried its pass,
+            # and is never taken for one of the checking stage's own. Nor is an
+            # entry whose fix the run never started: a pass a resume carried
+            # but entered past its stage made no fix in any entry, the entry
+            # that routed it still records the fix as not started, and an
+            # entry it carries read here would be counted as a fix this verdict
+            # leaves made. The accounting applies one rule to every
             # key — the latest verdict to decline a finding by name decides it,
             # as the latest to name it in an accepted entry does — and records
             # each key this verdict named for a fix as a fix not started, which
@@ -18523,6 +19249,20 @@ def run_story(
                     run_dir, repair_pass_declaration(stages).get("result"),
                     state.repair_pass_count, state, attempt,
                 )
+                carried_repairs: list = []
+                if live_repair:
+                    unstarted = story_inspection.fixes_never_started(
+                        run_dir, declared_inspection,
+                        live_repair.parsed.get("attempt"),
+                        entry=pass_record_entry(live_repair.parsed),
+                        current_entry=state.resume_count,
+                    )
+                    carried_repairs = [
+                        verdict_entry_of(one)
+                        for one in live_repair.parsed.get("findings") or []
+                        if not any(story_inspection.entry_names_key(one, key)
+                                   for key in unstarted)
+                    ]
                 accounting_facts = {
                     "refused_slugs": refused_slugs,
                     "refused_files": refused_files,
@@ -18535,9 +19275,7 @@ def run_story(
                         verdict.get("correctable_findings") or [],
                         carried=(
                             list(postponement.findings.values()),
-                            [verdict_entry_of(one) for one in
-                             live_repair.parsed.get("findings") or []]
-                            if live_repair else [],
+                            carried_repairs,
                         ),
                         routed_before=story_inspection.slugs_routed_before(
                             run_dir, declared_inspection
@@ -18647,6 +19385,8 @@ def run_story(
                             "findings": findings,
                             "correction_pass_count": state.correction_pass_count,
                             "repair_pass_count": state.repair_pass_count,
+                            PASS_RECORD_ENTRY: state.resume_count,
+                            PASS_RECORD_ROUTED_BY: state.verification_iterations,
                             "statement": correction_pass_statement(routing.stage),
                         }
                         if repair_artifact and repairable:
@@ -18684,9 +19424,10 @@ def run_story(
                         # routed. Noted here and recorded as started once the
                         # entered stage passes the run ceiling check.
                         if declared_inspection:
-                            fixes_to_start = (routing.stage, dict(
+                            note_fix_to_start(
+                                run_dir, state, routing.stage,
                                 artifact=declared_inspection, attempt=attempt,
-                                findings=findings))
+                                findings=findings, pass_kind="correction")
                         # Nothing a retry spends is spent: retry_count is
                         # untouched, archive_attempt is not reached, and no
                         # retry-history entry is appended. The pass is not a
@@ -18957,6 +19698,8 @@ def run_story(
                             "findings": routing.resolved,
                             "correction_pass_count": state.correction_pass_count,
                             "repair_pass_count": state.repair_pass_count,
+                            PASS_RECORD_ENTRY: state.resume_count,
+                            PASS_RECORD_ROUTED_BY: state.verification_iterations,
                             CLEAN_CLONE_CHECKED: clean_clone_checked,
                             "statement": repair_pass_statement(
                                 routing.stage,
@@ -19014,9 +19757,10 @@ def run_story(
                         # ceiling check — not before, so a pass the ceiling
                         # stops leaves its fixes unstarted.
                         if declared_inspection:
-                            fixes_to_start = (routing.stage, dict(
+                            note_fix_to_start(
+                                run_dir, state, routing.stage,
                                 artifact=declared_inspection, attempt=attempt,
-                                findings=routing.resolved))
+                                findings=routing.resolved, pass_kind="repair")
                         # Nothing a retry spends is spent: retry_count is
                         # untouched, archive_attempt is not reached, and no
                         # retry-history entry is appended. The pass names no
@@ -19172,6 +19916,30 @@ def run_story(
                     )
                 else:
                     reason = judgement
+                # The stage the verifier says the work picks up at once the
+                # blocker is cleared. One the loaded workflow defines is
+                # recorded on the state, which the save _escalate makes
+                # carries, and said in events.log, so a resume given no stage
+                # enters there. A name the workflow does not define is recorded
+                # nowhere and named in the reason as ignored; with no name the
+                # reason is the verifier's text exactly as before.
+                named = verdict.get(RESUME_STAGE_FIELD)
+                if isinstance(named, str) and named in stage_names:
+                    state.recorded_resume_stage = named
+                    append_event(
+                        run_dir,
+                        f"the verifier named {named} as the stage a resume "
+                        f"should enter once the blocker is cleared; recorded, "
+                        f"so a resume given no --stage enters {named}",
+                        stage=name,
+                    )
+                elif named not in (None, ""):
+                    reason += (
+                        f"; the verdict named {named!r} as the stage a resume "
+                        f"should enter, which the loaded workflow does not "
+                        f"define, so it was ignored and the run resumes where "
+                        f"it stopped"
+                    )
                 return _escalate(
                     run_dir,
                     state,
@@ -19243,9 +20011,10 @@ def run_story(
                 # started in the accounting of the attempt that just ended
                 # once the stage it enters passes the run ceiling check.
                 if declared_inspection:
-                    fixes_to_start = (destination, dict(
+                    note_fix_to_start(
+                        run_dir, state, destination,
                         artifact=declared_inspection, attempt=attempt,
-                        findings=story_inspection.verdict_entries(verdict)))
+                        findings=story_inspection.verdict_entries(verdict))
                 routed_category, routed_stage = target, destination
                 index = stage_names.index(destination)
                 continue

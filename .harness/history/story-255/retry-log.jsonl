@@ -1,0 +1,2 @@
+{"story_id": "story-255", "timestamp": "2026-11-20 16:03:25", "stage": "verifier", "retry_decision": "retry", "retry_category": "implementation", "retry_stage": "implementer"}
+{"story_id": "story-255", "timestamp": "2026-11-20 23:14:25", "stage": "tester", "retry_stage": "tester"}

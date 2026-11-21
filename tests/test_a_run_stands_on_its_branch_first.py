@@ -341,13 +341,15 @@ def unregistered_worktree(target_root: Path) -> Path:
     registration = Path(target_root) / ".git" / "worktrees"
     assert registration.is_dir(), "the escalated run left no worktree"
     moved = Path(target_root).parent / "worktree-registration-set-aside"
-    shutil.move(str(registration), str(moved))
+    shutil.move(str(registration), str(moved),
+                copy_function=story_coordinator.copy_with_current_access_time)
     return moved
 
 
 def reregister_worktree(target_root: Path, moved: Path) -> None:
     """Put back what `unregistered_worktree` set aside."""
-    shutil.move(str(moved), str(Path(target_root) / ".git" / "worktrees"))
+    shutil.move(str(moved), str(Path(target_root) / ".git" / "worktrees"),
+                copy_function=story_coordinator.copy_with_current_access_time)
 
 
 def current_branch(root: Path) -> str:

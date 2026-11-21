@@ -1074,7 +1074,7 @@ CONFIRMS = b"\n"
 #: are decided rather than as second literals here, and a test that gets as far
 #: as either question writes them in the order the script asks.
 APPROVES = conftest.APPROVES.encode()
-DECLINES = conftest.DECLINES.encode()
+REJECTS = conftest.REJECTS.encode()
 
 
 def plan_on_a_terminal(planning: Planning, harness: Path, *args: str,
@@ -1296,7 +1296,7 @@ def test_a_confirmed_session_commits_the_artifact_naming_that_workflow(
     which is what follows a successful commit."""
     head = planning.head()
     status, output = plan_on_a_terminal(
-        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES + DECLINES,
+        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES,
         L5_STUB_SELECTION=answer(ADDING["name"]),
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 
@@ -1655,7 +1655,7 @@ def test_an_unnamed_plan_reaches_a_proposal_by_the_route_production_uses(
     """
     head = planning.head()
     status, output = plan_on_a_terminal(
-        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES + DECLINES,
+        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES,
         L5_STUB_SELECTION=answer(ADDING["name"]),
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 

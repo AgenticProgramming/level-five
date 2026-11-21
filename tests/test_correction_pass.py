@@ -425,7 +425,8 @@ def second_target(target_root: Path, tmp_path: Path) -> Path:
     given the same story rather than one target given two stories.
     """
     other = tmp_path / "second-target"
-    shutil.copytree(target_root, other)
+    shutil.copytree(target_root, other,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return other
 
 

@@ -230,9 +230,8 @@ def read_reply(
     session under a name nobody chose is the one thing this must not do.
 
     A reply naming a workflow the harness does not define aborts rather than
-    being asked again, in `plan_run_offer.should_run`'s shape: the reply is
-    read once and never re-asked, and the name it carried is reported so the
-    developer knows why nothing started.
+    being asked again: the reply is read once and never re-asked, and the name
+    it carried is reported so the developer knows why nothing started.
     """
     named = reply.strip()
     if not named:
