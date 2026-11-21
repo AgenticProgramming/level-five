@@ -933,9 +933,15 @@ def target_root(tmp_path: Path, target_template: Path) -> Path:
     A copy of the session template rather than a fresh build, so the per-test
     path spawns no process; `symlinks=True` carries `.git` faithfully, and the
     copy holds the same files and the same single commit the build wrote.
+    Each file is copied by the coordinator's own copy, which keeps the
+    template's content, permission bits and modification times, as the copy it
+    replaced did, and gives each file the moment of copying as its access
+    time, so nothing a test finds in its target looks unused to the cleaner
+    `set_modification_time` below describes.
     """
     root = tmp_path / "sample-target"
-    shutil.copytree(target_template, root, symlinks=True)
+    shutil.copytree(target_template, root, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return root
 
 
@@ -956,6 +962,50 @@ def commit_setup(root: Path, message: str = "setup for this test") -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", message],
                    cwd=root, check=True)
+
+
+def set_modification_time(path: Path, when: float | None = None, *,
+                          ns: int | None = None) -> Path:
+    """Set a file's modification time and leave its access time where it is.
+
+    The one way a test in this suite makes a file look old, or newer than it
+    was: `when` in seconds since the epoch, or `ns` in nanoseconds, exactly one
+    of them, as `os.utime` takes its two forms. A time in seconds is rounded
+    down to the nanosecond, as `os.utime` rounds one, so a file set here has
+    the modification time it would have had if both its times had been set to
+    `when`. The modification time is the one every age and every freshness
+    signature is read from, so it is the only time a test needs to move.
+
+    The access time is left alone because the suite builds its repositories
+    in the temporary folder, which macOS empties once a day of every file
+    whose creation time and access time are both more than three days old.
+    Setting a past moment moves a file's creation time back with it on APFS,
+    and reading a file stamped that way does not refresh its access time, so a
+    file whose access time was set into the past as well looks abandoned from
+    the moment it is written, and can be deleted between the moment a test
+    writes it and the moment the test reads it. Two plans were lost that way
+    on 20 November 2026, in the middle of a suite run.
+    `tests/test_no_test_makes_a_file_look_unused.py` holds every module under
+    `tests/` to this route.
+
+    A time that cannot be set raises `OSError` naming the path, rather than
+    leave the file with times the test did not ask for. Returns the path, so a
+    caller can set it and use it in one expression.
+    """
+    if (when is None) == (ns is None):
+        raise TypeError("set_modification_time takes a time in seconds or in "
+                        "nanoseconds, and exactly one of them")
+    if ns is None:
+        whole, fraction = divmod(when, 1)
+        ns = int(whole) * 1_000_000_000 + int(fraction * 1_000_000_000)
+    path = Path(path)
+    try:
+        os.utime(path, ns=(path.stat().st_atime_ns, ns))
+    except OSError as error:
+        raise OSError(
+            f"Could not set the modification time of {path}: {error}"
+        ) from error
+    return path
 
 
 #: The branch name `story_coordinator.base_branch` falls back to when a
@@ -1965,12 +2015,15 @@ def materialize_workflow(workflow: dict, root: Path, *,
     # and `resolve()` follows a symlink straight back to this repository --
     # which would load the shipped workflow and undo the whole point of
     # building one. A caller driving a run through an entry point asks for the
-    # directories it needs; every other caller pays nothing.
+    # directories it needs; every other caller pays nothing. Copied by the
+    # coordinator's copy, so a file from a checkout days old does not reach
+    # the temporary folder carrying an access time that looks unused there.
     for name in copy:
         destination = root / name
         if not destination.exists():
             shutil.copytree(shipped_root / name, destination,
-                            ignore=shutil.ignore_patterns("__pycache__"))
+                            ignore=shutil.ignore_patterns("__pycache__"),
+                            copy_function=story_coordinator.copy_with_current_access_time)
     return root
 
 

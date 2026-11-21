@@ -53,6 +53,7 @@ import context_assembler
 import harness_config
 import plan_approval
 import plan_run_offer
+import story_coordinator
 import worktrees
 
 from test_plan_commit import (  # noqa: F401 - fixtures used by name
@@ -184,7 +185,8 @@ def stubbed_harness(tmp_path: Path, offer_source: str | None = None,
     if offer_source is None:
         os.symlink(HARNESS_ROOT / "orchestration", root / "orchestration")
     else:
-        shutil.copytree(HARNESS_ROOT / "orchestration", root / "orchestration")
+        shutil.copytree(HARNESS_ROOT / "orchestration", root / "orchestration",
+                        copy_function=story_coordinator.copy_with_current_access_time)
         (root / "orchestration" / PLAN_RUN_OFFER.name).write_text(
             offer_source, encoding="utf-8")
         if approve_source is not None:

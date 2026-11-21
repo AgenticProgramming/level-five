@@ -54,7 +54,8 @@ def mutant_repo(tmp_path: Path, replacements: list[tuple[str, str]]) -> Path:
         if entry.name not in skip:
             (root / entry.name).symlink_to(entry)
     shutil.copytree(REPO_ROOT / "orchestration", root / "orchestration",
-                    ignore=shutil.ignore_patterns("__pycache__"))
+                    ignore=shutil.ignore_patterns("__pycache__"),
+                    copy_function=story_coordinator.copy_with_current_access_time)
     (root / "tests").mkdir()
     # `machine_load.py` alongside the shared module because `conftest.py`
     # imports the inconclusive-result ceiling's hooks from it.

@@ -251,7 +251,8 @@ def harness_declaring(tmp_path: Path, kinds=INVENTED_KINDS, *,
     because the templates are what is being rendered.
     """
     root = Path(tmp_path) / name
-    shutil.copytree(SHIPPED_SCHEMAS, root / "schemas")
+    shutil.copytree(SHIPPED_SCHEMAS, root / "schemas",
+                    copy_function=story_coordinator.copy_with_current_access_time)
     harness_mirror(tmp_path, name=name)
     for template in SHIPPED_PROMPTS.glob("*.md"):
         shutil.copyfile(template, root / "prompts" / template.name)
@@ -1011,14 +1012,16 @@ def test_the_inventory_reading_reports_each_way_it_can_drift(tmp_path):
     vocabulary beside the declared one, and with the declaration naming a
     vocabulary that is not there, each reported."""
     extra = tmp_path / "extra"
-    shutil.copytree(SHIPPED_SCHEMAS, extra / "schemas")
+    shutil.copytree(SHIPPED_SCHEMAS, extra / "schemas",
+                    copy_function=story_coordinator.copy_with_current_access_time)
     stray = "zzz-an-undeclared-vocabulary"
     shutil.copyfile(vocabulary_path(REPO_ROOT),
                     extra / "schemas" / f"{stray}{SUFFIX}")
     assert inventory_problems(extra) == [f"{stray} is on disk and not declared"]
 
     renamed = tmp_path / "renamed"
-    shutil.copytree(SHIPPED_SCHEMAS, renamed / "schemas")
+    shutil.copytree(SHIPPED_SCHEMAS, renamed / "schemas",
+                    copy_function=story_coordinator.copy_with_current_access_time)
     manifest_path = renamed / "schemas" / schema_validator.MANIFEST_NAME
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest[schema_validator.VOCABULARY_MANIFEST_KEY] = [stray]

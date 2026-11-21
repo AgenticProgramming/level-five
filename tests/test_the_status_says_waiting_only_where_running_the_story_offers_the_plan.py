@@ -72,7 +72,7 @@ from test_the_status_lists_every_story_in_flight_wherever_its_work_lives import 
     config_of, git, git_path, listing_from, names, names_in, notes_about,
     offenders, plan_of, repository, row, snapshot, spawned, table)
 from test_the_status_says_how_long_each_story_has_been_where_it_is import (
-    HOUR, MINUTE, aged, rows_of)
+    HOUR, MINUTE, rows_of)
 
 #: The stories the cases below build, one per kind of folder a plan can sit in
 #: and per answer the lookup can give for it.
@@ -154,50 +154,61 @@ def is_offered(found: plan_approval.Waiting | None) -> bool:
     return found is not None and not found.refused
 
 
-def every_kind_of_tree(root: Path, tmp_path: Path) -> dict[str, Path]:
+def every_kind_of_tree(root: Path, tmp_path: Path,
+                       plans: dict[str, list[Path]] | None = None
+                       ) -> dict[str, Path]:
     """A plan in every kind of folder the lookup and the listing read, and the
     stories with a tree on their branch and no run folder; each plan written at
-    a moment of its own. The trees are returned by what they are.
+    a moment of its own, which is its modification time alone, so no plan
+    looks unused in the temporary folder it is written to. The trees are
+    returned by what they are, and where `plans` is given it is filled with
+    each plan file written, under the story the plan carries.
 
     The developer's own checkout is stood on its story's branch last, so every
     tree before it is cut from the base.
     """
     moments = iter(range(1, 1000))
+    written_plans = {} if plans is None else plans
 
-    def written(path: Path) -> Path:
-        return aged(path, NOW - next(moments) * HOUR)
+    def written(story: str, path: Path) -> Path:
+        written_plans.setdefault(story, []).append(path)
+        return conftest.set_modification_time(path, NOW - next(moments) * HOUR)
 
     trees: dict[str, Path] = {}
     trees["planning"] = a_planning_tree(root, OFFERED_FROM_ITS_PLANNING_TREE, plan=True)
-    written(plan_of(trees["planning"], OFFERED_FROM_ITS_PLANNING_TREE))
+    written(OFFERED_FROM_ITS_PLANNING_TREE,
+            plan_of(trees["planning"], OFFERED_FROM_ITS_PLANNING_TREE))
     trees["being planned"] = a_planning_tree(root, STILL_BEING_PLANNED)
     trees["reserved"] = a_planning_tree(root, RESERVED_FOR_ONE_ID)
-    written(a_plan_in(trees["reserved"], CARRYING_ANOTHER_ID))
+    written(CARRYING_ANOTHER_ID, a_plan_in(trees["reserved"], CARRYING_ANOTHER_ID))
 
     trees["placed"] = a_tree_on_its_branch(root, PLACED_ON_ITS_BRANCH)
-    written(a_plan_in(trees["placed"], PLACED_ON_ITS_BRANCH))
-    written(a_plan_in(trees["placed"], A_SECOND_PLAN_ON_THE_BRANCH))
+    written(PLACED_ON_ITS_BRANCH, a_plan_in(trees["placed"], PLACED_ON_ITS_BRANCH))
+    written(A_SECOND_PLAN_ON_THE_BRANCH,
+            a_plan_in(trees["placed"], A_SECOND_PLAN_ON_THE_BRANCH))
 
     trees["on the branch, no plan"] = a_tree_on_its_branch(root, OFFERED_FROM_ANOTHER_TREE)
     trees["claiming"] = a_planning_tree(root, CLAIMING_ANOTHER_ID)
     claiming(trees["claiming"], OFFERED_FROM_ANOTHER_TREE)
-    written(a_plan_in(trees["claiming"], OFFERED_FROM_ANOTHER_TREE))
+    written(OFFERED_FROM_ANOTHER_TREE,
+            a_plan_in(trees["claiming"], OFFERED_FROM_ANOTHER_TREE))
 
     trees["copied"] = a_tree_on_its_branch(root, COPIED)
-    written(a_plan_in(trees["copied"], COPIED))
+    written(COPIED, a_plan_in(trees["copied"], COPIED))
     trees["holding a copy"] = a_planning_tree(root, HOLDING_A_COPY)
-    written(a_plan_in(trees["holding a copy"], COPIED))
+    written(COPIED, a_plan_in(trees["holding a copy"], COPIED))
 
     trees["not planning's"] = a_tree_planning_did_not_create(
         root, tmp_path, IN_A_TREE_PLANNING_DID_NOT_CREATE)
-    written(a_plan_in(trees["not planning's"], IN_A_TREE_PLANNING_DID_NOT_CREATE))
+    written(IN_A_TREE_PLANNING_DID_NOT_CREATE,
+            a_plan_in(trees["not planning's"], IN_A_TREE_PLANNING_DID_NOT_CREATE))
 
     a_story_branch(root, STOPPED_WITH_A_TREE, finished=False)
     trees["stopped"] = a_tree_on_its_branch(root, STOPPED_WITH_A_TREE)
     a_story_branch(root, FINISHED_WITH_NO_TREE, finished=True)
 
     git(root, "checkout", "-q", "-b", branch_of(root, IN_THE_DEVELOPERS_CHECKOUT))
-    written(a_plan_in(root, IN_THE_DEVELOPERS_CHECKOUT))
+    written(IN_THE_DEVELOPERS_CHECKOUT, a_plan_in(root, IN_THE_DEVELOPERS_CHECKOUT))
     trees["developer's"] = root
     return trees
 
@@ -216,6 +227,63 @@ def waiting_in(listing: str) -> set[str]:
     """The stories the listing has a row waiting for approval for."""
     return {story for story, rows in table(listing).items()
             if any(run_status.WAITING_FOR_APPROVAL in cells for cells in rows)}
+
+
+#: The three answers the lookup can give for a story, in the words the
+#: agreement case's failure output uses for each.
+AN_OFFER, A_REFUSAL, NOTHING = "an offer", "a refusal", "nothing"
+
+
+def kind_of(found: plan_approval.Waiting | None) -> str:
+    """Which of the three answers `found` is."""
+    if found is None:
+        return NOTHING
+    return A_REFUSAL if found.refused else AN_OFFER
+
+
+def described(found: plan_approval.Waiting | None) -> list[str]:
+    """What the lookup answered, as lines: nothing, the plan it offered and
+    the tree it offered it from, or a refusal followed by each of its
+    reasons."""
+    kind = kind_of(found)
+    if kind == NOTHING:
+        return ["the lookup answered nothing"]
+    if kind == AN_OFFER:
+        return [f"the lookup offered the plan from {found.worktree}"]
+    return ["the lookup refused, for these reasons:", *found.refused]
+
+
+def the_answers_that_differ(answers: dict, offers: set[str], refusals: set[str],
+                            plans: dict[str, list[Path]]) -> str:
+    """The agreement case's failure output: each story whose answer is not the
+    one the case expects — an offer for each of `offers`, a refusal for each
+    of `refusals`, nothing for the rest — what the lookup answered for it, and
+    whether each plan file the fixture wrote for it is still on disk.
+
+    Composed as text because pytest prints a message that is text whole, and
+    abbreviates a message that is any other object to a couple of hundred
+    characters at the suite's `-q`, which is how the dictionary of answers
+    this replaced reached its reader cut short. A plan file gone from disk is
+    reported missing rather than read, so nothing here raises over what was
+    deleted.
+    """
+    lines = ["The lookup's answers are not the ones expected for these stories:"]
+    for story in EVERY_STORY:
+        expected = (AN_OFFER if story in offers
+                    else A_REFUSAL if story in refusals else NOTHING)
+        found = answers[story]
+        if kind_of(found) == expected:
+            continue
+        answered, *reasons = described(found)
+        lines.append(f"{story}: expected {expected}, and {answered}")
+        lines += [f"    {reason}" for reason in reasons]
+        for path in plans.get(story, []):
+            lines.append(f"  the plan written at {path} is "
+                         + ("still on disk" if path.is_file()
+                            else "missing from disk"))
+        if not plans.get(story):
+            lines.append("  the fixture wrote no plan carrying it")
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------
@@ -240,7 +308,8 @@ def test_the_listing_says_waiting_exactly_where_running_the_story_offers_the_pla
     asserted first: each absence below is then asserted in a listing in which
     the same reading reports its presence for another story.
     """
-    trees = every_kind_of_tree(repository, tmp_path)
+    plans: dict[str, list[Path]] = {}
+    trees = every_kind_of_tree(repository, tmp_path, plans)
     root = repository if invoked == "the-primary-checkout" else trees["placed"]
     listing = listing_from(root)
     rows = rows_of(root)
@@ -249,9 +318,13 @@ def test_the_listing_says_waiting_exactly_where_running_the_story_offers_the_pla
     offers = {story for story, found in answers.items() if is_offered(found)}
     refusals = {story for story, found in answers.items()
                 if found is not None and found.refused}
-    assert offers == {OFFERED_FROM_ITS_PLANNING_TREE, PLACED_ON_ITS_BRANCH,
-                      OFFERED_FROM_ANOTHER_TREE}, answers
-    assert refusals == {CARRYING_ANOTHER_ID, A_SECOND_PLAN_ON_THE_BRANCH, COPIED}, answers
+    expected_offers = {OFFERED_FROM_ITS_PLANNING_TREE, PLACED_ON_ITS_BRANCH,
+                       OFFERED_FROM_ANOTHER_TREE}
+    expected_refusals = {CARRYING_ANOTHER_ID, A_SECOND_PLAN_ON_THE_BRANCH, COPIED}
+    assert offers == expected_offers, the_answers_that_differ(
+        answers, expected_offers, expected_refusals, plans)
+    assert refusals == expected_refusals, the_answers_that_differ(
+        answers, expected_offers, expected_refusals, plans)
 
     for story in EVERY_STORY:
         found = answers[story]
@@ -398,7 +471,7 @@ def test_a_story_whose_plan_is_offered_from_another_tree_is_waiting_in_that_tree
     from rather than the tree on the branch, and aged from when the offered
     plan file was last written."""
     on_branch, offering, plan = arrange(repository, tmp_path, OFFERED_FROM_ANOTHER_TREE)
-    aged(plan, NOW - 2 * HOUR - 5 * MINUTE)
+    conftest.set_modification_time(plan, NOW - 2 * HOUR - 5 * MINUTE)
     found = answer(repository, OFFERED_FROM_ANOTHER_TREE)
     assert is_offered(found) and the_same_tree(found.worktree, offering), found
 

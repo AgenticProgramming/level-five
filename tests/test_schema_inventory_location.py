@@ -36,6 +36,7 @@ import pytest
 import conftest
 import context_assembler
 import schema_validator
+import story_coordinator
 from conftest import NothingToCompareAgainst
 
 REPO_ROOT = Path(schema_validator.__file__).resolve().parents[1]
@@ -159,12 +160,14 @@ def harness_copy(tmp_path: Path, name: str = "harness") -> Path:
     """
     root = tmp_path / name
     ignore = shutil.ignore_patterns("__pycache__")
+    copy = story_coordinator.copy_with_current_access_time
     shutil.copytree(REPO_ROOT / "orchestration", root / "orchestration",
-                    ignore=ignore)
-    shutil.copytree(SCHEMAS_DIR, root / "schemas", ignore=ignore)
+                    ignore=ignore, copy_function=copy)
+    shutil.copytree(SCHEMAS_DIR, root / "schemas", ignore=ignore,
+                    copy_function=copy)
     (root / "tests").mkdir()
     for name_ in COPIED_TESTS:
-        shutil.copy2(TESTS_DIR / name_, root / "tests" / name_)
+        copy(TESTS_DIR / name_, root / "tests" / name_)
     return root
 
 
@@ -486,7 +489,8 @@ def test_the_manifest_is_no_placeholder_because_of_its_name_not_by_luck(tmp_path
     out of every rendered prompt.
     """
     root = tmp_path / "renamed"
-    shutil.copytree(SCHEMAS_DIR, root / "schemas")
+    shutil.copytree(SCHEMAS_DIR, root / "schemas",
+                    copy_function=story_coordinator.copy_with_current_access_time)
     (root / "schemas" / "manifest.json").rename(
         root / "schemas" / "manifest.schema.json")
     assert "manifest_schema" in context_assembler.schema_context(root)
