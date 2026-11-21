@@ -203,7 +203,6 @@ WORKFLOW = conftest.build_workflow(
             "the-behaviour": {"stage": StageRef(0),
                               "when": "the behaviour the story asked for is missing"},
         }),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="pre-stage-inspection-workflow",
 )
 

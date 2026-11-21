@@ -172,7 +172,6 @@ def verifying_stage() -> dict:
 def build(name: str, first: dict) -> dict:
     return conftest.build_workflow(
         first, unsplit_stage(), unchecked_stage(), verifying_stage(),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=name)
 
 

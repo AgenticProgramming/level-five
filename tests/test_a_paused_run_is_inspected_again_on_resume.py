@@ -162,7 +162,6 @@ SECOND_ATTEMPTS_ENTRY = (FIRST_ENTRY + 1 + STAGES.index(INSPECTED)
 #: Enough retries for the one case that reaches a second attempt, owned here.
 RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 

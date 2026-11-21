@@ -170,7 +170,6 @@ def judging_stage(*, clean_clone: bool = True,
 
 WORKFLOW = conftest.build_workflow(
     writing_stage(), judging_stage(),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="a-check-that-could-not-run-workflow")
 
 #: The same definition under the same name with the judging stage no longer
@@ -178,7 +177,6 @@ WORKFLOW = conftest.build_workflow(
 #: declaring a recorded check loads.
 WITHOUT_THE_CLEAN_CLONE = conftest.build_workflow(
     writing_stage(), judging_stage(clean_clone=False),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name=WORKFLOW["name"])
 
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]
@@ -1407,7 +1405,6 @@ def nothing_to_decide(**first_stage) -> dict:
     declaring the revert check, derived from it by the one change named."""
     return conftest.build_workflow(
         writing_stage(**first_stage), judging_stage(),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=WORKFLOW["name"])
 
 
@@ -1532,7 +1529,6 @@ PASS_WITH_A_CORRECTION = {**PASS, "correctable_findings": [{
 #: correction pass, and still declaring the clean-clone check.
 WITH_A_CORRECTION_PASS = conftest.build_workflow(
     writing_stage(), judging_stage(correction_pass=True),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name=WORKFLOW["name"])
 
 #: The removal `_escalate` makes for every stop that is not a check failing to

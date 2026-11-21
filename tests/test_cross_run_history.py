@@ -239,7 +239,6 @@ WORKFLOW = conftest.build_workflow(
             "documentation-defect": {
                 "stage": conftest.StageRef(2),
                 "when": "the documents do not describe what shipped"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="cross-run-history-workflow",
 )
 
@@ -269,7 +268,6 @@ BLOCKED_HISTORY_PREFIX = HISTORY_DIR.rstrip("/") + "/"
 #: doing so.
 FIXTURE_RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/",
                       BLOCKED_HISTORY_PREFIX],
 }

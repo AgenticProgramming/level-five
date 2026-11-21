@@ -94,7 +94,6 @@ RESUMED = "resumed"
 
 RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 
@@ -122,7 +121,6 @@ def runnable_workflow(name: str, writing: str, validating: str) -> dict:
             name=conftest.VERIFYING_STAGE,
             outputs=(conftest.VERIFICATION_RESULT,),
             schemas={conftest.VERIFICATION_RESULT: "verification-result"}),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=name,
     )
 

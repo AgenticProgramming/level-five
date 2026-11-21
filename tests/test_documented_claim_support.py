@@ -144,7 +144,6 @@ WORKFLOW = conftest.build_workflow(
                 "stage": conftest.StageRef(2),
                 "when": "the defect is in the document itself"},
         }),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="claim-support-workflow",
 )
 

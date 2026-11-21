@@ -1,0 +1,201 @@
+story:
+  id: story-260
+  title: The escalation rule and the verifier-pass setting, which nothing reads, are gone, and a recorded reason states its own number rather than containing its digits
+  description: |
+    Two settings in the harness's own definition files look as though they
+    control what a run does, and nothing reads either of them. Both workflow
+    definitions end with an escalation rule saying that a run which has used
+    up its retries escalates, and the execution rules say that a passing
+    verdict from the verifier is required. The coordinator does both of those
+    things in its own code, for every run, whatever the files say, so anyone
+    reading those files, including someone installing the harness for a
+    repository of their own, is told they can switch off behaviour they
+    cannot.
+
+    This story removes both settings, the copies of them the test suite's
+    fixtures carry, the one test that held the escalation rule's value, and
+    the sentences of the architecture document that describe them as though
+    they governed something. It removes them rather than wiring them up,
+    because escalating at the retry limit and requiring a passing verdict are
+    guarantees the harness makes about every run, not choices a deployment
+    should be able to turn off. The line in the execution rules was removed by
+    hand, in a commit of its own beneath this plan, because no stage of a run
+    may write that file. The story also folds in a second brief about the same
+    files: the tests that check that an explanatory note beside a budget or a
+    cost limit states the number it explains accept those digits anywhere in
+    the note, so "story-137" counts as stating a budget of 1. Those checks will
+    read a number as a number, and the one shipped note that passed only by
+    that accident, the documenter's $10 cost limit, which its note explains
+    only with figures such as $3.10, gains the figure it explains.
+
+    It leaves alone the retry limit and the list of blocked paths beside the
+    removed line, which are read on every run, and the coordinator code that
+    escalates and requires the passing verdict, which is what both settings
+    only appeared to govern. The explanatory notes keep their words, apart
+    from the one that gains its figure. And it adds no check that every
+    setting a definition declares is read: the developer decided against one,
+    because a setting may legitimately be declared before the code that will
+    read it is written.
+
+    This story was planned from the brief filed under key 504. It folds in
+    brief #114 (a recorded reason is held to stating its own number rather
+    than to containing its digit somewhere), which is closed as superseded
+    once this artifact is written.
+
+    What changes. workflows/story-workflow.json and
+    workflows/refactor-workflow.json lose their top-level escalation_rules
+    block; the coordinator escalates at state.retry_count >=
+    rules["max_retries"] in orchestration/story_coordinator.py whatever a
+    definition declares. rules/execution-rules.json lost require_verifier_pass
+    in the commit beneath this plan; the coordinator completes a run only
+    where the verdict's status is passed, with no condition on the setting. In
+    tests/, conftest.build_workflow loses its escalation_rules parameter and
+    every call stops passing it, every rules mapping a module builds drops its
+    require_verifier_pass entry, and
+    tests/test_shipped_workflow_is_valid.py::test_this_deployment_escalates_when_the_retry_ceiling_is_reached
+    is removed and recorded under removed_tests. For the folded brief,
+    states_the_number in tests/test_shipped_workflow_is_valid.py reads a
+    number as a numeral standing on its own or as its word,
+    ceilings_with_no_reason_stating_them reads through it instead of keeping
+    its own substring test, controls show that a reason carrying the digits
+    only inside a story id or inside another figure is reported, and
+    story-workflow's documenter max_execution_cost_usd_reason gains its $10.
+    .harness/docs/ARCHITECTURE.md is brought into line.
+
+    Boundaries kept. There is no standing check that every declared key is
+    read, because a setting may be declared before its reader exists and that
+    must not fail the suite. The cost-ceiling check stays pointed at the
+    configured workflow, as tests/test_shipped_workflow_is_valid.py's split
+    between checks asked of every shipped definition and deployment assertions
+    asked of the configured one decided: refactor-workflow's ceiling notes
+    point to story-workflow's derivation rather than restating figures, and
+    that check does not read them.
+
+    What the change could break. A second implementation: the suite holds a
+    recorded reason to stating its number through states_the_number, which
+    the budget checks use and
+    tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+    imports, and through a substring test of its own inside
+    ceilings_with_no_reason_stating_them; the plan leaves one reading, which
+    the ceiling check reads through. The removal itself adds nothing. Searched
+    the system (orchestration/, scripts/ and hooks/, where nothing reads a
+    reason or either setting) and the machinery that validates it: the
+    builders and materializer in tests/conftest.py, the helpers in
+    tests/test_shipped_workflow_is_valid.py and the modules importing them,
+    the effort-level reading in
+    tests/test_a_stage_declares_how_hard_its_agent_thinks.py, and
+    tests/history-fixtures/. Another path doing the same job: the coordinator
+    escalates at the ceiling on a failed verdict and on a clean-clone failure,
+    and completes only on a passing verdict wherever a run can complete, and
+    none of those places reads either setting, so none moves. The fixture
+    copies reach the suite through the builder's parameter and through the
+    rules mappings modules build, and materialize_workflow's default links the
+    shipped rules, which the commit beneath this plan already cleaned. The
+    architecture document carries the settings where the brief said, in the
+    execution-rules paragraph and the retry-ceiling account, and where the
+    sweep added, in the opening description of story-workflow.json and the
+    builder's signature. Looked in the source directories, .harness/docs/,
+    tests/, README.md, plugin/skills/, .github/, templates/,
+    .harness/standards/, .harness/scripts/ and the installed plugin copies.
+    Whether the validation can fail: no new assertion holds the removal, by
+    the decision above, and escalation at the ceiling and completion on a
+    passing verdict stay held by the tests that drive a run to the ceiling and
+    to completion. The folded brief's controls are cases the old substring
+    reading accepted, so they fail if the reading regresses, and the
+    documenter's ceiling note is a live case the corrected reading reports
+    until it states $10. An absent or unreadable value: a definition or rules
+    file someone copied that still carries either setting loads and runs
+    exactly as before, and nobody is told, since nothing ever read the setting
+    and by the decision above no check reports an unread setting; a reason
+    that is absent is reported as it is today. A written statement made
+    untrue: the architecture-document places above, and its account of the
+    number rule, in the self-route paragraph and the cost-ceiling paragraph,
+    which has to say how a number is read; README.md's layout lines stay true,
+    and story accounts and archived runs stay as written; looked in the same
+    places as for another path. Found nothing: the second time through, since
+    every change is a removal or a reading found by name and content and comes
+    out the same on a retry, a resume or a later entry, and removed_tests is
+    written whole each time.
+  workflow: story-workflow
+
+tasks:
+  - Remove the top-level escalation_rules block from workflows/story-workflow.json and from workflows/refactor-workflow.json, leaving every other key and value in each as it is and each file valid JSON.
+  - In workflows/story-workflow.json, add the documenter's $10 ceiling to its max_execution_cost_usd_reason, in the sentence that calls it the tightest ceiling at better than three times the worst ever seen, and change nothing else in that note. Today the note states only figures such as $3.10, which the old reading took for 10 and the corrected one does not.
+  - Remove build_workflow's escalation_rules parameter in tests/conftest.py, with the lines that write it into the built definition, and stop every call under tests/ from passing it; a search of tests/ for escalation_rules finds them.
+  - Remove the require_verifier_pass entry from every rules mapping a module under tests/ builds, found by searching tests/ for the name, leaving each mapping's other entries as they are.
+  - Remove tests/test_shipped_workflow_is_valid.py::test_this_deployment_escalates_when_the_retry_ceiling_is_reached and record it in test-results.json under removed_tests with the criterion "it can no longer fail" and this reason - it held escalation_rules.max_retries_exceeded.action to a typed "escalate", a value nothing under orchestration/, scripts/ or hooks/ reads, so rewritten to accept any value, as the testing standard requires of a copy, it asserts nothing, and this story removes the setting it read; escalation at the retry ceiling is the coordinator's own code, held by the tests that drive a run to that ceiling. Each time the turn writes test-results.json it lists this removal.
+  - Make states_the_number in tests/test_shipped_workflow_is_valid.py read the number as a number - a reason states it when it carries it as a numeral standing on its own, or, where BUDGET_WORDS gives a word for it, as that whole word; digits inside a longer number, a decimal figure, a date or an identifier such as a story id do not count.
+  - Make ceilings_with_no_reason_stating_them decide whether a ceiling's reason states its number through states_the_number rather than through its own substring test, so every check in the suite that asks a recorded reason to state its number reads it one way.
+  - Add controls built the way test_that_reading_reports_a_ceiling_whose_reason_does_not_state_it builds its cases - a budget's reason and a ceiling's reason that carry the number's digits only inside a story id or inside another figure are reported, and the same reasons stating the number as a numeral standing on its own, or as its word, are not.
+  - Bring .harness/docs/ARCHITECTURE.md into line, reading lines 23, 47, 51, 252, 900 and 1373 at the planned base. The description of story-workflow.json no longer lists an escalation rule. The execution rules are max_retries and blocked_paths, and the refusal to complete without a passing verdict is the coordinator's own guarantee, which no setting governs. The retry-ceiling account no longer calls escalation_rules.max_retries_exceeded unaffected and says escalating at the ceiling is the coordinator's own. The builder is described without escalation_rules. Where the document says a test holds every declared reason to stating the number it explains, it says the number is read as a numeral standing on its own or as its word, by one reading the ceiling check shares. It says why the settings were removed rather than wired up, and that no check reports an unread setting because a setting may be declared before its reader. Accounts of what past stories did stay as written.
+
+acceptance_criteria:
+  - Neither workflow definition the harness ships declares an escalation rule, and every other key in each keeps its value, apart from the documenter cost-ceiling note in story-workflow.json.
+  - That note states the $10 it explains, and its words are otherwise as they were.
+  - The execution rules declare the retry limit and the blocked paths, each with its value as it was, and no verifier-pass setting.
+  - A run that uses up its retries still escalates, and a run still completes only on a passing verdict, exactly as before, with nothing in a workflow definition or the execution rules consulted for either.
+  - No test builds a workflow definition carrying an escalation rule or a rules mapping carrying a verifier-pass setting, and the workflow builder in tests/conftest.py takes no escalation_rules argument.
+  - The test that held the escalation rule's value is gone, and test-results.json lists it under removed_tests with the criterion "it can no longer fail", in the testing standard's words, and the reason the plan gives.
+  - Every check in the suite that holds a recorded reason to stating the number it explains - a self-route, bookkeeping, correction-pass or repair-pass budget, or a cost ceiling - reads the number one way, so a reason stating it as a numeral standing on its own, or as its word, satisfies it, and a reason carrying its digits only inside a longer number, a decimal figure or an identifier such as a story id does not.
+  - A test fails when a budget's or a ceiling's reason carries its number's digits only inside a story id or inside another figure.
+  - Every shipped reason those checks read satisfies the corrected reading.
+  - The architecture document describes neither setting as part of a definition or as governing anything, describes the builder without the parameter, says why the settings were removed rather than wired up, and states how a recorded reason is read for its number.
+
+technical_plan:
+  likely_file_changes:
+    - file: workflows/story-workflow.json
+      stage: implementer
+      reason: Its escalation_rules block is removed, and the documenter's cost-ceiling note gains the $10 it explains.
+    - file: workflows/refactor-workflow.json
+      stage: implementer
+      reason: Its escalation_rules block is removed.
+    - file: tests/conftest.py
+      stage: tester
+      reason: build_workflow loses its escalation_rules parameter and the lines writing it into a built definition.
+    - file: tests/test_shipped_workflow_is_valid.py
+      stage: tester
+      reason: The escalation-value test is removed, states_the_number reads a number as a number, the ceiling check reads through it, and the controls are added.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The accounts of the two settings, the builder's signature and how a recorded reason is read for its number.
+
+scope:
+  modify:
+    - workflows/story-workflow.json
+    - workflows/refactor-workflow.json
+    - tests/conftest.py
+    - tests/test_shipped_workflow_is_valid.py
+    - tests/ (the modules that pass escalation_rules to the workflow builder or write require_verifier_pass into a rules mapping)
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/, scripts/ and hooks/ (no harness code reads either setting, so nothing here has a reason to change; the coordinator's escalation at the retry limit and its completing a run only on a passing verdict are the guarantees the removed settings only appeared to govern, and they stay exactly as the code holds them)
+    - prompts/ and schemas/ (no prompt or schema states or reads either setting; where they speak of the execution rules they speak of the blocked paths, which stay)
+    - The retry limit and the blocked paths in the execution rules (both are read on every run, the retry limit at every retry decision and the blocked paths after every stage, so each keeps its value; only the unread verifier-pass line beside them was removed, by hand, beneath this plan)
+    - The notes in both workflow definitions whose names end in _reason, apart from the documenter cost-ceiling note that gains its $10 (they explain a value to a reader and nothing reads them, so each keeps its words and the derivation it records; the one that changes gains only the figure it explains)
+    - The tests that drive a run to the retry limit or to completion (they hold escalation at the ceiling and completion on a passing verdict as the coordinator's own behaviour, which is why removing the settings and the one test of the escalation rule's value loses nothing; their assertions stay as they are)
+    - The checks in tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py that read a pass or send-back budget's reason through states_the_number (they take the corrected reading by importing it, and their assertions stay as they are)
+    - The effort-level reading in tests/test_a_stage_declares_how_hard_its_agent_thinks.py (it already matches a level as a whole word and reads levels rather than numbers, so the number reading does not reach it)
+    - README.md (its layout lines say the workflow definitions hold stages, artifact routes and retry rules and that rules/ holds execution rules the coordinator enforces, which stays true after the removal)
+    - .harness/runs-archive/ (the archived runs record what past runs saw and wrote, the old settings included, and rewriting them would falsify that record)
+
+verification_requirements:
+  - Confirm by search that escalation_rules, max_retries_exceeded and require_verifier_pass appear in neither shipped workflow definition, in the execution rules or anywhere under tests/, and in the architecture document only where it accounts for their removal.
+  - Confirm the diff changes nothing under orchestration/, scripts/, hooks/, prompts/ or schemas/, and confirm from the coordinator's suite-run record that the tests driving a run to the retry ceiling and to completion pass.
+  - Diff the workflow definitions against the planned base and confirm the only edits are the removed escalation_rules blocks and the figure added to the documenter's ceiling note.
+  - Confirm each control case is one the old substring reading accepted, its digits occurring in the reason only inside another number or an identifier, so the control fails if the reading regresses, and confirm the shipped notes those checks read pass the corrected reading.
+  - Confirm removed_tests lists the removed test with the criterion and reason the plan gives, and that no other test was removed.
+
+constraints:
+  - Nothing under orchestration/, scripts/, hooks/, prompts/ or schemas/ changes; no harness code reads either setting, and escalating at the retry limit and completing only on a passing verdict stay as the coordinator's code holds them.
+  - Removing a setting's copy from a test changes nothing else that test builds or asserts.
+  - No check is added that fails when a definition or the execution rules declares a key nothing reads, because a setting may be declared before the code that reads it is written.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-20 17:09:56
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 504
+brief_label: #504

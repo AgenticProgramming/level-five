@@ -100,8 +100,5 @@
         }
       }
     }
-  ],
-  "escalation_rules": {
-    "max_retries_exceeded": { "action": "escalate" }
-  }
+  ]
 }

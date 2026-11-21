@@ -111,7 +111,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     #: Named so that it shares no substring with the baseline directory the
     #: first stage declares above. story-069 made state.json record the name of
     #: the workflow a run loaded, so a fixture workflow named after the baseline

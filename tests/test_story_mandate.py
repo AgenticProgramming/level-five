@@ -487,7 +487,6 @@ WORKFLOW = conftest.build_workflow(
         name=conftest.VERIFYING_STAGE,
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result"}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="mandate-workflow",
 )
 WRITING, VERIFYING = [stage["name"] for stage in WORKFLOW["stages"]]

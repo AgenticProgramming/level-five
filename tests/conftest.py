@@ -1947,8 +1947,7 @@ BUILT_APPLIES_WHEN = (
 
 
 def build_workflow(*stages: dict, name: str = "built-workflow",
-                   applies_when: str = BUILT_APPLIES_WHEN,
-                   escalation_rules: dict | None = None) -> dict:
+                   applies_when: str = BUILT_APPLIES_WHEN) -> dict:
     """A workflow definition assembled from what the caller asked for.
 
     Reads nothing. Every stage the caller did not describe is absent, every
@@ -1983,8 +1982,6 @@ def build_workflow(*stages: dict, name: str = "built-workflow",
     definition: dict = {"name": name, "stages": built}
     if applies_when is not None:
         definition["applies_when"] = applies_when
-    if escalation_rules is not None:
-        definition["escalation_rules"] = _substitute_refs(escalation_rules, names)
     return definition
 
 

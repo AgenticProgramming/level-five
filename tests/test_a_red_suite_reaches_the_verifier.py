@@ -118,7 +118,6 @@ def build_workflow() -> dict:
             retry_routing={DEFINED_CATEGORY: {
                 "stage": StageRef(0),
                 "when": "the behaviour the story asked for is missing"}}),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name="red-suite-carry-forward-workflow")
 
 
