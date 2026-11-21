@@ -2,7 +2,11 @@
 """Plan a story interactively with the planner agent.
 
 Usage: l5-plan [--base <branch>] [--workflow <name>] "<story request>"
+       l5-plan [--base <branch>] [--workflow <name>] <brief-key>
        l5-plan [--base <branch>] [--workflow <name>] --brief <key>
+A request of one word is a brief's key and plans that brief; a request of
+more than one word is planned as text. --brief is still accepted, and names a
+key with a space in it.
 Starts an interactive Claude Code session carrying the planner prompt.
 The planner interviews you, iterates on the plan, and writes the approved
 story artifact to .harness/stories/. When the session ends, this script
@@ -30,10 +34,38 @@ The commit lands on whatever branch is checked out, so the same base check
 l5-run runs at pre-flight runs here before the commit: an unstated base is
 the repository's own default branch, and --base states another deliberately.
 
---brief names a brief to plan instead of giving the request as text, and the
-two are mutually exclusive. The brief is fetched through the same configured
-command the dedupe question is asked of, asked this time by key, and what comes
-back is rendered as the request the planning session is given. The fetch
+A brief is planned by naming its key as the whole request -- l5-plan 498, the
+way l5-run 498 runs a story -- or with --brief <key>, which is still accepted
+and is the way to name a key with whitespace in it. The two forms are one path:
+a request that is one argument with no whitespace in it, given without
+--brief, is taken as the key exactly as --brief would have given it, and
+everything below happens to it as it happens to a --brief key. A request of
+more than one word -- one quoted argument carrying whitespace, or several
+arguments -- is planned as text, as it always was, and is never sent to the
+tracker. Counting words is the one decision anything in the harness makes from
+what an argument looks like about whether it is a brief's key or request text:
+a sentence is one argument too, and a tracker command asked about a sentence
+fails rather than answering that nothing is filed under it, so asking it about
+every single-argument request would refuse every quoted request. The usage
+refusals below read an argument's form too -- a leading dash, or nothing but
+whitespace -- but only to stop with the usage before anything is fetched, so a
+key that begins with a dash is named with --brief. Nothing is decided from the
+key itself.
+
+A one-word request whose fetch yields no brief that can be planned -- no
+filed-query command configured, a command that cannot be launched, exits
+non-zero, runs past its bound or answers with something unusable, an answer
+naming no brief, or a brief failing its shape or naming a workflow nothing
+defines -- is refused, naming the word and the fetch's own reason and saying
+that a request of more than one word is planned as text. It is never planned
+as text in its place. A first argument after the options that begins with a
+dash and is none of them, and a request holding no non-whitespace character,
+are refused with this usage before anything is fetched.
+
+--brief and request text given together are refused. The brief is fetched
+through the same configured command the dedupe question is asked of, asked this
+time by key, and what comes back is rendered as the request the planning
+session is given. The fetch
 happens above everything -- above the workflow decision, above the template
 render and above the stories directory snapshot -- so a refused fetch leaves
 nothing invoked and nothing written. The key is opaque and is sent exactly as
@@ -99,9 +131,10 @@ logs directory, and is granted the one tool writing it needs. What it printed
 on the way there is appended to a transcript beside the answer, so an
 invocation that proposed nothing leaves behind the reason it did not.
 
-That confirmation needs a terminal, so an invocation with neither a terminal
-nor --workflow is refused before anything is invoked, written or committed. A
-call site that plans without a terminal names its workflow.
+That confirmation needs a terminal, so an invocation planning request text
+with neither a terminal nor --workflow -- one with no brief -- is refused
+before anything is invoked, written or committed. A call site that plans text
+without a terminal names its workflow.
 
 When the session ends, this script asks the developer whether they approve the
 plan, and stamps the mandate the coordinator resolves before it will run
@@ -227,7 +260,8 @@ def main() -> None:
     brief_key = None
     brief_label = ""
     # --base, --workflow and --brief come ahead of the request; everything
-    # after them is the request text, passed to the session unchanged. A loop
+    # after them is the request -- a brief's key where it is one word, and
+    # otherwise the request text, passed to the session unchanged. A loop
     # rather than positional cases, so no option's presence decides whether
     # another can be given.
     while argv[:1] in (["--base"], ["--workflow"], ["--brief"]):
@@ -246,8 +280,26 @@ def main() -> None:
     # is invoked, written or committed.
     if brief_key is not None and argv:
         sys.exit(refuse_brief_and_request(brief_key, " ".join(argv)))
-    if brief_key is None and not argv:
-        sys.exit(__doc__.strip())
+    # Whether the key arrived as the whole request rather than through --brief,
+    # which decides nothing below but the wording of a fetch refusal.
+    given_bare = False
+    if brief_key is None:
+        # A word that looks like an option this script does not have is a
+        # mistyped option or a request for help, and a request holding nothing
+        # but whitespace names nothing to plan; each stops with the usage here,
+        # before anything is fetched, reserved, created, invoked or written.
+        if (argv and argv[0].startswith("-")) or not "".join(argv).strip():
+            sys.exit(__doc__.strip())
+        # A request that is one argument with no whitespace in it is a brief's
+        # key, and becomes brief_key so the --brief path below runs on it
+        # unchanged: the same fetch, the same switch to the canonical key, the
+        # same render, workflow decision, planning record, move to planning and
+        # recording of the key. Counting words is the only thing decided here;
+        # the key is sent exactly as typed. Anything longer is request text.
+        if len(argv) == 1 and not any(char.isspace() for char in argv[0]):
+            brief_key = argv[0]
+            given_bare = True
+            argv = []
     target_root = harness_config.find_target_root(Path.cwd())
     config = harness_config.load_config(target_root)
     # A list of brief kinds the target names has to load before the planner is
@@ -279,7 +331,7 @@ def main() -> None:
         # planning against nothing.
         fetched = brief_fetch.fetch(brief_key, config, target_root, HARNESS_ROOT)
         if not fetched.fetched:
-            sys.exit(refuse_fetch(brief_key, fetched.reason))
+            sys.exit(refuse_fetch(brief_key, fetched.reason, given_bare=given_bare))
         brief = fetched.brief
         # From here on the key is the canonical one the command answered — the
         # key as typed where it answered none — so the planning record, the
@@ -710,7 +762,7 @@ def refuse_brief_and_request(key: str, request: str) -> int:
     )
 
 
-def refuse_fetch(key: str, reason: str) -> int:
+def refuse_fetch(key: str, reason: str, *, given_bare: bool = False) -> int:
     """Refuse an invocation whose brief could not be fetched.
 
     Every way of not having a brief arrives here carrying its own reason, so
@@ -719,10 +771,27 @@ def refuse_fetch(key: str, reason: str) -> int:
     and the guidance says the way through, which is that a request may be
     given as text instead of as a brief.
 
+    `given_bare` says the key arrived as the whole request rather than through
+    --brief, and changes the heading and the guidance and nothing else: a
+    developer who typed one word and meant it as text is told that it was read
+    as a brief's key and that a request of more than one word is planned as
+    text. The reason line is the fetch's own either way, and the --brief
+    wording is exactly what it was.
+
     Reached above the workflow decision, above the template render and above
     the stories directory snapshot, so this refuses an invocation that has
     invoked nothing and written nothing.
     """
+    if given_bare:
+        return story_coordinator.refuse(
+            f"l5-plan read the one-word request {key} as a brief's key and "
+            f"could not fetch that brief:",
+            [reason],
+            "Nothing was invoked, written or committed. A request of one word "
+            "is a brief's key, and a request of more than one word is planned "
+            "as text: give the request in more than one word to plan it as "
+            "text without fetching anything.",
+        )
     return story_coordinator.refuse(
         f"l5-plan could not fetch the brief {key}:",
         [reason],
@@ -1288,7 +1357,8 @@ def report(
     # publish nothing. Each artifact is published onto the item its own
     # committed brief key names, exactly as the run-time approval publishes:
     # one where the session wrote a key of its own goes onto that item, and
-    # the item --brief named stays in planning, as an abandoned session's does.
+    # the item the session was planned from stays in planning, as an
+    # abandoned session's does.
     plan_approval.publish(
         PROCESS, artifacts, config or {}, target_root,
         names=plan_approval.names_of(plans),

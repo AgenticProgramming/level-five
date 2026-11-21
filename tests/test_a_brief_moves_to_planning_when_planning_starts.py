@@ -95,18 +95,22 @@ NOT_YET = "not-yet"
 BEGAN = "began"
 
 
-def a_target_recording_when(tmp_path: Path, name: str, then: str = ""):
+def a_target_recording_when(tmp_path: Path, name: str, then: str = "",
+                            **target):
     """A publishing target whose item command records each question, and,
     beside it, whether the planning session had begun and where it ran.
 
     The side records go to a directory of their own, so the questions
     directory holds only what `questions_asked` reads. `then` runs last, so a
-    command that refuses a question has recorded it first.
+    command that refuses a question has recorded it first. `target` is handed
+    to `a_publishing_target` as it stands, for a caller that needs its
+    filed-query command to answer or record something of its own.
     """
     recorder = tmp_path / f"recorder-{name}" / "records-and-notes.sh"
     side = tmp_path / f"side-{name}"
     side.mkdir()
-    session = a_publishing_target(tmp_path, name, command=str(recorder))
+    session = a_publishing_target(tmp_path, name, command=str(recorder),
+                                  **target)
     noting = (
         f'note="{side}/$(basename "$out")"\n'
         f'if [ -e "$L5_STUB_LOG" ]; then echo {BEGAN} > "$note.session"; '

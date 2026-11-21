@@ -549,7 +549,8 @@ def publish(
     The key is read off the committed artifact, through the same reading of it
     the projection is taken from, so a plan is published onto the item it
     names and onto no other — whichever place approved it, and whatever key
-    --brief gave the session. An artifact carrying no key publishes nothing.
+    the session was planned from, whichever form named it. An artifact
+    carrying no key publishes nothing.
     What is published is the artifact as committed, read from disk after the
     stamp and the commit, so the projection carries what the run will read.
     The same invocation tells the tracker the story is planned.
@@ -710,8 +711,9 @@ class PlanningRecord:
     record existed, or one whose record could not be written. `problems` is
     non-empty for a record that is there and cannot be used: unreadable, not
     JSON, or not the declared shape. Only a present record with no problems
-    carries a workflow and, where --brief gave one, a brief key, and, where
-    planning claimed the id the plan carries, that id.
+    carries a workflow and, where the session was planned from a brief, that
+    brief's key — whichever form named it, the bare key or --brief — and,
+    where planning claimed the id the plan carries, that id.
     """
 
     present: bool
