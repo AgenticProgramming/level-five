@@ -73,7 +73,6 @@ through the coordinator's shared refusal, as every other refusal does.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import pydoc
 import subprocess
@@ -84,6 +83,7 @@ from pathlib import Path
 from typing import Sequence, TextIO
 
 import brief_key as brief_key_field
+import exclusive_lock
 import git_remote
 import harness_config
 import item_update
@@ -888,25 +888,12 @@ def read_planning_record(worktree: Path) -> PlanningRecord:
     )
 
 
-@dataclass
-class PlanningLock:
-    """An attempt at the planning lock, and the handle that holds it.
-
-    `held_elsewhere` is the one failure that means something: another process —
-    a planning session still open, or a second run approving the same plan —
-    already holds it. Any other failure is in `problem`. The lock is released
-    when the handle is closed, which `release` does and which the process
-    exiting does too.
-    """
-
-    handle: TextIO | None
-    held_elsewhere: bool = False
-    problem: str = ""
-
-    def release(self) -> None:
-        if self.handle is not None:
-            self.handle.close()
-            self.handle = None
+#: An attempt at the planning lock, and the handle that holds it. The lock is
+#: taken by the harness's one implementation of an exclusive lock taken without
+#: waiting, which the run lock shares; `held_elsewhere` is the one failure that
+#: means something — a planning session still open, or a second run approving
+#: the same plan — and any other failure is in `problem`.
+PlanningLock = exclusive_lock.ExclusiveLock
 
 
 def take_planning_lock(worktree: Path) -> PlanningLock:
@@ -916,25 +903,7 @@ def take_planning_lock(worktree: Path) -> PlanningLock:
         return PlanningLock(
             None, problem=f"the planning lock in {worktree} could not be located: {problem}"
         )
-    try:
-        handle = open(path, "a", encoding="utf-8")
-    except OSError as error:
-        return PlanningLock(
-            None, problem=f"the planning lock at {path} could not be opened: {error}"
-        )
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        handle.close()
-        return PlanningLock(
-            None, True, f"the planning lock at {path} is held by another process"
-        )
-    except OSError as error:
-        handle.close()
-        return PlanningLock(
-            None, problem=f"the planning lock at {path} could not be taken: {error}"
-        )
-    return PlanningLock(handle)
+    return exclusive_lock.take(path, "the planning lock")
 
 
 # --------------------------------------------------------------------------

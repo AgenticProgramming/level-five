@@ -45,14 +45,17 @@ reports the violation it exists to catch. Nothing invokes a model; nothing
 resolves a baseline out of git.
 """
 import ast
+import inspect
 import json
 import shutil
+import textwrap
 import subprocess
 from pathlib import Path
 
 import pytest
 
 import agent_runner
+import atomic_write
 import conftest
 import harness_config
 import inspection
@@ -1141,6 +1144,23 @@ def test_a_later_run_appends_to_the_logs_rather_than_rewriting_them(
         assert SECOND_STORY_ID in ids
 
 
+def opened_flags(source: str) -> set[str]:
+    """Every `os.O_*` flag the `os.open` calls in a piece of source pass."""
+    flags = set()
+    for node in ast.walk(ast.parse(textwrap.dedent(source))):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "open"
+            and getattr(node.func.value, "id", None) == "os"
+            and len(node.args) > 1
+        ):
+            for part in ast.walk(node.args[1]):
+                if isinstance(part, ast.Attribute) and part.attr.startswith("O_"):
+                    flags.add(part.attr)
+    return flags
+
+
 def opened_modes(source: str) -> set[str]:
     """Every mode the `open` calls in a piece of source ask for.
 
@@ -1180,8 +1200,18 @@ def test_the_append_path_opens_every_log_for_appending_and_never_for_writing():
     # a log for writing without this failing.
     seam = coordinator_function("append_history_records")
     projection = coordinator_function("_append_history_records")
-    assert opened_modes(seam) == {"a"}
-    assert opened_modes(seam.replace('"a"', '"w"')) == {"w"}
+    # Since story-256 the per-log append goes through the coordinator's
+    # `_append_text`, which calls `atomic_write.append_text` — the append that
+    # cuts a log back where it fails. The open lives there, as flags on
+    # `os.open` rather than a mode on `open`, so that is what is read: append
+    # and never truncate, with the same reader over a truncating copy as the
+    # control.
+    assert "_append_text(" in seam
+    assert "atomic_write.append_text(" in coordinator_function("_append_text")
+    append = inspect.getsource(atomic_write.append_text)
+    assert opened_flags(append) == {"O_WRONLY", "O_APPEND", "O_CREAT"}
+    assert "O_TRUNC" in opened_flags(append.replace("os.O_APPEND", "os.O_TRUNC"))
+    assert opened_modes(seam) == set()
     assert opened_modes(projection) == set()
     # The control for that emptiness: the same reader over the same text with
     # an open planted in it reports the mode, so the empty set above is the

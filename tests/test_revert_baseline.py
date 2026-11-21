@@ -996,7 +996,13 @@ def test_a_re_entered_stage_is_decided_against_the_baseline_it_first_found(
 ):
     """A run interrupted inside the implementer and resumed there. The stage
     is re-entered at the same attempt with its edits already in the tree, and
-    the reused baseline is what makes the decision honest."""
+    the reused baseline is what makes the decision honest.
+
+    Since story-256 a resume of a run whose process ended without recording a
+    stop is refused over what it left uncommitted, until the developer has
+    committed what the resumed run should start from, so the interrupted
+    stage's edits are committed before the resume — which leaves them in the
+    tree the stage is re-entered on, as before."""
     interrupted = Runner(target, {WRITING: [forced_repair]},
                          interrupt=(WRITING, 1))
     with pytest.raises(KeyboardInterrupt):
@@ -1004,6 +1010,7 @@ def test_a_re_entered_stage_is_decided_against_the_baseline_it_first_found(
     assert state_of(target)["status"] == "running"
     assert (run_tree(target) / "tests" / "test_app.py").read_text() == \
         TEST_APP_REPAIRED
+    conftest.commit_setup(run_tree(target), "what the resumed run starts from")
 
     code, resumed = run(target, harness_root, {WRITING: [forced_repair]})
     assert code == 0

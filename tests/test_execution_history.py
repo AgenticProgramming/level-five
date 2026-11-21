@@ -1022,8 +1022,8 @@ COORDINATOR_SOURCE = COORDINATOR_PATH.read_text(encoding="utf-8")
 # coordinator is never written to.
 MUTANTS = {
     "a changed events.log line format": (
-        'log.write(f"[{stamp}] {message}\\n")',
-        'log.write(f"[{stamp}] :: {message}\\n")',
+        '_append_text(run_dir / "events.log", f"[{stamp}] {message}\\n")',
+        '_append_text(run_dir / "events.log", f"[{stamp}] :: {message}\\n")',
     ),
     "an event appended to only one rendering": (
         "    history.append(entry)",

@@ -752,8 +752,10 @@ _PLANTED_APPEND = (
 
 MUTANTS = {
     "the artifact created in advance": (
-        '    (run_dir / "verification").mkdir(exist_ok=True)\n',
-        '    (run_dir / "verification").mkdir(exist_ok=True)\n'
+        # Since story-256 the directory is made through the helper that names
+        # it when it cannot be made.
+        '    _make_directory(run_dir / "verification")\n',
+        '    _make_directory(run_dir / "verification")\n'
         '    _retry_record_file(run_dir).write_text("[]\\n", encoding="utf-8")\n',
     ),
     "an entry written at the retry ceiling": (

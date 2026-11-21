@@ -1140,6 +1140,67 @@ def _run_roots_are_held_for_one_test():
     _HELD_RUN_ROOTS.clear()
 
 
+# --------------------------------------------------------------------------
+# No test starts a real inhibitor of idle sleep
+#
+# `l5-run` and `l5-inspect` hold the machine from idle sleep while they work,
+# through `caffeinate` on macOS and `systemd-inhibit` on Linux, each found on
+# PATH. A test driving either command — through its `main`, or as a process
+# that inherits this one's environment — would otherwise start the real one
+# and depend on the power management of the machine it runs on. So every test
+# finds a stand-in for each first on its PATH, holding nothing: the one for
+# `caffeinate` ends when the process it was told to wait for does, and the one
+# for `systemd-inhibit` runs the command it was handed, which ends when the
+# harness process does. A test of the hold itself starts it through the seams
+# `keep_awake.held_awake` takes, as `tests/test_a_long_command_keeps_the_machine_awake.py`
+# does, and meets neither.
+# --------------------------------------------------------------------------
+
+#: Each program a long command holds the machine awake through, and the
+#: stand-in every test finds in its place.
+INHIBITOR_STAND_INS = {
+    "caffeinate": """\
+#!/bin/sh
+# Stands in for caffeinate: holds nothing, and ends when the process named
+# after -w does.
+pid=""
+while [ $# -gt 0 ]; do
+    if [ "$1" = "-w" ]; then pid="$2"; fi
+    shift
+done
+[ -n "$pid" ] || exit 0
+while kill -0 "$pid" 2>/dev/null; do sleep 1; done
+""",
+    "systemd-inhibit": """\
+#!/bin/sh
+# Stands in for systemd-inhibit: holds nothing, and runs the command it was
+# handed after its own options.
+while [ $# -gt 0 ]; do
+    case "$1" in --*) shift ;; *) break ;; esac
+done
+[ $# -gt 0 ] || exit 0
+exec "$@"
+""",
+}
+
+
+@pytest.fixture(scope="session")
+def inhibitor_stand_ins(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The directory holding the stand-ins, written once per session."""
+    directory = tmp_path_factory.mktemp("inhibitor-stand-ins")
+    for name, script in INHIBITOR_STAND_INS.items():
+        (directory / name).write_text(script, encoding="utf-8")
+        (directory / name).chmod(0o755)
+    return directory
+
+
+@pytest.fixture(autouse=True)
+def _no_real_inhibitor_of_idle_sleep(inhibitor_stand_ins: Path, monkeypatch):
+    """Put the stand-ins first on this test's PATH, and only for this test."""
+    monkeypatch.setenv(
+        "PATH", f"{inhibitor_stand_ins}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
 def _stands_on(tree: Path, branch: str) -> bool:
     """Whether `tree` exists and its HEAD names `branch`, read from its files.
 

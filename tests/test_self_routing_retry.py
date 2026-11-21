@@ -2248,7 +2248,11 @@ def _executable_source(*names: str) -> str:
     return "\n".join(out)
 
 
-ADMISSION_FUNCTIONS = ("capture_stage_baseline", "recorded_by_other_stages")
+# _capture_begun is where a capture decides whether it is a re-capture, which
+# is the half of the admission rule a route read would most naturally creep
+# into, so it is scanned with the two functions that apply the rule.
+ADMISSION_FUNCTIONS = (
+    "capture_stage_baseline", "_capture_begun", "recorded_by_other_stages")
 
 
 def test_the_admission_rule_consults_no_route_and_names_no_stage():
@@ -2273,8 +2277,9 @@ def test_the_admission_rule_consults_no_route_and_names_no_stage():
 def test_that_scan_reports_a_route_read_that_was_planted():
     """The control: the same scan over the same code with the route consulted."""
     planted = _executable_source(*ADMISSION_FUNCTIONS).replace(
-        "recapture = directory.exists()",
-        "recapture = directory.exists() and state.self_route_count == 0", 1)
+        "recapture = stage_baseline_dir(run_dir, baseline, stage_name).exists()",
+        "recapture = stage_baseline_dir(run_dir, baseline, stage_name).exists()"
+        " and state.self_route_count == 0", 1)
     assert planted != _executable_source(*ADMISSION_FUNCTIONS)
     assert "self_route" in planted
 
