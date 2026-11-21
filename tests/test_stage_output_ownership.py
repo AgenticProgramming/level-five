@@ -627,7 +627,9 @@ def test_both_refusals_happen_above_run_directory_creation():
     source = story_coordinator.run_story.__code__
     text = executable_source(inspect.getsource(story_coordinator.run_story))
     assert text.index("read_story(") < text.index("stage_exception_problems(")
-    assert text.index("stage_exception_problems(") < text.index("run_dir.mkdir")
+    # Since story-256 the run directory is made through the helper that names
+    # it when the directory cannot be made.
+    assert text.index("stage_exception_problems(") < text.index("_make_directory(run_dir)")
     # The act that stands the run on its branch, which since story-117 is
     # creating the run's worktree rather than checking the branch out in the
     # invoked tree. Both refusals still sit above it.

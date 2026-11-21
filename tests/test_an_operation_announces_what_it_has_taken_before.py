@@ -682,7 +682,8 @@ def test_a_seeded_log_changes_the_announcement_text_and_nothing_else(
     rather than two runs that were identical anyway.
     """
     seeded = tmp_path / "seeded-target"
-    shutil.copytree(target_root, seeded, symlinks=True)
+    shutil.copytree(target_root, seeded, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     seed(seeded, {"story-000": observations(WRITING, SEEDED)
                   + observations(VERIFYING, SEEDED, first=3)})
 

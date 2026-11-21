@@ -2867,12 +2867,14 @@ GAP_ENTRY_STATES = {
     "l5-plan refuses an entry carrying none": (
         f"l5-plan refuses an artifact with a {GAPS_LEFT} entry carrying no "
         "reason",),
-    "each entry is printed beneath its story's line before approval": (
-        "before the developer approves the plan it prints each entry on a "
-        "line of its own",
-        "beneath that story's id and title"),
-    "so what the plan leaves is read before it is agreed to": (
-        "so what the plan leaves is read before it is agreed to",),
+    "before approval the short screen counts the entries and the full plan "
+    "shows each whole": (
+        "before the developer approves the plan the short screen above its "
+        "approval menu says how many entries the plan leaves",
+        "the full plan the menu opens shows each one whole"),
+    "so what the plan leaves is before the developer before it is agreed to": (
+        "so what the plan leaves is in front of the developer before it is "
+        "agreed to",),
 }
 
 #: How the paragraph introducing the blocked paths says what they are, which
@@ -2977,10 +2979,13 @@ GAPS_LEFT_REFUSAL_STATES = {
         "plan says"),
 }
 GAPS_LEFT_SHOWN_STATES = {
-    "l5-plan shows each entry before the developer approves": (
-        "Before the developer approves the plan, l5-plan shows each entry on "
-        "a line of its own",
-        "beneath its story's id and title"),
+    "before the developer approves, the short screen counts the entries and "
+    "the full plan shows each whole": (
+        "Before the developer approves the plan, the short screen above the "
+        "approval menu says how many entries the plan carries",
+        "the full plan the menu's first choice opens shows each entry whole",
+        "l5-run shows the same screen and the same full plan when it offers a "
+        "plan planning left unapproved"),
 }
 GAPS_LEFT_STATEMENTS = (GAPS_LEFT_FORM_STATES, GAPS_LEFT_FIXED_STATES,
                         GAPS_LEFT_GROUNDS_STATES, GAPS_LEFT_FILED_STATES,
@@ -3254,8 +3259,10 @@ def test_the_skeleton_shows_the_gaps_left_form_and_a_paragraph_says_what_an_entr
     followed by a reason naming its ground in a parenthetical, and in the
     reason rule's passage a paragraph says what an entry is, that its reason
     names the ground, the grounds a reason may name, that l5-plan refuses an
-    entry carrying none, and that each entry is printed beneath its story's
-    line before the developer approves. The do_not_modify item and the key's
+    entry carrying none, and that before the developer approves the short
+    screen counts the entries and the full plan shows each one whole (since
+    story-262, which replaced the gap lines on the screen). The do_not_modify
+    item and the key's
     single occurrence are story-177's assertions above.
 
     The control for the paragraph is the passage with it cut out, where the

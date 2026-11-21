@@ -335,7 +335,8 @@ def _second_run(target_root: Path, harness_root: Path, tmp_path: Path,
     repositories. The copy is taken before either run touches it.
     """
     other = tmp_path / "second-target"
-    shutil.copytree(target_root, other)
+    shutil.copytree(target_root, other,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     runner = RetryRunner(other, verdicts)
     assert story_coordinator.run_story(
         "story-001", harness_root, other, runner) == expected_code
@@ -667,7 +668,8 @@ def test_a_run_whose_retry_history_keeps_disappearing_routes_identically(
     before every stage and the run takes the same path, reaches the same
     state, and writes the same log as a run that kept it."""
     control_root = tmp_path / "control-target"
-    shutil.copytree(target_root, control_root)
+    shutil.copytree(target_root, control_root,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     control = RetryRunner(control_root, [failing_verdict(1), failing_verdict(2),
                                          failing_verdict(3)])
     assert story_coordinator.run_story(
@@ -749,8 +751,10 @@ _PLANTED_APPEND = (
 
 MUTANTS = {
     "the artifact created in advance": (
-        '    (run_dir / "verification").mkdir(exist_ok=True)\n',
-        '    (run_dir / "verification").mkdir(exist_ok=True)\n'
+        # Since story-256 the directory is made through the helper that names
+        # it when it cannot be made.
+        '    _make_directory(run_dir / "verification")\n',
+        '    _make_directory(run_dir / "verification")\n'
         '    _retry_record_file(run_dir).write_text("[]\\n", encoding="utf-8")\n',
     ),
     "an entry written at the retry ceiling": (

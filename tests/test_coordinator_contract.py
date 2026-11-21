@@ -534,7 +534,8 @@ def copy_of_run(shared: SharedRun, tmp_path: Path, shape: str) -> Path:
     reaches only its copy.
     """
     copy = tmp_path / shape.replace("_", "-")
-    shutil.copytree(shared.run_dir, copy, symlinks=True)
+    shutil.copytree(shared.run_dir, copy, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return copy
 
 

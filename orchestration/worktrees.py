@@ -188,6 +188,17 @@ def _ask_common_dir(root: Path) -> tuple[tuple[Path | None, list[str]], bool]:
     return (common, []), True
 
 
+def common_git_dir(root: Path) -> tuple[Path | None, list[str]]:
+    """The common git directory for the tree at `root`, for a caller outside.
+
+    The same answer `_common_dir` gives: the one directory every working tree
+    of the repository resolves alike, which is why something that belongs to
+    the repository rather than to one tree of it — a run's lock among them —
+    is kept there.
+    """
+    return _common_dir(root)
+
+
 def _exclude_file(root: Path) -> tuple[Path | None, list[str]]:
     """The repository's common exclude file for the tree at `root`.
 

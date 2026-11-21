@@ -938,7 +938,8 @@ def test_a_run_whose_history_keeps_disappearing_routes_identically(
     story that passes.
     """
     control_root = tmp_path / "control-target"
-    shutil.copytree(target_root, control_root)
+    shutil.copytree(target_root, control_root,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     control_runner = HistoryRunner(control_root, [FAIL, PASS])
     assert story_coordinator.run_story(
         "story-001", harness_root, control_root, control_runner) == 0
@@ -1020,8 +1021,8 @@ COORDINATOR_SOURCE = COORDINATOR_PATH.read_text(encoding="utf-8")
 # coordinator is never written to.
 MUTANTS = {
     "a changed events.log line format": (
-        'log.write(f"[{stamp}] {message}\\n")',
-        'log.write(f"[{stamp}] :: {message}\\n")',
+        '_append_text(run_dir / "events.log", f"[{stamp}] {message}\\n")',
+        '_append_text(run_dir / "events.log", f"[{stamp}] :: {message}\\n")',
     ),
     "an event appended to only one rendering": (
         "    history.append(entry)",

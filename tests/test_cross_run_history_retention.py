@@ -616,7 +616,8 @@ def test_a_run_that_reports_nothing_leaves_the_log_and_report_a_run_leaves_today
           for log in DECLARATIONS}),
     ):
         target = tmp_path / name / "sample-target"
-        shutil.copytree(target_template, target, symlinks=True)
+        shutil.copytree(target_template, target, symlinks=True,
+                        copy_function=story_coordinator.copy_with_current_access_time)
         prepared(target, retention=retention, lines=lines)
         assert run(target, harness_root)[0] == 0
         logs[name] = events_of(target)

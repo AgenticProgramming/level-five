@@ -26,7 +26,9 @@ with the violation constructed against the same subject and the same check:
   * "no `## Retry History` when the run never retried" sits beside the same
     run directory with a retry record dropped into it;
   * "no claim that anything was committed when no commit was recorded" sits
-    beside the same state carrying an escalation commit, which does claim it.
+    beside the same state carrying an escalation commit, which does claim it;
+  * "the resume paragraph names no recorded stage" sits beside the same state
+    with a stage the verifier named recorded on it, whose paragraph names it.
 
 The four pre-existing sections were checked against the summary the *pre-story*
 coordinator writes for the same run, which meant recovering that coordinator
@@ -1292,6 +1294,119 @@ def test_the_record_changes_the_recommended_investigation_and_nothing_else(
         assert section(recorded, heading) == section(unrecorded, heading), heading
     assert section(recorded, "Recommended Investigation") \
         != section(unrecorded, "Recommended Investigation")
+
+
+# --------------------------------------------------------------------------
+# story-255: the stage the verifier named as where a resume should enter
+#
+# A verdict judging the work unfinishable by retry may name the stage the work
+# picks up at once the blocker it describes is cleared. A stage the loaded
+# workflow defines is recorded on the state, a resume given no stage enters it,
+# and the summary's closing resume sentence says so. Every other section, Where
+# Execution Stopped among them, keeps its text.
+# --------------------------------------------------------------------------
+
+
+#: The stage a verdict below names: defined by the fixture's workflow, and
+#: neither the stage the escalation stops at nor the one a retry routes to, so
+#: a sentence naming it is told apart from one naming either of those.
+NAMED_STAGE = next(name for name in STAGE_NAMES
+                   if name not in (VERIFIER_STAGE["name"], RETRY_STAGE))
+
+
+#: What the resume paragraph says of a recorded stage: that the verifier named
+#: it. A phrase rather than the word, because the fixture's judging stage is
+#: itself named for what it does and every resume paragraph names the stage
+#: the run stopped at.
+VERIFIER_NAMED = "verifier named"
+
+
+def resume_block(investigation: str) -> str:
+    """The paragraph of a Recommended Investigation section that names the
+    resume command, with its line breaks folded away."""
+    (block,) = [" ".join(block.split()) for block in investigation.split("\n\n")
+                if story_coordinator.resume_command(STORY_ID) in block]
+    return block
+
+
+def test_a_recorded_resume_stage_changes_the_resume_sentence_and_nothing_else(
+    escalated_at_once,
+):
+    """The same run directory and state composed twice, differing only in a
+    recorded resume stage. The heading and the Status, Reason, Where Execution
+    Stopped and Where to Look sections are byte for byte the same, and so is
+    every paragraph of Recommended Investigation but the one naming the
+    resume command: that one names the recorded stage, says the verifier
+    named it, still names the stage the run stopped at, and still says
+    `--stage` overrides it.
+
+    The control is the summary with nothing recorded, whose resume paragraph
+    names the stage the run stopped at and not the recorded one — so the
+    naming is the record's doing, and the equalities are not two renderings of
+    one unchanged text."""
+    run_dir = run_dir_of(escalated_at_once)
+    state = story_coordinator.RunState(**state_of(escalated_at_once))
+    reason = story_coordinator.escalation_reason(run_dir)
+    assert state.recorded_resume_stage == ""
+    assert NAMED_STAGE != state.current_stage
+
+    recorded = story_coordinator.escalation_summary(
+        run_dir, dataclasses.replace(state, recorded_resume_stage=NAMED_STAGE),
+        reason)
+    unrecorded = story_coordinator.escalation_summary(run_dir, state, reason)
+
+    assert recorded != unrecorded                                   # control
+    assert list(sections(recorded)) == list(sections(unrecorded))
+    for heading in UNCHANGED_SECTIONS:
+        assert section(recorded, heading) == section(unrecorded, heading), heading
+    assert section_body(recorded, "Where Execution Stopped") == (
+        f"Stage: {state.current_stage}, retry count: {state.retry_count}")
+
+    with_stage = section(recorded, "Recommended Investigation")
+    without = section(unrecorded, "Recommended Investigation")
+    changed = [block for block in with_stage.split("\n\n")
+               if block not in without.split("\n\n")]
+    assert len(changed) == 1, changed
+    named = resume_block(with_stage)
+    assert " ".join(changed[0].split()) == named
+    assert NAMED_STAGE in named
+    assert VERIFIER_NAMED in named
+    assert state.current_stage in named
+    assert "--stage" in named
+    plain = resume_block(without)
+    assert NAMED_STAGE not in plain                                 # control
+    assert VERIFIER_NAMED not in plain                              # control
+    assert state.current_stage in plain
+
+
+def test_a_verdict_naming_a_stage_writes_a_summary_naming_it(target, harness_root):
+    """A real escalation on a verdict judging the work unfinishable and naming
+    a stage the fixture defines: the state records the stage, and the summary
+    the run wrote names it in the resume paragraph, saying the verifier named
+    it, with Where Execution Stopped naming the stage the run stopped at.
+
+    The control is a second run, on a target of its own, whose otherwise
+    identical verdict names no stage: its state records none and its resume
+    paragraph does not name the stage."""
+    judged = {**failing(1, retry=False),
+              "unfinishable_by_retry": "what remains needs a follow-on story"}
+    escalate(target, harness_root,
+             verdicts=[{**judged,
+                        story_coordinator.RESUME_STAGE_FIELD: NAMED_STAGE}])
+    state = state_of(target)
+    assert state["recorded_resume_stage"] == NAMED_STAGE
+    text = summary_of(target)
+    named = resume_block(section(text, "Recommended Investigation"))
+    assert NAMED_STAGE in named and VERIFIER_NAMED in named
+    assert section_body(text, "Where Execution Stopped") == (
+        f"Stage: {state['current_stage']}, retry count: {state['retry_count']}")
+    assert state["current_stage"] != NAMED_STAGE
+
+    unnamed = build_target(target.parent / "unnamed-target")
+    escalate(unnamed, harness_root, verdicts=[judged])
+    assert state_of(unnamed)["recorded_resume_stage"] == ""         # control
+    plain = resume_block(section(summary_of(unnamed), "Recommended Investigation"))
+    assert NAMED_STAGE not in plain and VERIFIER_NAMED not in plain
 
 
 def sentences_of(investigation: str) -> list[str]:

@@ -47,8 +47,15 @@ own worktree; the branch is fetched and the artifact read from it.
 
 A run whose state.json says it escalated, or that it paused — because
 capacity ran out, or because a stage's agent could not log in — resumes at
-the recorded stage. --stage overrides that with a stage the loaded
-workflow defines; the coordinator refuses one it does not. A run that
+the recorded stage. Where the verifier stopped an escalated run judging that
+retrying could not finish it and named the stage the work picks up at once
+the blocker is cleared, the resume enters that stage instead, and says the
+verifier chose it. --stage overrides either with a stage the loaded
+workflow defines; the coordinator refuses, before touching anything, a
+resume that would enter a stage the workflow does not define. The stage a
+re-entered resume enters is given a record of why it is running again:
+what stopped the earlier entry, where that entry's records are, and what
+is still outstanding. A run that
 paused because its agent could not log in is continued by logging in again,
 or replacing the token runs are given, and running this command again;
 running it without doing so pauses again at once and spends nothing.
@@ -76,6 +83,28 @@ that stage. Once a verdict of the attempt is on record the inspection had
 finished before it, so a pause after it sets nothing aside and makes no
 inspection again: the records, and every decision the earlier verdicts made
 on them, carry through the pause.
+
+A run that cannot write one of its files — most often because the disk has
+filled — stops the way every other stop does: recorded as escalated, with a
+reason naming what it was writing, where, and what the operating system said,
+and with an escalation summary. Where the stop itself cannot be recorded, the
+run says so on the terminal, part by part, including any commit git refused,
+and exits with the escalation's status. Once the disk is freed, running the
+story again is not refused for nothing having changed, and re-enters the
+stage it stopped at; where the stop could not commit the work the run left,
+that work is named and the resume is refused until it is committed, as for
+any escalated run whose tree holds uncommitted work.
+
+A run recorded as running whose process died — killed, or the machine
+restarted — is resumed only over a committed tree: where it left changes
+uncommitted outside the harness's own record directories, they are named and
+the run is refused until what it should start from is committed and the rest
+discarded. A run holds a lock for its story for as long as its process
+lives, so a second l5-run of a story still going, from this working tree or any
+other of the repository, is refused; once that process has exited, however it
+exited, the story runs. While the run goes, the machine is held from idle sleep
+(caffeinate on macOS, systemd-inhibit on Linux); a closed lid still sleeps it,
+and where nothing can hold it the run says so once and carries on.
 
 --base declares what a new story branch is cut from. Unstated, it is the
 repository's own default branch, and the coordinator refuses a run that
@@ -107,13 +136,18 @@ it carries, uncommitted in whichever worktree l5-plan created holds it — never
 in the developer's own checkout — and is offered only where that is the id the
 worktree holds; a plan carrying another id, or one id held in more than one
 planning worktree, is refused before anything is asked, naming each. An
-offered plan is shown the way planning shows it and put to the developer with
-the same question: only a typed y or yes approves, an empty answer asks again,
-and anything else changes nothing and exits non-zero. On y the plan is
-stamped, checked, committed onto the story branch at the tip of the base and
-pushed exactly as planning would have done it, published onto the item its
-committed artifact names, and then the run starts there. With no terminal
-nothing is asked: the run is refused, naming where the plan is and saying, in
+offered plan is shown on the short screen planning shows, beneath the same
+numbered menu with the same numbers, offering read the full plan, approve and
+run, and reject — approving here already starts the run, so approve and exit
+is not offered and its number asks again. Reading opens the full plan in the
+pager, with where it will be committed, the workflow it is checked against
+and the brief key it will carry, and then shows the screen and the menu
+again; an empty answer asks again, and reject or the end of input changes
+nothing and exits non-zero. On approve and run the plan is stamped, checked,
+committed onto the story branch at the tip of the base and pushed exactly as
+planning would have done it, published onto the item its committed artifact
+names, and then the run starts there. With no terminal nothing is shown or
+asked: the run is refused, naming where the plan is and saying, in
 the sentence planning prints too, the command that offers it from a terminal.
 A story with no such plan runs exactly as it did before.
 
@@ -129,6 +163,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import brief_key  # noqa: E402
 import harness_config  # noqa: E402
+import keep_awake  # noqa: E402
 import plan_approval  # noqa: E402
 import plan_run_offer  # noqa: E402
 import story_coordinator  # noqa: E402
@@ -205,13 +240,14 @@ def main() -> int:
     )
     if not approval.go_on:
         return approval.status
-    return story_coordinator.run_story(
-        story_id,
-        HARNESS_ROOT,
-        target_root,
-        start_stage=options["--stage"],
-        base=options["--base"],
-    )
+    with keep_awake.held_awake(PROCESS):
+        return story_coordinator.run_story(
+            story_id,
+            HARNESS_ROOT,
+            target_root,
+            start_stage=options["--stage"],
+            base=options["--base"],
+        )
 
 
 if __name__ == "__main__":

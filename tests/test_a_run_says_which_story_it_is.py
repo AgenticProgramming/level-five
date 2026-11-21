@@ -7,7 +7,10 @@ plan?" omitted its own subject, which is the act the whole mandate mechanism
 rests on. This story gives the messages below the story's title beside its id — the
 approval prompt, the run offer, the skip line each artifact gets when the offer
 is declined or moot, and the fresh run's workflow-started announcement, which is
-both the first line on the console and the first line of `events.log`.
+both the first line on the console and the first line of `events.log`. Since
+story-262 the approval prompt is the short screen above a numbered menu, the
+run offer is that menu's approve-and-run choice rather than a prompt of its
+own, and the skip line is what approving and exiting prints.
 
 Written from the story's acceptance criteria rather than from the
 implementation, at three altitudes:
@@ -70,6 +73,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import plan_approval
 import plan_mandate
 import plan_run_offer
 import schema_validator
@@ -269,14 +273,14 @@ def planning(tmp_path: Path) -> Planning:
 
 
 def decline_plan(planning: Planning, **stub) -> subprocess.CompletedProcess:
-    """The real script on a terminal, with the approval question answered no.
+    """The real script on a terminal, with the approval menu answered reject.
 
     The shared runner's reply approves, because almost every module needs to
-    get past that question to reach its own subject. What is being read here is
-    what the script printed *above* the question, so this one rejects: the
+    get past that menu to reach its own subject. What is being read here is
+    what the script printed *above* the menu, so this one rejects: the
     subject lines must be there whether or not anything is stamped afterwards.
     """
-    with conftest.a_terminal_for_stdin(reply=conftest.DECLINES) as stdin:
+    with conftest.a_terminal_for_stdin(reply=conftest.REJECTS) as stdin:
         return subprocess.run(
             [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
              "a story request"],
@@ -287,15 +291,15 @@ def decline_plan(planning: Planning, **stub) -> subprocess.CompletedProcess:
 def printed_lines(output: str) -> list[str]:
     """Every line the script wrote, with the trailing newline dropped.
 
-    The offer's prompt ends without one, so it shares its line with nothing:
-    it is the last line of the output when the reply is read from a terminal.
+    The menu's prompt ends without one, so it shares its line with whatever
+    the script prints after the reply is read.
     """
     return [line.rstrip() for line in output.splitlines()]
 
 
 def messages_this_story_bounds(output: str, story_id: str) -> list[str]:
-    """The lines this story gives a title to: the approval prompt's subject
-    line, and the run offer's prompt and skip line.
+    """The lines this story gives a title to: the short screen's subject
+    line, and the line approving and exiting hands the command over on.
 
     Not every line that names the story, because the title reaches one other
     place the script prints and reaches it whole: `l5-plan` reports the commit
@@ -341,7 +345,8 @@ def test_the_approval_prompt_names_each_artifact_by_id_and_title(
     assert result.returncode == 0, result.stdout + result.stderr
 
     lines = printed_lines(result.stdout)
-    question = "approve this plan?"
+    question = plan_approval.question(
+        plan_mandate.RECORDED_BY, plan_approval.PLANNING_MENU_FOR_SEVERAL).rstrip()
     asked = [index for index, line in enumerate(lines) if question in line]
     assert len(asked) == 1, result.stdout
     for story_id, title in ((PLANNED_ID, TITLE), (second, second_title)):
@@ -471,7 +476,7 @@ def test_an_unreadable_title_leaves_the_id_alone_and_the_fault_reported(
     result = run_plan(planning, L5_STUB_WRITE=session_writing(body))
 
     assert subject_line(PLANNED_ID) in printed_lines(result.stdout)
-    assert "approve this plan?" in result.stdout
+    assert plan_approval.question(plan_mandate.RECORDED_BY) in result.stdout
     assert result.returncode == 1
     assert fault in result.stdout + result.stderr
 
@@ -507,24 +512,31 @@ def run_command_as_the_script_types_it(story_id: str, cwd: Path) -> str:
         os.chdir(previous)
 
 
-def test_the_run_offer_names_the_id_and_the_title(planning: Planning):
-    """The prompt a developer answers before pressing Enter.
+def test_the_run_is_offered_beneath_the_line_naming_the_id_and_the_title(
+        planning: Planning):
+    """What a developer reads before choosing to run the story.
 
-    `run_plan` answers the approval and then declines the offer, so both the
-    prompt and the skip line the decline produces are in this one output. The
-    prompt is written without a newline — it is a question waiting for a reply
-    — so it is found as text rather than as a whole line.
+    Since story-262 the run is offered as the menu's approve-and-run choice
+    rather than as a prompt of its own, so the line naming the story it would
+    run is the short screen's subject line, printed above that choice, and the
+    menu is asked once. `run_plan` approves and exits, so the skip line is in
+    this same output and the test below reads it.
     """
     result = run_plan(planning, L5_STUB_WRITE=session_writing(titled(TITLE)))
     assert result.returncode == 0, result.stdout + result.stderr
 
-    assert result.stdout.count(f"l5-plan: run {PLANNED_ID}: {TITLE} now?") == 1
-    assert f"run {PLANNED_ID} now?" not in result.stdout
+    lines = printed_lines(result.stdout)
+    named = lines.index(subject_line(PLANNED_ID, TITLE))
+    offered = [index for index, line in enumerate(lines)
+               if line.endswith(plan_approval.APPROVE_AND_RUN.words)]
+    assert len(offered) == 1 and named < offered[0], result.stdout
+    assert result.stdout.count(plan_approval.question(plan_mandate.RECORDED_BY)) == 1
 
 
 def test_the_declined_offer_s_skip_line_names_the_title_and_still_hands_over_the_command(
         planning: Planning):
-    """The title is added beside the id; the command is untouched.
+    """The title is added beside the id; the command is untouched. The line is
+    what approving and exiting prints, which is how `run_plan` answers.
 
     The command is composed by `plan_run_offer` here rather than spelled, so
     this asserts the line hands over what the run path would have started
@@ -542,9 +554,9 @@ def test_more_than_one_artifact_skips_each_one_by_id_and_title(
         planning: Planning):
     """Two artifacts make the offer moot, and each gets its own skip line.
 
-    Nothing is asked — the offer prompts only where there is one story to run —
-    so what a developer is left with is these lines, and each has to say which
-    story it runs as well as how.
+    Approve and run is not on the menu — it is offered only where there is one
+    story to run — so what a developer is left with is these lines, and each
+    has to say which story it runs as well as how.
     """
     second = "story-901"
     second_title = "Zarquon the second planned story"
@@ -553,7 +565,8 @@ def test_more_than_one_artifact_skips_each_one_by_id_and_title(
         (f".harness/stories/{second}.yaml", titled(second_title, second))))
     assert result.returncode == 0, result.stdout + result.stderr
 
-    assert "now?" not in result.stdout
+    assert not [line for line in printed_lines(result.stdout)
+                if line.endswith(plan_approval.APPROVE_AND_RUN.words)]
     for story_id, title in ((PLANNED_ID, TITLE), (second, second_title)):
         command = run_command_as_the_script_types_it(story_id, planning.root)
         assert result.stdout.count(
@@ -579,7 +592,8 @@ def test_one_question_one_stamp_and_one_commit(planning: Planning):
         (f".harness/stories/{second}.yaml", titled("Another one", second))))
     assert result.returncode == 0, result.stdout + result.stderr
 
-    assert result.stdout.count("approve this plan?") == 1
+    assert result.stdout.count(plan_approval.question(
+        plan_mandate.RECORDED_BY, plan_approval.PLANNING_MENU_FOR_SEVERAL)) == 1
     paths = [PLANNED_REL, f".harness/stories/{second}.yaml"]
     for relative in paths:
         text = planning.planned_file(relative)

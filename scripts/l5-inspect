@@ -62,6 +62,11 @@ claiming a filing that did not happen.
 Filing a brief means putting it in the outbox, the harness's durable local
 queue. Nothing reaches a tracker here: the queue is drained by l5-sync, or
 opportunistically by the sweeps a run makes around itself.
+
+While the inspection runs, the machine is held from idle sleep (caffeinate on
+macOS, systemd-inhibit on Linux) and let go when this process exits; a closed
+lid still sleeps it, and where nothing can hold it the inspection says so once
+and carries on.
 """
 import sys
 from pathlib import Path
@@ -71,6 +76,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import harness_config  # noqa: E402
 import inspection  # noqa: E402
+import keep_awake  # noqa: E402
 
 
 def parse(argv):
@@ -308,12 +314,11 @@ def main() -> int:
         print("\n".join(kinds_problems), file=sys.stderr)
         return 1
 
-    return report(
-        inspection.inspect(
+    with keep_awake.held_awake("l5-inspect"):
+        found = inspection.inspect(
             target_root, config, HARNESS_ROOT, arguments=paths, dry_run=dry_run
-        ),
-        dry_run,
-    )
+        )
+    return report(found, dry_run)
 
 
 if __name__ == "__main__":
