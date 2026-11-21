@@ -273,6 +273,20 @@ class RunState:
     #: with it. Empty where no fix is waiting to start. Defaulted, so an older
     #: state file loads as noting none.
     fix_to_start: dict = field(default_factory=dict)
+    #: The stage the current entry's resume record is due to: set by the
+    #: re-entry of an escalated or crashed run beside the record's write, and
+    #: emptied at the stage loop's head, in the save the head already makes,
+    #: at the first iteration that runs any other stage. Every invocation of
+    #: that stage until then is given the record, read back off
+    #: resume_record_file(resume_count) — whether the run waited out a pause
+    #: in place, paused and was continued by a later process, or re-ran a
+    #: check that could not run — because every path reads this one fact off
+    #: the state rather than off the memory of the process that wrote the
+    #: record. The re-entry's and the loop's, never the pause's: a pause and a
+    #: re-run write nothing here. Defaulted, so a state file written before it
+    #: existed loads as giving no stage the record, and such a run continues
+    #: as it did.
+    resume_record_stage: str = ""
 
 
 @dataclass(frozen=True)
@@ -14267,12 +14281,25 @@ def resume_record_file(entry: int) -> str:
     return f"resume-record-{entry}.md"
 
 
-def _read_resume_record(run_dir: Path, name: str) -> str | None:
-    """The resume record read back off the file, as the prompt carries it."""
+def _read_resume_record(run_dir: Path, state: RunState) -> str:
+    """The resume record the state says is due, read back off the file, as
+    the prompt carries it, or raise.
+
+    Called only where `state.resume_record_stage` names the stage about to
+    be invoked, so a record that is absent or unreadable then is a run whose
+    evidence and whose state disagree, and the harness fails loudly naming
+    it, as `_pass_record` does for a pass record the state names, rather than
+    invoking the stage as though it were not resuming at all.
+    """
+    record = run_dir / resume_record_file(state.resume_count)
     try:
-        return (run_dir / name).read_text(encoding="utf-8")
-    except OSError:
-        return None
+        return record.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        raise RuntimeError(
+            f"the state records that resume record {record.name} is due to "
+            f"stage {state.resume_record_stage}, but it could not be read: "
+            f"{error}"
+        ) from error
 
 
 def _fix_note_after_resume(
@@ -14599,7 +14626,10 @@ def resume_from_capacity(
     investigating, to fund another attempt, while this continues a run whose
     stage did not fail and did not run. The consequence worth naming is that a
     paused run cannot spend its way past the run ceiling by pausing — the
-    allowance survives the pause exactly as the retry count does.
+    allowance survives the pause exactly as the retry count does. It writes
+    no resume record of its own and leaves `state.resume_record_stage` where
+    it stands, so a stage an earlier re-entry's record is still due to is
+    given that record on both paths alike.
 
     It moves one thing, and only where the stage the run paused at or the
     stage it resumes at declares an inspection and no verdict of the attempt
@@ -17170,11 +17200,11 @@ def run_story(
         duration_estimates(history_duration_records(history_read),
                            stage_names))
 
-    # Set by the resume branches below: the resume record a re-entry wrote and
-    # the stage it entered, and whether a continuation re-enters the stage it
-    # stopped in, which keeps that stage's self-route counts.
-    resume_record_name: str | None = None
-    resume_record_stage: str | None = None
+    # Set by the resume branches below: whether a continuation re-enters the
+    # stage it stopped in, which keeps that stage's self-route counts. Which
+    # stage a re-entry's resume record is due to is not held here but on the
+    # state, `state.resume_record_stage`, so a paused resume and a re-run in a
+    # fresh process read the same fact the in-place wait reads.
     continuing_in_place = False
     if state and state.status == "paused":
         # A resume of a run that paused — because capacity ran out, or because
@@ -17221,7 +17251,9 @@ def run_story(
         # The re-run's first iteration re-enters the stage it stopped in, so
         # the stage keeps its self-route counts: a self-route it takes is
         # numbered after those it took before the stop and overwrites none of
-        # their evidence.
+        # their evidence. It writes no resume record of its own; where an
+        # earlier re-entry's record is still due to that stage, the state says
+        # so and an invocation the re-run makes of it is given the record.
         continuing_in_place = True
         _resumed(run_dir, state, note=unrun_resume.note)
     elif state:
@@ -17267,6 +17299,10 @@ def run_story(
         stopped_entry = state.resume_count
         state.current_stage = unrun_resume.entry.stage
         state.recorded_resume_stage = ""
+        # The entry being closed may still be naming the stage its own record
+        # was due to; this entry's record is not written yet, so until it is
+        # the state says no record is due.
+        state.resume_record_stage = ""
         # What the first pass decided for each pass record, recorded on the
         # state so the liveness of a carried record is reconstructable from
         # state.json, and said in events.log below. A pass that ends takes its
@@ -17375,11 +17411,12 @@ def run_story(
         # The record the stage this resume entered is told why it is running:
         # composed after the move and the reset, written keyed by this entry
         # so a second resume never overwrites it, and read back off the file
-        # into that stage's prompt until the run moves past it.
-        resume_record_name = resume_record_file(entry)
-        resume_record_stage = state.current_stage
+        # into that stage's prompt until the run moves past it. Which stage it
+        # is due to is set on the state once the record is written, and saved
+        # at the stage loop's head before any stage runs, so a pause or a
+        # stopped check continued by a later process reads it there.
         _write_text(
-            run_dir / resume_record_name,
+            run_dir / resume_record_file(entry),
             resume_record(
                 run_dir,
                 state,
@@ -17394,6 +17431,7 @@ def run_story(
                 outstanding=state.unshadowed_suite_failure,
             ),
         )
+        state.resume_record_stage = state.current_stage
         # What moved and where, said once. A retry record written before the
         # move names its archive as a path relative to the run directory, and
         # that path is now one directory further down; the record is evidence
@@ -17666,9 +17704,12 @@ def run_story(
         rerun_entered = True
         # The resume record is read into the stage the resume entered on that
         # stage's invocations before the run moves past it, and on no other:
-        # the first iteration that runs any other stage ends it for the run.
-        if resume_record_name and name != resume_record_stage:
-            resume_record_name = None
+        # the first iteration that runs any other stage ends it for the entry.
+        # The end is written on the state, in the save just below, so a pause
+        # or a stopped check after it continued in a fresh process cannot give
+        # the record to a stage the run has already moved past.
+        if state.resume_record_stage and name != state.resume_record_stage:
+            state.resume_record_stage = ""
         state.current_stage = name
         if not self_routed:
             state.self_route_count = 0
@@ -17890,8 +17931,8 @@ def run_story(
                     revert_check_result="\n".join(revert_records) or None,
                     inspection_findings=inspection_findings,
                     resume_record=(
-                        _read_resume_record(run_dir, resume_record_name)
-                        if resume_record_name and name == resume_record_stage
+                        _read_resume_record(run_dir, state)
+                        if state.resume_record_stage == name
                         else None
                     ),
                     stage=name,

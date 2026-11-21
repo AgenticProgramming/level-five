@@ -5,10 +5,13 @@ word of what had happened: the branch already held the earlier work and
 perhaps the developer's own fixes, and nothing said so. A re-entry of an
 escalated or crashed run now writes a record — an artifact at the run root,
 keyed by the entry it opens — and reads it back into the prompt of the stage
-the resume entered, on that stage's invocations before the run moves past it.
-Until the resumed entry's first verdict, its stages are also shown the latest
-verdict of the earlier entry as the most recent verifier finding, where they
-used to be shown nothing.
+the resume entered, on every invocation of that stage until another stage
+runs, however a pause or a check that could not run is continued meanwhile.
+Which stage the record is due to is kept on the run's state, so a process
+continuing the run reads it there rather than in the memory of the process
+that wrote the record. Until the resumed entry's first verdict, its stages are
+also shown the latest verdict of the earlier entry as the most recent verifier
+finding, where they used to be shown nothing.
 
 This module drives whole runs under fake runners and reads back the record and
 the prompts the stages were handed. The subjects:
@@ -33,10 +36,22 @@ the prompts the stages were handed. The subjects:
     record now stands — and **which earlier pass carries on**, and **whether
     the story artifact changed**, or that it could not be compared where the
     state recorded no digest of it;
+  * **the record stays with the entered stage until another stage runs**:
+    that stage is handed it on every invocation before then, whether the run
+    waited out a pause in place, paused because capacity ran out or its agent
+    could not log in and was continued by a later process, or stopped because
+    a check after the stage could not run and was continued by running that
+    check again; a record the state says is due and that cannot be read stops
+    the run, naming it, before the stage is invoked; and a state file written
+    before the state kept which stage the record is due to continues with no
+    stage handed one;
   * **no stage but the entered one is given a record**, not even the entered
-    stage once the run has moved past it, and a fresh run, a paused resume and
-    a re-run of a check that could not run write none and render none; a
-    second resume writes its own record and leaves the first as it was;
+    stage once another stage has run, however the run is continued after that
+    — in place, in a later process that `--stage` sends back to the entered
+    stage, or by a re-run of a check; a fresh run, a paused resume and a re-run
+    of a check that could not run write no record of their own, and in a run
+    never re-entered they render none; a second resume writes its own record
+    and leaves the first as it was;
   * **the most recent verifier finding across entries** — the earlier entry's
     last verdict before the resumed entry's first, and its own after;
   * **each shipped stage prompt carries the placeholder once**, read as the
@@ -46,7 +61,16 @@ Every absence asserted here sits beside what shows the same reading can see
 the thing it says is absent:
 
   * "a later stage renders no record" beside the entered stage's prompt, where
-    the same reading finds the record;
+    the same reading finds the record — and, for a run that moved past the
+    entered stage before it paused, beside a mutant coordinator whose stage
+    loop never empties the stage the record is due to, under which the stage
+    `--stage` sends the continuation back to is handed it;
+  * "the stage is not invoked over a record that cannot be read" beside the
+    same pause continued with its record intact, where the same runner sees
+    the stage invoked and handed the record;
+  * "a state file without the due stage hands no stage the record" beside the
+    re-entry's own invocation, handed the record while the state still carried
+    it;
   * "the earlier verdict is not named" beside both verdict files kept in the
     entry directory, and the last one named;
   * "the holding commit is not listed" beside the git range the record reads,
@@ -81,6 +105,7 @@ from pathlib import Path
 
 import pytest
 
+import agent_runner
 import conftest
 import context_assembler
 import harness_config
@@ -92,6 +117,7 @@ import story_parser
 import test_a_check_that_could_not_run_is_run_again_on_resume as rerun
 import test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision as decided
 import test_a_red_suite_reaches_the_verifier as red
+import test_a_run_whose_agent_cannot_log_in_pauses as login
 import test_capacity_pause as capacity
 import test_escalation_resume as resume
 import test_inspection_findings_reach_the_story as inspected
@@ -100,6 +126,7 @@ import test_what_became_of_a_finding_is_true_on_every_path as became
 from test_a_check_that_could_not_run_is_run_again_on_resume import (  # noqa: F401 - fixtures used by name
     harness,
     make,
+    seam,
 )
 from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures used by name
     filings,
@@ -186,9 +213,10 @@ def unfinishable(**extra) -> dict:
     return {**resume.FAIL_FINAL, "unfinishable_by_retry": REASON, **extra}
 
 
-class Recording(resume.Runner):
-    """The escalation-resume module's fake runner, keeping every prompt it was
-    handed, in order, beside the stage it was handed to."""
+class KeepsPrompts:
+    """Put ahead of another module's fake runner, keeps every prompt that
+    runner is handed, in order, beside the stage it was handed to, and leaves
+    what the runner does with it to the runner."""
 
     def __init__(self, *args, **keywords):
         super().__init__(*args, **keywords)
@@ -197,6 +225,11 @@ class Recording(resume.Runner):
     def __call__(self, prompt, *, stage, **keywords):
         self.prompts.append((stage, prompt))
         return super().__call__(prompt, stage=stage, **keywords)
+
+
+class Recording(KeepsPrompts, resume.Runner):
+    """The escalation-resume module's fake runner, keeping every prompt it was
+    handed."""
 
 
 @pytest.fixture
@@ -620,28 +653,37 @@ def test_a_fresh_run_writes_no_record_and_a_second_resume_writes_its_own(
         story_coordinator.entry_dir(run_dir, 2).relative_to(run_dir)))
 
 
-class CapacityRecording(capacity.Runner):
-    """The capacity module's fake runner, keeping every prompt it was handed."""
-
-    def __init__(self, *args, **keywords):
-        super().__init__(*args, **keywords)
-        self.prompts: list[tuple[str, str]] = []
-
-    def __call__(self, prompt, *, stage, **keywords):
-        self.prompts.append((stage, prompt))
-        return super().__call__(prompt, stage=stage, **keywords)
+class CapacityRecording(KeepsPrompts, login.LoggedOut):
+    """The login module's extension of the capacity module's fake runner —
+    whose chosen invocations return the result named for them, a capacity
+    stop, a login stop or an ordinary failure, and whose others do their
+    stage's work — keeping every prompt it was handed."""
 
 
-def test_a_paused_resume_writes_no_record_and_renders_none(tmp_path):
-    """A run paused because capacity ran out, continued by a later run: no
-    entry is opened, so no record is written, and the stages the continuation
-    invokes render the field as empty. The continuation's prompts carry the
-    field's label, so the reading is looking where a record would be."""
+#: The stages of the capacity module's workflow, in order.
+PAUSE_STAGES = [stage["name"] for stage in capacity.WORKFLOW["stages"]]
+
+
+@pytest.fixture
+def pause_harness(tmp_path: Path) -> Path:
+    """A harness root carrying the capacity module's workflow, with templates
+    that render the resume record, committed as that module commits its
+    own."""
     root = conftest.materialize_workflow(
         capacity.WORKFLOW, tmp_path / "pause-harness", rules=capacity.RULES,
-        prompts=with_the_record(
-            [stage["name"] for stage in capacity.WORKFLOW["stages"]]))
+        prompts=with_the_record(PAUSE_STAGES))
     capacity._init(root, "harness")
+    return root
+
+
+def test_a_paused_resume_writes_no_record_and_renders_none(tmp_path,
+                                                          pause_harness):
+    """A run never re-entered, paused because capacity ran out, continued by a
+    later run: no entry is opened, so no record is written, and the stages the
+    continuation invokes render the field as empty. The continuation's prompts
+    carry the field's label, so the reading is looking where a record would
+    be."""
+    root = pause_harness
     target = capacity.build_target(tmp_path / "paused")
     capacity.run(target, root, capacity.Runner(target, {0: capacity.stop(None)}))
     assert capacity.state_of(target)["status"] == "paused"
@@ -655,27 +697,19 @@ def test_a_paused_resume_writes_no_record_and_renders_none(tmp_path):
         assert rendered(prompt, RESUME_FIELD) == NONE, stage
 
 
-class RerunRecording(rerun.Runner):
+class RerunRecording(KeepsPrompts, rerun.Runner):
     """The unrun-check module's fake runner, keeping every prompt it was
     handed."""
-
-    def __init__(self, *args, **keywords):
-        super().__init__(*args, **keywords)
-        self.prompts: list[tuple[str, str]] = []
-
-    def __call__(self, prompt, *, stage, **keywords):
-        self.prompts.append((stage, prompt))
-        return super().__call__(prompt, stage=stage, **keywords)
 
 
 def test_a_re_run_of_a_check_that_could_not_run_writes_no_record(
         tmp_path, make, monkeypatch):
-    """A run stopped because the suite run after its first stage could not
-    start, resumed once the machine is fixed: the check is run again in place,
-    without that stage's turn and with no entry opened, so no record is
-    written and the stages after it render the field as empty. The inspection
-    is replaced as the unrun-check module replaces it, so nothing reaches a
-    model."""
+    """A run never re-entered, stopped because the suite run after its first
+    stage could not start, resumed once the machine is fixed: the check is run
+    again in place, without that stage's turn and with no entry opened, so no
+    record is written and the stages after it render the field as empty. The
+    inspection is replaced as the unrun-check module replaces it, so nothing
+    reaches a model."""
     monkeypatch.setattr(story_inspection, "inspect_before_stage",
                         lambda *args, **keywords: None)
     stop = rerun.SUITE_RUN_STOP
@@ -698,6 +732,420 @@ def test_a_re_run_of_a_check_that_could_not_run_writes_no_record(
     assert again.prompts
     for stage, prompt in again.prompts:
         assert f"\n{RESUME_FIELD}:\n" in prompt                       # control
+        assert rendered(prompt, RESUME_FIELD) == NONE, stage
+
+
+# ==========================================================================
+# The record across a pause and a re-run
+# ==========================================================================
+
+PAUSE_WRITING, PAUSE_VERIFYING = PAUSE_STAGES
+
+
+def due_record(run_dir: Path) -> Path:
+    """The record the run's current entry opened with, named by the entry the
+    state records rather than by a number written here."""
+    return Path(run_dir) / story_coordinator.resume_record_file(
+        story_coordinator.load_state(run_dir).resume_count)
+
+
+def capacity_ran_out(offset: float | None) -> agent_runner.AgentResult:
+    """What `run_agent` returns for an invocation stopped because capacity ran
+    out: its reset `offset` seconds after the moment the capacity module's
+    fixed clock reads, which is the clock `run_once` hands every run here, or
+    no reset time at all where `offset` is None."""
+    return agent_runner.AgentResult(
+        ok=False, result_text="capacity ran out",
+        capacity=capacity.stop(offset, now=capacity.NOW))
+
+
+def run_once(target: Path, harness_root: Path, runner, *,
+             start_stage: str | None = None, slept: list | None = None,
+             coordinator=story_coordinator) -> int:
+    """One `run_story` of the capacity module's story, as a later `l5-run`
+    makes it: handed the fixed clock every reset here is set against and a
+    sleep that records a wait rather than waiting, and run by `coordinator`'s
+    `run_story`."""
+    return coordinator.run_story(
+        capacity.STORY_ID, harness_root, target, runner,
+        start_stage=start_stage,
+        sleep=(slept if slept is not None else []).append,
+        clock=capacity.fixed_clock)
+
+
+def escalated_on_its_budget(tmp_path: Path, harness_root: Path,
+                            name: str) -> Path:
+    """The capacity module's target, run until its writing stage has failed
+    once more than its self-route budget allows and the run escalated — a stop
+    the resume guard admits with nothing changed, since the resume restores
+    the budget whose exhaustion stopped it. The target ignores its run
+    directory, as that module's `longer` fixture has its targets do, so a
+    record or a state file changed below leaves the tree a resume's clean-tree
+    pre-flight reads as the run left it."""
+    target = capacity.build_target(tmp_path / name)
+    runs_dir = harness_config.load_config(target)["runs_dir"]
+    capacity.write(target / ".gitignore", f"{runs_dir}/\n")
+    conftest.commit_setup(target, "ignore the run directory")
+    budget = capacity.budget_of(PAUSE_WRITING, capacity.WORKFLOW)
+    assert capacity.run(target, harness_root, capacity.Runner(
+        target, capacity.failing(budget + 1))) == 2
+    assert capacity.state_of(target)["status"] == "escalated"
+    return target
+
+
+def reentered(tmp_path: Path, harness_root: Path, name: str, results: dict, *,
+              slept: list | None = None, coordinator=story_coordinator,
+              ) -> tuple[Path, CapacityRecording, int]:
+    """`escalated_on_its_budget`'s run resumed once, so the re-entry enters the
+    writing stage it stopped at and writes its record for that stage, with the
+    re-entry's invocations returning `results` where they name one. Answers
+    the target, the re-entry's runner and its exit code."""
+    target = escalated_on_its_budget(tmp_path, harness_root, name)
+    runner = CapacityRecording(target, results)
+    code = run_once(target, harness_root, runner, slept=slept,
+                    coordinator=coordinator)
+    assert story_coordinator.load_state(
+        capacity.run_dir_of(target)).resume_count == 1
+    return target, runner, code
+
+
+def stages_of(prompts: list[tuple[str, str]]) -> list[str]:
+    return [stage for stage, _ in prompts]
+
+
+def test_a_pause_continued_by_a_later_process_gives_the_entered_stage_the_record_the_wait_gives_it(
+        tmp_path, pause_harness):
+    """The stage a resume entered is stopped on its first invocation because
+    capacity ran out. Where the stop carried a reset inside the configured
+    bound, the run waits it out in place; where it carried none, the process
+    exits and a later run continues it with nothing carried in memory. Either
+    way the stage then fails once at its work and runs again in place before
+    it completes, so it is invoked twice more before the judging stage runs.
+
+    In both, every invocation of the entered stage — the one the stop
+    interrupted and each after it — is handed the record its re-entry wrote,
+    as written, and the judging stage after it none, where the same reading
+    finds the record in the entered stage's prompts. The in-place run is shown
+    to have waited, in its own process, by the sleep it was handed. Neither run
+    writes a record of its own, and the later process leaves the re-entry's
+    record as it was."""
+    slept: list[float] = []
+    waited, in_place, code = reentered(
+        tmp_path, pause_harness, "waits-in-place",
+        {0: capacity_ran_out(capacity.INSIDE_THE_BOUND), 1: login.failed()},
+        slept=slept)
+    assert code == 0
+    assert slept == [float(capacity.INSIDE_THE_BOUND)]
+
+    exited, entered, code = reentered(tmp_path, pause_harness, "exits",
+                                      {0: capacity_ran_out(None)})
+    assert code == story_coordinator.PAUSE_EXIT_CODE
+    written = due_record(capacity.run_dir_of(exited)).read_text(encoding="utf-8")
+    continued = CapacityRecording(exited, {0: login.failed()})
+    assert run_once(exited, pause_harness, continued) == 0
+    assert due_record(capacity.run_dir_of(exited)).read_text(
+        encoding="utf-8") == written
+
+    for target, invoked in ((waited, in_place.prompts),
+                            (exited, entered.prompts + continued.prompts)):
+        run_dir = capacity.run_dir_of(target)
+        record = due_record(run_dir)
+        assert records_at(run_dir) == [record.name]
+        assert stages_of(invoked) == [PAUSE_WRITING] * 3 + [PAUSE_VERIFYING]
+        for stage, prompt in invoked:
+            expected = (record.read_text(encoding="utf-8").strip()
+                        if stage == PAUSE_WRITING else NONE)
+            assert rendered(prompt, RESUME_FIELD) == expected, (target.name, stage)
+
+
+def test_each_pause_that_ends_the_process_is_continued_with_the_record_until_another_stage_runs(
+        tmp_path, pause_harness):
+    """The stops that end the process whatever the bound, one after another
+    in the stage a resume entered. Its agent could not log in, which never
+    waits; continued, capacity then ran out with a reset beyond the configured
+    bound, so the run did not wait either; continued once more, the stage
+    completes and the judging stage runs. Every invocation of the entered
+    stage across the three processes is handed the record the re-entry wrote,
+    as written, and the judging stage after it none, where the same reading
+    finds the record in the entered stage's prompts. The second pause did not
+    wait, read off the sleep it was handed, and no continuation wrote a record
+    of its own."""
+    target, entered, code = reentered(tmp_path, pause_harness, "paused-twice",
+                                      {0: login.logged_out()})
+    assert code == story_coordinator.PAUSE_EXIT_CODE
+    run_dir = capacity.run_dir_of(target)
+    written = due_record(run_dir).read_text(encoding="utf-8")
+
+    slept: list[float] = []
+    again = CapacityRecording(
+        target, {0: capacity_ran_out(capacity.BEYOND_THE_BOUND)})
+    assert run_once(target, pause_harness, again, slept=slept) \
+        == story_coordinator.PAUSE_EXIT_CODE
+    assert slept == []
+    finished = CapacityRecording(target)
+    assert run_once(target, pause_harness, finished) == 0
+
+    invoked = entered.prompts + again.prompts + finished.prompts
+    assert stages_of(invoked) == [PAUSE_WRITING] * 3 + [PAUSE_VERIFYING]
+    for stage, prompt in invoked:
+        expected = written.strip() if stage == PAUSE_WRITING else NONE
+        assert rendered(prompt, RESUME_FIELD) == expected, stage
+    assert records_at(run_dir) == [due_record(run_dir).name]
+    assert due_record(run_dir).read_text(encoding="utf-8") == written
+
+
+#: The coordinator with the stage loop's head no longer emptying the stage the
+#: record is due to once another stage runs: a coordinator that sets the fact
+#: and never empties it. `load_mutant` fails if the anchor has moved.
+NEVER_EMPTIED = (
+    "        if state.resume_record_stage and name != state.resume_record_stage:\n"
+    "            state.resume_record_stage = \"\"\n",
+    "",
+)
+
+
+def test_once_another_stage_has_run_no_continuation_of_a_pause_gives_the_record(
+        tmp_path, pause_harness):
+    """The stage a resume entered completes, and the judging stage after it
+    is stopped because capacity ran out. Waited out in place, the judging
+    stage runs again and is handed no record. Exited, and continued by a later
+    run that `--stage` sends back to the entered stage, neither that stage nor
+    the judging stage after it is handed one: the entry moved past the entered
+    stage before it stopped, and the end of the record was saved with the
+    state, so a later process does not hand it to a stage the run has already
+    moved past.
+
+    The controls: in each, the entered stage's own invocation before the stop
+    is handed the record, read the same way; and a mutant coordinator whose
+    stage loop never empties the stage the record is due to, continuing the
+    same exit the same way, hands the stage sent back the record — so the
+    later process's reading is one that would find a record wrongly kept."""
+    slept: list[float] = []
+    waited, in_place, code = reentered(
+        tmp_path, pause_harness, "past-then-waits",
+        {1: capacity_ran_out(capacity.INSIDE_THE_BOUND)}, slept=slept)
+    assert code == 0
+    assert slept == [float(capacity.INSIDE_THE_BOUND)]
+    (first_stage, first), *after_it = in_place.prompts
+    assert first_stage == PAUSE_WRITING
+    assert rendered(first, RESUME_FIELD) == due_record(
+        capacity.run_dir_of(waited)).read_text(encoding="utf-8").strip()  # control
+    assert stages_of(after_it) == [PAUSE_VERIFYING] * 2
+    for stage, prompt in after_it:
+        assert rendered(prompt, RESUME_FIELD) == NONE, stage
+
+    exited, entered, code = reentered(tmp_path, pause_harness,
+                                      "past-then-sent-back",
+                                      {1: capacity_ran_out(None)})
+    assert code == story_coordinator.PAUSE_EXIT_CODE
+    (first_stage, first), (second_stage, second) = entered.prompts
+    assert first_stage == PAUSE_WRITING
+    assert rendered(first, RESUME_FIELD) == due_record(
+        capacity.run_dir_of(exited)).read_text(encoding="utf-8").strip()  # control
+    assert second_stage == PAUSE_VERIFYING
+    assert rendered(second, RESUME_FIELD) == NONE
+    sent = CapacityRecording(exited)
+    assert run_once(exited, pause_harness, sent,
+                    start_stage=PAUSE_WRITING) == 0
+    assert stages_of(sent.prompts) == PAUSE_STAGES
+    for stage, prompt in sent.prompts:
+        assert rendered(prompt, RESUME_FIELD) == NONE, stage
+
+    keeping = conftest.load_mutant(
+        rerun.COORDINATOR_PATH, [NEVER_EMPTIED],
+        name="coordinator_never_emptying_the_due_stage", tmp_path=tmp_path)
+    kept, _, code = reentered(tmp_path, pause_harness, "past-then-kept",
+                              {1: capacity_ran_out(None)}, coordinator=keeping)
+    assert code == story_coordinator.PAUSE_EXIT_CODE
+    sent_back = CapacityRecording(kept)
+    assert run_once(kept, pause_harness, sent_back, start_stage=PAUSE_WRITING,
+                    coordinator=keeping) == 0
+    (stage, prompt), *_ = sent_back.prompts
+    assert stage == PAUSE_WRITING
+    assert rendered(prompt, RESUME_FIELD) == due_record(
+        capacity.run_dir_of(kept)).read_text(encoding="utf-8").strip()   # control
+
+
+#: Ways a record can be past reading, each done to the record's own path.
+UNREADABLE = {
+    "absent": Path.unlink,
+    "not UTF-8": lambda path: path.write_bytes("a record".encode("utf-16")),
+}
+
+
+def test_a_record_the_state_says_is_due_and_that_cannot_be_read_stops_the_run_naming_it(
+        tmp_path, pause_harness):
+    """The stage a resume entered pauses because capacity ran out, and the
+    process exits. Continued by a later run with the record intact, the stage
+    is invoked and handed it. Continued with the record gone, or with bytes
+    that are not text in its place, the stage is not invoked: the run fails
+    loudly with a message naming the record, where it used to tell the stage
+    it was not resuming at all and tell nobody else.
+
+    The intact continuation is the control for the absence of an invocation:
+    the same reading of the same kind of runner finds the stage invoked
+    there. Each damaged record is shown to be one the re-entry wrote before
+    the damage is done to it."""
+    intact, _, code = reentered(tmp_path, pause_harness, "record-intact",
+                                {0: capacity_ran_out(None)})
+    assert code == story_coordinator.PAUSE_EXIT_CODE
+    read = CapacityRecording(intact)
+    assert run_once(intact, pause_harness, read) == 0
+    (stage, prompt), *_ = read.prompts
+    assert stage == PAUSE_WRITING                                    # control
+    assert rendered(prompt, RESUME_FIELD) == due_record(
+        capacity.run_dir_of(intact)).read_text(encoding="utf-8").strip()
+
+    for damage in sorted(UNREADABLE):
+        target, _, code = reentered(
+            tmp_path, pause_harness, f"record-{damage.replace(' ', '-')}",
+            {0: capacity_ran_out(None)})
+        assert code == story_coordinator.PAUSE_EXIT_CODE
+        record = due_record(capacity.run_dir_of(target))
+        assert records_at(capacity.run_dir_of(target)) == [record.name], damage
+        UNREADABLE[damage](record)
+        continued = CapacityRecording(target)
+        with pytest.raises(RuntimeError) as raised:
+            run_once(target, pause_harness, continued)
+        assert record.name in str(raised.value), damage
+        assert continued.calls == [], damage
+
+
+def test_a_state_file_written_before_the_due_stage_was_kept_continues_with_no_record(
+        tmp_path, pause_harness):
+    """The stage a resume entered pauses because capacity ran out, and the
+    process exits. The field the re-entry set to that stage is found by what
+    it holds — the one field the paused state names the entered stage in that
+    the escalated state did not — and taken out of state.json, which is the
+    state file a coordinator wrote before that field existed. Continued by a
+    later run, that file loads, no stage is handed the record, and the run
+    completes, as such a run continued before.
+
+    The control is the re-entry's own invocation, handed the record off the
+    same state while it still carried the field."""
+    target = escalated_on_its_budget(tmp_path, pause_harness, "older-state")
+    before = capacity.state_of(target)
+    entered = CapacityRecording(target, {0: capacity_ran_out(None)})
+    assert run_once(target, pause_harness, entered) \
+        == story_coordinator.PAUSE_EXIT_CODE
+    run_dir = capacity.run_dir_of(target)
+    ((stage, prompt),) = entered.prompts
+    assert stage == PAUSE_WRITING
+    assert rendered(prompt, RESUME_FIELD) == due_record(run_dir).read_text(
+        encoding="utf-8").strip()                                    # control
+
+    after = capacity.state_of(target)
+    (due,) = [key for key, value in after.items()
+              if value == PAUSE_WRITING and before.get(key) != value]
+    del after[due]
+    capacity.write_json(story_coordinator._state_path(run_dir), after)
+
+    continued = CapacityRecording(target)
+    assert run_once(target, pause_harness, continued) == 0
+    assert stages_of(continued.prompts) == PAUSE_STAGES
+    for stage, prompt in continued.prompts:
+        assert rendered(prompt, RESUME_FIELD) == NONE, stage
+    assert capacity.state_of(target)["status"] == "completed"
+
+
+class GuidanceRecording(KeepsPrompts, rerun.MeetingItsGuidance):
+    """The unrun-check module's runner whose judging stage fails the work
+    against guidance it reports met in full, so that stage runs again in
+    place, keeping every prompt it was handed."""
+
+
+@pytest.fixture
+def self_routing(tmp_path: Path) -> Path:
+    """A harness root carrying the unrun-check module's definition whose
+    judging stage may run again in place more than once, with templates that
+    render the resume record, committed so a stop can record its revision."""
+    root = conftest.materialize_workflow(
+        rerun.SELF_ROUTING_WORKFLOW, tmp_path / "self-routing-harness",
+        prompts=with_the_record(rerun.STAGE_NAMES))
+    conftest.init_repository(root, "the harness these runs read")
+    return root
+
+
+def stopped_after_a_re_entry(make, seam, harness_root: Path, name: str, *,
+                             start_stage: str | None = None):
+    """An unrun-check run whose judging stage runs again in place until its
+    budget is spent and the run escalates — a stop the resume guard admits
+    with nothing changed — resumed once. The re-entry enters `start_stage`
+    where one is given, and otherwise the judging stage it stopped at; on the
+    judging stage's first turn of that entry the schema check after the turn
+    could not run, so the run stops recording that check. The machine is then
+    fixed. Answers the subject and the re-entry's runner."""
+    subject = make(name)
+    subject.harness = harness_root
+    assert rerun.drive(subject, GuidanceRecording(subject, seam)) == 2
+    entered = GuidanceRecording(subject, seam, opens_on=1)
+    assert rerun.drive(subject, entered, start_stage=start_stage) == 2
+    assert story_coordinator.load_state(subject.run_dir).resume_count == 1
+    assert rerun.recorded(subject, story_coordinator.UNRUN_CHECK) \
+        == rerun.SCHEMA_STOP.check
+    rerun.fix_the_environment(subject, rerun.SCHEMA_STOP, seam)
+    return subject, entered
+
+
+def test_a_re_run_that_invokes_the_stage_a_resume_entered_gives_it_the_record(
+        make, seam, self_routing, monkeypatch):
+    """A resume re-enters the judging stage, and on that stage's turn the
+    schema check after it could not run. Resumed once the machine is fixed,
+    the check is run again without the stage's turn, the verdict it checks
+    fails the work against guidance reported met in full, and so the stage
+    runs again in place until its budget is spent. Every one of those
+    invocations — the first after the stop is the re-run's own — is handed the
+    record the re-entry wrote, as written, and the re-run writes no record of
+    its own.
+
+    The control is the re-entry's own invocation of the stage, handed the
+    record read the same way. The inspection is replaced as the unrun-check
+    module replaces it, so nothing reaches a model."""
+    monkeypatch.setattr(story_inspection, "inspect_before_stage",
+                        lambda *args, **keywords: None)
+    subject, entered = stopped_after_a_re_entry(make, seam, self_routing,
+                                                "rerun-in-the-entered-stage")
+    written = due_record(subject.run_dir).read_text(encoding="utf-8")
+    ((stage, prompt),) = entered.prompts
+    assert stage == rerun.VERIFYING
+    assert rendered(prompt, RESUME_FIELD) == written.strip()         # control
+
+    again = GuidanceRecording(subject, seam)
+    assert rerun.drive(subject, again) == 2
+    assert stages_of(again.prompts) == [rerun.VERIFYING] * rerun.BUDGET
+    for stage, prompt in again.prompts:
+        assert rendered(prompt, RESUME_FIELD) == written.strip(), stage
+    assert records_at(subject.run_dir) == [due_record(subject.run_dir).name]
+    assert due_record(subject.run_dir).read_text(encoding="utf-8") == written
+
+
+def test_a_re_run_after_the_entry_moved_past_the_stage_it_entered_gives_no_stage_the_record(
+        make, seam, self_routing, monkeypatch):
+    """The same stop, but the resume was sent by `--stage` to the first
+    stage, which completed before the judging stage's turn and the check that
+    could not run. Resumed once the machine is fixed, the re-run invokes the
+    judging stage again in place exactly as above, and none of those
+    invocations is handed the record: the entry had moved past the stage it
+    entered before it stopped.
+
+    The control is the entered stage's own invocation in the re-entry, handed
+    the record read the same way."""
+    monkeypatch.setattr(story_inspection, "inspect_before_stage",
+                        lambda *args, **keywords: None)
+    subject, entered = stopped_after_a_re_entry(
+        make, seam, self_routing, "rerun-past-the-entered-stage",
+        start_stage=rerun.WRITING)
+    written = due_record(subject.run_dir).read_text(encoding="utf-8")
+    (first_stage, first), (second_stage, second) = entered.prompts
+    assert first_stage == rerun.WRITING
+    assert rendered(first, RESUME_FIELD) == written.strip()          # control
+    assert second_stage == rerun.VERIFYING
+    assert rendered(second, RESUME_FIELD) == NONE
+
+    again = GuidanceRecording(subject, seam)
+    assert rerun.drive(subject, again) == 2
+    assert stages_of(again.prompts) == [rerun.VERIFYING] * rerun.BUDGET
+    for stage, prompt in again.prompts:
         assert rendered(prompt, RESUME_FIELD) == NONE, stage
 
 
