@@ -594,10 +594,10 @@ BUDGET_WORDS = {0: "zero", 1: "one", 2: "two", 3: "three", 4: "four",
                 5: "five"}
 
 #: What joins a numeral or a word to its neighbours into something longer: a
-#: letter, digit or underscore ("p50", "$100", "none"), a hyphen ("story-137",
-#: "2026-09-24") or a hash ("#504") on either side, and a separator with a
-#: digit beyond it ("$3.10", "1,000", "17:09"). A form touching none of them
-#: stands on its own.
+#: letter, digit or underscore on either side ("p50", "$100", "none"), a
+#: hyphen on either side ("story-137", "1-in-3"), a hash before it ("#504"),
+#: and a separator with a digit beyond it on either side ("$3.10", "1,000",
+#: "17:09"). A form touching none of them stands on its own.
 NOT_JOINED_BEFORE = r"(?<![\w#-])(?<!\d[.,:/])"
 NOT_JOINED_AFTER = r"(?![\w-])(?![.,:/]\d)"
 
@@ -734,11 +734,17 @@ EXPLAINED = 1
 #: Reasons carrying EXPLAINED's digit or its word only inside something
 #: longer. The substring reading took every one of them for a statement of
 #: EXPLAINED, which is what makes each a control of the reading that does not.
+#: Between them, every rule of NOT_JOINED_BEFORE and NOT_JOINED_AFTER has a
+#: case that rule alone refuses, so deleting any one of them reddens both
+#: controls below.
 JOINED_REASONS = {
     "inside a story id": "Set the way story-137 set its own.",
     "inside a stage name": "Borrowed from what stage-1 declares beside it.",
+    "inside an issue number": "Raised the way #1 asked.",
     "inside a longer number": "A tenth of the $10 the run is allowed.",
-    "inside a decimal figure": "Ten times the worst seen, $0.31.",
+    "inside a decimal figure": "Ten times the worst seen, $2.1.",
+    "leading a decimal figure": "Set at 1.5 times the worst seen.",
+    "inside a ratio": "Kept for the 1-in-3 runs that need it.",
     "inside a date": "Re-examined on 2026-09-21 and left where it is.",
     "inside a longer word": "Raised for none of the stages beside it.",
 }
@@ -777,9 +783,9 @@ def test_a_budget_reason_states_its_number_only_where_the_number_stands_alone(
     pass and send-back checks
     tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
     imports this reading for: a reason carrying the number's digit or word
-    only inside a story id, a stage name, another figure, a date or a longer
-    word does not state it, and the same reason with the number stated on its
-    own, as a numeral or as its word, does."""
+    only inside a story id, a stage name, an issue number, another figure, a
+    ratio, a date or a longer word does not state it, and the same reason with
+    the number stated on its own, as a numeral or as its word, does."""
     key = story_coordinator.SELF_ROUTE_BUDGET_KEY
     built = build_workflow(workflow_stage(**{
         key: EXPLAINED, key + REASON_SUFFIX: joined_reason(joined, form)}))
