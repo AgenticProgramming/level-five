@@ -29,7 +29,9 @@ stops at once. This module drives every route through that wait:
     directory and in one that ignores it, which the next run accepts and
     resumes at the stage it paused on with every counter as it was, and
     where the undo the commit at the branch tip names puts the refused
-    stage's work back;
+    stage's work back — and, after a stage restarted at the terminal is
+    refused again, leaves the branch on the latest pause pair's base rather
+    than reaching past the first pair;
   * **the terminal itself**: the real question on a real pseudo-terminal
     discards what was typed before it was shown, and `can_prompt` answers no
     for a process in a background process group.
@@ -1060,6 +1062,43 @@ def test_the_undo_the_branch_tip_names_puts_the_paused_work_back(
     assert back == capacity.APP_MID_STAGE
     changed = capacity.git(tree, "diff", "--name-only", "HEAD").split()
     assert half_written in changed
+
+
+@pytest.mark.parametrize("tracked", [True, False],
+                         ids=["run directory committed", "run directory ignored"])
+def test_after_a_restart_refused_again_the_undo_the_tip_names_reaches_the_latest_pause_pair(
+        environment, tracked):
+    """A stage restarted at the terminal and refused again leaves two pause
+    pairs on the branch, one above the other, and the run then stops. Running
+    the undo the commit at the branch tip names leaves the branch where it
+    stood when the stage was refused the second time — on the first pair,
+    which stays for its own undo to put back — rather than reaching past it
+    to where the first refusal stood.
+
+    Where the target commits its run directory the tip is the records commit
+    above the second pair; where it is ignored the tip is the second pair's
+    pause commit: the control showing the undo is read off whichever commit
+    is at the tip. The half-written work is not held to show as an
+    uncommitted change here, since the first pair already committed the same
+    content at the commit the undo leaves the branch on."""
+    target, harness, scene, runner = staged(
+        environment, {0: BEYOND, 1: BEYOND}, typed(RESTART), typed(STOP))
+    if not tracked:
+        ignore_the_run_directory(target)
+
+    assert run(target, harness, runner, scene) == PAUSED
+
+    tree = capacity.run_tree(target)
+    pause = story_coordinator.pause_commit_subject(STORY_ID, WRITING)
+    records = story_coordinator.PAUSE_RECORD_SUBJECT.format(story_id=STORY_ID)
+    assert capacity.subjects(target)[0] == (records if tracked else pause)
+
+    subprocess.run(undo_the_tip_names(tree), cwd=tree, check=True,
+                   capture_output=True, text=True)
+
+    assert runner.refused_on[1] != runner.refused_on[0]
+    assert head(tree) == runner.refused_on[1]
+    assert pause in capacity.subjects(target)
 
 
 # --------------------------------------------------------------------------

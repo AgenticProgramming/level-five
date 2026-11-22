@@ -72,7 +72,8 @@ is handed a reset time is handed a fixed clock and a reset set against it, so
 no verdict depends on how much real time passes between setting the reset and
 the decision about it — neither which side of the bound the reset falls on nor
 how long the run waits. One test hands no clock, to show the default is the
-real wall clock.
+real wall clock; a run of it that a loaded machine carried past its reset
+before the decision is reported through `machine_load.inconclusive`.
 """
 import ast
 import dataclasses
@@ -84,6 +85,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import machine_load
 
 import agent_runner
 import harness_config
@@ -343,9 +345,13 @@ def stop(offset: float | None, *, now: float | None = None) -> CapacityStop:
     `now` is the moment the offset counts from: `NOW` for a run handed
     `fixed_clock`, so the reset is exactly `offset` seconds from the moment
     its decision reads. Unset, it is the real clock's reading, which is what a
-    run handed no clock decides against — the modules that import this fake
-    build their stops that way, and a reset set inside the bound like that is
-    still waited for.
+    run handed no clock decides against. A reset set like that is a moment a
+    loaded machine can carry the run past before it decides, and a reset
+    already past is no reset, so the run stops where a wait was asked for: the
+    modules that import this fake set their stops against `NOW` and hand their
+    runs `fixed_clock`, and only the test of the default clock here reads the
+    real one, reporting a run the machine carried past the reset as
+    inconclusive.
     """
     at = time.time() if now is None else now
     return CapacityStop(
@@ -1252,9 +1258,15 @@ def test_the_pause_decision_reads_the_clock_the_run_is_handed(environment):
     the bound, so nothing is waited for: the decision is reading the clock it
     was handed and not the real one. And set against the real clock with no
     clock handed, it is waited for, and for no longer than its offset, which
-    a decision reading the real wall clock does whatever the machine did in
-    between — and one reading a fixed past moment, like the clock handed
-    above, does not.
+    a decision reading the real wall clock does — and one reading a fixed past
+    moment, like the clock handed above, does not.
+
+    That last run has a precondition the machine decides: the run has to reach
+    its decision before the real clock passes the reset, since a reset already
+    past is no reset and the run stops instead. A run that stopped after the
+    offset had elapsed never reached the question, so it is reported through
+    `machine_load.inconclusive` rather than failed; a run that stopped sooner
+    than that is a decision that ignored a reset still to come, and fails.
     """
     handed, harness = environment(name="clock-handed")
     slept: list[float] = []
@@ -1270,8 +1282,16 @@ def test_the_pause_decision_reads_the_clock_the_run_is_handed(environment):
 
     defaulted, harness = environment(name="clock-defaulted")
     waited: list[float] = []
-    assert run(defaulted, harness, Runner(defaulted, {0: stop(INSIDE_THE_BOUND)}),
-               slept=waited) == 0
+    reset_from = time.time()
+    code = run(defaulted, harness,
+               Runner(defaulted, {0: stop(INSIDE_THE_BOUND, now=reset_from)}),
+               slept=waited)
+    if code != 0 and time.time() - reset_from >= INSIDE_THE_BOUND:
+        machine_load.inconclusive(
+            f"the run handed no clock took {INSIDE_THE_BOUND}s or more to reach "
+            "its capacity decision, so the real clock may have passed the reset "
+            "first and the run stopped on a reset already past")
+    assert code == 0
     assert waited
     assert 0.0 <= sum(waited) <= INSIDE_THE_BOUND + MARGIN
 

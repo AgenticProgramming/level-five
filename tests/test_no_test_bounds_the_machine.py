@@ -315,8 +315,13 @@ CLASSIFICATION = {
     # this module declares. The control waits for a marker to appear, which is
     # what a poll is for.
     "test_a_planned_story_is_published_onto_its_item.py": CARRIES_PRECONDITIONS,
-    # A reset time handed to a fake capacity stop, never compared against a
-    # real elapsed interval.
+    # A reset time handed to a fake capacity stop, set from the real clock as
+    # the stop is built and compared against it when the run, handed no clock,
+    # decides whether to wait in place. A reset already past at that decision
+    # is no reset, so the run asked to wait in place does so only where the
+    # machine reaches the decision within INSIDE_THE_BOUND seconds of building
+    # the stop: a dependence on the machine's speed this module does not
+    # report through the helper.
     "test_a_run_commits_the_history_it_writes.py": BOUNDS_ONLY_SLOWNESS,
     # Elapsed measured after a kill, for the timing cases: the command was
     # asked to run far longer than the bound, so a return inside it can only be
@@ -335,13 +340,16 @@ CLASSIFICATION = {
     # each run here is handed, so the distance from the pause decision to the
     # reset is the offset exactly and nothing the machine does between setting
     # one and deciding on it moves it across the bound or changes the wait.
-    # The real clock is read in two places, neither of which a verdict waits
-    # on: the stop fake reads it when a caller hands no clock, which is how
-    # the modules importing that fake build theirs, and one test hands a run
-    # no clock to show the default is the wall clock, asserting only that a
-    # reset set inside the bound is waited for no longer than its offset --
-    # which a slower machine makes shorter rather than longer.
-    "test_capacity_pause.py": BOUNDS_ONLY_SLOWNESS,
+    # The real clock is read by the stop fake when it is handed no moment to
+    # count from, and by the one test showing which clock the decision reads;
+    # every other stop carries no reset time or is set against the fixed
+    # clock. In that test, a reset set from the real clock for a run handed
+    # the fixed one lies years beyond the bound however long the machine
+    # takes. The run it hands no clock, to show the default is the wall clock,
+    # carries the precondition this kind names: a reset already past at the
+    # decision is no reset, so a run that stopped once the offset had elapsed
+    # never reached the question and is reported through the helper.
+    "test_capacity_pause.py": CARRIES_PRECONDITIONS,
     # The process-group kill case decides by the child's recorded pid polled
     # out of the process table and reads the marker once. A leader killed
     # before it had recorded a pid is reported through this module's own
