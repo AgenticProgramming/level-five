@@ -1846,9 +1846,10 @@ SELF_ROUTING_ATTEMPT = 2
 class MeetingItsGuidance(Runner):
     """The recording runner, its judging stage failing the work on every
     invocation and, wherever guidance is in force, reporting every entry of
-    it met — the contradiction the judging stage runs again in place for. On
-    its `opens_on`-th invocation it opens the schema check's seam, so the
-    check after that turn could not run."""
+    it met with its blocking issue placed under an entry of it — the
+    contradiction the judging stage runs again in place for. On its
+    `opens_on`-th invocation it opens the schema check's seam, so the check
+    after that turn could not run."""
 
     def __init__(self, subject: Subject, seam: Seam, *, opens_on=None):
         super().__init__(subject, [FAILED])
@@ -1860,7 +1861,10 @@ class MeetingItsGuidance(Runner):
         if stage == VERIFYING:
             run_dir = self.subject.run_dir
             write_json(run_dir / conftest.VERIFICATION_RESULT,
-                       conftest.answering_guidance(FAILED, run_dir, unmet=None))
+                       conftest.placing_issues_under(
+                           conftest.answering_guidance(
+                               FAILED, run_dir, unmet=None),
+                           conftest.guidance_in_force(run_dir)))
             if self.calls.count(VERIFYING) == self.opens_on:
                 self.seam.unloadable = True
         return result

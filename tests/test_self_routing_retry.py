@@ -648,7 +648,8 @@ FAILURE_IDS = [name for name, _ in FAILURES]
 
 # The other self-route failures the schema declares are not driven here: each
 # is a fact computed from what a stage produced — a retry guidance an attempt
-# met in full and the same verdict then failed, a changed-files record missing
+# met in full and the same verdict then failed on a blocking issue it placed
+# under one of that guidance's entries, a changed-files record missing
 # a path the coordinator's own comparison shows the stage changed, a
 # verification answering none of the repairs a correction pass postponed —
 # rather than an output the stage failed to produce, and each is driven by the

@@ -4908,17 +4908,23 @@ def format_usd(amount: float) -> str:
 # success condition when it is written, in each current_focus entry's
 # satisfied_when; the next verdict answers the guidance entry by entry in
 # guidance_outcomes, echoing each entry verbatim and marking the ones it did
-# not meet. The coordinator compares two sets of strings and inspects what no
-# string says. A failed verdict whose echoed set does not match the guidance
-# in force escalates naming the mismatch; a failed verdict that accounts for
-# every entry and reports none unmet is a contradiction — the guidance
-# authorized the outcome it is failing — and the verifier runs again in place
-# on the budget its own stage declares, spending no retry.
+# not meet, and each of its blocking issues may name the entry it falls under.
+# The coordinator compares sets of strings and inspects what no string says. A
+# failed verdict whose echoed set does not match the guidance in force
+# escalates naming the mismatch, and one reporting an entry unmet routes as an
+# ordinary failure. A failed verdict that accounts for every entry, reports
+# none unmet and places at least one blocking issue under an entry in force is
+# a contradiction — the guidance authorized the outcome it is failing — and
+# the verifier runs again in place on the budget its own stage declares,
+# spending no retry. One whose blocking issues fall under no entry is not: the
+# retry did what it was asked and the problems are new, so the verdict routes
+# as any failed verdict does, and the run's events say so.
 # --------------------------------------------------------------------------
 
-#: The fourth self-route failure, beside the three mechanical ones. It belongs
-#: there for the same reason they do: it is a fact computed from what the
-#: stage produced, not a judgement about the work.
+#: The self-route failure for guidance that sanctioned the outcome it fails:
+#: a failed verdict met every entry and placed a blocking issue under one. It
+#: is a self-route cause for the reason the mechanical ones are: it is a fact
+#: computed from what the stage produced, not a judgement about the work.
 DEFECTIVE_RETRY_GUIDANCE = "defective-retry-guidance"
 
 
@@ -4951,18 +4957,26 @@ def guidance_entries(guidance: dict | None) -> list[str]:
 
 @dataclass(frozen=True)
 class GuidanceComparison:
-    """What one verdict's guidance_outcomes said about the guidance in force.
+    """What one verdict said about the guidance in force.
 
     `missing` and `extra` are the two directions of set difference — a
     misquoted entry appears as one of each — and `matched` is the whole of
-    whether the verdict accounted for the guidance. `unmet` names the entries
-    the verdict reported it did not meet; when the set matched and nothing is
-    unmet, the guidance sanctioned the outcome it failed.
+    whether the verdict's guidance_outcomes accounted for the guidance.
+    `unmet` names the entries the verdict reported it did not meet.
+
+    `named` is the entries of the guidance in force that some blocking issue
+    names as the entry it falls under, and `unnamed` the names a blocking
+    issue gave that equal no entry in force, which count as naming none. When
+    the set matched, nothing is unmet and something is named, the guidance
+    sanctioned the outcome it failed; when nothing is named, the problems the
+    verdict fails on are not the guidance's.
     """
 
     missing: tuple[str, ...]
     extra: tuple[str, ...]
     unmet: tuple[str, ...]
+    named: tuple[str, ...] = ()
+    unnamed: tuple[str, ...] = ()
 
     @property
     def matched(self) -> bool:
@@ -4972,14 +4986,20 @@ class GuidanceComparison:
 def compare_guidance_outcomes(
     in_force: list[str], verdict: dict
 ) -> GuidanceComparison:
-    """Compare what a verdict echoed against the guidance in force.
+    """Compare what a verdict echoed and named against the guidance in force.
 
     Set equality over strings and nothing else: no branch here reads what a
-    guidance entry or an unmet reason says, so varying the wording of either
-    while holding the sets equal cannot change what this returns. An absent
-    guidance_outcomes echoes nothing and so reports every entry missing,
-    which is what stops silence being read as everything met or as nothing
-    met.
+    guidance entry, an unmet reason or a blocking issue says, so varying the
+    wording of any of them while holding the sets equal cannot change what
+    this returns. An absent guidance_outcomes echoes nothing and so reports
+    every entry missing, which is what stops silence being read as everything
+    met or as nothing met.
+
+    The entry a blocking issue falls under is read off the field
+    GUIDANCE_ENTRY_FIELD declares and decided by exact equality with an entry
+    in force. A name equal to none is returned in `unnamed` and counts as
+    naming no entry; an absent field names none, and a value that is not a
+    string is the verdict schema's to refuse and is read as naming none here.
     """
     echoed = [
         outcome["guidance"]
@@ -4993,11 +5013,40 @@ def compare_guidance_outcomes(
         and isinstance(outcome.get("guidance"), str)
         and "unmet" in outcome
     ]
+    names = [
+        issue[GUIDANCE_ENTRY_FIELD]
+        for issue in verdict.get("blocking_issues") or []
+        if isinstance(issue, dict)
+        and isinstance(issue.get(GUIDANCE_ENTRY_FIELD), str)
+    ]
+    entries = set(in_force)
     return GuidanceComparison(
-        missing=tuple(sorted(set(in_force) - set(echoed))),
-        extra=tuple(sorted(set(echoed) - set(in_force))),
+        missing=tuple(sorted(entries - set(echoed))),
+        extra=tuple(sorted(set(echoed) - entries)),
         unmet=tuple(sorted(set(unmet))),
+        named=tuple(sorted(set(names) & entries)),
+        unnamed=tuple(sorted(set(names) - entries)),
     )
+
+
+def guidance_met_unnamed_note(comparison: GuidanceComparison) -> str:
+    """Say that a failed verdict met every entry and placed nothing under one.
+
+    Written into the run's events at the verification it is about, so the
+    route taken — an ordinary failure rather than the defective-guidance
+    re-run — is reconstructable from events.log alone. A name a blocking
+    issue gave that equals no entry in force is quoted, so a misquoted entry
+    is visible rather than silently counted as none.
+    """
+    note = (
+        "every entry of the retry guidance in force was reported met and no "
+        "blocking issue falls under one, so the verdict's problems are new "
+        "rather than the guidance's and it routes as an ordinary failure"
+    )
+    if comparison.unnamed:
+        quoted = "; ".join(repr(name) for name in comparison.unnamed)
+        note += f"; names equal to no entry in force, counted as none: {quoted}"
+    return note
 
 
 def guidance_mismatch_reason(
@@ -8533,22 +8582,29 @@ def self_route_artifacts(run_dir: Path, stages: list[dict], attempt: int) -> lis
 
 
 def self_route_statement(
-    failure: str, artifacts: list[str], entries: list[str] | None = None
+    failure: str,
+    artifacts: list[str],
+    entries: list[str] | None = None,
+    *,
+    named: list[str] | None = None,
 ) -> str:
     """What the coordinator tells a stage it is re-running, in its own words.
 
     Nothing here is an agent's judgement and the text says so. The failed
-    process gets a different statement from the other two deliberately: there
-    is no output to name, because the invocation did not reach the point of
-    declaring what it had done, and what the stage most needs to know is that
-    the tree already holds whatever that invocation wrote before it exited.
+    process gets a statement of its own deliberately: there is no output to
+    name, because the invocation did not reach the point of declaring what it
+    had done, and what the stage most needs to know is that the tree already
+    holds whatever that invocation wrote before it exited.
 
-    The defective-guidance statement names the guidance entries that were met
-    and the verdict that failed anyway, because the contradiction is between
-    those two things and a re-running verifier told only that it contradicted
-    itself has nothing to act on. `entries` carries them, and they are written
-    out verbatim rather than counted; the incomplete-record statement carries
-    its omitted paths through the same argument and on the same terms.
+    The defective-guidance statement names, verbatim, each entry the
+    verdict's blocking issues fall under — `named` — and still carries every
+    entry in force — `entries` — so the re-running verifier can account for
+    them again; it says what each answer does to the route. It says that
+    rewriting the guidance does not by itself change how this verdict routes,
+    because the coordinator compares the verdict with the guidance in force it
+    recorded rather than with guidance written for the next attempt. The
+    incomplete-record statement carries its omitted paths through `entries`
+    and on the same terms.
 
     Every cause reaches its text by its own condition and none by falling off
     the end, so a cause added to SELF_ROUTE_FAILURES later has to be given
@@ -8556,24 +8612,39 @@ def self_route_statement(
     raises, which is the loud failure this repository prefers to a degraded
     one.
     """
-    named = ", ".join(artifacts)
+    named_artifacts = ", ".join(artifacts)
     if failure == DEFECTIVE_RETRY_GUIDANCE:
         listed = "; ".join(entries or [])
+        under = "; ".join(named or [])
         return (
-            f"Every entry of the retry guidance in force was met, and your "
-            f"verdict failed the work anyway. Your own guidance_outcomes "
-            f"accounts for all of these and reports none of them unmet: "
-            f"{listed}. That contradiction indicts the guidance rather than "
-            f"the stage: guidance may not sanction the outcome it fails. "
-            f"This is the coordinator's own statement, not an agent's, and no "
-            f"verifier judged it — it is computed from the guidance in force "
-            f"and the verdict you wrote, by comparing strings alone. The "
-            f"artifacts it is between are {named}. Either fail the work on "
-            f"the criterion it actually failed, reporting the entry whose "
-            f"satisfied_when did not hold as unmet and saying why, or write "
-            f"guidance that does not authorize the outcome you will fail. No "
-            f"retry has been spent and no attempt archived; this is the same "
-            f"attempt, running the verification again."
+            f"Your verdict reported every entry of the retry guidance in "
+            f"force met, failed the work anyway, and placed its blocking "
+            f"issues under these entries of it: {under}. A blocking issue "
+            f"under an entry reported met says the guidance sanctioned the "
+            f"outcome being failed, and guidance may not sanction the outcome "
+            f"it fails. Every entry in force, which your guidance_outcomes "
+            f"accounts for again: {listed}. This is the coordinator's own "
+            f"statement, not an agent's, and no verifier judged it — it is "
+            f"computed from the guidance in force and the verdict you wrote, "
+            f"by comparing strings alone. The artifacts it is between are "
+            f"{named_artifacts}. What each answer does to the route: an entry "
+            f"whose condition did not hold is reported unmet, saying why, and "
+            f"routes an ordinary retry; problems that are new — introduced "
+            f"while carrying out an entry in a place or respect it did not "
+            f"address, drift the retry's changes caused, or noticed for the "
+            f"first time — name no entry, and where no blocking issue names "
+            f"one the verdict routes as an ordinary failure that spends a "
+            f"retry; a failure that does fall under an entry reported met, and "
+            f"stays there, ends the run when this stage has no re-run left. "
+            f"Rewriting the guidance does not by itself change how this "
+            f"verdict routes: the coordinator compares it with the guidance in "
+            f"force it recorded, never with guidance written for the next "
+            f"attempt. A failed verdict recommending a retry writes the next "
+            f"attempt's guidance in this invocation, because a retry carries "
+            f"only the guidance the invocation that routed it wrote, and none "
+            f"where it wrote none. No retry has been spent and no attempt "
+            f"archived; this is the same attempt, running the verification "
+            f"again."
         )
     if failure == AGENT_PROCESS_FAILED:
         return (
@@ -8587,14 +8658,14 @@ def self_route_statement(
     if failure == MISSING_REQUIRED_ARTIFACTS:
         return (
             f"The previous invocation of this stage ended without writing "
-            f"required output it declared: {named}. This is not a judgement "
+            f"required output it declared: {named_artifacts}. This is not a judgement "
             f"about the work — no verifier saw it. Produce the named output "
             f"this time."
         )
     if failure == STALE_REQUIRED_ARTIFACTS:
         return (
             f"The previous invocation of this stage left required output "
-            f"unwritten: {named}. What sits at the run directory root under "
+            f"unwritten: {named_artifacts}. What sits at the run directory root under "
             f"those names is a previous attempt's, not that invocation's. "
             f"This is not a judgement about the work — no verifier saw it. "
             f"Write the named output afresh this time."
@@ -8603,7 +8674,7 @@ def self_route_statement(
         listed = "; ".join(entries or [])
         return (
             f"You changed repository files your changed-files record does not "
-            f"name. The record is {named}, and the paths missing from it are: "
+            f"name. The record is {named_artifacts}, and the paths missing from it are: "
             f"{listed}. This is not a judgement about the work — no verifier "
             f"saw it, and it is not an assertion by any agent: the coordinator "
             f"took a signature of the tree before your turn began and compared "
@@ -8632,7 +8703,7 @@ def self_route_statement(
             f"sent back once. A repair still unanswered after this is treated "
             f"as declined without a reason and is filed at the run's "
             f"completion rather than fixed here. The artifacts it is between "
-            f"are {named}. No retry has been spent and no attempt archived; "
+            f"are {named_artifacts}. No retry has been spent and no attempt archived; "
             f"this is the same attempt, running the verification again."
         )
     raise ValueError(f"no self-route statement for failure {failure!r}")
@@ -8663,15 +8734,19 @@ def self_route(
     artifacts: list[str],
     attempt: int,
     entries: list[str] | None = None,
+    named: list[str] | None = None,
 ) -> SelfRouteDecision:
-    """Decide one mechanical failure, and record it when the stage runs again.
+    """Decide one self-routing failure, and record it when the stage runs again.
 
-    The one decision behind every self-routing failure site — the three
-    mechanical ones and the defective-guidance one that joined them — so they
-    share a rule rather than repeating it per site. A stage that declares no
-    budget
-    escalates with exactly the reason it escalated with before this existed,
-    which is what makes landing this change nothing until a workflow opts in.
+    The one decision behind every self-routing failure site, for whichever of
+    the causes SELF_ROUTE_FAILURES declares the site met, so the sites share
+    a rule rather than repeating it per site. A stage that declares no budget escalates
+    with exactly the reason its site would escalate with if self-routing did
+    not exist, which is what made landing this change nothing until a
+    workflow opted in.
+
+    `entries` and `named` are handed to self_route_statement unchanged; only
+    the defective-guidance statement reads `named`.
 
     Two budgets are spent rather than one, and which of them a failure spends
     is decided by the declared classification above rather than by a condition
@@ -8742,7 +8817,9 @@ def self_route(
         "try": state.self_route_count,
         "failure": failure,
         "reason": reason,
-        "statement": self_route_statement(failure, artifacts, entries),
+        "statement": self_route_statement(
+            failure, artifacts, entries, named=named
+        ),
     }
     # Optional by absence, as clean-clone-result and execution-history already
     # are: a failed process names no artifact, and null would claim it named
@@ -12518,13 +12595,21 @@ def _issue_line(issue: dict) -> str:
     """One blocking issue, carrying the four fields the verifier recorded.
 
     Rendered, never summarized: a reader must be able to act on the finding
-    without opening the artifact it came from.
+    without opening the artifact it came from. Where the issue names the
+    entry of the retry guidance in force it falls under, that entry is
+    rendered beneath the four fields, so a reader can tell which problems the
+    guidance covered without opening the verdict; an issue naming none is
+    rendered exactly as it was before the field existed.
     """
-    return (
+    line = (
         f"- [{issue.get('severity')}] {issue.get('issue')}\n"
         f"  Location: {issue.get('location')}\n"
         f"  Required behavior: {issue.get('required_behavior')}"
     )
+    entry = issue.get(GUIDANCE_ENTRY_FIELD)
+    if isinstance(entry, str):
+        line += f"\n  Falls under the guidance entry: {entry}"
+    return line
 
 
 def _outstanding_issues_section(run_dir: Path, state: RunState) -> str | None:
@@ -13018,6 +13103,11 @@ def branch_moved_since_escalation(
 #: The field of a verdict naming the stage a resume should enter once the
 #: blocker an unfinishable_by_retry judgement describes is cleared.
 RESUME_STAGE_FIELD = "resume_stage"
+
+#: The field of a verdict's blocking issue naming the entry of the retry
+#: guidance in force that the issue falls under. Declared once so the
+#: comparison reads it and a test reads the name rather than typing it.
+GUIDANCE_ENTRY_FIELD = "guidance_entry"
 
 #: Where the stage a run is entered at came from, in the words a refusal and
 #: the resume record name it by.
@@ -19296,6 +19386,28 @@ def run_story(
             # outputs in the loaded workflow, never a list written here.
             outputs = stage.get("outputs", [])
             target = verdict.get("retry_target")
+            # What the verdict said about the guidance in force, computed once
+            # for the branches below that read it. A failed verdict that
+            # reports every entry met and places no blocking issue under one
+            # is not a defective-guidance finding: its problems are new, so it
+            # reaches the branches an ordinary failed verdict reaches, and the
+            # run's events say so here, at this verification, so the route is
+            # reconstructable from events.log and state.json.
+            comparison = (
+                compare_guidance_outcomes(state.guidance_in_force, verdict)
+                if state.guidance_in_force
+                else None
+            )
+            if (
+                comparison is not None
+                and verdict.get("status") == "failed"
+                and comparison.matched
+                and not comparison.unmet
+                and not comparison.named
+            ):
+                append_event(
+                    run_dir, guidance_met_unnamed_note(comparison), stage=name
+                )
             if verdict.get("status") == "passed":
                 if not replaying:
                     took = elapsed()
@@ -19808,11 +19920,7 @@ def run_story(
                     ),
                     retry_category=target,
                 )
-            elif state.guidance_in_force and not (
-                comparison := compare_guidance_outcomes(
-                    state.guidance_in_force, verdict
-                )
-            ).matched:
+            elif comparison is not None and not comparison.matched:
                 # Placed after the two escalations for an unroutable
                 # recommended retry, so how one of those is reported is
                 # unchanged, and before the unfinishable_by_retry branch,
@@ -19838,28 +19946,42 @@ def run_story(
                     retry_decision="escalate",
                     retry_reason=reason,
                 )
-            elif state.guidance_in_force and not comparison.unmet:
+            elif (
+                comparison is not None
+                and not comparison.unmet
+                and comparison.named
+            ):
                 # Every entry of the guidance in force was accounted for and
-                # none was reported unmet, and the verdict failed the work
-                # anyway. The retry delivered what its guidance asked and
-                # verification failed regardless, which indicts the guidance
-                # rather than the stage. A defective-guidance finding spends
-                # no retry budget: the verifier runs again in place on the
-                # self-route budget its own stage already declares, told what
-                # the contradiction is, so it can rewrite guidance that does
-                # not authorize the outcome it will fail or fail the work on
-                # the criterion it actually failed. Routed through the
-                # existing self_route decision rather than a new path, so when
-                # the budget is already spent the run escalates with the
+                # none was reported unmet, the verdict failed the work anyway,
+                # and at least one blocking issue falls under an entry of the
+                # guidance in force — an entry the same verdict reports met.
+                # That is a failure of what the guidance covered, so the
+                # guidance sanctioned the outcome being failed, which indicts
+                # the guidance rather than the stage. Only that case is taken
+                # here: a verdict whose blocking issues fall under no entry
+                # has problems the guidance never named, was noted above, and
+                # falls through to the branches an ordinary failed verdict
+                # reaches — unfinishable_by_retry, the retry below the
+                # ceiling, and the escalations after it. Which entry an issue
+                # falls under is decided by string equality in
+                # compare_guidance_outcomes and nowhere else.
+                #
+                # A defective-guidance finding spends no retry budget: the
+                # verifier runs again in place on the self-route budget its
+                # own stage already declares, told which entries its blocking
+                # issues fall under and every entry in force. Routed through
+                # the existing self_route decision rather than a new path, so
+                # when the budget is already spent the run escalates with the
                 # reason self_route already returns — escalation is the
                 # fallback without a second escalation path being written for
                 # it.
-                met = list(state.guidance_in_force)
+                fallen_under = list(comparison.named)
                 reason = (
                     f"the retry guidance in force was met in full and the "
-                    f"verifier failed the work anyway, so the guidance "
-                    f"sanctioned the outcome it failed; every entry was "
-                    f"accounted for and none reported unmet: {'; '.join(met)}"
+                    f"verifier failed the work anyway on blocking issues it "
+                    f"placed under entries it reports met, so the guidance "
+                    f"sanctioned the outcome it failed; the entries the "
+                    f"blocking issues fall under: {'; '.join(fallen_under)}"
                 )
                 decision = self_route(
                     run_dir,
@@ -19871,7 +19993,8 @@ def run_story(
                     # the stage's own declarations rather than written here.
                     artifacts=sorted(conditional + required),
                     attempt=attempt,
-                    entries=met,
+                    entries=list(state.guidance_in_force),
+                    named=fallen_under,
                 )
                 if decision.taken:
                     self_routed = True

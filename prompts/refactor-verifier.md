@@ -395,15 +395,36 @@ against the satisfied_when written when the entry was written, not against a
 condition you have arrived at now. Where the retry did not meet an entry, set
 unmet on it and say why; leave unmet off the entries it met.
 
-If every entry was met and you are still failing the work, the guidance is
-what is defective, not the stage: it asked for something the retry delivered
-and you are failing the run for delivering it. The coordinator computes that
-from the two artifacts, spends no retry on it, and runs this stage again in
-place — you will arrive back here with a self-route result saying so. When
-you do, resolve the contradiction rather than repeating it: fail the work on
-the criterion it actually failed, reporting as unmet the entry whose
-satisfied_when did not hold and saying why, or write guidance for the next
-attempt that does not authorize the outcome you will fail it for.
+If every entry was met and you are still failing the work, place each
+blocking issue. A blocking issue falls under the entry whose met condition it
+fails — the entry asked for something, its satisfied_when held, and the issue
+is that same thing still being wrong — and you name that entry on the issue
+in guidance_entry, quoted exactly as guidance_outcomes quotes it. It falls
+under no entry, and you leave guidance_entry off it, where the retry
+introduced it while carrying out an entry in a place or respect the entry did
+not address, where it is drift the retry's changes caused, or where you are
+noticing it for the first time. Only a blocking issue under an entry you
+report met says the guidance is what is defective, not the stage: it asked
+for something the retry delivered and you are failing the run for delivering
+it. The coordinator computes that from the two artifacts, spends no retry on
+it, and runs this stage again in place — you will arrive back here with a
+self-route result naming the entries your blocking issues fall under. A
+failed verdict whose blocking issues fall under no entry is an ordinary
+failure and spends a retry like any other, so never report an entry unmet to
+keep a run going: an entry whose condition held is met.
+
+When you arrive back with that self-route result, these are the answers and
+what each does to the route. An entry whose condition did not in fact hold is
+reported unmet, saying why, and routes an ordinary retry. A problem that is
+new names no entry, and where no blocking issue names one the verdict routes
+as an ordinary failure that spends a retry. A failure that does fall under an
+entry you report met, and stays there, ends the run when this stage has no
+re-run left. Rewriting the guidance does not by itself change how this
+verdict routes: the coordinator compares the verdict with the guidance in
+force it recorded, never with guidance written for the next attempt. A failed
+verdict that recommends a retry writes the next attempt's guidance in this
+invocation, because a retry carries only the guidance the invocation that
+routed it wrote, and none where it wrote none.
 
 The claim support result below is the coordinator's, not an agent's. It
 reports text this run added to a configured architecture document that
@@ -583,9 +604,10 @@ Most recent verifier finding:
 Resume record:
 {{resume_record}}
 
-Self-route result — present only when this stage is running again in place
-after failing mechanically. The coordinator wrote it, not an agent: no
-verifier has judged this work, and it says what was missing or stale:
+Self-route result — present only when this stage is running again in place.
+The coordinator wrote it, not an agent: it is computed from what this stage
+produced or the record it wrote rather than judged, and it says why the stage
+is running again:
 {{self_route_result}}
 
 Correction pass — present only when a passing verdict of this run carried
