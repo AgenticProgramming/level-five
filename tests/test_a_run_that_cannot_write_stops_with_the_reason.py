@@ -627,13 +627,21 @@ def test_a_defect_met_while_an_escalation_is_recorded_is_said_with_its_traceback
 HOOK_WORDS = "the pre-commit hook of this repository refuses every commit"
 
 
-def refusing_commits(repository: Path, ran: Path) -> None:
-    """Have git refuse every commit in `repository` and every tree of it.
+def refusing_commits(repository: Path, ran: Path, *,
+                     when: str | None = None) -> None:
+    """Have git refuse commits in `repository` and every tree of it: every
+    commit, or, where `when` is given, only those it names.
 
     A pre-commit hook in the common git directory, which every worktree of
     the repository runs, says `HOOK_WORDS` and exits non-zero. Each time it
-    runs it adds a line to `ran`, so a test can tell a commit that was
-    refused from one that was never attempted.
+    refuses a commit it adds a line to `ran`, so a test can tell a commit that
+    was refused from one that was never attempted.
+
+    `when` is a shell condition the hook refuses only where it holds, letting
+    every other commit through — as a hook that checks staged code refuses a
+    stop's commit of the work and lets its commit of the run's own record
+    through. With none, the hook refuses every commit, and so adds its line
+    every time it runs.
     """
     common = subprocess.run(
         ["git", "-C", str(repository), "rev-parse", "--git-common-dir"],
@@ -641,8 +649,10 @@ def refusing_commits(repository: Path, ran: Path) -> None:
     hooks = (repository / common).resolve() / "hooks"
     hooks.mkdir(parents=True, exist_ok=True)
     hook = hooks / "pre-commit"
-    hook.write_text(f"#!/bin/sh\necho ran >> '{ran}'\necho '{HOOK_WORDS}' >&2\n"
-                    f"exit 1\n", encoding="utf-8")
+    letting_through = (f"if ! {{ {when}; }}; then exit 0; fi\n"
+                       if when is not None else "")
+    hook.write_text(f"#!/bin/sh\n{letting_through}echo ran >> '{ran}'\n"
+                    f"echo '{HOOK_WORDS}' >&2\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
 
 
