@@ -137,7 +137,6 @@ WORKFLOW = conftest.build_workflow(
             "the-record": {"stage": StageRef(2),
                            "when": "the documents do not describe what shipped"},
         }),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="correction-pass-workflow",
 )
 

@@ -113,7 +113,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="escalation-resume-workflow",
 )
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]
@@ -2004,11 +2003,12 @@ def test_l5_run_passes_the_stage_through_and_decides_nothing_itself(
     script = load_l5_run()
     seen: list[dict] = []
 
-    # `base` is story-030's addition to run_story's signature; the spy accepts
-    # it so this test keeps asking what it asked — that the script forwards the
-    # stage it was given and defaults nothing itself.
+    # `base` is story-030's addition to run_story's signature, and `question`
+    # story-259's to what l5-run hands it; the spy accepts both so this test
+    # keeps asking what it asked — that the script forwards the stage it was
+    # given and defaults nothing itself.
     def spy(story_id, harness_root, target_root, runner=None, start_stage=None,
-            base=None):
+            base=None, question=None):
         seen.append({"story_id": story_id, "start_stage": start_stage})
         return 0
 

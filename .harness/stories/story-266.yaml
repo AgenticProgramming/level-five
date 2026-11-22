@@ -1,0 +1,99 @@
+story:
+  id: story-266
+  title: The stage a resume entered is shown its resume record on every invocation until another stage runs, whether the run waited in place, exited and was continued, or re-ran a check that could not run
+  description: |
+    When a stopped run is resumed, the harness writes a note for the stage it restarts in: that this is a resume, why the earlier stretch stopped, where that stretch's records are, and what is still outstanding. It puts the note in that stage's prompt until the run moves on to another stage. If that stage is then interrupted, because its agent ran out of capacity or could not log in, what it sees next depends on how the interruption ends. If the run waits in the same process, the stage is run again with the note. If the run exits and a later l5-run continues it, the same stage is run again without the note, although the note is still on disk. A login failure always exits, and so does a capacity stop whose reset is further off than the configured wait. A run stopped because a check after that stage could not run has the same problem when it is continued: if the check sends the stage round again, the stage runs without its note.
+
+    This story settles that the note stays with the stage, as it would in a run that never stopped. Until another stage runs, every invocation of the stage the resume entered is given the same note, whether the run waited in place, exited and was continued later, or re-ran a check that could not run. To make that possible, which stage the note is for is saved with the run's state rather than held only in the memory of the process that wrote it, so a later process can read it. A note the state says is due and that cannot be read stops the run with a message naming it; today the stage would silently be told it is not resuming at all. The architecture document says which rule holds, and new tests drive each way of continuing beside the in-place wait.
+
+    It leaves alone which stage is given the note, and that the note ends for good once another stage runs. A pause and a re-run of a check still write no note of their own, a run paused without ever having been resumed from a stop is still given none, and the note's content is unchanged.
+
+    Planned from brief 509.
+
+    The evidence (509). In `orchestration/story_coordinator.py`, `run_story` sets the loop-locals `resume_record_name` and `resume_record_stage` only in its re-entry branch, beside the write of `resume_record_file(entry)`. The paused branch and the re-run branch set neither, so a continuation starts the loop with both `None`. The loop passes the record to `build_context` only while both are set and the iteration's stage is the entered one, and clears the name once another stage runs. The in-place capacity wait sleeps and continues the loop in the same process, so both survive. A login stop, and a capacity stop with no reset time or one beyond `pause_wait_bound`, return `PAUSE_EXIT_CODE`, and the next process starts with both unset. The re-run branch has the same shape: its first iteration can run the stage it stopped in again in place, when the re-run check's answer takes a self-route, and that invocation renders `None`.
+
+    The change. `RunState` gains one defaulted field naming the stage the current entry's resume record is due to. The re-entry sets it beside the record's write. The loop head empties it at the first iteration that runs another stage, in the save the head already makes, and every path reads it there, so the in-place wait, a paused resume in a fresh process and a re-run read one fact. The record's name stays `resume_record_file(state.resume_count)`, since only a re-entry moves `resume_count` and every re-entry writes its record. The loop-locals go, so nothing restates the rule. A state file without the field loads as giving no stage the record, which is how every defaulted state field treats an older file, and such a run continues as it does today. Where the state says the record is due and it cannot be read, the run fails loudly naming it, as `_pass_record` does for a pass record the state names, instead of `_read_resume_record` answering `None`. The field is the re-entry's and not the pause's: a pause still writes nothing of its own to `state.json`, as story-080 decided.
+
+    What the change could break, asked before the tasks were written.
+    - A second implementation. Restoring the record's name and stage in each branch of `run_story` that continues a run would state the rule for which invocation gets the record again, beside the loop's own. The plan keeps one statement: the fact lives on the state, the re-entry sets it, the loop head empties it, and every path reads it there. That is the shape `RunState.fix_to_start` took in story-255 so a stop no longer loses it. In the machinery that validates the system, the resume-record, capacity-pause, escalation-resume and re-run test modules were searched for fakes and readers; the new tests extend the fake runners and the rendered-field reading the resume-record module already has rather than writing others.
+    - Another path doing the same job. The re-run of a check that could not run continues a run in place as a paused resume does, and it has the same gap: its first iteration can run the stage it stopped in again, and in a fresh process that invocation is given no record where a run that never stopped would give it one. It is fixed here. Looked at: every branch of `run_story` that announces a resume (the re-entry, the paused resume, the re-run), the in-place wait and the loop head; beyond the sweep, `README.md`'s account of pausing and resuming, `plugin/skills/` and `templates/`, none of which states the rule.
+    - The second time through. A second pause in the same stage gives the record again. A later re-entry replaces the fact with its own entered stage and writes its own record. A crash during a re-run resumes as a re-run and reads the same fact. What would break is the drop: held only in memory, it is lost with the process just as the record is, so a fresh process could give the record to a stage the run had already moved past. The plan saves the drop with the state, and a criterion holds it for every way of continuing.
+    - Whether the tests can fail. The fresh-process assertions compare the rendered field with the record as written, and the coordinator at this story's base renders `None` there, so they fail on it. The moved-past assertions fail on a coordinator that sets the fact and never empties it durably. Each absence sits beside a control in which the same reading finds the record.
+    - An absent or unreadable value. A state file written before the field loads as giving no stage the record, as every defaulted state field treats an older file, so such a run continues as it does today; no run in this deployment was paused when this was planned. A record the state says is due and that cannot be read is today read back as nothing, silently: the stage is told it is not resuming and nobody else is told. The plan makes that fail loudly, naming the record. A state that cannot be saved stops the run as any failed write does.
+    - Statements made untrue. The resume-record paragraph of `.harness/docs/ARCHITECTURE.md` says a paused resume and a re-run render `None`, which stops being true where either continues in the stage a re-entry entered. Its "One function, two paths" paragraph says the in-place wait and the fresh-process resume cannot drift, which this story makes true of the record. The resume-record test module's account of what it holds repeats the paragraph, and the coordinator's comments describe the loop-local record. story-255's criterion that a paused resume gives none is part of that story's artifact under `.harness/stories/`, a record of what it planned that no stage may write, and it stays as it is. `README.md` stays true. Looked at beyond the sweep: `README.md`, `plugin/skills/`, `templates/`, and the tracker's open briefs on resuming and pausing, of which only brief 509 covers this defect.
+  workflow: story-workflow
+
+tasks:
+  - Keep, on the run's state, which stage the current entry's resume record is due to: set by the re-entry beside the record's write, emptied at the stage loop's head at the first iteration that runs another stage, and defaulted so an older state file loads as none.
+  - Have the stage loop decide from that one fact, on every path, whether the iteration's stage is given the record — the first iteration after a re-entry, the in-place wait, a paused resume in a fresh process and a re-run of a check that could not run — and remove the loop-local copy.
+  - Make a record the state says is due and that cannot be read fail the run loudly naming it, as an unreadable pass record does, instead of reading back as nothing.
+  - Correct the coordinator's comments and docstrings that say where the record's liveness is kept and when it is read.
+  - Add tests to the resume-record module for a fresh-process continuation beside the in-place wait, a pause after the run moved past the entered stage, a re-run that runs the entered stage again, and an unreadable record; correct the module's account of what it holds.
+  - Rewrite the architecture document's resume-record paragraph, and the paused-resume paragraphs where they say what a continuation keeps, to say which rule holds and where the fact is kept.
+
+acceptance_criteria:
+  - A stage a resume entered that is paused before any other stage of that entry has run, and is continued by a later run in a fresh process, is given, on each invocation the continuation makes of it before another stage runs, the record that entry's re-entry wrote, as written — the same record the in-place wait gives it after waiting out the same pause.
+  - A run stopped because a check after the stage a resume entered could not run, before any other stage of that entry has run, gives that stage the record on every invocation its re-run makes of it before another stage runs.
+  - Once any stage other than the one a resume entered has run in an entry, no later invocation in that entry is given its record, however the run has been continued since: in place, in a fresh process, by a re-run of a check, or by a paused resume that `--stage` sent to another stage.
+  - A paused resume and a re-run of a check that could not run write no resume record of their own; a run that was never re-entered gives no stage a record however it is continued; and the record's content and file name are unchanged.
+  - Which stage the current entry's record is due to is held on the run's state, so a process continuing the run decides it from `state.json` without anything the process that wrote the record held in memory; a state file that does not carry it loads as giving no stage the record.
+  - Where the state says a record is due to the stage being invoked and that record cannot be read, the stage is not invoked without it, and the run fails loudly with a message naming the record, as it does for a pass record the state names and cannot read.
+  - The architecture document says which rule holds — the stage a resume entered is given its record on every invocation until another stage runs, however a pause or a check that could not run is continued — and that the fact is kept on the run's state; none of its sentences still says a paused resume or a re-run renders no record without limiting that to a run never re-entered or one that has moved past the entered stage.
+  - The resume-record test module's account of what it holds states the same rule.
+
+technical_plan:
+  implementation_steps:
+    - Add the defaulted `RunState` field (for instance `resume_record_stage`), with a `#:` comment in its neighbours' shape saying what it holds, who sets and empties it, and that an older state file loads as none.
+    - In `run_story`'s re-entry branch, set it to `state.current_stage` beside the write of `resume_record_file(entry)`, and remove the locals `resume_record_name` and `resume_record_stage`.
+    - At the stage loop's head, where the iteration's stage differs from the field, empty it before the save the head already makes.
+    - At the `build_context` call, pass the record read from `resume_record_file(state.resume_count)` where the iteration's stage is the field's; make `_read_resume_record` raise naming the record where it cannot be read, in `_pass_record`'s shape.
+    - Tests extend the module's `Recording` runner, or the capacity module's `Runner`, to return a capacity or login stop on a chosen invocation of the resumed run; drive the in-place wait through `run_story`'s injected `sleep` and `clock` (the capacity module's `fixed_clock` and a stop inside the configured bound), with `max_pause_wait_seconds` configured in the target the test builds; and read the field through the module's `rendered`.
+    - Documentation rewrites the last two sentences of the paragraph headed "The resume record.", and adds a clause for the record to "A paused resume resets nothing" or "One function, two paths".
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The new state field, the re-entry branch that sets it, the loop head that empties it, the read-back that takes it and fails loudly on an unreadable record, and the comments and docstrings that describe where the record's liveness is kept.
+    - file: tests/test_a_resumed_stage_is_told_why_it_is_running_again.py
+      stage: tester
+      reason: The tests of each continuation beside the in-place wait, the moved-past case, the re-run case and the unreadable record, and the module's account of what it holds.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The resume-record paragraph and the paused-resume paragraphs, which say which rule holds for a continuation and where the fact is kept.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - tests/test_a_resumed_stage_is_told_why_it_is_running_again.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/context_assembler.py (build_context takes the record as a string the coordinator reads back and passes in, and its comment — read back only while the run is still in the stage the resume entered — stays true; nothing about which invocation gets the record is decided there)
+    - prompts/ (each stage prompt carries only the Resume record heading and its placeholder, and what the record means is written once, in the record; no prompt says when it is shown)
+    - README.md (its account of pausing and resuming — a paused run continuing where it stopped, and the stage a resume enters being told why — stays true; this story makes the continuation match it)
+    - tests/test_capacity_pause.py (it holds the self-route counts across the in-place wait and the fresh-process resume, and that a pause adds no field of its own to state.json, checked against the dataclass's own fields; the new tests may import its helpers, and what it asserts must not change)
+    - tests/test_a_check_that_could_not_run_is_run_again_on_resume.py (it holds the re-run's own behaviour — no agent turn, the replayed verdict, the kept self-route counts; the new re-run case may import its fixtures, and what it asserts must not change)
+    - tests/test_baseline_honesty.py (its reason for letting the shipped-prompt test read the shipped prompts — that the key the context carries the record under is found, and each shipped prompt carries the placeholder once — stays true)
+
+verification_requirements:
+  - The new tests drive a re-entry whose entered stage pauses and is continued in a fresh process, through at least one pause that ends the process, beside the in-place wait over the same pause, and assert that both give the entered stage the record the re-entry wrote, as written.
+  - They drive a pause after the run moved past the entered stage, continued in a fresh process and in place, and assert no stage is given the record, beside a control in which the same reading finds it in the entered stage's own prompt.
+  - They drive a re-run of a check that could not run, stopped in the entered stage before another stage ran, whose re-run invokes that stage again, and assert that invocation is given the record.
+  - They drive a continuation whose due record cannot be read, and assert the stage is not invoked and the failure names the record.
+  - Each assertion that the record is given would fail on the coordinator at this story's base, which gives a fresh-process continuation no record; each assertion of absence sits beside a control.
+  - Which invocation is given the record is decided in one place, from the one fact on the state, read by every path that continues a run; no continuation branch restores it separately.
+  - The existing tests of the resume record pass with their assertions unchanged.
+  - The full suite passes.
+
+constraints:
+  - Which stage a re-entry gives its record to, the drop once another stage runs, the record's composition and its file name are unchanged.
+  - A pause writes nothing of its own to `state.json`; the one field added is written by the re-entry and emptied by the stage loop.
+  - The new tests build on the resume-record module's existing fixtures, fake runners and field reading, and on the capacity-pause and re-run modules' helpers, rather than adding a parallel fake runner or a second reading of the rendered field.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-21 10:52:13
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 509
+brief_label: #509

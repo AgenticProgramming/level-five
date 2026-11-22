@@ -69,6 +69,7 @@ import story_inspection
 import schema_validator
 import story_parser
 import suite_pass
+import usage_limit_question
 import worktrees
 
 
@@ -273,6 +274,20 @@ class RunState:
     #: with it. Empty where no fix is waiting to start. Defaulted, so an older
     #: state file loads as noting none.
     fix_to_start: dict = field(default_factory=dict)
+    #: The stage the current entry's resume record is due to: set by the
+    #: re-entry of an escalated or crashed run beside the record's write, and
+    #: emptied at the stage loop's head, in the save the head already makes,
+    #: at the first iteration that runs any other stage. Every invocation of
+    #: that stage until then is given the record, read back off
+    #: resume_record_file(resume_count) — whether the run waited out a pause
+    #: in place, paused and was continued by a later process, or re-ran a
+    #: check that could not run — because every path reads this one fact off
+    #: the state rather than off the memory of the process that wrote the
+    #: record. The re-entry's and the loop's, never the pause's: a pause and a
+    #: re-run write nothing here. Defaulted, so a state file written before it
+    #: existed loads as giving no stage the record, and such a run continues
+    #: as it did.
+    resume_record_stage: str = ""
 
 
 @dataclass(frozen=True)
@@ -4908,17 +4923,23 @@ def format_usd(amount: float) -> str:
 # success condition when it is written, in each current_focus entry's
 # satisfied_when; the next verdict answers the guidance entry by entry in
 # guidance_outcomes, echoing each entry verbatim and marking the ones it did
-# not meet. The coordinator compares two sets of strings and inspects what no
-# string says. A failed verdict whose echoed set does not match the guidance
-# in force escalates naming the mismatch; a failed verdict that accounts for
-# every entry and reports none unmet is a contradiction — the guidance
-# authorized the outcome it is failing — and the verifier runs again in place
-# on the budget its own stage declares, spending no retry.
+# not meet, and each of its blocking issues may name the entry it falls under.
+# The coordinator compares sets of strings and inspects what no string says. A
+# failed verdict whose echoed set does not match the guidance in force
+# escalates naming the mismatch, and one reporting an entry unmet routes as an
+# ordinary failure. A failed verdict that accounts for every entry, reports
+# none unmet and places at least one blocking issue under an entry in force is
+# a contradiction — the guidance authorized the outcome it is failing — and
+# the verifier runs again in place on the budget its own stage declares,
+# spending no retry. One whose blocking issues fall under no entry is not: the
+# retry did what it was asked and the problems are new, so the verdict routes
+# as any failed verdict does, and the run's events say so.
 # --------------------------------------------------------------------------
 
-#: The fourth self-route failure, beside the three mechanical ones. It belongs
-#: there for the same reason they do: it is a fact computed from what the
-#: stage produced, not a judgement about the work.
+#: The self-route failure for guidance that sanctioned the outcome it fails:
+#: a failed verdict met every entry and placed a blocking issue under one. It
+#: is a self-route cause for the reason the mechanical ones are: it is a fact
+#: computed from what the stage produced, not a judgement about the work.
 DEFECTIVE_RETRY_GUIDANCE = "defective-retry-guidance"
 
 
@@ -4951,18 +4972,26 @@ def guidance_entries(guidance: dict | None) -> list[str]:
 
 @dataclass(frozen=True)
 class GuidanceComparison:
-    """What one verdict's guidance_outcomes said about the guidance in force.
+    """What one verdict said about the guidance in force.
 
     `missing` and `extra` are the two directions of set difference — a
     misquoted entry appears as one of each — and `matched` is the whole of
-    whether the verdict accounted for the guidance. `unmet` names the entries
-    the verdict reported it did not meet; when the set matched and nothing is
-    unmet, the guidance sanctioned the outcome it failed.
+    whether the verdict's guidance_outcomes accounted for the guidance.
+    `unmet` names the entries the verdict reported it did not meet.
+
+    `named` is the entries of the guidance in force that some blocking issue
+    names as the entry it falls under, and `unnamed` the names a blocking
+    issue gave that equal no entry in force, which count as naming none. When
+    the set matched, nothing is unmet and something is named, the guidance
+    sanctioned the outcome it failed; when nothing is named, the problems the
+    verdict fails on are not the guidance's.
     """
 
     missing: tuple[str, ...]
     extra: tuple[str, ...]
     unmet: tuple[str, ...]
+    named: tuple[str, ...] = ()
+    unnamed: tuple[str, ...] = ()
 
     @property
     def matched(self) -> bool:
@@ -4972,14 +5001,20 @@ class GuidanceComparison:
 def compare_guidance_outcomes(
     in_force: list[str], verdict: dict
 ) -> GuidanceComparison:
-    """Compare what a verdict echoed against the guidance in force.
+    """Compare what a verdict echoed and named against the guidance in force.
 
     Set equality over strings and nothing else: no branch here reads what a
-    guidance entry or an unmet reason says, so varying the wording of either
-    while holding the sets equal cannot change what this returns. An absent
-    guidance_outcomes echoes nothing and so reports every entry missing,
-    which is what stops silence being read as everything met or as nothing
-    met.
+    guidance entry, an unmet reason or a blocking issue says, so varying the
+    wording of any of them while holding the sets equal cannot change what
+    this returns. An absent guidance_outcomes echoes nothing and so reports
+    every entry missing, which is what stops silence being read as everything
+    met or as nothing met.
+
+    The entry a blocking issue falls under is read off the field
+    GUIDANCE_ENTRY_FIELD declares and decided by exact equality with an entry
+    in force. A name equal to none is returned in `unnamed` and counts as
+    naming no entry; an absent field names none, and a value that is not a
+    string is the verdict schema's to refuse and is read as naming none here.
     """
     echoed = [
         outcome["guidance"]
@@ -4993,11 +5028,40 @@ def compare_guidance_outcomes(
         and isinstance(outcome.get("guidance"), str)
         and "unmet" in outcome
     ]
+    names = [
+        issue[GUIDANCE_ENTRY_FIELD]
+        for issue in verdict.get("blocking_issues") or []
+        if isinstance(issue, dict)
+        and isinstance(issue.get(GUIDANCE_ENTRY_FIELD), str)
+    ]
+    entries = set(in_force)
     return GuidanceComparison(
-        missing=tuple(sorted(set(in_force) - set(echoed))),
-        extra=tuple(sorted(set(echoed) - set(in_force))),
+        missing=tuple(sorted(entries - set(echoed))),
+        extra=tuple(sorted(set(echoed) - entries)),
         unmet=tuple(sorted(set(unmet))),
+        named=tuple(sorted(set(names) & entries)),
+        unnamed=tuple(sorted(set(names) - entries)),
     )
+
+
+def guidance_met_unnamed_note(comparison: GuidanceComparison) -> str:
+    """Say that a failed verdict met every entry and placed nothing under one.
+
+    Written into the run's events at the verification it is about, so the
+    route taken — an ordinary failure rather than the defective-guidance
+    re-run — is reconstructable from events.log alone. A name a blocking
+    issue gave that equals no entry in force is quoted, so a misquoted entry
+    is visible rather than silently counted as none.
+    """
+    note = (
+        "every entry of the retry guidance in force was reported met and no "
+        "blocking issue falls under one, so the verdict's problems are new "
+        "rather than the guidance's and it routes as an ordinary failure"
+    )
+    if comparison.unnamed:
+        quoted = "; ".join(repr(name) for name in comparison.unnamed)
+        note += f"; names equal to no entry in force, counted as none: {quoted}"
+    return note
 
 
 def guidance_mismatch_reason(
@@ -8533,22 +8597,29 @@ def self_route_artifacts(run_dir: Path, stages: list[dict], attempt: int) -> lis
 
 
 def self_route_statement(
-    failure: str, artifacts: list[str], entries: list[str] | None = None
+    failure: str,
+    artifacts: list[str],
+    entries: list[str] | None = None,
+    *,
+    named: list[str] | None = None,
 ) -> str:
     """What the coordinator tells a stage it is re-running, in its own words.
 
     Nothing here is an agent's judgement and the text says so. The failed
-    process gets a different statement from the other two deliberately: there
-    is no output to name, because the invocation did not reach the point of
-    declaring what it had done, and what the stage most needs to know is that
-    the tree already holds whatever that invocation wrote before it exited.
+    process gets a statement of its own deliberately: there is no output to
+    name, because the invocation did not reach the point of declaring what it
+    had done, and what the stage most needs to know is that the tree already
+    holds whatever that invocation wrote before it exited.
 
-    The defective-guidance statement names the guidance entries that were met
-    and the verdict that failed anyway, because the contradiction is between
-    those two things and a re-running verifier told only that it contradicted
-    itself has nothing to act on. `entries` carries them, and they are written
-    out verbatim rather than counted; the incomplete-record statement carries
-    its omitted paths through the same argument and on the same terms.
+    The defective-guidance statement names, verbatim, each entry the
+    verdict's blocking issues fall under — `named` — and still carries every
+    entry in force — `entries` — so the re-running verifier can account for
+    them again; it says what each answer does to the route. It says that
+    rewriting the guidance does not by itself change how this verdict routes,
+    because the coordinator compares the verdict with the guidance in force it
+    recorded rather than with guidance written for the next attempt. The
+    incomplete-record statement carries its omitted paths through `entries`
+    and on the same terms.
 
     Every cause reaches its text by its own condition and none by falling off
     the end, so a cause added to SELF_ROUTE_FAILURES later has to be given
@@ -8556,24 +8627,39 @@ def self_route_statement(
     raises, which is the loud failure this repository prefers to a degraded
     one.
     """
-    named = ", ".join(artifacts)
+    named_artifacts = ", ".join(artifacts)
     if failure == DEFECTIVE_RETRY_GUIDANCE:
         listed = "; ".join(entries or [])
+        under = "; ".join(named or [])
         return (
-            f"Every entry of the retry guidance in force was met, and your "
-            f"verdict failed the work anyway. Your own guidance_outcomes "
-            f"accounts for all of these and reports none of them unmet: "
-            f"{listed}. That contradiction indicts the guidance rather than "
-            f"the stage: guidance may not sanction the outcome it fails. "
-            f"This is the coordinator's own statement, not an agent's, and no "
-            f"verifier judged it — it is computed from the guidance in force "
-            f"and the verdict you wrote, by comparing strings alone. The "
-            f"artifacts it is between are {named}. Either fail the work on "
-            f"the criterion it actually failed, reporting the entry whose "
-            f"satisfied_when did not hold as unmet and saying why, or write "
-            f"guidance that does not authorize the outcome you will fail. No "
-            f"retry has been spent and no attempt archived; this is the same "
-            f"attempt, running the verification again."
+            f"Your verdict reported every entry of the retry guidance in "
+            f"force met, failed the work anyway, and placed its blocking "
+            f"issues under these entries of it: {under}. A blocking issue "
+            f"under an entry reported met says the guidance sanctioned the "
+            f"outcome being failed, and guidance may not sanction the outcome "
+            f"it fails. Every entry in force, which your guidance_outcomes "
+            f"accounts for again: {listed}. This is the coordinator's own "
+            f"statement, not an agent's, and no verifier judged it — it is "
+            f"computed from the guidance in force and the verdict you wrote, "
+            f"by comparing strings alone. The artifacts it is between are "
+            f"{named_artifacts}. What each answer does to the route: an entry "
+            f"whose condition did not hold is reported unmet, saying why, and "
+            f"routes an ordinary retry; problems that are new — introduced "
+            f"while carrying out an entry in a place or respect it did not "
+            f"address, drift the retry's changes caused, or noticed for the "
+            f"first time — name no entry, and where no blocking issue names "
+            f"one the verdict routes as an ordinary failure that spends a "
+            f"retry; a failure that does fall under an entry reported met, and "
+            f"stays there, ends the run when this stage has no re-run left. "
+            f"Rewriting the guidance does not by itself change how this "
+            f"verdict routes: the coordinator compares it with the guidance in "
+            f"force it recorded, never with guidance written for the next "
+            f"attempt. A failed verdict recommending a retry writes the next "
+            f"attempt's guidance in this invocation, because a retry carries "
+            f"only the guidance the invocation that routed it wrote, and none "
+            f"where it wrote none. No retry has been spent and no attempt "
+            f"archived; this is the same attempt, running the verification "
+            f"again."
         )
     if failure == AGENT_PROCESS_FAILED:
         return (
@@ -8587,14 +8673,14 @@ def self_route_statement(
     if failure == MISSING_REQUIRED_ARTIFACTS:
         return (
             f"The previous invocation of this stage ended without writing "
-            f"required output it declared: {named}. This is not a judgement "
+            f"required output it declared: {named_artifacts}. This is not a judgement "
             f"about the work — no verifier saw it. Produce the named output "
             f"this time."
         )
     if failure == STALE_REQUIRED_ARTIFACTS:
         return (
             f"The previous invocation of this stage left required output "
-            f"unwritten: {named}. What sits at the run directory root under "
+            f"unwritten: {named_artifacts}. What sits at the run directory root under "
             f"those names is a previous attempt's, not that invocation's. "
             f"This is not a judgement about the work — no verifier saw it. "
             f"Write the named output afresh this time."
@@ -8603,7 +8689,7 @@ def self_route_statement(
         listed = "; ".join(entries or [])
         return (
             f"You changed repository files your changed-files record does not "
-            f"name. The record is {named}, and the paths missing from it are: "
+            f"name. The record is {named_artifacts}, and the paths missing from it are: "
             f"{listed}. This is not a judgement about the work — no verifier "
             f"saw it, and it is not an assertion by any agent: the coordinator "
             f"took a signature of the tree before your turn began and compared "
@@ -8632,7 +8718,7 @@ def self_route_statement(
             f"sent back once. A repair still unanswered after this is treated "
             f"as declined without a reason and is filed at the run's "
             f"completion rather than fixed here. The artifacts it is between "
-            f"are {named}. No retry has been spent and no attempt archived; "
+            f"are {named_artifacts}. No retry has been spent and no attempt archived; "
             f"this is the same attempt, running the verification again."
         )
     raise ValueError(f"no self-route statement for failure {failure!r}")
@@ -8663,15 +8749,19 @@ def self_route(
     artifacts: list[str],
     attempt: int,
     entries: list[str] | None = None,
+    named: list[str] | None = None,
 ) -> SelfRouteDecision:
-    """Decide one mechanical failure, and record it when the stage runs again.
+    """Decide one self-routing failure, and record it when the stage runs again.
 
-    The one decision behind every self-routing failure site — the three
-    mechanical ones and the defective-guidance one that joined them — so they
-    share a rule rather than repeating it per site. A stage that declares no
-    budget
-    escalates with exactly the reason it escalated with before this existed,
-    which is what makes landing this change nothing until a workflow opts in.
+    The one decision behind every self-routing failure site, for whichever of
+    the causes SELF_ROUTE_FAILURES declares the site met, so the sites share
+    a rule rather than repeating it per site. A stage that declares no budget escalates
+    with exactly the reason its site would escalate with if self-routing did
+    not exist, which is what made landing this change nothing until a
+    workflow opted in.
+
+    `entries` and `named` are handed to self_route_statement unchanged; only
+    the defective-guidance statement reads `named`.
 
     Two budgets are spent rather than one, and which of them a failure spends
     is decided by the declared classification above rather than by a condition
@@ -8742,7 +8832,9 @@ def self_route(
         "try": state.self_route_count,
         "failure": failure,
         "reason": reason,
-        "statement": self_route_statement(failure, artifacts, entries),
+        "statement": self_route_statement(
+            failure, artifacts, entries, named=named
+        ),
     }
     # Optional by absence, as clean-clone-result and execution-history already
     # are: a failed process names no artifact, and null would claim it named
@@ -12518,13 +12610,21 @@ def _issue_line(issue: dict) -> str:
     """One blocking issue, carrying the four fields the verifier recorded.
 
     Rendered, never summarized: a reader must be able to act on the finding
-    without opening the artifact it came from.
+    without opening the artifact it came from. Where the issue names the
+    entry of the retry guidance in force it falls under, that entry is
+    rendered beneath the four fields, so a reader can tell which problems the
+    guidance covered without opening the verdict; an issue naming none is
+    rendered exactly as it was before the field existed.
     """
-    return (
+    line = (
         f"- [{issue.get('severity')}] {issue.get('issue')}\n"
         f"  Location: {issue.get('location')}\n"
         f"  Required behavior: {issue.get('required_behavior')}"
     )
+    entry = issue.get(GUIDANCE_ENTRY_FIELD)
+    if isinstance(entry, str):
+        line += f"\n  Falls under the guidance entry: {entry}"
+    return line
 
 
 def _outstanding_issues_section(run_dir: Path, state: RunState) -> str | None:
@@ -13018,6 +13118,11 @@ def branch_moved_since_escalation(
 #: The field of a verdict naming the stage a resume should enter once the
 #: blocker an unfinishable_by_retry judgement describes is cleared.
 RESUME_STAGE_FIELD = "resume_stage"
+
+#: The field of a verdict's blocking issue naming the entry of the retry
+#: guidance in force that the issue falls under. Declared once so the
+#: comparison reads it and a test reads the name rather than typing it.
+GUIDANCE_ENTRY_FIELD = "guidance_entry"
 
 #: Where the stage a run is entered at came from, in the words a refusal and
 #: the resume record name it by.
@@ -14067,28 +14172,369 @@ def _escalate(
 PAUSE_EXIT_CODE = 3
 
 
+#: How long after a limit's reset the stage is restarted automatically. A
+#: local clock slightly ahead of the service's would otherwise restart the
+#: stage a moment before the limit had reset there, into the same refusal.
+RESTART_MARGIN_SECONDS = 30
+
+#: The longest one piece of a capacity wait lasts. The wait is taken in pieces
+#: so it follows the wall clock — time the machine spent asleep counts toward
+#: it, and it ends as soon as the clock shows its reset or its bound has
+#: passed — and so an answer at the terminal is taken as soon as it is typed.
+PAUSE_POLL_SECONDS = 60
+
+#: The subject of the commit holding what a pause wrote into a tracked run
+#: directory after its pause commit — what it said about the refusal and what
+#: it chose to do — so the tree is left with nothing uncommitted while the run
+#: waits and once it exits, for the next l5-run to accept.
+PAUSE_RECORD_SUBJECT = (
+    "l5 recorded what {story_id}'s capacity pause wrote after its pause commit"
+)
+
+
+def future_reset(reset_at: float | None, now: float) -> float | None:
+    """The reset time if it is still to come at `now`, else None.
+
+    A reset at or before the present is no reset time, so nothing restarts
+    the stage at once into the refusal it is waiting out.
+    """
+    if reset_at is None or reset_at <= now:
+        return None
+    return reset_at
+
+
 def pause_wait_seconds(
     reset_at: float | None, now: float, bound: float
 ) -> float | None:
-    """How long to wait in place before re-entering, or None to exit.
+    """How long to wait unattended before restarting the stage, or None.
 
-    Three cases, and the third is the one that keeps the mechanism honest. A
-    known reset time within the configured bound is the wait. A known reset
-    time beyond it is None, because a run that would sit longer than the
-    developer authorized should exit and be resumed deliberately. And an
-    *unknown* reset time is None whatever the bound says: the bound is a
-    ceiling on a wait whose length the harness has been told, never a duration
-    it sleeps in the absence of one, and a harness that guessed would hang a
-    run on a signal it did not understand.
+    The bound is how long a run waits with nobody answering. A known reset
+    time still to come and within the bound is waited for, and the wait runs
+    to `RESTART_MARGIN_SECONDS` after it. A known reset time beyond the bound
+    is None, because a run that would sit longer than the developer authorized
+    stops and is restarted deliberately — or, at a terminal, waits on because
+    the developer said so. An *unknown* reset time is None whatever the bound
+    says: the bound is a ceiling on a wait whose length the harness has been
+    told, never a duration it sleeps in the absence of one. And a reset already
+    past is None too, rather than a wait of nothing: a stale reset would
+    restart the stage at once into the same refusal, again and again.
 
     A bound of zero — which is what a target configuring none has — never
-    waits, so the reset time is not even consulted. A reset time already past
-    is a wait of nothing rather than a negative one.
+    waits, so the reset time is not even consulted.
     """
-    if reset_at is None or not bound:
+    if not bound or future_reset(reset_at, now) is None:
         return None
-    wait = max(0.0, reset_at - now)
-    return wait if wait <= bound else None
+    until = reset_at - now
+    return until + RESTART_MARGIN_SECONDS if until <= bound else None
+
+
+def _clock_time(epoch: float) -> str:
+    """An epoch second as the local date and time an events.log line carries."""
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(epoch))
+
+
+def _capacity_choice(
+    run_dir: Path,
+    stage_name: str,
+    choice: str,
+    at: float,
+    *,
+    answered: str = "",
+    default: str = "",
+) -> None:
+    """Record what a capacity pause chose, when, and whether it was answered.
+
+    One `note` line in events.log, through `append_event` like every other
+    line: the choice, the time the run's clock read when it was taken, and
+    either who answered it or why it was taken by default. The choice is
+    acted on whether or not the line could be written; where it could not, the
+    terminal says so.
+    """
+    how = (f"answered {answered} at {_clock_time(at)}" if answered
+           else f"taken by default at {_clock_time(at)}: {default}")
+    try:
+        append_event(
+            run_dir, f"capacity-pause choice: {choice}, {how}",
+            stage=stage_name,
+        )
+    except Exception as problem:  # noqa: BLE001 - a record may not undo a choice
+        print(
+            f"the capacity-pause choice to {choice} is acted on, but it could "
+            f"not be recorded in events.log: {problem}",
+            file=sys.stderr,
+        )
+
+
+def _pause_pair_base(target_root: Path, story_id: str) -> str:
+    """The commit this story's latest pause pair was made on, or "".
+
+    Walks the branch back from its tip, past the records commits a pause makes
+    above its pair, to the pair itself — the two commits `paused_story` reads
+    as this story's — and answers the parent of the earlier of the two. That
+    is the revision `PAUSE_UNDO_COMMAND` reaches while the pair is the tip,
+    named here rather than counted, so a records commit above the pair, now or
+    later, cannot move it. A history git cannot read, and a tip that is not
+    such a pair beneath records commits, answer "".
+    """
+    records = PAUSE_RECORD_SUBJECT.format(story_id=story_id)
+    log = _git(target_root, "log", "--first-parent",
+               "--format=%H%x1f%P%x1f%s%x1e", "HEAD")
+    if log.returncode != 0:
+        return ""
+    pair: list[str] = []
+    for entry in log.stdout.split("\x1e"):
+        fields = entry.strip("\n").split("\x1f")
+        if len(fields) != 3:
+            continue
+        _, parents, subject = fields
+        if not pair and subject == records:
+            continue
+        if paused_story(subject) != story_id:
+            break
+        pair.append(parents.split()[0] if parents.split() else "")
+        if len(pair) == 2:
+            break
+    return pair[-1] if pair else ""
+
+
+def _commit_pause_records(
+    run_dir: Path, state: RunState, target_root: Path
+) -> None:
+    """Commit what the pause wrote after its pause commit, where it is tracked.
+
+    Through `_commit_tracked_run_directory`, so a target that ignores its run
+    directory gets no commit, and one whose pause wrote nothing more gets none
+    either. A commit that could not be made is said on the terminal, and the
+    run goes on to wait or to stop exactly as it would have.
+
+    The commit sits above the pause pair, so the undo the pause commit names,
+    which counts two commits back from the branch tip, no longer reaches the
+    commit the pair was made on. Its message therefore names that commit by
+    revision, found by `_pause_pair_base` as the commit is made, and says the
+    pause commit's own undo no longer applies; the pause commit is unchanged.
+    """
+    subject = PAUSE_RECORD_SUBJECT.format(story_id=state.story_id)
+    try:
+        base = _pause_pair_base(target_root, state.story_id)
+        stale = (
+            f"The pause commit's own undo command ({PAUSE_UNDO_COMMAND}) "
+            f"counts two commits back from the branch tip, and no longer "
+            f"applies with this commit above it."
+        )
+        undo = (
+            f"To put the paused work back in the working tree, reset to the "
+            f"commit the pause's two commits were made on:\n"
+            f"    git reset --mixed {base}\n\n{stale}\n"
+            if base else
+            f"The commit the pause's two commits were made on could not be "
+            f"found on {state.branch}, so no undo is named here. {stale}\n"
+        )
+        changed, sha = _commit_tracked_run_directory(
+            run_dir, state, target_root, subject,
+            f"{subject}\n\n"
+            f"What the run wrote into its run directory after its pause "
+            f"commit — what it said about the refusal for capacity and what it "
+            f"chose to do — committed so the tree is left with nothing "
+            f"uncommitted while the run waits and once it exits.\n\n"
+            f"{undo}",
+        )
+        if changed and not sha:
+            print(
+                f"what the pause of {state.story_id} wrote after its pause "
+                f"commit could not be committed on {state.branch}",
+                file=sys.stderr,
+            )
+    except Exception as problem:  # noqa: BLE001 - recording may not stop a pause
+        print(
+            f"what the pause of {state.story_id} wrote after its pause commit "
+            f"could not be committed on {state.branch}: {problem}",
+            file=sys.stderr,
+        )
+
+
+def _can_ask(question) -> bool:
+    """Whether the question handed to the run has a terminal to ask on."""
+    if question is None:
+        return False
+    try:
+        return bool(question.can_ask())
+    except Exception:  # noqa: BLE001 - a question that cannot say asks nothing
+        return False
+
+
+def _wait_unattended(deadline: float, budget: float, clock, sleep) -> None:
+    """Sleep until the clock reads `deadline`, and never longer than `budget`.
+
+    In pieces of at most `PAUSE_POLL_SECONDS`, reading the clock before each,
+    so a clock that jumps forward — after the machine slept — ends the wait at
+    once, and a clock that does not move ends it once the pieces add up to
+    the budget.
+    """
+    spent = 0.0
+    while True:
+        left = min(budget - spent, deadline - clock())
+        if left <= 0:
+            return
+        piece = min(float(PAUSE_POLL_SECONDS), left)
+        sleep(piece)
+        spent += piece
+
+
+def capacity_wait(
+    run_dir: Path,
+    state: RunState,
+    capacity: agent_runner.CapacityStop,
+    *,
+    said: str,
+    bound: float,
+    clock,
+    sleep,
+    question,
+    target_root: Path,
+    again: bool = False,
+) -> bool:
+    """After a capacity pause is committed: restart the stage, or stop.
+
+    Answers True to restart the stage — through `resume_from_capacity`, which
+    the caller makes — and False to stop with the pause exit code, having
+    printed the command `resume_command` composes. Nothing here spends a retry,
+    a self-route or a verification iteration, and nothing here commits the
+    pause itself: that is done before this is called, exactly as before.
+
+    With a terminal to ask on — a question handed, its `can_ask` true, and a
+    bound above zero — the message and the choices are shown, and the run waits
+    up to `bound` seconds for whichever comes first of the reset and an answer.
+    The reset restarts the stage whether or not anyone answered. An answer is
+    acted on at once: wait waits for the reset however far off it is, still
+    taking stop and restart meanwhile; stop stops; restart restarts. An empty
+    or unrecognised answer changes nothing, and an interrupt is stop. With no
+    reset still to come, wait is not offered, and no answer within the bound
+    stops. End of input on the terminal is unattended from then on.
+
+    With no terminal to ask on, or a bound of zero, nothing is asked: the same
+    message is printed without the choices, and the run restarts at a reset
+    within the bound and otherwise stops at once.
+
+    Every wait follows the wall clock in pieces and never takes longer in total
+    than it was set for. Each choice, and when it was taken, is an events.log
+    line, and what this writes is committed before the run waits and before it
+    stops, where the target tracks its run directory.
+    """
+    stage = state.current_stage
+    story = story_named(run_dir, state.story_id)
+    resume = resume_command(state.story_id)
+    now = clock()
+    reset = future_reset(capacity.reset_at, now)
+    restart_at = None if reset is None else reset + RESTART_MARGIN_SECONDS
+    within = pause_wait_seconds(reset, now, bound) is not None
+    attended = bool(bound) and _can_ask(question)
+    offered = (
+        (usage_limit_question.WAIT, usage_limit_question.STOP,
+         usage_limit_question.RESTART) if reset is not None
+        else (usage_limit_question.STOP, usage_limit_question.RESTART)
+    ) if attended else ()
+
+    def show(unanswered: str) -> None:
+        text = usage_limit_question.message(
+            story=story, stage=stage, limit_record=capacity.limit_record,
+            reset_at=reset, now=now, said=said, unanswered=unanswered,
+            offered=offered, resume=resume, again=again,
+        )
+        if offered:
+            question.show(text)
+        else:
+            print(text, flush=True)
+
+    def stop(*, answered: str = "", default: str = "") -> bool:
+        _capacity_choice(run_dir, stage, usage_limit_question.STOP, clock(),
+                         answered=answered, default=default)
+        _commit_pause_records(run_dir, state, target_root)
+        print(f"{story} is paused at its {stage} stage; restart it with "
+              f"`{resume}`", flush=True)
+        return False
+
+    def restart(*, answered: str = "", default: str = "") -> bool:
+        _capacity_choice(run_dir, stage, usage_limit_question.RESTART, clock(),
+                         answered=answered, default=default)
+        return True
+
+    if not attended:
+        why = ("the configured wait is zero, so nothing is asked" if not bound
+               else "no terminal could be asked")
+        if not within:
+            show("the run stops now")
+            return stop(default=why)
+        show(f"the run waits and restarts the stage at "
+             f"{usage_limit_question.local_time(restart_at)}")
+        _capacity_choice(run_dir, stage, usage_limit_question.WAIT, now,
+                         default=why)
+        _commit_pause_records(run_dir, state, target_root)
+        try:
+            _wait_unattended(restart_at, restart_at - now, clock, sleep)
+        except KeyboardInterrupt:
+            return stop(answered="by an interrupt")
+        return restart(default="the reset came first")
+
+    if within:
+        deadline, to_reset = restart_at, True
+        show(f"the run waits and restarts the stage at "
+             f"{usage_limit_question.local_time(restart_at)}")
+    else:
+        deadline, to_reset = now + bound, False
+        show(f"the run stops at "
+             f"{usage_limit_question.local_time(deadline)}, "
+             f"{usage_limit_question.how_long(bound)} from now")
+    _commit_pause_records(run_dir, state, target_root)
+    asking, budget, spent = True, deadline - now, 0.0
+    try:
+        while True:
+            left = min(budget - spent, deadline - clock())
+            if left <= 0:
+                break
+            piece = min(float(PAUSE_POLL_SECONDS), left)
+            # Only a piece that ran its length is counted against the budget:
+            # a read that returned a line, or reached end of input, returned
+            # before its piece was over, and charging it the whole piece would
+            # bring the restart or the stop forward by that much for every
+            # line typed. Time a returned read did take is on the wall clock.
+            line = None
+            if asking:
+                try:
+                    line = question.read(piece)
+                except EOFError:
+                    asking = False
+                    if not to_reset:
+                        return stop(default="the terminal reached end of "
+                                            "input, so nothing more can be "
+                                            "asked")
+                    continue
+                if line is None:
+                    spent += piece
+            else:
+                sleep(piece)
+                spent += piece
+            choice = usage_limit_question.choice_of(line, offered)
+            if choice is None:
+                if line is not None and line.strip():
+                    question.show(usage_limit_question.reminder(offered))
+                continue
+            if choice == usage_limit_question.STOP:
+                return stop(answered="at the terminal")
+            if choice == usage_limit_question.RESTART:
+                return restart(answered="at the terminal")
+            _capacity_choice(run_dir, stage, usage_limit_question.WAIT, clock(),
+                             answered="at the terminal")
+            # Committed before the wait the answer starts, which may last
+            # days: a process ended during it leaves nothing uncommitted.
+            _commit_pause_records(run_dir, state, target_root)
+            if not to_reset:
+                deadline, to_reset = restart_at, True
+                budget, spent = restart_at - clock(), 0.0
+    except KeyboardInterrupt:
+        return stop(answered="by an interrupt")
+    if to_reset:
+        return restart(default="the reset came first")
+    return stop(default="the bound passed with no answer")
 
 
 def _capacity_paused(
@@ -14107,7 +14553,7 @@ def _capacity_paused(
     when = (
         time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(capacity.reset_at))
         if capacity.reset_at is not None
-        else "an unstated time"
+        else "no known time"
     )
     append_event(
         run_dir,
@@ -14148,14 +14594,20 @@ def pause_reason(
     """Why a stage's invocation paused the run, worded from the stop.
 
     A login stop decides where an invocation reports both, since waiting
-    cannot clear it. The capacity wording is the one a capacity pause has
-    always recorded.
+    cannot clear it. A capacity stop is worded from what came with the
+    refusal: a usage limit where it carried a record of the account's limit,
+    and the service refusing for capacity where it did not, with the flag the
+    CLI put on the refusal in either case.
     """
     if login is not None:
         return f"the {stage_name} stage's agent could not log in"
     if capacity is None:
         raise ValueError("a pause needs a capacity stop or a login stop")
-    return f"{stage_name} stopped because capacity ran out ({capacity.signal})"
+    if capacity.limit_record:
+        return (f"{stage_name} was refused because a usage limit was reached "
+                f"({capacity.signal})")
+    return (f"{stage_name} was refused by the service for capacity "
+            f"({capacity.signal})")
 
 
 def _pause(
@@ -14267,12 +14719,25 @@ def resume_record_file(entry: int) -> str:
     return f"resume-record-{entry}.md"
 
 
-def _read_resume_record(run_dir: Path, name: str) -> str | None:
-    """The resume record read back off the file, as the prompt carries it."""
+def _read_resume_record(run_dir: Path, state: RunState) -> str:
+    """The resume record the state says is due, read back off the file, as
+    the prompt carries it, or raise.
+
+    Called only where `state.resume_record_stage` names the stage about to
+    be invoked, so a record that is absent or unreadable then is a run whose
+    evidence and whose state disagree, and the harness fails loudly naming
+    it, as `_pass_record` does for a pass record the state names, rather than
+    invoking the stage as though it were not resuming at all.
+    """
+    record = run_dir / resume_record_file(state.resume_count)
     try:
-        return (run_dir / name).read_text(encoding="utf-8")
-    except OSError:
-        return None
+        return record.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        raise RuntimeError(
+            f"the state records that resume record {record.name} is due to "
+            f"stage {state.resume_record_stage}, but it could not be read: "
+            f"{error}"
+        ) from error
 
 
 def _fix_note_after_resume(
@@ -14599,7 +15064,10 @@ def resume_from_capacity(
     investigating, to fund another attempt, while this continues a run whose
     stage did not fail and did not run. The consequence worth naming is that a
     paused run cannot spend its way past the run ceiling by pausing — the
-    allowance survives the pause exactly as the retry count does.
+    allowance survives the pause exactly as the retry count does. It writes
+    no resume record of its own and leaves `state.resume_record_stage` where
+    it stands, so a stage an earlier re-entry's record is still due to is
+    given that record on both paths alike.
 
     It moves one thing, and only where the stage the run paused at or the
     stage it resumes at declares an inspection and no verdict of the attempt
@@ -16377,6 +16845,7 @@ def run_story(
     base: str | None = None,
     sleep=time.sleep,
     clock=time.time,
+    question=None,
 ) -> int:
     """Execute one story, from a fresh run or from where a run left off.
 
@@ -16395,17 +16864,26 @@ def run_story(
 
     `sleep` is how the run waits in place for capacity to come back, injected
     for the reason the agent runner is: a test observes the decision to wait
-    without taking it. Every duration handed to it comes from configuration.
+    without taking it. What it is handed is a piece of a wait, at most
+    `PAUSE_POLL_SECONDS` long; the wait it is a piece of is bounded by the
+    configured `max_pause_wait_seconds`, or runs to `RESTART_MARGIN_SECONDS`
+    after a reset the developer chose to wait for, and never sleeps longer in
+    total than it was set for.
 
-    `clock` is the wall clock that decision reads the current time from — the
-    moment `pause_wait_seconds` compares a capacity reset time against — and
-    is injected beside `sleep` for the same reason. In a real run it is the
-    wall clock and nothing changes; in a test a fixed clock lets a reset be
-    set exactly so many seconds from the moment the decision reads, so which
-    side of the configured bound the reset falls on, and how long the run
-    waits, depend on nothing the machine does in between. Only where the
-    current time comes from is injected: `pause_wait_seconds` and what the run
-    does with its answer are unchanged.
+    `clock` is the wall clock the wait reads the current time from — the
+    moment a capacity reset time is compared against, and the clock each piece
+    of the wait is checked against, so time the machine spent asleep counts
+    toward it — and is injected beside `sleep` for the same reason. In a real
+    run it is the wall clock; in a test a fixed clock lets a reset be set
+    exactly so many seconds from the moment the decision reads, and a clock
+    that jumps forward ends the wait as the wall clock would after a sleep.
+
+    `question` is what asks the developer, at a terminal, what a run refused
+    for capacity should do: wait for the reset, stop now, or restart now. It
+    is handed in as the runner, the sleep and the clock are, and only
+    `scripts/l5-run` hands one, so a run handed none asks nothing and behaves
+    as a run with no terminal does: it restarts at a reset within the bound
+    and otherwise stops. See `capacity_wait`.
 
     A run holds the git answers nothing it does can change, from git's first
     answer until it ends: `held_answers.for_the_run`, above, opens the holding
@@ -17170,11 +17648,11 @@ def run_story(
         duration_estimates(history_duration_records(history_read),
                            stage_names))
 
-    # Set by the resume branches below: the resume record a re-entry wrote and
-    # the stage it entered, and whether a continuation re-enters the stage it
-    # stopped in, which keeps that stage's self-route counts.
-    resume_record_name: str | None = None
-    resume_record_stage: str | None = None
+    # Set by the resume branches below: whether a continuation re-enters the
+    # stage it stopped in, which keeps that stage's self-route counts. Which
+    # stage a re-entry's resume record is due to is not held here but on the
+    # state, `state.resume_record_stage`, so a paused resume and a re-run in a
+    # fresh process read the same fact the in-place wait reads.
     continuing_in_place = False
     if state and state.status == "paused":
         # A resume of a run that paused — because capacity ran out, or because
@@ -17221,7 +17699,9 @@ def run_story(
         # The re-run's first iteration re-enters the stage it stopped in, so
         # the stage keeps its self-route counts: a self-route it takes is
         # numbered after those it took before the stop and overwrites none of
-        # their evidence.
+        # their evidence. It writes no resume record of its own; where an
+        # earlier re-entry's record is still due to that stage, the state says
+        # so and an invocation the re-run makes of it is given the record.
         continuing_in_place = True
         _resumed(run_dir, state, note=unrun_resume.note)
     elif state:
@@ -17267,6 +17747,10 @@ def run_story(
         stopped_entry = state.resume_count
         state.current_stage = unrun_resume.entry.stage
         state.recorded_resume_stage = ""
+        # The entry being closed may still be naming the stage its own record
+        # was due to; this entry's record is not written yet, so until it is
+        # the state says no record is due.
+        state.resume_record_stage = ""
         # What the first pass decided for each pass record, recorded on the
         # state so the liveness of a carried record is reconstructable from
         # state.json, and said in events.log below. A pass that ends takes its
@@ -17375,11 +17859,12 @@ def run_story(
         # The record the stage this resume entered is told why it is running:
         # composed after the move and the reset, written keyed by this entry
         # so a second resume never overwrites it, and read back off the file
-        # into that stage's prompt until the run moves past it.
-        resume_record_name = resume_record_file(entry)
-        resume_record_stage = state.current_stage
+        # into that stage's prompt until the run moves past it. Which stage it
+        # is due to is set on the state once the record is written, and saved
+        # at the stage loop's head before any stage runs, so a pause or a
+        # stopped check continued by a later process reads it there.
         _write_text(
-            run_dir / resume_record_name,
+            run_dir / resume_record_file(entry),
             resume_record(
                 run_dir,
                 state,
@@ -17394,6 +17879,7 @@ def run_story(
                 outstanding=state.unshadowed_suite_failure,
             ),
         )
+        state.resume_record_stage = state.current_stage
         # What moved and where, said once. A retry record written before the
         # move names its archive as a path relative to the run directory, and
         # that path is now one directory further down; the record is evidence
@@ -17625,6 +18111,11 @@ def run_story(
     # took before the stop.
     self_routed = continuing_in_place
 
+    # The stage last restarted after a capacity pause in this process, until
+    # the run moves on to another stage: a refusal of that stage then says it
+    # was refused again, and a first refusal of any other stage does not.
+    capacity_restarted: str | None = None
+
     # A re-run of the checks a stage's turn was put to, decided in the first
     # pass of resume decisions: the record the stop wrote, the check the loop
     # skips to, and the conditional-artifact answer the stop took over the
@@ -17664,11 +18155,16 @@ def run_story(
                 clear_unrun_check(run_dir, state)
             rerun, skip_to, rerun_conditional = None, None, None
         rerun_entered = True
+        if capacity_restarted != name:
+            capacity_restarted = None
         # The resume record is read into the stage the resume entered on that
         # stage's invocations before the run moves past it, and on no other:
-        # the first iteration that runs any other stage ends it for the run.
-        if resume_record_name and name != resume_record_stage:
-            resume_record_name = None
+        # the first iteration that runs any other stage ends it for the entry.
+        # The end is written on the state, in the save just below, so a pause
+        # or a stopped check after it continued in a fresh process cannot give
+        # the record to a stage the run has already moved past.
+        if state.resume_record_stage and name != state.resume_record_stage:
+            state.resume_record_stage = ""
         state.current_stage = name
         if not self_routed:
             state.self_route_count = 0
@@ -17890,8 +18386,8 @@ def run_story(
                     revert_check_result="\n".join(revert_records) or None,
                     inspection_findings=inspection_findings,
                     resume_record=(
-                        _read_resume_record(run_dir, resume_record_name)
-                        if resume_record_name and name == resume_record_stage
+                        _read_resume_record(run_dir, state)
+                        if state.resume_record_stage == name
                         else None
                     ),
                     stage=name,
@@ -18155,12 +18651,16 @@ def run_story(
             # spend a self-route. Where an invocation reports both, the login stop
             # decides, since waiting cannot clear it.
             #
-            # The pause is written and committed before anything sleeps. What
-            # follows is opportunistic: a capacity stop whose known reset time is
-            # within the configured bound is slept to and this same stage
-            # re-entered, and anything else — every login stop among it, which
-            # carries no reset time — returns the pause exit code, leaving a run a
-            # fresh l5-run resumes at exactly this stage.
+            # The pause is written and committed before anything is shown or
+            # waited on. What follows a capacity pause is `capacity_wait`: at a
+            # terminal it says what stopped the run and offers to wait for the
+            # reset, stop now or restart now, and waits for whichever comes
+            # first of the reset and an answer; with nobody to ask it restarts
+            # at a reset within the configured bound and otherwise stops. A
+            # restart re-enters this same stage through resume_from_capacity; a
+            # stop — and every login stop, which never waits — returns the
+            # pause exit code, leaving a run a fresh l5-run resumes at exactly
+            # this stage.
             if not result.ok and (result.login or result.capacity):
                 reason = pause_reason(name, result.capacity, result.login)
                 _pause(
@@ -18177,20 +18677,21 @@ def run_story(
                 # `append_event` prints — has already said how to continue.
                 if result.login is not None:
                     return PAUSE_EXIT_CODE
-                wait = pause_wait_seconds(
-                    result.capacity.reset_at, clock(), pause_wait_bound(config)
-                )
-                if wait is None:
-                    return PAUSE_EXIT_CODE
-                append_event(
+                if not capacity_wait(
                     run_dir,
-                    f"waiting {round(wait)}s in place for capacity, within the "
-                    f"configured bound",
-                    kind="note",
-                    stage=name,
-                )
-                sleep(wait)
+                    state,
+                    result.capacity,
+                    said=result.capacity.message or result.result_text,
+                    bound=pause_wait_bound(config),
+                    clock=clock,
+                    sleep=sleep,
+                    question=question,
+                    target_root=target_root,
+                    again=capacity_restarted == name,
+                ):
+                    return PAUSE_EXIT_CODE
                 resume_from_capacity(run_dir, state, stages)
+                capacity_restarted = name
                 # Re-entered as the same attempt of the same stage: nothing was
                 # spent, so nothing moves. `self_routed` is set for its one effect
                 # here — it is what stops the loop's head zeroing self_route_count,
@@ -19296,6 +19797,28 @@ def run_story(
             # outputs in the loaded workflow, never a list written here.
             outputs = stage.get("outputs", [])
             target = verdict.get("retry_target")
+            # What the verdict said about the guidance in force, computed once
+            # for the branches below that read it. A failed verdict that
+            # reports every entry met and places no blocking issue under one
+            # is not a defective-guidance finding: its problems are new, so it
+            # reaches the branches an ordinary failed verdict reaches, and the
+            # run's events say so here, at this verification, so the route is
+            # reconstructable from events.log and state.json.
+            comparison = (
+                compare_guidance_outcomes(state.guidance_in_force, verdict)
+                if state.guidance_in_force
+                else None
+            )
+            if (
+                comparison is not None
+                and verdict.get("status") == "failed"
+                and comparison.matched
+                and not comparison.unmet
+                and not comparison.named
+            ):
+                append_event(
+                    run_dir, guidance_met_unnamed_note(comparison), stage=name
+                )
             if verdict.get("status") == "passed":
                 if not replaying:
                     took = elapsed()
@@ -19808,11 +20331,7 @@ def run_story(
                     ),
                     retry_category=target,
                 )
-            elif state.guidance_in_force and not (
-                comparison := compare_guidance_outcomes(
-                    state.guidance_in_force, verdict
-                )
-            ).matched:
+            elif comparison is not None and not comparison.matched:
                 # Placed after the two escalations for an unroutable
                 # recommended retry, so how one of those is reported is
                 # unchanged, and before the unfinishable_by_retry branch,
@@ -19838,28 +20357,42 @@ def run_story(
                     retry_decision="escalate",
                     retry_reason=reason,
                 )
-            elif state.guidance_in_force and not comparison.unmet:
+            elif (
+                comparison is not None
+                and not comparison.unmet
+                and comparison.named
+            ):
                 # Every entry of the guidance in force was accounted for and
-                # none was reported unmet, and the verdict failed the work
-                # anyway. The retry delivered what its guidance asked and
-                # verification failed regardless, which indicts the guidance
-                # rather than the stage. A defective-guidance finding spends
-                # no retry budget: the verifier runs again in place on the
-                # self-route budget its own stage already declares, told what
-                # the contradiction is, so it can rewrite guidance that does
-                # not authorize the outcome it will fail or fail the work on
-                # the criterion it actually failed. Routed through the
-                # existing self_route decision rather than a new path, so when
-                # the budget is already spent the run escalates with the
+                # none was reported unmet, the verdict failed the work anyway,
+                # and at least one blocking issue falls under an entry of the
+                # guidance in force — an entry the same verdict reports met.
+                # That is a failure of what the guidance covered, so the
+                # guidance sanctioned the outcome being failed, which indicts
+                # the guidance rather than the stage. Only that case is taken
+                # here: a verdict whose blocking issues fall under no entry
+                # has problems the guidance never named, was noted above, and
+                # falls through to the branches an ordinary failed verdict
+                # reaches — unfinishable_by_retry, the retry below the
+                # ceiling, and the escalations after it. Which entry an issue
+                # falls under is decided by string equality in
+                # compare_guidance_outcomes and nowhere else.
+                #
+                # A defective-guidance finding spends no retry budget: the
+                # verifier runs again in place on the self-route budget its
+                # own stage already declares, told which entries its blocking
+                # issues fall under and every entry in force. Routed through
+                # the existing self_route decision rather than a new path, so
+                # when the budget is already spent the run escalates with the
                 # reason self_route already returns — escalation is the
                 # fallback without a second escalation path being written for
                 # it.
-                met = list(state.guidance_in_force)
+                fallen_under = list(comparison.named)
                 reason = (
                     f"the retry guidance in force was met in full and the "
-                    f"verifier failed the work anyway, so the guidance "
-                    f"sanctioned the outcome it failed; every entry was "
-                    f"accounted for and none reported unmet: {'; '.join(met)}"
+                    f"verifier failed the work anyway on blocking issues it "
+                    f"placed under entries it reports met, so the guidance "
+                    f"sanctioned the outcome it failed; the entries the "
+                    f"blocking issues fall under: {'; '.join(fallen_under)}"
                 )
                 decision = self_route(
                     run_dir,
@@ -19871,7 +20404,8 @@ def run_story(
                     # the stage's own declarations rather than written here.
                     artifacts=sorted(conditional + required),
                     attempt=attempt,
-                    entries=met,
+                    entries=list(state.guidance_in_force),
+                    named=fallen_under,
                 )
                 if decision.taken:
                     self_routed = True

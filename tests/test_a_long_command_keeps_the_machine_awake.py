@@ -339,7 +339,7 @@ def drive_l5_run(monkeypatch, target: Path, during) -> int:
                         lambda *args, **keywords: plan_approval.Outcome(True))
 
     def run_story(story_id, harness_root, target_root, runner=None,
-                  start_stage=None, base=None):
+                  start_stage=None, base=None, question=None):
         during()
         return 0
 

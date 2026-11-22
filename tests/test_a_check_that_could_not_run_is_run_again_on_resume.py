@@ -170,7 +170,6 @@ def judging_stage(*, clean_clone: bool = True,
 
 WORKFLOW = conftest.build_workflow(
     writing_stage(), judging_stage(),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="a-check-that-could-not-run-workflow")
 
 #: The same definition under the same name with the judging stage no longer
@@ -178,7 +177,6 @@ WORKFLOW = conftest.build_workflow(
 #: declaring a recorded check loads.
 WITHOUT_THE_CLEAN_CLONE = conftest.build_workflow(
     writing_stage(), judging_stage(clean_clone=False),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name=WORKFLOW["name"])
 
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]
@@ -1407,7 +1405,6 @@ def nothing_to_decide(**first_stage) -> dict:
     declaring the revert check, derived from it by the one change named."""
     return conftest.build_workflow(
         writing_stage(**first_stage), judging_stage(),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=WORKFLOW["name"])
 
 
@@ -1532,7 +1529,6 @@ PASS_WITH_A_CORRECTION = {**PASS, "correctable_findings": [{
 #: correction pass, and still declaring the clean-clone check.
 WITH_A_CORRECTION_PASS = conftest.build_workflow(
     writing_stage(), judging_stage(correction_pass=True),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name=WORKFLOW["name"])
 
 #: The removal `_escalate` makes for every stop that is not a check failing to
@@ -1846,9 +1842,10 @@ SELF_ROUTING_ATTEMPT = 2
 class MeetingItsGuidance(Runner):
     """The recording runner, its judging stage failing the work on every
     invocation and, wherever guidance is in force, reporting every entry of
-    it met — the contradiction the judging stage runs again in place for. On
-    its `opens_on`-th invocation it opens the schema check's seam, so the
-    check after that turn could not run."""
+    it met with its blocking issue placed under an entry of it — the
+    contradiction the judging stage runs again in place for. On its
+    `opens_on`-th invocation it opens the schema check's seam, so the check
+    after that turn could not run."""
 
     def __init__(self, subject: Subject, seam: Seam, *, opens_on=None):
         super().__init__(subject, [FAILED])
@@ -1860,7 +1857,10 @@ class MeetingItsGuidance(Runner):
         if stage == VERIFYING:
             run_dir = self.subject.run_dir
             write_json(run_dir / conftest.VERIFICATION_RESULT,
-                       conftest.answering_guidance(FAILED, run_dir, unmet=None))
+                       conftest.placing_issues_under(
+                           conftest.answering_guidance(
+                               FAILED, run_dir, unmet=None),
+                           conftest.guidance_in_force(run_dir)))
             if self.calls.count(VERIFYING) == self.opens_on:
                 self.seam.unloadable = True
         return result

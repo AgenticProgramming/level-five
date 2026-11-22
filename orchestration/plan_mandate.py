@@ -22,7 +22,10 @@ offers the menu when a planning session ends, and `l5-run`, which offers it
 when it finds a plan that planning left unapproved. Both read the answer
 through `menu_choice` below, and that choice is the whole of the evidence
 behind a block, so each block and each conferring record names which of the
-two saw it. Nothing else here reads a stream, and `confer` reads none at all,
+two saw it. `l5-plan` also reads, through the same reader, the question it asks
+when a planning session ends with a draft and no story; nothing chosen there
+keeps the draft, and nothing chosen there is an approval. Nothing else here
+reads a stream, and `confer` reads none at all,
 so a process holding a recorded approval of some other kind confers through
 the same seam without prompting.
 
@@ -118,8 +121,10 @@ def menu_choice(stream: TextIO, prompt: str, answers: Mapping[str, T]) -> T | No
     whitespace-only reply, and one naming no choice on offer, prints it again
     and reads again, so nothing is chosen by a slip of the keyboard; and a read
     that reaches the end of input chooses nothing and is not asked again,
-    because nothing more can arrive. Choosing nothing is never an approval:
-    the caller reads it as a rejection.
+    because nothing more can arrive. Choosing nothing is never an approval and
+    never removes anything: the approval menu's caller reads it as a
+    rejection, and the caller of the question asked when a planning session
+    ends with a draft and no story reads it as keeping the draft.
 
     No answer is a default, so this replaced the yes-or-no reader that stood
     here under another name, and a caller written for that one fails at once
