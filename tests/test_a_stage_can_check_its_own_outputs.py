@@ -117,7 +117,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="output-check-workflow",
 )
 
@@ -215,13 +214,13 @@ def write_fresh(path: Path, text: str) -> str:
     makes every case here decide on the property under test rather than on how
     fine the filesystem's clock happens to be. Nothing here reads a clock or
     bounds how long anything took -- the new time is derived from the file's
-    own previous one, so it is later by construction on any filesystem.
+    own previous one, so it is later by construction on any filesystem. Only
+    the modification time moves, through the suite's one helper for it.
     """
     previous = path.stat().st_mtime_ns if path.is_file() else 0
     write(path, text)
-    stat = path.stat()
-    os.utime(path, ns=(stat.st_atime_ns,
-                       max(stat.st_mtime_ns, previous) + 1_000_000_000))
+    conftest.set_modification_time(
+        path, ns=max(path.stat().st_mtime_ns, previous) + 1_000_000_000)
     return text
 
 

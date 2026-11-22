@@ -121,6 +121,15 @@ the developer who will read it. Do not set it and recommend a retry in the
 same verdict: the two contradict each other, and the coordinator escalates
 naming the contradiction rather than obeying either.
 
+Where you write unfinishable_by_retry, also name in resume_stage the stage a
+resume should enter once the blocker your judgement describes is cleared: the
+stage whose work picks up again from there, which is a statement about where
+the work resumes and not about which stage is at fault. A resume given no
+stage then enters that stage rather than this verification, and the developer
+can still name another. Name a stage the workflow defines, or leave it out
+where you cannot say where the work picks up; the run then resumes where it
+stopped, as it always has.
+
 A finding routed to this story — one the Inspector made about the change this
 attempt produced, injected below — is corrected or repaired unless there is a
 reason not to. The default runs that way because of what each route costs: a
@@ -564,6 +573,9 @@ Repository standards:
 
 Most recent verifier finding:
 {{latest_verifier_finding}}
+
+Resume record:
+{{resume_record}}
 
 Self-route result — present only when this stage is running again in place
 after failing mechanically. The coordinator wrote it, not an agent: no

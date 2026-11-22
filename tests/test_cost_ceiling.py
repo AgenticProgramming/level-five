@@ -102,7 +102,6 @@ VERIFIER_COST = 2.5
 MAX_RETRIES = 3
 RULES = {
     "max_retries": MAX_RETRIES,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 
@@ -146,7 +145,6 @@ def build(name: str, *, run_ceiling=None, writer=None, verifier=None,
                 "stage": conftest.StageRef(0),
                 "when": "the behaviour the story asked for is missing"}},
             **_ceiling(verifier)),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=name,
     )
     if run_ceiling is not None:

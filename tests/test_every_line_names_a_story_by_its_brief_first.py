@@ -166,7 +166,6 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
     ADDING,
     APPROVES,
     CONFIRMS,
-    DECLINES,
     plan_on_a_terminal,
     planning_harness,
     story_text,
@@ -276,7 +275,7 @@ def approved(tmp_path, planning_harness):
     """One brief-driven `l5-plan` session, approved and its run declined."""
     planning = a_planning_target(tmp_path, "named", answer_naming(brief=a_brief()))
     status, output, story_id = plan_from_the_brief(
-        planning, planning_harness, CONFIRMS + APPROVES + DECLINES)
+        planning, planning_harness, CONFIRMS + APPROVES)
     assert status == 0, output
     return planning, output, story_id
 
@@ -372,7 +371,7 @@ def test_plans_split_from_one_brief_are_each_printed_with_story(
 
     status, output = plan_on_a_terminal(
         planning, planning_harness, "--brief", KEY,
-        reply=CONFIRMS + APPROVES + DECLINES, L5_STUB_WRITE=writes(*written))
+        reply=CONFIRMS + APPROVES, L5_STUB_WRITE=writes(*written))
 
     assert status == 0, output
     lines = skip_lines(output)
@@ -403,7 +402,7 @@ def test_a_brief_a_merged_story_here_records_is_printed_with_story_and_reaches_t
     assert pushed.returncode == 0, pushed.stderr
 
     status, output, story_id = plan_from_the_brief(
-        planning, planning_harness, CONFIRMS + APPROVES + DECLINES)
+        planning, planning_harness, CONFIRMS + APPROVES)
 
     assert status == 0, output
     assert story_id != earlier
@@ -426,7 +425,7 @@ def test_every_line_a_run_time_approval_prints_about_the_story_names_it_brief_fi
         planning, planning_harness, CONFIRMS + REJECTS.encode())
     assert status == 1, output
 
-    result = run_l5_run(planning, story_id, conftest.APPROVES,
+    result = run_l5_run(planning, story_id, conftest.APPROVES_AND_RUNS,
                         script=planning_harness / "scripts" / "l5-run")
 
     name = named(story_id, CANONICAL, LABEL)

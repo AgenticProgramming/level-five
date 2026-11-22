@@ -85,7 +85,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="stands-on-its-branch-workflow",
 )
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]
@@ -341,13 +340,15 @@ def unregistered_worktree(target_root: Path) -> Path:
     registration = Path(target_root) / ".git" / "worktrees"
     assert registration.is_dir(), "the escalated run left no worktree"
     moved = Path(target_root).parent / "worktree-registration-set-aside"
-    shutil.move(str(registration), str(moved))
+    shutil.move(str(registration), str(moved),
+                copy_function=story_coordinator.copy_with_current_access_time)
     return moved
 
 
 def reregister_worktree(target_root: Path, moved: Path) -> None:
     """Put back what `unregistered_worktree` set aside."""
-    shutil.move(str(moved), str(Path(target_root) / ".git" / "worktrees"))
+    shutil.move(str(moved), str(Path(target_root) / ".git" / "worktrees"),
+                copy_function=story_coordinator.copy_with_current_access_time)
 
 
 def current_branch(root: Path) -> str:
@@ -571,7 +572,9 @@ CHECKOUT = "worktrees.add("
 #: so a second call written above the checkout is caught as readily as a moved
 #: one.
 ACTS = (
-    "run_dir.mkdir(",
+    # Since story-256 the run directory is made through the helper that names
+    # it when the directory cannot be made.
+    "_make_directory(run_dir)",
     "set_history_dir(",
     "read_history(",
     "set_history_past_bound(",
@@ -799,8 +802,10 @@ def test_a_refused_resume_archives_nothing_and_resets_no_counter(
     """The refusal in the state the traceback was found in: a run to re-enter,
     a run directory already holding evidence, and a run root git refuses to make.
 
-    The state is left `running`, which is the one status the clean-tree
-    pre-flight excludes — a crashed run's tree is its own unfinished work — so
+    The state is left `running`, as a run whose process died leaves it. Since
+    story-256 the clean-tree pre-flight asks about that resume too, leaving out
+    only the harness's own record directories, and the state rewritten here is
+    a change inside the run directory, so it does not refuse the resume — and
     the run reaches the point it stands on its branch with the obstruction in
     place, which is what makes this a test of that refusal rather than of the
     dirty-tree one. The control is the identical resume with the obstruction

@@ -1,0 +1,229 @@
+story:
+  id: story-262
+  title: Approving a plan shows its title and a numbered menu: read the full plan, approve and exit, approve and run, or reject, with reading it leaving the other choices on offer
+  description: |
+    When a planning session ends, l5-plan asks the developer to approve the plan, and the screen it prints first is too long to read: the plan's opening paragraphs, every gap it leaves, where the file is and more, all above a one-line yes-or-no question. Once that is answered a second question asks whether to run the story now, and that one runs it if you just press Enter. So the developer answers two prompts, with opposite defaults, to say one thing. Running a story whose plan is still waiting for approval shows the same long screen and asks the same question.
+
+    This story puts one short screen and one numbered menu in place of both prompts. The screen shows the story's name and title, how many gaps the plan leaves, and, only where it applies, a warning that approving discards a mandate block nobody committed. The menu offers 1 read the full plan, 2 approve and exit, 3 approve and run, and 4 reject. Reading the plan shows the whole of it in the developer's pager, and when they leave the pager the screen and the menu come back, so reading never approves or rejects anything. Approve and run does what approving and then accepting the run offer does today. Approve and exit does what approving and then declining the offer does, and still prints the command that runs the story later. Reject does what rejecting does today. The same menu is used when a waiting plan is run, where approving already starts the run, so there it offers read, approve and run, and reject. A number means the same choice wherever the menu appears.
+
+    What stays as it is: approving is never the default, so an empty answer asks again and the end of input rejects. A session with no terminal is never asked and approves nothing. What an approval does is unchanged: stamping the mandate, the checks, committing, pushing, publishing and starting the run all happen as they do now. The planning interview and what a plan holds are also unchanged.
+
+    This story was planned from brief 506. The decisions the planning made, each with its reason. The menu is a numbered list the developer types a number into, not an arrow-key menu: with arrow keys Enter always picks the highlighted choice, so an empty answer could not ask again, and a typed answer is read the way the approval already reads one, so the arrow-key list l5-run shows when no story is named is not copied. The full plan opens through the standard library's pager (`pydoc.pager`: the developer's MANPAGER or PAGER, otherwise a pager it finds such as `less`), which prints the text whole where stdin or stdout is not a terminal, waits for the pager to exit, and leaves an interrupt pressed meanwhile to the pager; one line naming each plan's file is printed before it opens, so a pager that cannot start still leaves the developer a path to open. Each choice keeps its number wherever the menu is shown, and a choice a place does not offer is left out together with its number, so 3 always means approve and run and 2 never runs anything. An answer that names no choice on offer asks again rather than rejecting, because reject is now a choice of its own and a typo should not count as one. A session that wrote more than one plan is shown one screen naming each plan and one menu: read shows every plan, approve and exit approves them together and prints a run command for each, reject rejects them all, and approve and run is not offered, because there is no order to run them in, which is also why there is no run offer for several plans today. At l5-run, approving still approves every plan the planning worktree holds and runs the one named, as it does now. The rewritten run step in l5-plan also stops binding a local variable to the name of the `story_ids` module the script imports, which is the part of brief 304 that lands in code this story rewrites.
+
+    What changes. `orchestration/plan_approval.py` declares the menu once — its choices in order, each with the number that answers it and the words it is shown with — and each caller names the choices it offers. `show` becomes the short screen: for each plan its name and title, how many gaps it leaves, or that its gaps could not be read, and the never-committed-block warning where it applies; then the choices on offer and a prompt naming each number on offer, that an empty answer asks again and that the end of input rejects. A new full view holds each plan's text whole, from the reading made when the session ended, then where the plan is and whatever the caller adds about it, and after every plan the caller's placement lines; it opens through `pydoc.pager`. `approve` loops: the short screen and menu, an answer read, the full view on read and round again, and the choice returned otherwise. `orchestration/plan_mandate.py` replaces `approval_given` with the menu's reader under a new name and keeps its rules — with no terminal, no prompt and no read; the prompt printed before each read; an empty answer, or one naming no choice on offer, asked again; the end of input choosing nothing — and loses `APPROVALS`. `orchestration/plan_run_offer.py` loses `should_run` and keeps `can_prompt`, the launch and the printed command. In `scripts/l5-plan`, `report` offers approve and run only to a session that wrote one plan and hands the developer's choice to `offer`, which starts the run in the planning worktree on approve and run, and otherwise removes the worktree and local branch and prints each story's run command, asking nothing either way; `reject` is unchanged. `approve_waiting_plan` offers read, approve and run, and reject, and its key line and placement lines go to the full view. `story_coordinator.opening_paragraphs`, `OPENING_PARAGRAPHS_MAX` and `Plan.opening`, which only the long screen used, are removed; the gap count comes from `story_coordinator.gaps_left`, extended or given a companion beside it so that gaps that cannot be read are told apart from none. The statements made untrue are rewritten: the `gaps_left` and `mandate` descriptions in `schemas/story.schema.json`, the sentence in `schemas/planning-record.schema.json` saying a fallback is said on the approval screen before anything is asked, the gap sentence in `prompts/planner.md`, README.md's planning paragraph, its l5-plan row and the first step of how a story runs, the docstrings and comments of `scripts/l5-plan` and `scripts/l5-run`, the docstrings of `plan_approval`, `plan_mandate` and `plan_run_offer`, `read_reply`'s reference to `should_run` in `orchestration/workflow_selection.py`, the sentence in `orchestration/plan_validation.py` saying the approval display takes the gaps from their reader, and the comments and docstrings in `orchestration/story_coordinator.py` that name the run offer or the display of gaps. The tests the change breaks are adapted, the shared terminal fixture's replies among them; a new module holds what the adapted ones do not; and `.harness/docs/ARCHITECTURE.md` records the menu, the full view and what each choice does.
+
+    Consequence questions. A second implementation: the menu's reader replaces `approval_given` rather than standing beside it, the run offer's prompt and `should_run` go, and the screen stays one function both places print. The harness has one other menu, the arrow-key list `orchestration/story_picker.py` shows when l5-run names no story; this menu is numbered and read a line at a time, so it reuses the reading the approval already does and none of the picker's key handling. The pager is the standard library's, not one written here. In the validating machinery, the new tests reuse the shared terminal fixture `conftest.a_terminal_for_stdin`, the scripted stream `Replies` and the run-time approval module's fixtures (`a_target`, `leave_unapproved`, `run`, `state_of`), and `L5_PLAN`, `writes`, `artifact` and `remote_refs` from `tests/test_plan_commit.py`. Another path doing the same job: l5-run's approval of a waiting plan is the other place a plan is approved, and it moves with this change through the shared screen and reader; the workflow confirmation l5-plan asks before the session, where Enter accepts, is a different question and is unchanged. Looked for it in every source directory, `tests/`, `.harness/docs/ARCHITECTURE.md`, README.md, `plugin/`, `templates/`, `rules/` and `.github/`. The second time through: after reading, the short screen is shown whole again with the menu, the warning about a never-committed block included; a plan rejected at planning is offered again at l5-run with the same menu; and a plan approved at planning and then refused by the checks carries a stamped block nobody committed, which l5-run's short screen says approving discards. Whether the validation can fail: each rule of the menu is held against a reply sequence that would expose its opposite — read then the end of input leaves nothing stamped, read then approve approves, the approve-and-run number with several plans asks again and starts nothing, an empty answer then the end of input starts no run — and each assertion that something did not happen sits beside the same observation on a path where it does happen. A value absent, unwritable or unreadable: with no terminal there is no menu and nothing is approved, as now; with no MANPAGER or PAGER the standard library falls back to a pager it finds, or to printing; a pager that cannot start is reported by the shell, the line naming each file stays on screen and the menu comes back; output that is not a terminal gets the plan printed whole; an artifact that cannot be read as a story, or whose gaps cannot be read, gets a short screen that says so in place of a count, and the checks after approval refuse it as now; and the full view comes from the reading made when the session ended, so no artifact is read a second time. Statements made untrue: those listed under what changes, with the tests that hold them, `tests/test_planner_receives_the_standards.py` among them; looked for them in the same places as the other path.
+  workflow: story-workflow
+
+tasks:
+  - In `orchestration/plan_approval.py`, declare the menu once — its choices in order (read the full plan, approve and exit, approve and run, reject), each with the number that answers it and the words it is shown with — and let each caller name the choices it offers.
+  - Replace `show`'s long screen with the short one, for each plan its name and title, how many gaps it leaves (zero included) or that its gaps could not be read, and the never-committed-block warning where it applies; beneath them the choices on offer and a prompt naming each number on offer, that an empty answer asks again, and that the end of input rejects.
+  - Add the full view, each plan's text whole from the reading made when the session ended, then where the plan is and whatever the caller adds about it, and after every plan the caller's placement lines; open it through `pydoc.pager`, after one line naming each plan's file.
+  - Rewrite `approve` as a loop that shows the short screen and the menu, reads an answer, opens the full view on read and goes round again, and otherwise returns the choice, with the end of input read as reject.
+  - In `orchestration/plan_mandate.py`, replace `approval_given` with the menu's reader under a new name, keeping its rules (no prompt and no read without a terminal, the prompt printed before each read, an empty answer or one naming no choice on offer asked again, the end of input choosing nothing); remove `APPROVALS` and rewrite the module docstring.
+  - In `orchestration/plan_run_offer.py`, remove `should_run` and rewrite the module's and `can_prompt`'s docstrings, keeping the launch and the printed command.
+  - In `scripts/l5-plan`, have `report` offer approve and run only to a session that wrote one plan and hand the developer's choice to `offer`, which starts the run in the planning worktree on approve and run and otherwise removes the worktree and local branch and prints each story's run command, asking nothing either way; keep `reject` as it is; and rename the local variable in `offer` that rebinds the name of the `story_ids` module.
+  - In `approve_waiting_plan`, offer read, approve and run, and reject, put the key line and the placement lines in the full view, carry out the acts on approve and run exactly as a yes did, and keep the rejection as it is.
+  - Remove `story_coordinator.opening_paragraphs`, `OPENING_PARAGRAPHS_MAX` and `Plan.opening`, which only the long screen used, and take the gap count from `story_coordinator.gaps_left`, extended or given a companion beside it so that gaps that cannot be read are told apart from none.
+  - Rewrite the statements the change makes untrue, as the description lists them.
+  - Adapt the existing tests the change breaks, the shared terminal fixture's replies and the modules that drive or count the old question, the run offer or the long screen, composing every reply from the menu's declaration and keeping every behaviour they held that the change keeps.
+  - Write `tests/test_a_plan_is_approved_from_one_menu.py`, holding the acceptance criteria the adapted modules do not already hold.
+  - Record the menu, the full view and what each choice does in `.harness/docs/ARCHITECTURE.md`, in place of its account of the yes-or-no question, the gap lines and the run offer.
+
+acceptance_criteria:
+  - At the end of planning at a terminal, the screen above the menu shows for each plan only its name (its brief first, its story number in parentheses) and title, how many gaps it leaves with none included, and, where the plan carries a mandate block that was never committed, that approving discards it; it shows no paragraph of the description, no gap's text and no file path.
+  - With one plan, the menu at the end of planning offers exactly read the full plan, approve and exit, approve and run, and reject; each choice is answered by its number, and a number answers the same choice everywhere the menu is shown.
+  - The prompt names each number on offer, says that an empty answer asks again, and says that the end of input rejects.
+  - An empty or whitespace-only answer asks again and chooses nothing, and so does an answer that is not a number on offer; the end of input rejects without asking again; no answer but an approving number approves, and none starts a run.
+  - Choosing read shows the whole text of every plan on offer and then the short screen and the same menu again; reading stamps, commits, pushes and starts nothing, and the end of input after reading rejects.
+  - Where stdin and stdout are both terminals the full view opens in a pager and the menu comes back when the pager exits; where either is not a terminal the full view is printed whole; a line naming each plan's file is printed before it opens.
+  - Approve and run at the end of planning does what approving and then accepting the run offer did, the plan stamped, its brief key recorded, checked, its conferring record written, committed, pushed and published, and then the story's run started in the planning worktree on the developer's terminal, with nothing further asked.
+  - Approve and exit does what approving and then declining the offer did, the same acts carried out, the planning worktree and its local branch removed once the push has landed, and the command that runs each story later printed, by its brief where no other story records that key and by --story otherwise; no run starts and nothing further is asked.
+  - Reject does what rejecting did, nothing stamped, committed or pushed, the plans left where they are and a mandate block the session wrote left in place, and the lines saying where each plan is, the command that offers it for approval later and the command that removes it.
+  - A session that wrote more than one plan is shown one screen naming each plan and a menu offering read, approve and exit, and reject; read shows every plan, approve and exit approves them together and prints a run command for each, and the approve-and-run number asks again.
+  - When l5-run runs a story whose plan is waiting, it shows the same short screen and a menu offering read, approve and run, and reject; where the plan will be committed and pushed, the workflow it is checked against and the brief key it will carry are shown in the full view and not on the short screen; approve and run places, stamps, checks, commits, pushes and publishes the plan and starts the run exactly as yes did; reject changes nothing and exits non-zero as before; and the approve-and-exit number asks again.
+  - With no terminal neither l5-plan nor l5-run shows the menu or approves anything, and l5-run refuses a waiting plan as it does now.
+  - Where an artifact cannot be read as a story, or its gaps cannot be read, the short screen says so in place of a count, and the checks after approval refuse it as before with nothing committed.
+  - An interrupt at the menu exits with the interrupted status and changes nothing, as now.
+  - Nothing shipped (the source, schemas, prompts, README.md and the architecture document) describes the approval as a yes-or-no question, describes a separate offer to run the story after approval, or says the gaps are printed beneath the title; and the functions that served only the old exchange (`approval_given`, `should_run`, `opening_paragraphs`) are removed rather than left unused.
+  - No function in `scripts/l5-plan` binds a local variable to the name of a module the script imports.
+
+technical_plan:
+  implementation_steps:
+    - Declare the menu in plan_approval and replace approval_given with the menu's reader in plan_mandate, keeping its rules.
+    - Rewrite show as the short screen, add the full view and its opening through pydoc.pager, and rewrite approve as the loop.
+    - Extend or accompany story_coordinator.gaps_left so unreadable gaps are told apart from none, and remove the opening-paragraph reader and Plan.opening.
+    - Carry the choice through report and offer in scripts/l5-plan, removing the run offer's prompt, and rename offer's local that rebinds story_ids.
+    - Give approve_waiting_plan its menu, with its key and placement lines in the full view.
+    - Remove should_run and rewrite the statements the description lists as made untrue.
+    - Adapt the existing tests the change breaks, composing replies from the menu's declaration.
+  likely_file_changes:
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: The menu's declaration, the short screen, the full view and its pager, approve's loop, the l5-run menu in approve_waiting_plan, Plan without opening and with the text the full view shows, and the docstrings that describe the question.
+    - file: orchestration/plan_mandate.py
+      stage: implementer
+      reason: The menu's reader in place of approval_given, APPROVALS removed, and the module docstring and comments that describe the yes-or-no answer and the run offer's opposite default.
+    - file: orchestration/plan_run_offer.py
+      stage: implementer
+      reason: should_run removed; the module's and can_prompt's docstrings no longer describe reading the developer's reply.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: opening_paragraphs and OPENING_PARAGRAPHS_MAX removed; the gaps reader told unreadable gaps from none, with its docstring and the comment beside GAPS_LEFT; the comments in resolve_run_root, fetch_story_branch and run_story that name the run offer.
+    - file: orchestration/workflow_selection.py
+      stage: implementer
+      reason: read_reply's docstring names should_run's shape, which is removed; it states the shape itself.
+    - file: orchestration/plan_validation.py
+      stage: implementer
+      reason: gap_reason_problems' docstring says the approval display takes the gaps from their reader, which becomes the count alone.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: report and offer carry the menu's choice and lose the run offer's prompt; offer's local no longer rebinds story_ids; the header docstring, report's docstring and the comments that describe the question, the screen and the run offer.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Its docstring describes an offered plan shown the way planning shows it and put with the same yes-or-no question.
+    - file: schemas/story.schema.json
+      stage: implementer
+      reason: The gaps_left description's statements of where l5-plan and l5-run print each entry, and the mandate description's statement that only a typed y or yes approves.
+    - file: schemas/planning-record.schema.json
+      stage: implementer
+      reason: Its description says the fallback workflow and key are said on the approval screen before anything is asked; they are now said in the full view.
+    - file: prompts/planner.md
+      stage: implementer
+      reason: Its sentence that l5-plan prints each gaps_left entry beneath the story's id and title before approval.
+    - file: README.md
+      stage: implementer
+      reason: The planning paragraph, the l5-plan row of the commands table and the first step of how a story runs say l5-plan validates, commits, pushes and then offers to run the story.
+    - file: tests/conftest.py
+      stage: implementer
+      reason: The shared terminal fixture's default replies and the reply constants answer the approval question and then the run offer; they become one menu answer composed from the menu's declaration.
+      reverting_breaks_the_suite: Every module driving l5-plan through a terminal feeds the old yes and no replies, which the menu no longer accepts as choices, so reverting this leaves each approval unanswered until the end of input rejects it and those modules fail.
+    - file: tests/test_an_empty_answer_asks_the_approval_again.py
+      stage: implementer
+      reason: Drives approval_given, should_run and the question's wording directly and both places end to end; adapted to the menu's reader and prompt.
+      reverting_breaks_the_suite: approval_given and should_run are removed and the question's wording replaced deliberately in this story, so the module fails until adapted.
+    - file: tests/test_the_approval_is_observed.py
+      stage: implementer
+      reason: Drives approval_given and should_run and reads the approving answers off APPROVALS; adapted to the menu's reader and declaration.
+      reverting_breaks_the_suite: approval_given, should_run and APPROVALS are removed deliberately in this story, so the module fails until adapted.
+    - file: tests/test_the_approval_shows_the_gaps_a_plan_leaves.py
+      stage: implementer
+      reason: Holds each gap printed beneath its artifact's line before the question; adapted to the count on the short screen and the gaps in the full view.
+      reverting_breaks_the_suite: The gaps move from the screen into the full view deliberately in this story, so expectations of gap lines above the question fail until adapted.
+    - file: tests/test_plan_run_offer.py
+      stage: implementer
+      reason: Answers the run offer's Enter-runs-it prompt after approval; adapted to the menu's approve and run and approve and exit.
+      reverting_breaks_the_suite: The run offer's prompt and should_run are replaced by the menu deliberately in this story, so a reply answering that prompt fails until adapted.
+    - file: tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+      stage: implementer
+      reason: Reads the run-time question and the placement lines above it and answers y; adapted to l5-run's menu and its full view.
+      reverting_breaks_the_suite: l5-run's question and the placement lines above it are replaced by the menu and the full view deliberately in this story, so the module fails until adapted.
+    - file: tests/test_a_run_says_which_story_it_is.py
+      stage: implementer
+      reason: Counts the approval question and reads the run offer's prompt and skip line; adapted to the menu.
+      reverting_breaks_the_suite: The question and the run offer's prompt are replaced deliberately in this story, so the counts and lines it reads fail until adapted.
+    - file: tests/test_every_line_names_a_story_by_its_brief_first.py
+      stage: implementer
+      reason: Composes its replies from the approval and decline constants and calls show; adapted to one menu answer and the short screen.
+      reverting_breaks_the_suite: The reply constants and the screen change deliberately in this story, so its replies and the screen it reads fail until adapted.
+    - file: tests/test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py
+      stage: implementer
+      reason: Answers the approval with the old approving reply; adapted to the menu answer.
+      reverting_breaks_the_suite: The old approving reply is no longer a choice on the menu, so its plans are rejected at the end of input and the module fails until adapted.
+    - file: tests/test_a_planned_story_is_published_onto_its_item.py
+      stage: implementer
+      reason: Composes its replies from the approval and decline constants; adapted to one menu answer.
+      reverting_breaks_the_suite: The reply constants change deliberately in this story, so its replies no longer approve and the module fails until adapted.
+    - file: tests/test_a_brief_moves_to_planning_when_planning_starts.py
+      stage: implementer
+      reason: Composes its replies from the approval and decline constants; adapted to one menu answer.
+      reverting_breaks_the_suite: The reply constants change deliberately in this story, so its replies no longer approve and the module fails until adapted.
+    - file: tests/test_workflow_proposal.py
+      stage: implementer
+      reason: Composes its replies from the approval and decline constants after the workflow confirmation; adapted to one menu answer.
+      reverting_breaks_the_suite: The reply constants change deliberately in this story, so its replies no longer approve and the module fails until adapted.
+    - file: tests/test_a_waiting_plan_is_found_by_the_id_it_carries.py
+      stage: implementer
+      reason: Counts the planning question and answers it with the old replies; adapted to the menu's prompt and answers.
+      reverting_breaks_the_suite: The question and its replies change deliberately in this story, so the module fails until adapted.
+    - file: tests/test_planning_runs_on_its_own_worktree.py
+      stage: implementer
+      reason: Finds where the approval question is asked in l5-plan's output; adapted to the menu's prompt.
+      reverting_breaks_the_suite: The question is replaced by the menu's prompt deliberately in this story, so finding it fails until adapted.
+    - file: tests/test_plan_commit.py
+      stage: implementer
+      reason: Waits on the pty for the approval question and answers the approval and the run offer; adapted to the menu.
+      reverting_breaks_the_suite: The question and the run offer are replaced by the menu deliberately in this story, so the wait and the replies fail until adapted.
+    - file: tests/test_plan_time_validation.py
+      stage: implementer
+      reason: Compares l5-plan's whole output with an earlier report less the lines said since, among them the opening paragraphs and the path the long screen printed; adapted to the short screen and the menu.
+      reverting_breaks_the_suite: The opening paragraphs and the path leave the screen and the menu's lines arrive deliberately in this story, so the line counts it subtracts fail until adapted.
+    - file: tests/test_planner_receives_the_standards.py
+      stage: implementer
+      reason: Holds the planner prompt's sentence and the gaps_left description's sentence on where each gap entry is printed before approval; adapted to the rewritten statements.
+      reverting_breaks_the_suite: Both sentences are rewritten deliberately in this story, so the phrases it looks for are gone and the module fails until adapted.
+    - file: tests/test_a_plan_is_approved_from_one_menu.py
+      stage: tester
+      reason: New. Holds the acceptance criteria the adapted modules do not already hold, through the real l5-plan and l5-run against throwaway targets and the approval functions directly, reusing the existing fixtures.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: Only if the new module waits on a child process with a time limit, which that scan requires to be classified.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The plan_approval and plan_run_offer entries, the account of the run offer after the push, the table of what is removed after a push, the note on plans whose offer was declined, the mandate section on approval_given, conferred_at, the two-reply fixture, the screen and the gap lines, and the publish-before-the-offer paragraphs.
+
+scope:
+  modify:
+    - orchestration/plan_approval.py
+    - orchestration/plan_mandate.py
+    - orchestration/plan_run_offer.py
+    - orchestration/story_coordinator.py
+    - orchestration/workflow_selection.py
+    - orchestration/plan_validation.py
+    - scripts/l5-plan
+    - scripts/l5-run
+    - schemas/story.schema.json
+    - schemas/planning-record.schema.json
+    - prompts/planner.md
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - orchestration/story_picker.py (l5-run's arrow-key list for choosing a story when none is named; the approval menu borrows nothing from it, so its key handling and the stories it offers stay as they are)
+    - orchestration/plan_commit.py (what committing and pushing an approved plan does; this story changes how the approval is asked, not what follows it)
+    - orchestration/item_update.py (what publishing an approved plan onto its item does and says; the publish and its order are unchanged)
+    - orchestration/brief_key.py (how a story is named and how l5-run is given its arguments; the short screen and the printed commands keep using those compositions as they are)
+    - orchestration/run_status.py (what counts as a plan waiting for approval and how the status listing shows it; its "whose run offers it" means l5-run offering a waiting plan, which stays true)
+    - prompts/prose-layer.md (the rule that what a person approves is shown with its plain-English opening first; the full view shows the plan's own text first, so the rule stays true)
+    - prompts/assist.md (its statement of when a mandate is conferred, at the end of the interview or later when running the story offers the plan, stays true)
+    - prompts/inspector.md (its statement that the authority to do the work is conferred when the developer approves the plan stays true)
+    - plugin/skills/file-a-brief/SKILL.md (its statement of when a mandate is conferred stays true, and what the skill shows before filing a brief is not this approval)
+    - schemas/cross-run-history.schema.json (what the mandate log records about an approval that discarded a never-committed block; the short screen keeps the warning, so the record's meaning stays true)
+    - The planning interview and what a story artifact holds (how a plan is written and what it says are not part of how it is approved)
+
+verification_requirements:
+  - Each acceptance criterion about behaviour is held by an assertion that reaches no model and drives the real scripts/l5-plan or scripts/l5-run against a throwaway target, or the approval functions directly, through the existing fixtures the description names.
+  - Every reply a test feeds the menu is composed from the menu's declaration, and no test holds a choice's number or words to a typed copy.
+  - Each assertion that something did not happen (nothing stamped, no run started, nothing further asked, no description paragraph or gap text on the short screen) sits beside the same observation on a path where it does happen, so it is shown able to fail.
+  - Confirm from the diff that each statement the description lists as made untrue is rewritten, that approval_given, should_run and opening_paragraphs have no caller left, and that offer's local no longer rebinds story_ids; none of these is given a standing test.
+  - Confirm that each existing test adapted to the menu still asserts every behaviour it held that the change keeps (an empty answer asking again, the end of input rejecting, no terminal never asked, the run started in the planning worktree on the developer's terminal, the command printed for a later run, the never-committed-block warning, the interrupted status) and that none was weakened.
+
+constraints:
+  - What an approval does, and the order it happens in, is unchanged at both places, the mandate stamped, the brief key recorded, the plan-time checks, the conferring record, the branch, the commits, the push, the publish and the run started in the planning worktree.
+  - The workflow confirmation l5-plan asks before the session is unchanged.
+  - No default, flag or environment value approves; only an approving number typed at a terminal approves.
+  - The menu's choices and their words are declared once in orchestration/plan_approval.py, the rules for reading an answer stay in orchestration/plan_mandate.py, the scripts hold neither, and the screen stays one function both places print.
+  - The full view is composed from the one reading of each artifact the approval already makes.
+  - The change to orchestration/story_coordinator.py is limited to removing the opening-paragraph reader and its limit, the gaps reader with its declaration and their docstrings and comments, and the comments that name the run offer.
+  - The change to orchestration/plan_validation.py is limited to the sentence in gap_reason_problems' docstring about where the approval display takes the gaps from, and the change to schemas/planning-record.schema.json to the sentence saying a fallback is said on the approval screen.
+  - Standard library only; pydoc is part of it.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-20 17:51:36
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 506
+brief_label: #506

@@ -758,7 +758,8 @@ def test_only_the_plan_time_check_names_the_field_in_orchestration_code(
 
     copied = tmp_path / "orchestration"
     shutil.copytree(orchestration, copied,
-                    ignore=shutil.ignore_patterns("__pycache__"))
+                    ignore=shutil.ignore_patterns("__pycache__"),
+                    copy_function=story_coordinator.copy_with_current_access_time)
     in_code = copied / "harness_config.py"
     in_code.write_text(
         in_code.read_text(encoding="utf-8")
@@ -830,7 +831,8 @@ def test_no_workflow_and_no_rule_file_names_the_field(tmp_path: Path):
         HARNESS_ROOT / "tests")
 
     copied = tmp_path / "schemas"
-    shutil.copytree(schemas, copied)
+    shutil.copytree(schemas, copied,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     planted_path = copied / "changed-files.schema.json"
     planted = json.loads(planted_path.read_text(encoding="utf-8"))
     planted["properties"][FIELD] = {"type": "string"}

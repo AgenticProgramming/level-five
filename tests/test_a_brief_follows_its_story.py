@@ -151,7 +151,7 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
     ADDING,
     APPROVES,
     CONFIRMS,
-    DECLINES,
+    REJECTS,
     PLANNED_ID,
     plan_on_a_terminal,
     planned,
@@ -565,7 +565,7 @@ def test_a_session_given_request_text_commits_an_artifact_with_no_field(
     from_text = a_publishing_target(tmp_path, "from-text")
     status, output = plan_session(
         from_text, planning_harness, "--workflow", ADDING["name"],
-        "add a thing", reply=APPROVES + DECLINES)
+        "add a thing", reply=APPROVES)
     assert status == 0, output
 
     committed = committed_artifact(from_text.planning, PLANNED_ID)
@@ -585,7 +585,7 @@ def test_a_rejected_session_records_no_key_and_publishes_nothing(
     """The recording sits below the approval, so an artifact a developer
     rejected is left exactly as the session wrote it."""
     status, output = plan_session(publishing, planning_harness, "--brief", KEY,
-                                  reply=CONFIRMS + DECLINES)
+                                  reply=CONFIRMS + REJECTS)
     assert status != 0, output
 
     left = kept_worktree_in(output) / relative_artifact()
@@ -674,7 +674,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="brief-follows-workflow",
 )
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]

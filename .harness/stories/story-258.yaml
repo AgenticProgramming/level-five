@@ -1,0 +1,250 @@
+story:
+  id: story-258
+  title: l5-plan <key> plans from the brief the key names, as l5-run <key> runs its story, so planning a brief needs no --brief
+  description: |
+    To plan a filed brief today you have to type `l5-plan --brief 498`.
+    Typing `l5-plan 498` - the way `l5-run 498` runs a story - is accepted,
+    but it plans the literal text "498": the brief is never fetched, its
+    board item never moves to Planning, and the plan carries no link back to
+    the brief unless the planner happens to write one in by hand. On
+    2026-11-20 the briefs #493, #498, #309, #320 and #412 were planned that
+    way at once, and none of their items moved.
+
+    This story makes a one-word request a brief's key. `l5-plan 498` fetches
+    the brief and plans from it exactly as `--brief 498` does: the same
+    canonical key, the same move to Planning, the same link on the plan. A
+    request of more than one word is planned as text, as today, and is never
+    sent to the tracker. A one-word request that does not lead to a brief
+    that can be planned - the tracker holds nothing under it, cannot be
+    asked, or answers with something unusable - stops before anything is
+    reserved or started, saying why and how to give the request as text
+    instead. Small holes in the same argument handling are closed with it: a
+    word that looks like an option `l5-plan` does not have, such as `--help`
+    or a mistyped `--workflow`, stops with the usage instead of being planned
+    as text or sent to the tracker, and a blank request stops with the usage
+    instead of opening an empty session.
+
+    What stays as it is: how a brief is fetched and turned into the
+    planner's request, what the planning record holds, and the refusal when
+    a brief and request text are given together. `--brief` keeps working
+    exactly as it does, for scripts that use it and for a key with a space
+    in it.
+
+    This story was planned from the brief filed under 501.
+
+    Decisions made in planning, each put to the developer in the draft they
+    approved:
+    - Only a one-word request - one argument with no whitespace in it - is
+      asked of the tracker. A quoted sentence is a single argument too, and
+      this repository's tracker command does not answer "nothing filed" for
+      a sentence: asked about "Add a --dry-run flag to l5-run" and about
+      "refactor", `.harness/scripts/github.sh query` failed both times, exit
+      1 after about two seconds of retries, because `gh issue view` cannot
+      read either. Asking it about every single-argument request would
+      refuse every ordinary quoted request. Counting words is the one place
+      anything in the harness decides something from what an argument looks
+      like; a key that is asked is still sent exactly as typed and decided
+      nothing from, and `--brief` stays the way to name a key with
+      whitespace in it.
+    - A one-word request that names no brief stops; it is not planned as
+      text. The brief's wording would plan such a word as text. On this
+      tracker a word that is not an issue makes the command fail, which
+      stops under the brief's own rule, and the one "no brief here" answer
+      the command gives is for an issue that exists but records no brief -
+      one filed by hand - where planning its number as text is the defect
+      this story removes. Every request of more than one word is still
+      planned as text, as today.
+    - The unknown-option and blank-request refusals are folded in. Today
+      `l5-plan --help` asks a model to propose a workflow for the request
+      "--help" and then reserves an id and opens a planning session for it,
+      and `l5-plan --worklfow story-workflow 498` plans that whole line as
+      text - the same key-planned-as-text defect by another route.
+
+    What changes. In `scripts/l5-plan`'s `main`, the options loop at
+    223-242 is unchanged; after it, a first remaining argument beginning
+    with a dash, or remaining arguments holding no non-whitespace character,
+    exit with the usage; a request that is one argument with no whitespace
+    in it, given without `--brief`, becomes `brief_key`, so the existing
+    `if brief_key is not None` path does the fetch, the switch to the
+    canonical key, the render, the workflow decision through
+    `workflow_for_brief`, the planning record, `move_to_planning` and
+    `record_keys` exactly as for `--brief`; anything else is joined into
+    request text as at line 293. A one-word request whose fetch yields no
+    brief is refused through `refuse_fetch` - or a sibling of it - with
+    guidance that fits a request given without `--brief`: that a request of
+    more than one word is planned as text. The usage lines at 4-5 and the
+    docstring paragraph at 33-44 show the bare form, say `--brief` is still
+    accepted, and state the one-word rule and its refusals; the comment at
+    1291 stops saying the item is the one "--brief named". `README.md`'s
+    Planning paragraph (line 32), its `l5-plan` row (133) and its example
+    (145) show the bare form. `orchestration/plan_approval.py`'s `publish`
+    docstring ("whatever key --brief gave the session") and
+    `PlanningRecord`'s ("where --brief gave one"), and
+    `schemas/planning-record.schema.json`'s `brief_key` description ("the
+    brief --brief named"), say the key of the brief the session was planned
+    from, whichever form named it. `.harness/docs/ARCHITECTURE.md` gains a
+    section for the change and loses the sentences stating current
+    behaviour that make `--brief` the only route a key takes into planning,
+    the record, the move or the publish - among lines 105, 258, 1252, 2254,
+    2490, 2506, 2510, 3046, 3062, 3080, 3084, 3088, 3434 and 3821 - while
+    those recounting what an earlier story did stay as history.
+
+    The sweep. The rule changing is that a lone key typed after `l5-plan`
+    is planned as the brief it names rather than as text, so `--brief` is no
+    longer the only way. Searched the source directories, the architecture
+    document and `tests/` for every text that states or consumes it, and
+    beyond them `README.md`, `plugin/`, both copies of the tracker script,
+    `templates/config.yaml`, `.harness/config.yaml`, `.github/workflows/`
+    and the legacy `.harness/requests/`. What changes is above. What is left
+    alone stays correct and is listed under do_not_modify with why. The
+    existing tests of `--brief` are not left alone: they keep every
+    assertion, and a helper they own may be generalised, because the
+    fetch-refusal helper in `tests/test_plan_from_a_brief.py` types
+    `--brief` into its call and the new tests should drive the bare form
+    through it rather than through a copy.
+
+    Tests the change breaks: none. Every existing test that runs `l5-plan`
+    without `--brief` passes a request of more than one word, passes no
+    option but `--base`, `--workflow` and `--brief`, and never a blank
+    request. Searched every helper, fixture, request constant and direct
+    call that runs the script across `tests/`; no test calls its `main` with
+    a patched argument list.
+
+    The consequence questions.
+    A second implementation: a risk in the system and in the machinery that
+    validates it. In the script the bare form must go down the `--brief`
+    path itself rather than a parallel branch repeating the fetch, the
+    canonical-key switch, the render, the workflow decision, the record, the
+    move and the recording of the key. In the tests the new module must
+    build on the planning fixtures and fake filed-query and item-update
+    commands `tests/test_plan_from_a_brief.py`,
+    `tests/test_workflow_proposal.py`,
+    `tests/test_a_brief_moves_to_planning_when_planning_starts.py`,
+    `tests/test_a_planned_story_is_published_onto_its_item.py` and
+    `tests/test_a_fetched_brief_names_its_canonical_key_and_label.py`
+    already build, not on a second fake tracker. Both are constraints.
+    Another path doing the same job: `--brief` is that path, and reusing it
+    keeps the two in step by construction, which the tests establish by
+    comparing what each form did on the same target. `l5-run` and
+    `l5-status`, the other places a brief's key arrives, already take it
+    bare through `story_lookup`. The refusal for no terminal and no
+    `--workflow` now applies to text alone, since a one-word key with no
+    terminal takes the brief's workflow as `--brief` does, so the sentences
+    saying "no `--brief`" become "no brief".
+    Whether the validation can fail if the change is wrong: only if it
+    observes the effects - the fake command asked about the word, the record
+    holding the canonical key, the item command asked to move that key to
+    planning, the session handed the rendered brief, the approved artifact
+    carrying key and label - and only if each absence sits beside a control:
+    the multi-word request's unasked command beside the one-word request's
+    asked one, and a refusal's untouched tree beside a fetch that succeeds
+    and commits.
+    A value it depends on absent or unreadable: no filed-query command
+    configured, one that cannot be launched, exits non-zero, runs past its
+    bound or answers unreadably or outside the envelope, an answer with no
+    brief, and a brief failing its schema or naming a workflow nothing
+    defines each stop a one-word request before any id is reserved, worktree
+    made or session started, telling the developer at the terminal why in
+    the fetch's own words and how to give the request as text; a blank
+    request and an unknown option stop with the usage.
+    Written statements made untrue: those listed under what changes. Looked
+    for them in the places the sweep names, and in the two sibling plans in
+    flight that touch `README.md` and `orchestration/plan_approval.py` -
+    #468's and #320's stories, in other paragraphs and other functions.
+    Found nothing: whether it is still right the second time through.
+    Planning has no retry or resume; a plan rejected and approved later
+    through `l5-run` reads the planning record the bare form writes exactly
+    as it reads `--brief`'s, and planning one brief twice moves its item
+    twice, as `--brief` already does.
+  workflow: story-workflow
+
+tasks:
+  - In scripts/l5-plan's argument handling, take a request that is one argument with no whitespace in it, given without --brief, as a brief's key and plan it down the path --brief takes - the same fetch, switch to the canonical key, render, workflow decision, planning record, move to planning and recording of the key; plan a request of more than one word, as one argument or several, as text exactly as today, without asking the fetch.
+  - Refuse a one-word request whose fetch yields no brief that can be planned, whatever the fetch's reason, before anything is reserved, created, invoked or written, naming the word and the fetch's reason and saying how to give the request as text in terms that fit a request given without --brief; leave the --brief refusals as they are.
+  - Refuse with the usage, before anything is fetched, reserved, created, invoked or written, a first argument after l5-plan's options that begins with a dash and is none of them, and a request holding no non-whitespace character.
+  - Rewrite scripts/l5-plan's usage lines and its docstring's account of planning a brief so they show the brief planned by its bare key, say --brief is still accepted and names a key with whitespace in it, and state which requests are asked of the fetch and what each refusal does; correct the comment beside the publish call that names the item --brief named.
+  - Show the bare form in README.md's Planning paragraph, its l5-plan row of the commands table and its example.
+  - Correct orchestration/plan_approval.py's publish and PlanningRecord docstrings and schemas/planning-record.schema.json's brief_key description so they say the key of the brief the session was planned from, whichever form named it.
+  - Write the validation in a new module named for the behaviour, on the planning fixtures and fake commands the suite already has, generalising a helper they own where the new tests need one rather than copying it.
+  - Record the change in .harness/docs/ARCHITECTURE.md - a section for it, the one-word rule as the one decision anything makes from what an argument looks like and why, and corrections to the sentences stating current behaviour that make --brief the only route a key takes into planning, the planning record, the move to planning or the publish.
+
+acceptance_criteria:
+  - On a target whose filed-query command answers a brief that can be planned, l5-plan given that brief's key as its whole request reaches the outcome l5-plan --brief with the same key reaches on the same target - the command is asked about the key as typed; the session is handed the brief as brief_fetch renders it; the workflow is the brief's, confirmed at a terminal, taken without asking where there is none, and overridden by an explicit --workflow with both named; the planning record holds the canonical key and label the command answered; the brief's item is asked to move to planning under that canonical key with the reserved id before the session opens; and an approved artifact carries that canonical key and label.
+  - A request of more than one word - one quoted argument or several - is planned as text exactly as before - the filed-query command is not invoked, the session is handed the text, the planning record holds no brief key, and no move to planning is asked; with no terminal and no --workflow it is refused as before.
+  - A one-word request is refused, before any id is reserved, worktree created, selector or session invoked, or file written or committed, wherever the fetch yields no brief that can be planned - no filed-query command configured, a command that cannot be launched, exits non-zero, runs past its bound, answers with something that is not one JSON document or not the fetch envelope, answers no brief, or answers a brief that fails the brief schema or names a workflow nothing defines - and each refusal names the word and the fetch's reason, the ways worded apart from one another as the --brief refusals are, and says how to give the request as text.
+  - A first argument after l5-plan's options that begins with a dash and is none of them, and a request holding no non-whitespace character, are each refused with the usage before anything is fetched, reserved, created, invoked or written.
+  - l5-plan --brief behaves as it did in every respect, including its refusal beside request text and the wording of its fetch refusals, and every existing test of it passes with each of its assertions kept.
+  - scripts/l5-plan's usage lines and docstring and README.md show a brief planned by its bare key and say --brief is still accepted, and the docstring states which requests are asked of the fetch and what each refusal does.
+  - No statement of current behaviour in scripts/l5-plan, orchestration/plan_approval.py, schemas/planning-record.schema.json or .harness/docs/ARCHITECTURE.md says a key reaches the planning record, the move to planning, the artifact or the publish only through --brief; every statement elsewhere that a key is opaque or that nothing decides anything from a key's form stays true; and the architecture document states the one-word rule as the one decision anything in the harness makes from what an argument looks like, with the reason.
+
+technical_plan:
+  implementation_steps:
+    - In main, after the options loop - which is unchanged - exit with the usage where the first remaining argument begins with a dash or the remaining arguments hold no non-whitespace character; where brief_key is None and the remaining arguments are one argument with no whitespace in it, set brief_key to it, so the existing brief path from line 272 runs unchanged; otherwise join the arguments into request text as today. The refusal of a brief beside request text stays where it is, above this.
+    - Make the fetch refusal say, for a key given without --brief, that a request of more than one word is planned as text, keeping the --brief guidance as it is - one refusal function told how the key was given is enough; the reason line stays the fetch's own.
+    - Rewrite the usage lines and the docstring paragraph on planning a brief, and the comment beside plan_approval.publish's call; then README.md's paragraph, row and example; then the two plan_approval docstrings and the planning-record brief_key description.
+    - Write tests/test_a_one_word_request_plans_the_brief_it_names.py on the existing fixtures - briefed, asking, answering_command, refusing_targets and refusal_output from tests/test_plan_from_a_brief.py, build_planning, plan_on_a_terminal, plan_without_a_terminal and invocations from tests/test_workflow_proposal.py, the recording targets of tests/test_a_brief_moves_to_planning_when_planning_starts.py and tests/test_a_planned_story_is_published_onto_its_item.py, and the canonical-key command of tests/test_a_fetched_brief_names_its_canonical_key_and_label.py. The strongest single check plans the same target once with --brief and the key and once with the key alone and compares what the filed-query command was asked, what the planning record holds, what the item-update command was asked, what the session was handed and what the approved artifact carries. Generalise refusal_output to take the arguments it runs with rather than copying it, so every fetch failure is driven for the bare word too; the empty-key way belongs to the blank-request usage refusal rather than to the fetch.
+    - Write the architecture document's section and corrections last, from the change as made.
+  likely_file_changes:
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The argument handling, the one-word fetch refusal's guidance, the usage lines, the docstring's account of planning a brief, and the comment that names the item --brief named.
+    - file: README.md
+      stage: implementer
+      reason: The Planning paragraph, the l5-plan row of the commands table and the example show a brief planned by its bare key.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: The publish and PlanningRecord docstrings say the key of the brief the session was planned from rather than the key --brief gave.
+    - file: schemas/planning-record.schema.json
+      stage: implementer
+      reason: The brief_key description says where its key came from in terms true of either form; no field, type or requirement changes.
+    - file: tests/test_a_one_word_request_plans_the_brief_it_names.py
+      stage: tester
+      reason: New - a one-word key planned as --brief plans it, compared on one target; the multi-word control; every fetch failure for the bare word; the canonical-key switch; no terminal and an explicit --workflow; the unknown-option and blank-request usage refusals with nothing fetched.
+    - file: tests/test_plan_from_a_brief.py
+      stage: tester
+      reason: Its fetch-refusal helper generalised to take the arguments it runs with, where the new module drives the bare form through it; every assertion kept.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: A section for the bare form and the one-word rule, and corrections to the sentences stating current behaviour that make --brief the only route a key takes into planning.
+
+scope:
+  modify:
+    - scripts/l5-plan
+    - README.md
+    - orchestration/plan_approval.py
+    - schemas/planning-record.schema.json
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - orchestration/brief_fetch.py (how a brief is fetched and rendered must stay as it is - the question asked, the envelope, the brief's validation, the canonical key and label, the rendered request and every refusal reason - because the bare form asks the same fetch; and its statement that nothing in it decides anything from a key's form must stay true, so the one-word rule is not put there)
+    - orchestration/story_lookup.py, scripts/l5-run and scripts/l5-status (they already take a brief's key bare, and how each reads and resolves a key it is given must not change)
+    - templates/scripts/github.sh and .harness/scripts/github.sh (the fetch branch and the query contract stay as they are - every key l5-plan sends still arrives exactly as typed, and a word that names no issue is answered by a failure l5-plan refuses on - and the installed copy must stay identical to its template outside the constant assignments)
+    - templates/config.yaml and .harness/config.yaml (their mention of l5-plan --brief stays true because --brief keeps working, and nothing a target configures changes)
+    - schemas/fetched-brief.schema.json, schemas/harness-config.schema.json and schemas/story.schema.json (their statements that a key is sent and recorded exactly as given and that nothing decides anything from its form concern a key that is sent or recorded, which stays true, and no field is added to any of them)
+    - orchestration/brief_key.py and orchestration/item_update.py (a key they hold or send is still held and sent exactly as recorded, and their statements that nothing in them decides anything from a key's form must stay true)
+    - prompts/planner.md, prompts/assist.md and plugin/skills/file-a-brief/SKILL.md (they name planning through l5-plan's interview without saying how a brief is given, which stays true, and what the planner is told about a brief's key is the same whichever form named it)
+
+verification_requirements:
+  - Each acceptance criterion about behaviour is held by an assertion that reaches no model and drives the real scripts/l5-plan against a throwaway target, through the planning fixtures and the fake filed-query and item-update commands the suite already builds.
+  - Each new assertion of changed behaviour fails on the code at the story's base, and each asserted absence sits beside a control in which the same observation finds what it looks for - the one-word request's asked command beside the multi-word request's unasked one, and a refusal's untouched tree beside a fetch that succeeds and commits.
+  - No test holds a declared value to a typed copy - option names, the usage text, configuration keys and status tokens are read from where they are declared or supplied by the test's own fixture.
+  - The usage lines, docstrings, schema description, README passages and architecture sections are judged by reading the diff; no test is written for their wording.
+  - The suite is judged from the coordinator's recorded suite run and clean-clone check.
+
+constraints:
+  - The bare form goes down the --brief path itself - one fetch call site, one switch to the canonical key, one render, one workflow decision, one planning record, one move to planning and one recording of the key - and adds no second copy of any of them.
+  - How a brief is fetched and rendered - the question, the envelope, the brief's validation, the canonical key and label and the rendered request - is unchanged, and so are the planning record's fields and what each holds.
+  - The refusal of a brief and request text given together is unchanged in behaviour and in wording.
+  - The rule deciding which requests are asked of the fetch lives in l5-plan's argument handling; no module whose documentation says it decides nothing from a key's form gains it, and a key that is asked is sent exactly as typed.
+  - Every refusal of a one-word request, and each usage refusal, happens where the --brief fetch refusal happens today - above the base check, the id reservation, the worktree, the workflow decision, the template render and the stories directory snapshot - so a refused invocation has claimed, created, invoked and written nothing.
+  - Existing tests of --brief keep every assertion they make; a helper they own may be generalised so the new tests drive the bare form through it rather than through a copy.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-20 12:07:29
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 501
+brief_label: #501

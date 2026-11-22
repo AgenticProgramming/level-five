@@ -109,7 +109,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="single-story-reader-workflow",
 )
 
@@ -319,7 +318,9 @@ def test_the_read_is_written_above_the_run_directory_and_the_checkout():
     """
     source = Path(story_coordinator.__file__).read_text(encoding="utf-8")
     call = source.index("reading = read_story(")
-    assert call < source.index("run_dir.mkdir(")
+    # Since story-256 the run directory is made through the helper that names
+    # it when the directory cannot be made.
+    assert call < source.index("_make_directory(run_dir)")
     # The act that stands the run on its branch, which since story-117 is
     # creating the run's worktree rather than checking the branch out in the
     # invoked tree. The call in run_story, not the helper's definition above

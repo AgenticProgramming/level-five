@@ -12,7 +12,8 @@ implementation:
     branch carrying no plan. The list offers the first group and none of the
     second, each named the way a person is shown a story, with its state. A
     run still recorded as running is left out too, beside a stopped run the
-    list offers, since nothing local tells it from a run still going.
+    list offers, since the list reads no run lock and so cannot tell a run
+    whose process died from one still going.
 
   * **choosing.** The keys are typed into a real pty before the list reads
     them, as `tests/conftest.py`'s `a_terminal_for_stdin` types its replies,
@@ -378,8 +379,10 @@ def the_status_a_run_records_while_it_runs() -> str:
 
 
 def test_a_run_still_recorded_as_running_is_not_offered(repository, monkeypatch):
-    """Nothing local tells a run that crashed while running from one still
-    going, so the list does not offer it, beside a stopped run it does offer.
+    """The list reads no run lock, so it cannot tell a run whose process died
+    while running from one still going — only the run lock a run holds can,
+    and telling the two apart in the list is other work — so the list does
+    not offer it, beside a stopped run it does offer.
 
     What controls the absence: the listing names the running story, under the
     status it records, so the list had it to leave out; and the same check,

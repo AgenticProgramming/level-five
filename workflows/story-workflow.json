@@ -66,7 +66,7 @@
       "may_not_run_suite": true,
       "max_self_routes": 1,
       "max_execution_cost_usd": 10,
-      "max_execution_cost_usd_reason": "Per invocation across 23 runs, story-040 through story-062: n=34, p50 $1.30, p90 $2.07, max $3.10. The tightest distribution of the four and the tightest ceiling, at better than three times the worst ever seen. Re-examined on 2026-09-28 over stories 206 through 213, 2026-09-24 to 2026-09-28, when the implementer's ceiling was raised and every stage gained a declared effort, and deliberately left where it is: the documenter's whole-story spend in that window peaked at $4.50 across three invocations, and story-209 set this stage to high, which is at or below what it inherited before -- so its exposure fell rather than rose. Nothing reads this key; it records the judgement where a reader of the definition meets the number.",
+      "max_execution_cost_usd_reason": "Per invocation across 23 runs, story-040 through story-062: n=34, p50 $1.30, p90 $2.07, max $3.10. The tightest distribution of the four and the tightest ceiling, $10, at better than three times the worst ever seen. Re-examined on 2026-09-28 over stories 206 through 213, 2026-09-24 to 2026-09-28, when the implementer's ceiling was raised and every stage gained a declared effort, and deliberately left where it is: the documenter's whole-story spend in that window peaked at $4.50 across three invocations, and story-209 set this stage to high, which is at or below what it inherited before -- so its exposure fell rather than rose. Nothing reads this key; it records the judgement where a reader of the definition meets the number.",
       "effort": "high",
       "effort_reason": "high. The narrowest scope of any stage in this workflow -- confined to the configured architecture documents, writing prose and never behaviour, with no test asserting anything about what it produces -- and about 6% of a run's cost. Its mistakes are cheap and are corrected by a correction pass rather than by a retry, so it is the one stage here that is not bought up. Nothing reads this key; it records the judgement where a reader of the definition meets the value.",
       "claim_support": {
@@ -130,8 +130,5 @@
         }
       }
     }
-  ],
-  "escalation_rules": {
-    "max_retries_exceeded": { "action": "escalate" }
-  }
+  ]
 }

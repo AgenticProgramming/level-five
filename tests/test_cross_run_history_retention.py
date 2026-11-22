@@ -101,14 +101,12 @@ WORKFLOW = conftest.build_workflow(
         name=conftest.VERIFYING_STAGE,
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result"}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="cross-run-history-retention-workflow",
 )
 WRITING, VERIFYING = [stage["name"] for stage in WORKFLOW["stages"]]
 
 FIXTURE_RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/",
                       HISTORY_DIR.rstrip("/") + "/"],
 }
@@ -618,7 +616,8 @@ def test_a_run_that_reports_nothing_leaves_the_log_and_report_a_run_leaves_today
           for log in DECLARATIONS}),
     ):
         target = tmp_path / name / "sample-target"
-        shutil.copytree(target_template, target, symlinks=True)
+        shutil.copytree(target_template, target, symlinks=True,
+                        copy_function=story_coordinator.copy_with_current_access_time)
         prepared(target, retention=retention, lines=lines)
         assert run(target, harness_root)[0] == 0
         logs[name] = events_of(target)

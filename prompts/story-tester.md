@@ -219,6 +219,9 @@ Testing standards:
 Retry guidance:
 {{retry_guidance}}
 
+Resume record:
+{{resume_record}}
+
 Self-route result — present only when this stage is running again in place
 after failing mechanically. The coordinator wrote it, not an agent: no
 verifier has judged this work, and it says what was missing or stale:

@@ -119,7 +119,6 @@ PLACEHOLDER = re.compile(r"\{\{[a-z_]+\}\}")
 
 RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 
@@ -173,7 +172,6 @@ def runnable_workflow(name: str, writing: str, validating: str, prefix: str,
             name=conftest.VERIFYING_STAGE,
             outputs=(conftest.VERIFICATION_RESULT,),
             schemas={conftest.VERIFICATION_RESULT: "verification-result"}),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=name,
         applies_when=applies_when,
     )
@@ -1074,7 +1072,7 @@ CONFIRMS = b"\n"
 #: are decided rather than as second literals here, and a test that gets as far
 #: as either question writes them in the order the script asks.
 APPROVES = conftest.APPROVES.encode()
-DECLINES = conftest.DECLINES.encode()
+REJECTS = conftest.REJECTS.encode()
 
 
 def plan_on_a_terminal(planning: Planning, harness: Path, *args: str,
@@ -1296,7 +1294,7 @@ def test_a_confirmed_session_commits_the_artifact_naming_that_workflow(
     which is what follows a successful commit."""
     head = planning.head()
     status, output = plan_on_a_terminal(
-        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES + DECLINES,
+        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES,
         L5_STUB_SELECTION=answer(ADDING["name"]),
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 
@@ -1655,7 +1653,7 @@ def test_an_unnamed_plan_reaches_a_proposal_by_the_route_production_uses(
     """
     head = planning.head()
     status, output = plan_on_a_terminal(
-        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES + DECLINES,
+        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES,
         L5_STUB_SELECTION=answer(ADDING["name"]),
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 

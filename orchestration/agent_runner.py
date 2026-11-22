@@ -356,6 +356,58 @@ def guard_settings(
     )
 
 
+
+#: How long an agent asked to stop is given before it is killed. It bounds a
+#: wait for a process that has been told to exit, not how long a turn may take.
+STOP_GRACE_SECONDS = 10
+
+
+#: The attribute marking an OSError that names a write the harness could not
+#: make. The run log's failures carry it, and so does every failure the story
+#: coordinator composes for its own writes, so the coordinator's stop can say a
+#: write failed exactly where one did and name any other operating-system
+#: error in words that claim no write.
+WRITE_FAILURE_MARK = "_l5_names_its_write"
+
+
+def _failed_log_write(log_path: Path, error: OSError) -> OSError:
+    """An OSError naming the run log, where a failed write names nothing."""
+    words = error.strerror or str(error) or type(error).__name__
+    failure = OSError(f"could not append to the run log {log_path}: {words}")
+    failure.errno = error.errno
+    setattr(failure, WRITE_FAILURE_MARK, True)
+    return failure
+
+
+def _write_log(log, log_path: Path, text: str) -> None:
+    """Append to the run log, naming it where the write fails."""
+    try:
+        log.write(text)
+    except OSError as error:
+        raise _failed_log_write(log_path, error) from error
+
+
+def _close_log(log, log_path: Path) -> None:
+    """Close the run log, naming it where the last of it cannot be written."""
+    try:
+        log.close()
+    except OSError as error:
+        raise _failed_log_write(log_path, error) from error
+
+
+def _stop_and_wait(proc: subprocess.Popen) -> None:
+    """Stop the agent's process and wait for it, killing it if it lingers."""
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=STOP_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+    except OSError:
+        proc.wait()
+
 def run_agent(
     prompt: str,
     *,
@@ -454,7 +506,11 @@ def run_agent(
     if settings:
         cmd += ["--settings", settings]
 
-    log_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log = open(log_path, "a", encoding="utf-8")
+    except OSError as error:
+        raise _failed_log_write(log_path, error) from error
     result_text = ""
     cost_usd: float | None = None
     capacity: CapacityStop | None = None
@@ -465,8 +521,9 @@ def run_agent(
     # from where the refused message carries none of its own.
     ending: dict | None = None
     rejection: dict | None = None
-    with open(log_path, "a", encoding="utf-8") as log:
-        log.write(f"\n===== stage: {stage} =====\n")
+    proc: subprocess.Popen | None = None
+    try:
+        _write_log(log, log_path, f"\n===== stage: {stage} =====\n")
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -478,14 +535,20 @@ def run_agent(
 
         def feed() -> None:
             assert proc.stdin is not None
-            proc.stdin.write(prompt)
-            proc.stdin.close()
+            try:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+            except OSError:
+                # The agent stopped reading before the prompt was all written:
+                # the process is being stopped, or has died, and its exit
+                # status is what says so.
+                pass
 
         writer = threading.Thread(target=feed)
         writer.start()
         assert proc.stdout is not None
         for line in proc.stdout:
-            log.write(line)
+            _write_log(log, log_path, line)
             try:
                 event = json.loads(line)
             except json.JSONDecodeError:
@@ -516,6 +579,19 @@ def run_agent(
                 login = login_stop(event, ending)
         writer.join()
         code = proc.wait()
+        _close_log(log, log_path)
+    except BaseException:
+        # Handling the turn failed — most often the run log could not be
+        # written. The agent's process is stopped and waited for before the
+        # failure goes on, so nothing the run records about the stop is
+        # recorded while an agent is still working in the tree.
+        if proc is not None:
+            _stop_and_wait(proc)
+        try:
+            log.close()
+        except OSError:
+            pass
+        raise
 
     return AgentResult(
         ok=(code == 0),

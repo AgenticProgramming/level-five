@@ -576,7 +576,6 @@ DEFAULT_BRANCH = "main"
 
 RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 
@@ -672,7 +671,6 @@ def build_workflow(name: str, *, restricted: bool) -> dict:
                 "stage": conftest.StageRef(0),
                 "when": "the behaviour the story asked for is missing"}},
             **declaration),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=name,
     )
 

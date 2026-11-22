@@ -10,9 +10,11 @@ the same path a named story takes; Escape leaves with nothing run.
 enumeration of what is in flight, rebuilt on every invocation, narrowed to the
 states `l5-run` acts on: waiting for approval, approved and not yet run, and a
 run that stopped or paused, with a run folder or without one. The run statuses
-are the coordinator's own `CONTINUED_RUN_STATUSES`, the declaration its
-clean-tree check reads, and the other states are `run_status`'s own labels, so
-nothing here spells a state a second time.
+are the coordinator's own `CONTINUED_RUN_STATUSES`, the statuses a developer
+runs again to continue, and the other states are `run_status`'s own labels, so
+nothing here spells a state a second time. A run recorded as running is not
+offered: the list reads no run lock, so it cannot tell a run still going from
+one whose process died.
 
 **The terminal is put back as it was on every exit.** The list reads keys one
 at a time in cbreak mode — interrupts still reach the process — and restores

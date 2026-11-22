@@ -1874,6 +1874,18 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "shipped assertions use, so every absence it asserts of the shipped "
         "tree is controlled by the same check against a constructed tree with "
         "the violation planted in it",
+    "test_a_resumed_stage_is_told_why_it_is_running_again.py":
+        "every run it drives goes through workflows the sibling modules build, "
+        "against harness roots and targets under tmp_path, because the stages, "
+        "the verdicts and the records a resume writes are inputs to the resume "
+        "mechanism; the key the assembled context carries the resume record "
+        "under is found the same way, under a workflow and a harness root the "
+        "module builds. What it resolves live is its subject and nothing else: "
+        "the prompt each shipped workflow names for one of its stages, found "
+        "through the definitions under workflows/ rather than named, because "
+        "the claim is that every stage prompt this repository ships carries "
+        "the resume record's placeholder exactly once. A fixture prompt would "
+        "only say back what the module had written into it",
     "test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py":
         "what it resolves live is what its criteria are about and nothing "
         "else: prompts/story-verifier.md and prompts/refactor-verifier.md — "
@@ -2040,19 +2052,6 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "schemas/fetched-brief.schema.json is registered in "
         "schemas/manifest.json under the name the fetch loads it by, which is "
         "a claim about what this repository ships and about nothing else",
-    "test_capacity_pause.py":
-        "the workflow its runs execute is built and the pause bound those "
-        "targets configure is its own, because what a capacity classification "
-        "does to a run is a mechanism. What it resolves live is the subject of "
-        "the story's own criteria: that max_pause_wait_seconds is declared in "
-        "schemas/harness-config.schema.json and set to the same value in both "
-        ".harness/config.yaml and templates/config.yaml, that this bound "
-        "appears as a duration nowhere under orchestration/ or hooks/, that "
-        "the execution-history schema declares the capacity-paused kind, that "
-        "orchestration/run_status.py names no status of its own, and that "
-        "scripts/l5-run's docstring names both statuses that resume — every "
-        "one of which is a claim about what this repository ships and about "
-        "nothing else",
     "test_clean_clone_check.py":
         "its workflow reads were converted by story-048; what remains is the "
         "schema this repository ships for the clean-clone record and the retry "

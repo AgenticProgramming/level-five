@@ -25,6 +25,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import harness_config  # noqa: E402
+import plan_approval  # noqa: E402
 import plan_mandate  # noqa: E402
 import story_coordinator  # noqa: E402
 import worktrees  # noqa: E402
@@ -682,21 +683,38 @@ def _committed(repo: Path, relative: str) -> bool:
 #: older one is not this constant's business.
 MANDATE_ERA_STORY = "story-088"
 
-#: What a pre-loaded reply says when the only question it may be asked is
-#: whether to run the story that was just committed. Anything that is not an
-#: empty line declines, which is the answer a headless invocation was already
-#: getting before a terminal was needed here.
-DECLINES = "no\n"
+def menu_answer(choice) -> str:
+    """The line that answers the approval menu with `choice`.
 
-#: What a pre-loaded reply says to the approval question l5-plan asks before it
-#: stamps anything. It is spelled as plan_mandate spells it rather than as a
-#: second literal, so a change to what answers that question yes reaches every
-#: module driving the script through a terminal.
-APPROVES = f"{plan_mandate.APPROVALS[0]}\n"
+    Composed from the menu's own declaration — the number the choice is
+    answered by — rather than typed, so a change to which number answers a
+    choice reaches every module that drives a script through a terminal.
+    """
+    return f"{choice.number}\n"
+
+
+#: What a pre-loaded reply says to the approval menu l5-plan offers at the end
+#: of planning, where approving and exiting is what lets a run reach a commit
+#: and push without starting a run of the story it committed.
+APPROVES = menu_answer(plan_approval.APPROVE_AND_EXIT)
+
+#: The answer that approves and starts the run — at the end of planning, and
+#: the only approving answer l5-run's menu for a waiting plan offers.
+APPROVES_AND_RUNS = menu_answer(plan_approval.APPROVE_AND_RUN)
+
+#: The answer that rejects the plan, at either place.
+REJECTS = menu_answer(plan_approval.REJECT)
+
+#: The answer that opens the full plan, after which the menu is offered again.
+READS = menu_answer(plan_approval.READ)
+
+#: What a pty delivers to a reader when Ctrl-D is typed at the start of a line:
+#: a read that returns nothing, which is the end of input.
+END_OF_INPUT = "\x04"
 
 
 @contextlib.contextmanager
-def a_terminal_for_stdin(reply: str = APPROVES + DECLINES):
+def a_terminal_for_stdin(reply: str = APPROVES):
     """A pty to hand a child as stdin, with the replies already waiting in it.
 
     l5-plan stamps a mandate only where stdin is a terminal, because a terminal
@@ -706,22 +724,23 @@ def a_terminal_for_stdin(reply: str = APPROVES + DECLINES):
     one, or the artifact is refused for the block nobody conferred and the
     module's own subject is never reached.
 
-    There are two replies rather than one because the script asks two
-    questions, and they are answered in the order it asks them: approval first,
-    which is what lets the run reach a commit at all, and then the offer to run
-    the story that was committed, which is declined so a module about
-    committing does not start a run. A single reply would land on the approval
-    question and reject it, so every such module would stop short of its own
-    subject.
+    There is one reply because the script asks one thing: the approval menu,
+    answered by default with approve and exit, which is what lets the run
+    reach a commit at all without starting a run of the story it committed —
+    a module about committing should not start a run.
 
     They are written before the child starts because a question nothing answers
-    is a test that hangs rather than one that fails. Nothing else about the
+    is a test that hangs rather than one that fails, and the end of input is
+    written after them for the same reason: the menu asks again on an answer
+    naming no choice on offer, so a reply that does not settle it meets the
+    end of input — which rejects — rather than a read that never returns. A
+    reply that settles the menu never reaches it. Nothing else about the
     invocation changes: stdout and stderr stay the caller's, so a module that
     captures them still captures them.
     """
     master, slave = pty.openpty()
     try:
-        os.write(master, reply.encode())
+        os.write(master, reply.encode() + END_OF_INPUT.encode())
         yield slave
     finally:
         os.close(slave)
@@ -933,9 +952,15 @@ def target_root(tmp_path: Path, target_template: Path) -> Path:
     A copy of the session template rather than a fresh build, so the per-test
     path spawns no process; `symlinks=True` carries `.git` faithfully, and the
     copy holds the same files and the same single commit the build wrote.
+    Each file is copied by the coordinator's own copy, which keeps the
+    template's content, permission bits and modification times, as the copy it
+    replaced did, and gives each file the moment of copying as its access
+    time, so nothing a test finds in its target looks unused to the cleaner
+    `set_modification_time` below describes.
     """
     root = tmp_path / "sample-target"
-    shutil.copytree(target_template, root, symlinks=True)
+    shutil.copytree(target_template, root, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return root
 
 
@@ -956,6 +981,50 @@ def commit_setup(root: Path, message: str = "setup for this test") -> None:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", message],
                    cwd=root, check=True)
+
+
+def set_modification_time(path: Path, when: float | None = None, *,
+                          ns: int | None = None) -> Path:
+    """Set a file's modification time and leave its access time where it is.
+
+    The one way a test in this suite makes a file look old, or newer than it
+    was: `when` in seconds since the epoch, or `ns` in nanoseconds, exactly one
+    of them, as `os.utime` takes its two forms. A time in seconds is rounded
+    down to the nanosecond, as `os.utime` rounds one, so a file set here has
+    the modification time it would have had if both its times had been set to
+    `when`. The modification time is the one every age and every freshness
+    signature is read from, so it is the only time a test needs to move.
+
+    The access time is left alone because the suite builds its repositories
+    in the temporary folder, which macOS empties once a day of every file
+    whose creation time and access time are both more than three days old.
+    Setting a past moment moves a file's creation time back with it on APFS,
+    and reading a file stamped that way does not refresh its access time, so a
+    file whose access time was set into the past as well looks abandoned from
+    the moment it is written, and can be deleted between the moment a test
+    writes it and the moment the test reads it. Two plans were lost that way
+    on 20 November 2026, in the middle of a suite run.
+    `tests/test_no_test_makes_a_file_look_unused.py` holds every module under
+    `tests/` to this route.
+
+    A time that cannot be set raises `OSError` naming the path, rather than
+    leave the file with times the test did not ask for. Returns the path, so a
+    caller can set it and use it in one expression.
+    """
+    if (when is None) == (ns is None):
+        raise TypeError("set_modification_time takes a time in seconds or in "
+                        "nanoseconds, and exactly one of them")
+    if ns is None:
+        whole, fraction = divmod(when, 1)
+        ns = int(whole) * 1_000_000_000 + int(fraction * 1_000_000_000)
+    path = Path(path)
+    try:
+        os.utime(path, ns=(path.stat().st_atime_ns, ns))
+    except OSError as error:
+        raise OSError(
+            f"Could not set the modification time of {path}: {error}"
+        ) from error
+    return path
 
 
 #: The branch name `story_coordinator.base_branch` falls back to when a
@@ -1069,6 +1138,67 @@ def _run_roots_are_held_for_one_test():
     _HELD_RUN_ROOTS.clear()
     yield
     _HELD_RUN_ROOTS.clear()
+
+
+# --------------------------------------------------------------------------
+# No test starts a real inhibitor of idle sleep
+#
+# `l5-run` and `l5-inspect` hold the machine from idle sleep while they work,
+# through `caffeinate` on macOS and `systemd-inhibit` on Linux, each found on
+# PATH. A test driving either command — through its `main`, or as a process
+# that inherits this one's environment — would otherwise start the real one
+# and depend on the power management of the machine it runs on. So every test
+# finds a stand-in for each first on its PATH, holding nothing: the one for
+# `caffeinate` ends when the process it was told to wait for does, and the one
+# for `systemd-inhibit` runs the command it was handed, which ends when the
+# harness process does. A test of the hold itself starts it through the seams
+# `keep_awake.held_awake` takes, as `tests/test_a_long_command_keeps_the_machine_awake.py`
+# does, and meets neither.
+# --------------------------------------------------------------------------
+
+#: Each program a long command holds the machine awake through, and the
+#: stand-in every test finds in its place.
+INHIBITOR_STAND_INS = {
+    "caffeinate": """\
+#!/bin/sh
+# Stands in for caffeinate: holds nothing, and ends when the process named
+# after -w does.
+pid=""
+while [ $# -gt 0 ]; do
+    if [ "$1" = "-w" ]; then pid="$2"; fi
+    shift
+done
+[ -n "$pid" ] || exit 0
+while kill -0 "$pid" 2>/dev/null; do sleep 1; done
+""",
+    "systemd-inhibit": """\
+#!/bin/sh
+# Stands in for systemd-inhibit: holds nothing, and runs the command it was
+# handed after its own options.
+while [ $# -gt 0 ]; do
+    case "$1" in --*) shift ;; *) break ;; esac
+done
+[ $# -gt 0 ] || exit 0
+exec "$@"
+""",
+}
+
+
+@pytest.fixture(scope="session")
+def inhibitor_stand_ins(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The directory holding the stand-ins, written once per session."""
+    directory = tmp_path_factory.mktemp("inhibitor-stand-ins")
+    for name, script in INHIBITOR_STAND_INS.items():
+        (directory / name).write_text(script, encoding="utf-8")
+        (directory / name).chmod(0o755)
+    return directory
+
+
+@pytest.fixture(autouse=True)
+def _no_real_inhibitor_of_idle_sleep(inhibitor_stand_ins: Path, monkeypatch):
+    """Put the stand-ins first on this test's PATH, and only for this test."""
+    monkeypatch.setenv(
+        "PATH", f"{inhibitor_stand_ins}{os.pathsep}{os.environ.get('PATH', '')}")
 
 
 def _stands_on(tree: Path, branch: str) -> bool:
@@ -1817,8 +1947,7 @@ BUILT_APPLIES_WHEN = (
 
 
 def build_workflow(*stages: dict, name: str = "built-workflow",
-                   applies_when: str = BUILT_APPLIES_WHEN,
-                   escalation_rules: dict | None = None) -> dict:
+                   applies_when: str = BUILT_APPLIES_WHEN) -> dict:
     """A workflow definition assembled from what the caller asked for.
 
     Reads nothing. Every stage the caller did not describe is absent, every
@@ -1853,8 +1982,6 @@ def build_workflow(*stages: dict, name: str = "built-workflow",
     definition: dict = {"name": name, "stages": built}
     if applies_when is not None:
         definition["applies_when"] = applies_when
-    if escalation_rules is not None:
-        definition["escalation_rules"] = _substitute_refs(escalation_rules, names)
     return definition
 
 
@@ -1965,12 +2092,15 @@ def materialize_workflow(workflow: dict, root: Path, *,
     # and `resolve()` follows a symlink straight back to this repository --
     # which would load the shipped workflow and undo the whole point of
     # building one. A caller driving a run through an entry point asks for the
-    # directories it needs; every other caller pays nothing.
+    # directories it needs; every other caller pays nothing. Copied by the
+    # coordinator's copy, so a file from a checkout days old does not reach
+    # the temporary folder carrying an access time that looks unused there.
     for name in copy:
         destination = root / name
         if not destination.exists():
             shutil.copytree(shipped_root / name, destination,
-                            ignore=shutil.ignore_patterns("__pycache__"))
+                            ignore=shutil.ignore_patterns("__pycache__"),
+                            copy_function=story_coordinator.copy_with_current_access_time)
     return root
 
 

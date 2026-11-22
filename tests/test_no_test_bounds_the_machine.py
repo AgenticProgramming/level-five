@@ -422,6 +422,16 @@ CLASSIFICATION = {
     # through the helper.
     "test_a_brief_follows_its_story.py": ONLY_STOPS_A_HANG,
     "test_a_failed_board_read_is_tried_again.py": ONLY_STOPS_A_HANG,
+    # A child process holding a lock, told to end by closing its input or
+    # killed, and waited for under a limit that only stops one that never ends:
+    # a holder told to end, or killed, ends at once on a machine of any speed.
+    # That the holder holds the lock before anything is asked of it is read
+    # off the line it prints, which is waited for without a limit.
+    "test_a_story_is_not_run_twice_at_once.py": ONLY_STOPS_A_HANG,
+    # The one command run for real, the part of the Linux hold that waits for
+    # the harness process, waited for under a limit that only stops one that
+    # never ends, once the process it waits for has been killed.
+    "test_a_long_command_keeps_the_machine_awake.py": ONLY_STOPS_A_HANG,
     "test_a_kind_missing_from_the_list_is_tried_as_an_old_name.py":
         ONLY_STOPS_A_HANG,
     "test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py":

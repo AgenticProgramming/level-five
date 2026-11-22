@@ -45,6 +45,24 @@ assertion fails when the behaviour is violated:
     placeholder is left unresolved" sits beside the template it was rendered
     from, which does carry them.
 
+story-255 lets the judgement name the stage a resume should enter once the
+blocker it describes is cleared, in a field of its own beside it. The routing
+half of that is driven here against the same probe workflow, and its absences
+carry their controls too:
+
+  * "nothing is recorded" for a verdict naming no stage, and for one naming a
+    stage the workflow does not define, sits beside the same run naming a
+    stage it does define, whose state records it and whose events.log says so;
+  * "the reason is the verifier's text verbatim" for a verdict naming no
+    stage, or a defined one, sits beside the run naming an undefined one, whose
+    reason gains a clause naming it as ignored;
+  * "no paragraph naming either field states its shape" is the shape check
+    above widened to the new field, beside a paragraph naming only the new
+    field with a shape planted in it, which the widened check reports;
+  * "each verifier prompt asks for the stage wherever it asks for the
+    judgement" sits beside the same prompt with that paragraph taken out,
+    which the same reading reports.
+
 Nothing here invokes a model: every run goes through the fake agent runner,
 under the guard that turns the one call that would reach one into a failure.
 """
@@ -60,6 +78,9 @@ import harness_config
 import schema_validator
 import story_coordinator
 from conftest import load_mutant
+from test_a_routed_finding_is_repaired_unless_the_verdict_says_why import (
+    shipped_prompt_texts,
+)
 from test_retry_routing import (COORDINATOR_PATH, OMITTED, PASS, PLACEHOLDER,
                                 STORY_ID, Runner, attempt_dirs, build_target,
                                 escalation_of, events, failing, history_of,
@@ -77,6 +98,10 @@ PROBE_WORKFLOW = "unfinishable-verdict"
 #: The field, named because it is what the story adds. Its shape is asserted
 #: against the schema rather than restated.
 FIELD = "unfinishable_by_retry"
+
+#: The field story-255 adds beside it, read off the coordinator's own name for
+#: it rather than written a second time here.
+STAGE_FIELD = story_coordinator.RESUME_STAGE_FIELD
 
 #: The verifier's judgement, written the way the prompt asks for it and
 #: carrying a mark nothing else in a run directory could produce. The mark is
@@ -98,6 +123,11 @@ def unfinishable(judgement: str = JUDGEMENT, *, target=OMITTED,
     verdict["status"] = status
     verdict[FIELD] = judgement
     return verdict
+
+
+def naming(verdict: dict, stage: str) -> dict:
+    """The same verdict naming `stage` as where a resume should enter."""
+    return {**verdict, STAGE_FIELD: stage}
 
 
 # --------------------------------------------------------------------------
@@ -144,6 +174,16 @@ class Fixture:
 
     def unknown_category(self) -> str:
         return "not-a-" + "-or-".join(self.categories)
+
+    def resume_stage(self) -> str:
+        """A stage the definition defines and the verification is not, so a
+        resume entering it is told apart from one entering where the run
+        stopped."""
+        return next(name for name in self.stage_names
+                    if name != self.verifier["name"])
+
+    def undefined_stage(self) -> str:
+        return "not-a-stage-" + "-or-".join(self.stage_names)
 
 
 @pytest.fixture
@@ -443,6 +483,112 @@ def test_the_contradiction_reason_differs_from_both_ordinary_reasons(fixture):
 
 
 # --------------------------------------------------------------------------
+# 4a. The stage a resume should enter, named beside the judgement
+# --------------------------------------------------------------------------
+
+
+def messages_of(target: Path) -> list[str]:
+    """Every message the run's history carries, in order — the events.log
+    lines, read through the history they are two renderings of."""
+    return [entry["message"] for entry in history_of(target)]
+
+
+def said_only_in(subject: Path, control: Path, stage: str) -> list[str]:
+    """The messages naming `stage` that the subject run wrote and the control
+    run, differing from it in one thing, did not."""
+    others = {message for message in messages_of(control) if stage in message}
+    return [message for message in messages_of(subject)
+            if stage in message and message not in others]
+
+
+def test_a_named_stage_the_workflow_defines_is_recorded_and_said(fixture):
+    """The judgement naming a stage the probe workflow defines: the state
+    records it, the events.log says so in a line of its own, and the reason is
+    still the verifier's text verbatim.
+
+    The control is the same verdict without the field, which records nothing
+    and writes no such line — so the record and the line are the field's
+    doing, and "nothing recorded" below is a reading that can see a record."""
+    named = fixture.resume_stage()
+    subject, _, subject_code = run(fixture, "stage-named",
+                                   [naming(unfinishable(), named)])
+    control, _, control_code = run(fixture, "stage-absent", [unfinishable()])
+
+    assert (subject_code, control_code) == (2, 2)
+    assert state_of(subject)["recorded_resume_stage"] == named
+    assert state_of(control)["recorded_resume_stage"] == ""          # control
+    (line,) = said_only_in(subject, control, named)
+    assert "resume" in line
+    for root in (subject, control):
+        assert story_coordinator.escalation_reason(run_dir_of(root)) == JUDGEMENT
+        assert state_of(root)["retry_count"] == 0
+
+
+def test_a_named_stage_the_workflow_does_not_define_is_ignored_in_the_reason(
+    fixture,
+):
+    """A name the probe workflow does not define is recorded nowhere, and the
+    escalation's reason carries the verifier's text with a clause naming the
+    stage as ignored — so a developer reads why the resume will enter where
+    the run stopped.
+
+    The control is the defined name in the same verdict, which is recorded
+    and leaves the reason the verifier's text — so the empty record here is
+    the undefined name's doing, and the clause is not one every named stage
+    gets."""
+    undefined = fixture.undefined_stage()
+    assert undefined not in fixture.stage_names
+    ignored, _, ignored_code = run(fixture, "stage-undefined",
+                                   [naming(unfinishable(), undefined)])
+    defined, _, defined_code = run(fixture, "stage-defined",
+                                   [naming(unfinishable(),
+                                           fixture.resume_stage())])
+
+    assert (ignored_code, defined_code) == (2, 2)
+    assert state_of(ignored)["recorded_resume_stage"] == ""
+    assert state_of(defined)["recorded_resume_stage"] != ""          # control
+    reason = story_coordinator.escalation_reason(run_dir_of(ignored))
+    assert reason.startswith(JUDGEMENT)
+    assert reason != JUDGEMENT
+    clause = reason[len(JUDGEMENT):]
+    assert undefined in clause
+    assert "ignored" in clause
+    assert escalation_of(ignored)["retry_reason"] == reason
+    assert story_coordinator.escalation_reason(run_dir_of(defined)) == JUDGEMENT
+
+
+def test_the_stage_is_read_where_the_verdict_also_recommends_a_retry(fixture):
+    """The contradictory verdict still escalates naming the contradiction, and
+    the stage beside it is read on the same terms: a defined one recorded with
+    the reason left as the contradiction names it, an undefined one recorded
+    nowhere and named as ignored after it. Each run is the other's control."""
+    category = fixture.categories[0]
+    both = unfinishable(target=category, retry=True)
+    defined, _, defined_code = run(
+        fixture, "contradiction-defined",
+        [naming(both, fixture.resume_stage()), PASS])
+    undefined, _, undefined_code = run(
+        fixture, "contradiction-undefined",
+        [naming(both, fixture.undefined_stage()), PASS])
+    plain, _, _ = run(fixture, "contradiction-plain", [both, PASS])
+
+    assert (defined_code, undefined_code) == (2, 2)
+    assert state_of(defined)["recorded_resume_stage"] == fixture.resume_stage()
+    assert state_of(undefined)["recorded_resume_stage"] == ""
+    contradiction = story_coordinator.escalation_reason(run_dir_of(plain))
+    assert "contradict" in contradiction.lower() and MARK in contradiction
+    assert story_coordinator.escalation_reason(run_dir_of(defined)) \
+        == contradiction
+    ignored = story_coordinator.escalation_reason(run_dir_of(undefined))
+    assert ignored.startswith(contradiction)
+    assert fixture.undefined_stage() in ignored[len(contradiction):]
+    assert "ignored" in ignored[len(contradiction):]
+    for root in (defined, undefined):
+        assert routed_retries(root) == []
+        assert state_of(root)["retry_count"] == 0
+
+
+# --------------------------------------------------------------------------
 # 5. A verdict without the field routes exactly as it did
 # --------------------------------------------------------------------------
 
@@ -539,10 +685,12 @@ def prose_of(rendered: str, harness_root: Path) -> str:
 
 
 def shape_statements(prose: str) -> list[str]:
-    """Every statement of the field's shape the prose makes for itself."""
+    """Every statement of either field's shape the prose makes for itself: the
+    judgement's, and since story-255 the stage named beside it."""
     return [
         statement
-        for paragraph in prose.split("\n\n") if FIELD in paragraph
+        for paragraph in prose.split("\n\n")
+        if FIELD in paragraph or STAGE_FIELD in paragraph
         for statement in SHAPE_STATEMENTS if statement in paragraph.lower()
     ]
 
@@ -594,6 +742,66 @@ def test_the_shape_check_reports_a_shape_written_into_the_prose(
     assert shape_statements(planted) != []
     assert set(shape_statements(planted)) <= set(SHAPE_STATEMENTS)
 
+    # The widening's own control: a paragraph naming only the stage field,
+    # with a shape stated in it, is reported — so the check reads paragraphs
+    # the judgement's name is absent from.
+    alone = prose + f"\n\n{STAGE_FIELD} is an optional string.\n"
+    assert FIELD not in alone.split("\n\n")[-1]
+    assert shape_statements(alone) != []
+
+
+def test_neither_verifier_template_states_either_fields_shape():
+    """Both shipped verifier prompts, read as the templates they are: no
+    paragraph naming the judgement or the stage beside it states a shape —
+    the schema injected into the same prompt carries it. The control is the
+    test above, whose planted shapes the same check reports; and each template
+    is shown to name both fields, so the emptiness is about paragraphs that
+    exist."""
+    texts = shipped_prompt_texts()
+    assert len(texts) > 1, texts
+    for name, text in texts.items():
+        assert FIELD in text and STAGE_FIELD in text, name
+        assert shape_statements(text) == [], name
+
+
+#: What the paragraph asking for the stage must say, as phrases rather than
+#: sentences: that it names where a resume enters once the blocker is
+#: cleared, and that it is not a statement about which stage is at fault.
+STAGE_PARAGRAPH_SAYS = ("resume", "blocker", "cleared", "at fault")
+
+
+def stage_paragraph_problems(text: str) -> list[str]:
+    """What a verifier prompt fails to say about the stage, where it asks for
+    the judgement: no paragraph naming the stage field, or such a paragraph
+    lacking a phrase above. Read with the template's line breaks folded."""
+    if FIELD not in text:
+        return []
+    paragraphs = [" ".join(paragraph.split())
+                  for paragraph in text.split("\n\n")
+                  if STAGE_FIELD in paragraph]
+    if not paragraphs:
+        return [f"no paragraph names {STAGE_FIELD}"]
+    return [phrase for phrase in STAGE_PARAGRAPH_SAYS
+            if not any(phrase in paragraph for paragraph in paragraphs)]
+
+
+def test_each_verifier_prompt_asks_for_the_stage_wherever_it_asks_for_the_judgement():
+    """Both shipped verifier prompts ask for the judgement, and each asks, in
+    a paragraph naming the stage field, for where the work resumes once the
+    blocker is cleared, saying that is not which stage is at fault.
+
+    The control is the same prompt with every paragraph naming the stage
+    field taken out: the same reading reports it, so the empty answer is
+    about the paragraph being there."""
+    texts = shipped_prompt_texts()
+    assert len(texts) > 1, texts
+    for name, text in texts.items():
+        assert FIELD in text, name
+        assert stage_paragraph_problems(text) == [], name
+        without = "\n\n".join(paragraph for paragraph in text.split("\n\n")
+                              if STAGE_FIELD not in paragraph)
+        assert stage_paragraph_problems(without) != [], name          # control
+
 
 def test_the_rendered_verifier_prompt_resolves_every_placeholder(shipped_run):
     rendered, _ = shipped_run
@@ -637,3 +845,19 @@ def test_the_validator_this_repository_ships_accepts_it_and_rejects_a_wrong_one(
                                      schema) != []
     incomplete = {key: value for key, value in PASS.items() if key != "status"}
     assert schema_validator.validate(incomplete, schema) != []
+
+
+def test_the_schema_declares_the_stage_beside_it_optional_and_enforced():
+    """The stage named beside the judgement is declared, described, never
+    required, and enforced: a verdict naming one validates, and one naming a
+    stage in a value of another shape is rejected — the control that the
+    acceptance is the declaration's rather than a schema accepting anything."""
+    schema = schema_validator.load_schema("verification-result")
+    declaration = schema["properties"][STAGE_FIELD]
+
+    assert STAGE_FIELD not in schema["required"]
+    assert declaration["description"].strip()
+    assert schema_validator.validate(naming(unfinishable(), "a-stage"),
+                                     schema) == []
+    assert schema_validator.validate(naming(unfinishable(), ["a-stage"]),
+                                     schema) != []

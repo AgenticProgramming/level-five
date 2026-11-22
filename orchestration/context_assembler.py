@@ -320,9 +320,48 @@ def _exception_lines(exceptions: object) -> str | None:
     )
 
 
+def _iteration_number(path: Path) -> int:
+    """The number an iteration file is named for, or -1 for one named otherwise."""
+    _, _, number = path.stem.rpartition("-")
+    return int(number) if number.isdigit() else -1
+
+
+def _latest_iteration(directory: Path) -> Path | None:
+    """The highest-numbered verification iteration under one directory.
+
+    Chosen by the number in the name rather than by the name itself, because
+    one entry can pass ten verifications and a name sort puts iteration-10
+    before iteration-2.
+    """
+    iterations = [
+        path for path in (directory / "verification").glob("iteration-*.json")
+        if _iteration_number(path) >= 0
+    ]
+    if not iterations:
+        return None
+    return max(iterations, key=_iteration_number)
+
+
 def latest_verifier_finding(run_dir: Path) -> str | None:
-    iterations = sorted((run_dir / "verification").glob("iteration-*.json"))
-    return _read(iterations[-1]) if iterations else None
+    """The most recent verdict a stage of this run is shown.
+
+    The highest-numbered iteration of the entry now running. Before that
+    entry's first verdict, the latest verdict of the most recent earlier
+    entry, read through the existing entry layout, so a resumed entry's stages
+    see what the earlier stretch last judged rather than nothing.
+    """
+    latest = _latest_iteration(run_dir)
+    if latest is not None:
+        return _read(latest)
+    # Imported here rather than at module scope, because the inspection module
+    # reaches the coordinator, which imports this module.
+    from story_inspection import entry_directories
+
+    for directory in entry_directories(run_dir):
+        earlier = _latest_iteration(directory)
+        if earlier is not None:
+            return _read(earlier)
+    return None
 
 
 def build_context(
@@ -345,6 +384,7 @@ def build_context(
     suite_run_result: str | None = None,
     revert_check_result: str | None = None,
     inspection_findings: str | None = None,
+    resume_record: str | None = None,
     stage: str | None = None,
 ) -> dict[str, str | None]:
     doc_paths = config.get("architecture_docs", [])
@@ -423,6 +463,15 @@ def build_context(
         # stage it is rendered into triages it on the terms it already triages
         # findings on.
         "inspection_findings": inspection_findings,
+        # The record a resume wrote for the stage it re-entered: that this is
+        # a resume, why the earlier entry stopped, where its artifacts are,
+        # where the run re-entered, and what carries on. The coordinator
+        # composes and writes it, keyed by the entry, and reads it back off the
+        # file to pass in here — the write-then-read-back the pass records use
+        # — only while the run is still in the stage the resume entered.
+        # Optional and keyword-only, so a call that omits it renders exactly
+        # what it rendered before.
+        "resume_record": resume_record,
         # A self-routed stage has no agent-authored guidance behind it — the
         # stage failed mechanically and no verifier saw the work — so the
         # coordinator's own statement of why it is running again is passed in
