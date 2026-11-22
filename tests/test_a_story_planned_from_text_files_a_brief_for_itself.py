@@ -178,7 +178,6 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
     CONFIG as TARGET_CONFIG,
     CONFIGURED,
     CONFIRMS,
-    DECLINES,
     PRESERVING,
     TARGET_LOGS_DIR,
     TESTS_DIR,
@@ -255,7 +254,7 @@ FIRST_LINES = ("A developer typed this request at the command line, and the",
                "planner wrote it up as a story.")
 SECOND = "The second paragraph says why the work is wanted."
 OPENING = (" ".join(FIRST_LINES), SECOND)
-assert len(OPENING) <= story_coordinator.OPENING_PARAGRAPHS_MAX, (
+assert len(OPENING) <= own_brief.OPENING_PARAGRAPHS_MAX, (
     "the description is longer than an opening, so a brief opening with all "
     "of it would not be opening with the plain-English opening alone")
 
@@ -479,10 +478,10 @@ def questions_put(target: Target) -> list[dict]:
 
 
 def plan_from_text(target: Target, harness: Path, *, text_for=None,
-                   reply: bytes = APPROVES + DECLINES) -> tuple[int, str, str]:
+                   reply: bytes = APPROVES) -> tuple[int, str, str]:
     """One session given typed text, writing its plan under the id it reserved.
 
-    The default replies approve the plan and decline the offer to run it.
+    The default reply approves the plan and exits without running it.
     """
     planning = target.planning
     story_id = next_reserved_id(planning)
@@ -775,7 +774,7 @@ def test_a_session_planned_from_a_brief_files_nothing_beside_one_given_text_that
     story_id = next_reserved_id(briefed.planning)
     status, output = plan_on_a_terminal(
         briefed.planning, planning_harness, "--brief", KEY,
-        reply=CONFIRMS + APPROVES + DECLINES,
+        reply=CONFIRMS + APPROVES,
         L5_STUB_WRITE=writes((briefed.relative(story_id),
                               planned_from_text(story_id))))
     assert status == 0, output
@@ -1036,7 +1035,7 @@ def test_a_key_that_cannot_be_recorded_is_one_line_and_leaves_the_plan_as_it_was
 def l5_run_approving(target: Target, story_id: str, harness: Path):
     """`l5-run` from a terminal, approving the waiting plan and then stopping
     at a stage no workflow defines, so the run goes no further."""
-    return run_l5_run(target.planning, story_id, conftest.APPROVES,
+    return run_l5_run(target.planning, story_id, conftest.APPROVES_AND_RUNS,
                       script=harness / "scripts" / "l5-run")
 
 
@@ -1083,12 +1082,14 @@ SAYS_APPROVING_FILES_ITS_BRIEF = re.compile(
 
 
 def screen_l5_run_shows(target: Target, story_id: str, harness: Path) -> str:
-    """What `l5-run` prints before asking whether to approve the waiting plan.
-    The developer rejects, so nothing after the question runs."""
-    shown = run_l5_run(target.planning, story_id, REJECTS,
+    """What `l5-run` prints about the waiting plan before the developer
+    answers: the short screen, then the full plan reading opens, where the key
+    line is, then the menu again. The developer reads and then rejects, so
+    nothing after the second question runs."""
+    shown = run_l5_run(target.planning, story_id, conftest.READS + REJECTS,
                        script=harness / "scripts" / "l5-run")
-    assert shown.stdout.count(RUN_QUESTION) == 1, shown.stdout + shown.stderr
-    return shown.stdout[:shown.stdout.index(RUN_QUESTION)]
+    assert shown.stdout.count(RUN_QUESTION) == 2, shown.stdout + shown.stderr
+    return shown.stdout[:shown.stdout.rindex(RUN_QUESTION)]
 
 
 #: The plans the run-time screen is shown for: the target each is planned on,
@@ -1111,8 +1112,9 @@ SCREENED = {
 def test_the_run_time_screen_says_approving_files_the_storys_brief_where_it_will(
         case, tmp_path, planning_harness):
     """A plan carrying the block and no key, on a target configuring a sync
-    command, is shown — before the question — that approving files a brief
-    for the story on the tracker and records its key on the plan. The same
+    command, is shown — in the full plan reading opens, before it is
+    answered — that approving files a brief for the story on the tracker and
+    records its key on the plan. The same
     drive over a plan already carrying a key, over a plan carrying no block on
     a target that files, or on a target configuring no sync command, finds no
     such line: the case that files is the control that the reading finds the

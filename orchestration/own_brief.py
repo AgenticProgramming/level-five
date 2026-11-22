@@ -52,6 +52,7 @@ each other without a cycle; `plan_validation` imports it for the block check.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -113,6 +114,41 @@ def files_anything(config: dict) -> bool:
     return bool(config.get(SYNC_COMMAND_KEY))
 
 
+#: How many of a description's paragraphs are its plain-English opening.
+OPENING_PARAGRAPHS_MAX = 3
+
+
+def opening_paragraphs(story: dict | None) -> list[str]:
+    """A description's opening paragraphs, each on one line, from a parse.
+
+    The brief a story files for itself opens with the plan's plain-English
+    opening, which it takes from the one reading of the artifact `compose` is
+    handed. The description is split on blank lines and at most the first
+    three non-empty paragraphs are returned, each whole — nothing is cut — with
+    its whitespace runs collapsed so it reads as one line. Until story-262 this
+    lived in `story_coordinator` for the approval screen, which no longer shows
+    the opening; the brief is now its only reader.
+
+    Read defensively: an absent parse, a parse carrying no story mapping, and
+    a description that is not a string all answer with an empty list, and the
+    fault is the validation's to report.
+    """
+    if not isinstance(story, dict):
+        return []
+    inner = story.get("story")
+    if not isinstance(inner, dict):
+        return []
+    description = inner.get("description")
+    if not isinstance(description, str):
+        return []
+    paragraphs = [
+        " ".join(block.split()) for block in re.split(r"\n\s*\n", description)
+    ]
+    return [paragraph for paragraph in paragraphs if paragraph][
+        :OPENING_PARAGRAPHS_MAX
+    ]
+
+
 def compose(story: dict | None, config: dict) -> tuple[dict | None, str]:
     """The brief a parsed plan files for itself, or the reason there is none.
 
@@ -132,7 +168,7 @@ def compose(story: dict | None, config: dict) -> tuple[dict | None, str]:
     inner = inner if isinstance(inner, dict) else {}
     story_id = inner.get("id") if isinstance(inner.get("id"), str) else ""
     title = inner.get("title") if isinstance(inner.get("title"), str) else ""
-    opening = "\n\n".join(story_coordinator.opening_paragraphs(story))
+    opening = "\n\n".join(opening_paragraphs(story))
     filed_for = (
         f"Filed by the harness for {story_id}, the story planned from typed "
         f"request text that this brief follows; the story's artifact in the "
