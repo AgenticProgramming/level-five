@@ -199,6 +199,8 @@ from conftest import (
 
 import test_the_assist_agent_files_a_brief as filing
 
+import brief_filing
+import brief_key
 import context_assembler
 import filed_query
 import harness_config
@@ -272,6 +274,29 @@ STANDARDS = {
     ),
 }
 
+#: A kind coined here, which no list the harness ships declares, and the list
+#: a target below names for itself: the harness's own kinds and this one. A
+#: prompt shown this kind was shown the target's list rather than the
+#: harness's. Where the target keeps it is a path of this module's own.
+A_KIND_ONLY_THE_TARGET_FILES = {
+    schema_validator.ENTRY_NAME: "zzz-a-kind-only-this-target-files",
+    schema_validator.ENTRY_DEFINITION: (
+        "work this fixture target sorts its briefs by, which no list the "
+        "harness ships declares."),
+    schema_validator.ENTRY_DEFECT: False,
+}
+KINDS_REL = ".harness/zzz-the-kinds-this-target-files-under.json"
+
+
+def kinds_text() -> str:
+    shipped = json.loads(schema_validator.vocabulary_file(
+        schema_validator.BRIEF_CATEGORIES_VOCABULARY, REPO_ROOT)
+        .read_text(encoding="utf-8"))
+    entries = schema_validator.VOCABULARY_ENTRIES
+    return json.dumps({**shipped, entries: [
+        *shipped[entries], A_KIND_ONLY_THE_TARGET_FILES]}, indent=2) + "\n"
+
+
 #: The instruction the process list used to carry, and no longer does.
 STANDARDS_DIRECTORY_INSTRUCTION = ".harness/standards/"
 
@@ -331,10 +356,13 @@ def missing_standards(rendered: str, standards: dict[str, str]) -> set[str]:
 
 
 def build_target(root: Path, standards: dict[str, str] | None,
-                 source_dirs: tuple[str, ...] = ()) -> Path:
+                 source_dirs: tuple[str, ...] = (), *,
+                 kinds: str | None = None) -> Path:
     """A target repository l5-plan can plan in, declaring the given standards
-    or — with None — no standards directory at all, and declaring the given
-    source directories or — left empty — no `source_dirs` key at all.
+    or — with None — no standards directory at all, declaring the given
+    source directories or — left empty — no `source_dirs` key at all, and
+    naming `kinds` as its own list of the kinds a brief is filed under or —
+    with None — naming none.
 
     A repository, because since story-117 planning happens in a worktree cut
     from the base. tests_dir is what the create restriction resolves to, so
@@ -344,6 +372,9 @@ def build_target(root: Path, standards: dict[str, str] | None,
     config = f"workflow: {PLANNED_WORKFLOW}\ntests_dir: tests/\n"
     if source_dirs:
         config += "source_dirs:\n" + "".join(f"  - {d}\n" for d in source_dirs)
+    if kinds is not None:
+        (root / KINDS_REL).write_text(kinds, encoding="utf-8")
+        config += f"{harness_config.BRIEF_CATEGORIES_FILE_KEY}: {KINDS_REL}\n"
     (root / ".harness" / "config.yaml").write_text(config, encoding="utf-8")
     if standards is not None:
         directory = root / ".harness" / "standards"
@@ -443,6 +474,86 @@ def test_the_verbatim_check_reports_a_render_with_the_placeholder_removed(
     assert stripped != planner_template()
     rendered = context_assembler.render(stripped, context)
     assert missing_standards(rendered, STANDARDS) == set(STANDARDS)
+
+
+# --------------------------------------------------------------------------
+# The planner is shown the brief shape and the target's own kinds
+# --------------------------------------------------------------------------
+
+
+def schema_context_for(root: Path) -> dict:
+    """The schema context l5-plan builds for `root`: the harness's schemas and
+    the kinds read from the list the target's configuration names."""
+    return context_assembler.schema_context(
+        REPO_ROOT, harness_config.brief_categories_file(
+            root, harness_config.load_config(root), REPO_ROOT))
+
+
+def _is_a_schema_titled(text: str | None, title: str) -> bool:
+    try:
+        document = json.loads(text or "")
+    except ValueError:
+        return False
+    return isinstance(document, dict) and document.get("title") == title
+
+
+def the_brief_shape_in(context: dict) -> tuple[str, str]:
+    """The placeholder a schema context carries the brief shape under, and the
+    shape's text: the one entry whose document is the schema brief filing
+    holds a brief to, found by that schema's own title, so neither is typed
+    here."""
+    title = schema_validator.load_schema(brief_filing.BRIEF_SCHEMA, REPO_ROOT)["title"]
+    found = [(key, text) for key, text in context.items()
+             if _is_a_schema_titled(text, title)]
+    assert len(found) == 1, sorted(context)
+    return found[0]
+
+
+def test_the_planner_l5_plan_renders_carries_the_brief_shape_and_the_targets_kinds(
+    plan_capture, tmp_path
+):
+    """A session given request text writes the story's own_brief block by the
+    shape a brief must satisfy and the kinds this target files briefs under,
+    so the prompt l5-plan hands the planner carries both exactly as the
+    schema context supplies them — the target naming its own list, the kind
+    only that list declares is among those it is shown."""
+    root = build_target(tmp_path / "t", STANDARDS, kinds=kinds_text())
+    context = schema_context_for(root)
+    _, shape = the_brief_shape_in(context)
+    kinds = context[context_assembler.BRIEF_CATEGORIES_KEY]
+
+    prompt = captured_prompt(plan_capture, root)
+
+    assert shape in prompt
+    assert kinds in prompt
+    assert A_KIND_ONLY_THE_TARGET_FILES[schema_validator.ENTRY_DEFINITION] in kinds
+
+
+def test_the_brief_shape_and_the_kinds_reach_the_planner_only_through_their_placeholders(
+    tmp_path
+):
+    """Control for the test above: the same context rendered into a copy of
+    the template with either placeholder removed carries none of what that
+    placeholder brings, so the prompt carrying it is the placeholder having
+    carried it, rather than the template's prose or another placeholder."""
+    root = build_target(tmp_path / "t", STANDARDS, kinds=kinds_text())
+    context = schema_context_for(root)
+    context.update(context_assembler.workflow_context(
+        conftest.build_workflow(conftest.workflow_stage()),
+        harness_config.load_rules(REPO_ROOT)))
+    context.update(context_assembler.standards_context(
+        root, harness_config.load_config(root)))
+    shape_key, shape = the_brief_shape_in(context)
+    kinds_key = context_assembler.BRIEF_CATEGORIES_KEY
+    carried = {shape_key: shape, kinds_key: context[kinds_key]}
+
+    intact = context_assembler.render(planner_template(), context)
+    assert all(text in intact for text in carried.values())
+
+    for key, text in carried.items():
+        stripped = planner_template().replace("{{" + key + "}}", "")
+        assert stripped != planner_template(), key
+        assert text not in context_assembler.render(stripped, context), key
 
 
 # --------------------------------------------------------------------------
@@ -2733,6 +2844,10 @@ def test_the_session_receives_the_schemas_statement_whole(
 #: coordinator spells it once rather than written here.
 GAPS_LEFT = story_coordinator.GAPS_LEFT
 
+#: The block a plan classifies its own brief in, read from where the module
+#: spelling the brief key spells it once rather than written here.
+OWN_BRIEF = brief_key.OWN_BRIEF_FIELD
+
 #: The role layer's bound as this story words it.
 ROLE_BOUND_STATES = {
     "a story is bounded by the mechanism it changes": (
@@ -2834,6 +2949,8 @@ REFUSALS_THE_STEP_NAMES = {
         "the gap rule", f"{GAPS_LEFT} entry carrying no reason"),
     "blocked_work_problems": (
         "the blocked-path rule", "at or beneath a path blocked for every stage"),
+    "block_problems": (
+        "the own-brief rule", f"{OWN_BRIEF} block whose brief would be refused"),
 }
 
 #: The classes this story added to that list, and the ones it named there for
@@ -2867,12 +2984,14 @@ GAP_ENTRY_STATES = {
     "l5-plan refuses an entry carrying none": (
         f"l5-plan refuses an artifact with a {GAPS_LEFT} entry carrying no "
         "reason",),
-    "each entry is printed beneath its story's line before approval": (
-        "before the developer approves the plan it prints each entry on a "
-        "line of its own",
-        "beneath that story's id and title"),
-    "so what the plan leaves is read before it is agreed to": (
-        "so what the plan leaves is read before it is agreed to",),
+    "before approval the short screen counts the entries and the full plan "
+    "shows each whole": (
+        "before the developer approves the plan the short screen above its "
+        "approval menu says how many entries the plan leaves",
+        "the full plan the menu opens shows each one whole"),
+    "so what the plan leaves is before the developer before it is agreed to": (
+        "so what the plan leaves is in front of the developer before it is "
+        "agreed to",),
 }
 
 #: How the paragraph introducing the blocked paths says what they are, which
@@ -2977,10 +3096,13 @@ GAPS_LEFT_REFUSAL_STATES = {
         "plan says"),
 }
 GAPS_LEFT_SHOWN_STATES = {
-    "l5-plan shows each entry before the developer approves": (
-        "Before the developer approves the plan, l5-plan shows each entry on "
-        "a line of its own",
-        "beneath its story's id and title"),
+    "before the developer approves, the short screen counts the entries and "
+    "the full plan shows each whole": (
+        "Before the developer approves the plan, the short screen above the "
+        "approval menu says how many entries the plan carries",
+        "the full plan the menu's first choice opens shows each entry whole",
+        "l5-run shows the same screen and the same full plan when it offers a "
+        "plan planning left unapproved"),
 }
 GAPS_LEFT_STATEMENTS = (GAPS_LEFT_FORM_STATES, GAPS_LEFT_FIXED_STATES,
                         GAPS_LEFT_GROUNDS_STATES, GAPS_LEFT_FILED_STATES,
@@ -3254,8 +3376,10 @@ def test_the_skeleton_shows_the_gaps_left_form_and_a_paragraph_says_what_an_entr
     followed by a reason naming its ground in a parenthetical, and in the
     reason rule's passage a paragraph says what an entry is, that its reason
     names the ground, the grounds a reason may name, that l5-plan refuses an
-    entry carrying none, and that each entry is printed beneath its story's
-    line before the developer approves. The do_not_modify item and the key's
+    entry carrying none, and that before the developer approves the short
+    screen counts the entries and the full plan shows each one whole (since
+    story-262, which replaced the gap lines on the screen). The do_not_modify
+    item and the key's
     single occurrence are story-177's assertions above.
 
     The control for the paragraph is the passage with it cut out, where the
@@ -3644,12 +3768,25 @@ def test_the_filing_instruction_names_the_skill_and_no_file(
     prompt = captured_prompt(plan_capture, build_target(tmp_path / "t", STANDARDS))
     step = step_of(prompt, DRAFT_STEP)
     assert filing.SKILL_NAME in one_line(step)
-    assert paths_named_by(step) == []
+    # Read in the filing instruction's own span: since story-268 the same step
+    # also tells the planner where its draft goes, through the path l5-plan
+    # renders, and that path is the draft's place rather than a file the
+    # filing instruction sends the planner to.
+    instruction = filing_instruction(step)
+    assert paths_named_by(instruction) == []
     assert brief_categories(), "the brief schema declares no categories"
-    assert categories_named_by(step) == []
+    assert categories_named_by(instruction) == []
 
-    assert paths_named_by(f"{step}\n   run {filing.ENTRY_POINT} to file it") \
+    assert paths_named_by(f"{instruction} run {filing.ENTRY_POINT} to file it") \
         == [filing.ENTRY_POINT]
+
+
+def filing_instruction(step: str) -> str:
+    """The filing instruction's span of the draft step, collapsed: from the
+    first words of the first thing it says to the end of the last."""
+    found = statement_span(FILING_STATES).search(one_line(step))
+    assert found is not None, "the filing instruction is no longer one span"
+    return found.group(0)
 
 
 def test_the_entry_paragraph_says_the_reason_names_the_brief_carrying_the_gap(
@@ -3699,10 +3836,13 @@ def test_neither_the_step_nor_the_description_says_a_gap_comes_back_as_a_brief(
 
 def test_the_template_carries_the_filing_instruction_and_interpolates_nothing_new():
     """The assertions above read a render; this reads the template, so a
-    regression in either is caught by name. Neither the step that presents the
-    draft nor the reason rule's passage carries a placeholder, so what this
-    story added interpolates nothing; the control that the search sees one is
-    the step that writes the artifact, which does."""
+    regression in either is caught by name. Neither the filing instruction in
+    the step that presents the draft nor the reason rule's passage carries a
+    placeholder, so what this story added interpolates nothing; the control
+    that the search sees one is the step that writes the artifact, which does.
+    The filing instruction is read in its own span because since story-268 the
+    same step names where the draft is written through a placeholder of its
+    own."""
     template = planner_template()
     places = (
         (step_of(template, DRAFT_STEP), (DRAFT_STEP_KEPT_STATES, FILING_STATES)),
@@ -3713,7 +3853,7 @@ def test_the_template_carries_the_filing_instruction_and_interpolates_nothing_ne
         for table in tables:
             for statement, phrases in table.items():
                 assert unsaid(text, phrases) == [], statement
-    assert PLACEHOLDER.findall(step_of(template, DRAFT_STEP)) == []
+    assert PLACEHOLDER.findall(filing_instruction(step_of(template, DRAFT_STEP))) == []
     assert PLACEHOLDER.findall(reason_rule_passage(template)) == []
     assert PLACEHOLDER.findall(step_of(template, ARTIFACT_STEP)) != []
 

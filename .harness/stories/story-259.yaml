@@ -1,0 +1,351 @@
+story:
+  id: story-259
+  title: A run refused by a usage limit is recognised from the CLI's flags, and offers to wait for the reset, stop, or restart now
+  description: |
+    When a stage's agent is refused because the account has reached a usage
+    limit, the run is meant to pause and carry on later, without spending the
+    one retry each stage gets. Today it recognises such a refusal by matching
+    the error message against a short list of phrases. On 2026-11-20 the CLI
+    worded the refusal differently ("You've hit your monthly spend limit …"),
+    nothing matched, and two runs each spent their retry on an immediate second
+    refusal and stopped as failures. Even a refusal that is recognised is
+    handled without asking anyone: the run waits silently if the limit resets
+    within the configured time and otherwise exits, so a developer who has just
+    raised the limit has no way to say "restart now".
+
+    This story recognises the refusal from the structured fields the CLI
+    attaches to it, whatever the wording, and takes the reset time from the
+    same place. The run then says in plain words that a usage limit stopped it,
+    in which stage, and when the limit resets, and offers three choices: wait
+    for the reset, stop now (naming the command that restarts the run), or
+    restart now because capacity was added. While it waits for an answer it
+    also waits for the reset, and whichever comes first decides. If neither
+    comes within the configured time — eight hours, in this repository and now
+    in the template too — the run stops for a later restart. Answering "wait"
+    waits for the reset however far off it is. A run with no terminal asks
+    nothing and behaves as it does today. Every choice, and when it was taken,
+    goes into the run's event log.
+
+    It leaves alone how a pause is committed and resumed, how a run whose agent
+    cannot log in pauses, and the rule that a failure carrying no capacity
+    signal escalates as an ordinary failure. It was planned from brief 503.
+
+    Recognition. orchestration/agent_runner.py recognises a capacity stop from
+    the `error` flag on the assistant message that ended the invocation —
+    `rate_limit` or `overloaded`, the CLI's public vocabulary — which is the
+    message `login_stop` already reads for `authentication_failed`. The reset
+    is the `resetsAt` epoch second of the structured rate-limit record the CLI
+    reports for that refusal (`api_error_params.rate_limit_info` on the ending
+    message, or the `rate_limit_event` reporting `rejected` just before it); the
+    CLI's own schema tells consumers to key on these fields and to treat the
+    text as a fallback that may change. A reset that is absent, unreadable, or
+    at or before the moment of the refusal counts as none, because a stale
+    reset would restart the stage at once into the same refusal, again and
+    again. CAPACITY_SIGNALS and RESET_AT are retired. `overloaded` keeps
+    pausing as it does today, with no reset time, and its message says the
+    service refused for capacity rather than that a usage limit was reached.
+    Every other flag, `billing_error` among them, and a failure carrying no flag
+    fail exactly as they do today.
+
+    After the pause. The pause is written and committed exactly as today. The
+    run then waits up to max_pause_wait_seconds for whichever comes first of
+    the reset and an answer. The reset restarts the stage whether or not anyone
+    answered. An answer is acted on at once: "wait" waits for the reset however
+    far off it is, still taking the other two answers meanwhile; "stop now"
+    stops and prints the command `resume_command` composes; "restart now"
+    re-enters the stage, and a stage refused again says so and asks again. With
+    neither within the bound, the run stops when the bound is up. With no future
+    reset time only stop now and restart now are offered, and no answer within
+    the bound means stop. With no terminal to ask on — standard input or output
+    not a terminal, or the run in a background process group — it asks
+    nothing: it restarts at a reset within the bound and otherwise stops at
+    once, printing the same message without the choices. A bound of zero, which
+    is what a target configuring none has, asks nothing and stops at once, as
+    today. No path spends a retry, a self-route or a verification iteration.
+
+    The setting, as the developer settled it. max_pause_wait_seconds keeps
+    bounding the unattended wait, the first of the three options brief 503
+    named: it is how long the run waits, with nobody answering, for whichever
+    comes first of the reset and an answer, and an answer of "wait" is not
+    limited by it. This repository keeps eight hours. templates/config.yaml goes
+    from five hours to the same eight, which also mends the suite's check that
+    the two configure the same bound, failing on main since a563ce6.
+
+    Defaults applied in planning and approved with the plan:
+    - An automatic restart comes a short fixed margin after the reset, named
+      once in source, so a local clock slightly ahead of the service's does not
+      meet the same refusal.
+    - The message carries what the CLI said, which for a spend limit says where
+      to raise it.
+    - Each refusal opens its own window: a refusal after an automatic restart
+      starts a new one.
+    - An interrupt during the wait is stop now; an empty or unrecognised answer
+      changes nothing; anything typed before the question appeared is discarded.
+    - The wait follows the wall clock, so time the machine spent asleep counts
+      toward it, and it never sleeps longer in total than it was set for.
+    - The choice is an events.log line, under the note kind or under a kind of
+      its own declared where event kinds are declared, as the implementer
+      decides.
+    - Where a target commits its run directory, what the pause writes after its
+      pause commit is committed before the run waits and before it exits, so
+      the next l5-run is not refused for the run's own lines. This also mends
+      today's waiting note, which a process killed mid-wait leaves uncommitted.
+    - plan_run_offer.can_prompt answers no for a terminal whose foreground
+      process group is positively another, so every prompt the harness makes
+      gets the background check; where that cannot be determined it answers as
+      today, so a pseudo-terminal in a new session and a stand-in with no file
+      descriptor are unchanged.
+    - run_story asks nothing unless it is handed what asks, as it is handed the
+      runner, sleep and clock; only scripts/l5-run hands it the terminal
+      question, so every call the suite makes stays deterministic.
+    - CapacityStop(signal, reset_at) keeps its shape, signal now naming the flag.
+
+    What the sweep found. The rule this story changes is that a capacity stop
+    is recognised from the wording and that the wait is bounded and silent.
+    Texts stating or consuming it, each landed in scope.modify or
+    do_not_modify: orchestration/agent_runner.py (the phrase list, the reset
+    pattern, CapacityStop, capacity_stop, run_agent's docstring, and the
+    comments on EFFORT_LEVELS and AUTHENTICATION_FAILED that cite the list);
+    orchestration/story_coordinator.py (pause_wait_seconds, pause_wait_bound,
+    the stage-loop branch and its comment, run_story's docstring saying every
+    duration handed to sleep comes from configuration); plan_run_offer.py's
+    can_prompt; scripts/l5-run; README's pausing paragraph;
+    schemas/harness-config.schema.json's description of the key; the comments
+    on the key in .harness/config.yaml and templates/config.yaml; the capacity
+    section of .harness/docs/ARCHITECTURE.md, whose statement that both
+    configurations set five hours is already untrue; the tests listed under
+    likely_file_changes; and orchestration/held_answers.py,
+    orchestration/worktrees.py and orchestration/command_transport.py, whose
+    statements stay true.
+
+    What the change would break.
+    Another path doing the same job: the login pause shares the stage-loop
+    branch and keeps never asking or waiting; the fresh-process resume shares
+    resume_from_capacity and does not change; the inspector's own agent calls
+    do not route on capacity and need not, because the inspection before the
+    verifier is made again when the stage restarts (the verifier's own refused
+    call is what pauses the run) and the inspection after completion says it
+    could not be made without touching the completed run; and can_prompt's
+    other callers (plan_run_offer.should_run, plan_mandate, plan_approval,
+    l5-plan, l5-run's list, run_status's highlight) change in step, answering
+    no in a background job where a read would otherwise have the shell stop the
+    process. Looked: the sweep's places, every caller of the runner and every
+    reader of AgentResult's fields, and every caller of can_prompt.
+    The second time through: each refusal is its own pause, commit, question
+    and window; a refused restart-now says so and asks again; a reset already
+    past counts as none, so automatic restarts cannot loop; the restart margin
+    keeps a clock a little ahead from meeting the same refusal; no counter moves
+    on any pass; a refusal after a fresh-process resume is handled the same way.
+    Whether the validation can fail: a flagged refusal worded as no list ever
+    held must pause and an unflagged one in the 2026-11-20 wording must not; a
+    fake clock that jumps forward must end the wait; scripted answers mid-wait
+    must act; a target committing its run directory must restart cleanly after
+    each way of stopping; the test driving l5-run on a pseudo-terminal fails if
+    the script never hands the question over.
+    Absent, unwritable or unreadable values: a missing, unreadable or past
+    reset means no automatic wait and the message says no reset time is known;
+    a missing flag is an ordinary failure, as today; end of input on the
+    terminal is treated as unattended from then on; an events.log line that
+    cannot be written leaves the choice acted on and the terminal saying so; a
+    records commit that fails is said on the terminal and the run still stops
+    with the restart command; an absent bound is zero, as today.
+    Written statements made untrue: the texts the sweep found, above, apart
+    from the three orchestration modules whose statements stay true; and the
+    docstrings of the adapted tests, test_capacity_pause.py's statement that
+    the only duration in harness source is the zero among them, which the
+    wait's polling interval and the restart margin make untrue. Looked: the
+    sweep's places, plugin/, .harness/scripts/, rules/, .harness/docs/ and
+    every other markdown file in the repository, which state nothing of it.
+    Targets set up by l5-init keep the template's old comment in their own
+    repositories; their key keeps working and is not refused.
+    The question about a second implementation found nothing: every piece
+    reuses what is there — the flag is read as login_stop reads its flag, every
+    restart goes through resume_from_capacity, the restart command comes from
+    resume_command, records are committed through
+    _commit_tracked_run_directory, and the terminal check is can_prompt,
+    extended rather than copied — and the one new piece, a timed read of a line
+    from the terminal, has no existing counterpart, since story_picker reads
+    single keys and should_run and approval_given block on a whole line.
+    Searched in the system: orchestration's prompting, committing and resuming
+    code and scripts/. Searched in the machinery that validates it:
+    tests/conftest.py, test_capacity_pause.py's fakes and environment fixture,
+    and the pseudo-terminal drivers of the l5-run and l5-plan tests, which the
+    new tests build on rather than copy.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) In orchestration/agent_runner.py, recognise a capacity stop from the `error` flag on the assistant message that ended the invocation (`rate_limit` or `overloaded`) rather than from any text, and take its reset time from the structured rate-limit record the CLI reports for the refusal; retire CAPACITY_SIGNALS and RESET_AT, and spell the flag values there alone.
+  - (implementer) Treat a reset time that is absent, unreadable, or at or before the moment of the refusal as no reset time, and restart automatically a short fixed margin after a reset, the margin named once in source.
+  - (implementer) After a capacity pause is written and committed, show the plain-words message and the choices — wait for the reset, stop now, or restart now because capacity was added — offering only the last two where there is no future reset time.
+  - (implementer) Wait up to max_pause_wait_seconds for whichever comes first of the reset and an answer and act on it; stop with the restart command when neither comes in time; on "wait", wait for the reset however far off it is, still taking stop and restart-now meanwhile.
+  - (implementer) On restart-now, re-enter the stage as the in-place wait does, and when the stage is refused again, say so and offer the choices again.
+  - (implementer) With no terminal to ask on — standard input or output not a terminal, or the run in a background process group — ask nothing: restart at a reset within the bound and otherwise stop at once, printing the same message without the choices; with a bound of zero, ask nothing and stop at once.
+  - (implementer) Make plan_run_offer.can_prompt answer no for a terminal whose foreground process group is not the caller's, answering as today wherever that cannot be determined.
+  - (implementer) Make the wait follow the wall clock, take an interrupt during it as stop now, and ignore an empty or unrecognised answer and anything typed before the question was shown.
+  - (implementer) Record in events.log each choice, whether it was answered or taken by default, and when; where the target commits its run directory, commit what the pause writes after its pause commit before the run waits and before it exits.
+  - (implementer) Hand run_story what asks the developer as it is handed the runner, sleep and clock, asking nothing when handed nothing, and have scripts/l5-run hand it the terminal question.
+  - (implementer) Set templates/config.yaml's max_pause_wait_seconds to the eight hours this repository configures, and rewrite the statements the description lists as made untrue, outside the architecture document and the suite's docstrings.
+  - (implementer) Adapt the existing tests the change breaks so each still asserts what it asserted, reading any value it needs from its declaration or supplying its own.
+  - (tester) Write validation for each behaviour the acceptance criteria name, in modules named for the behaviour and built from test_capacity_pause.py's fakes and the pseudo-terminal pattern of test_run_announces_its_workflow.py, and correct the statements in the suite's docstrings the change made untrue.
+  - (documenter) Bring the capacity section of .harness/docs/ARCHITECTURE.md up to date with the recognition, the question, the wait, the records and the setting.
+
+acceptance_criteria:
+  - An invocation whose ending assistant message carries the CLI's `rate_limit` or `overloaded` flag is a capacity stop whatever its text says, the 2026-11-20 wording included, and one whose ending message carries neither flag is not a capacity stop whatever its text says, and fails exactly as an ordinary failure does today.
+  - A capacity stop's reset time is the one the CLI's structured rate-limit record gives for the refusal and is never read from text; a refusal whose record is missing or unreadable, or whose reset is at or before the moment of the refusal, carries no reset time.
+  - No capacity stop spends a retry, a self-route or a verification iteration, whichever choice is taken and however many times the stage is refused.
+  - At a terminal, before anything waits, the run shows a message in plain words saying that a usage limit stopped it (or, where the refusal carries no record of the account's limit, that the service refused it for capacity), which stage, when the limit resets as a local date and time and how long that is from now (or that no reset time is known), what the CLI said, what the run will do if nobody answers, and the choices with how to pick each; the stop-now choice names the command resume_command composes for the story.
+  - The wait ends at whichever comes first: the reset, which restarts the stage whether or not anything was answered, or an answer, which is acted on at once; with neither within max_pause_wait_seconds the run stops when that time is up and prints the restart command.
+  - An answer of wait waits for the reset however far beyond max_pause_wait_seconds it lies, and stop now and restart now still act during that wait.
+  - With no future reset time only stop now and restart now are offered, and with no answer within max_pause_wait_seconds the run stops.
+  - Restart now re-enters the stage at once; a stage refused again says that it was refused again and offers the choices again.
+  - A run with no terminal to ask on — standard input or output not a terminal, or the run in a background process group — asks nothing and reads nothing from the terminal; it restarts the stage at a reset within max_pause_wait_seconds and otherwise stops at once, printing the same message without the choices; a bound of zero asks nothing and stops at once, at a terminal or not.
+  - A wait never sleeps longer in total than the wait it was set for, and ends as soon as the wall clock shows its reset or its bound has passed, so time the machine spent asleep counts toward it.
+  - Nothing typed before the question was shown is taken as an answer, an empty or unrecognised answer changes nothing, and an interrupt during the wait is taken as stop now.
+  - events.log records each choice with its time and whether it was answered or taken by default (the reset came first, the bound passed, no terminal could be asked); a choice is acted on even where its line cannot be written, and the terminal says so.
+  - A run whose process ends while it is paused — stop chosen, the bound passed, no terminal, an interrupt, or the process killed while waiting — leaves a tree the next l5-run accepts, in a target that commits its run directory as in one that ignores it, and resumes at the stage it paused on with every counter as it was.
+  - plan_run_offer.can_prompt answers no for a terminal whose foreground process group is not the caller's, and answers as it does today for a stream whose process group cannot be determined, a pseudo-terminal in a new session and a stand-in with no file descriptor among them.
+  - The CLI's flag values are spelled in orchestration/agent_runner.py and nowhere else in harness source, and the coordinator routes on the fields of AgentResult and on no string.
+  - templates/config.yaml configures the same max_pause_wait_seconds as .harness/config.yaml, and every text the description lists as made untrue describes the new behaviour.
+  - Every existing test passes, together with the new tests written for this story.
+
+technical_plan:
+  implementation_steps:
+    - Replace the wording classification in agent_runner with the flag on the ending assistant message, reading the reset from the structured rate-limit record and treating a missing, unreadable or past reset as none.
+    - Add the terminal question as an orchestration module of its own (the message, discarding typed-ahead input, a timed read of an answer), extend can_prompt with the background check, and let run_story be handed the question, with scripts/l5-run handing it over.
+    - Rework the stage-loop branch after the pause into a wait for the reset or an answer, bounded as the description says, following the wall clock, restarting through resume_from_capacity and stopping with the pause exit code.
+    - Record each choice in events.log and commit what the pause wrote after its pause commit where the run directory is tracked, through _commit_tracked_run_directory.
+    - Set the template's bound, rewrite the statements the description lists as made untrue, and adapt the tests the change breaks.
+  likely_file_changes:
+    - file: orchestration/agent_runner.py
+      stage: implementer
+      reason: Recognition from the `error` flag on the ending assistant message and the reset from the structured rate-limit record; CAPACITY_SIGNALS and RESET_AT retired; the comments and docstrings that described them.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The question, the wait for the reset or an answer, the outcomes, the choice records and their commit, run_story's new parameter, a past reset counting as none, and the docstrings and comments describing the old wait.
+    - file: orchestration/plan_run_offer.py
+      stage: implementer
+      reason: can_prompt answers no for a terminal whose foreground process group is another one.
+    - file: orchestration/usage_limit_question.py
+      stage: implementer
+      reason: New module, the terminal question — the plain-words message, discarding typed-ahead input, and a timed read of an answer.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Hands run_story the terminal question; its docstring says what a usage limit now does.
+    - file: README.md
+      stage: implementer
+      reason: The pausing paragraph describes the recognition, the question and the bounded wait.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: max_pause_wait_seconds is described as the bound on the unattended wait.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: The comment on max_pause_wait_seconds describes the new behaviour; the value stays eight hours.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: max_pause_wait_seconds goes from five hours to the eight this repository configures, and its comment describes the new behaviour.
+    - file: tests/test_capacity_pause.py
+      stage: implementer
+      reason: Reads CAPACITY_SIGNALS at import, tests the wording classification and the signal scans, holds a past reset to a wait of nothing, and counts one sleep call of the whole wait; adapted to the flag, to a past reset counting as none, and to the total waited.
+      reverting_breaks_the_suite: The phrase list is retired, a past reset deliberately no longer waits and the wait is taken in slices, so the module fails at import and its wait assertions fail until adapted.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: implementer
+      reason: Its pausing runner's refusal is recognised by wording and it asserts one sleep of the whole wait; adapted to the flag and the total waited.
+      reverting_breaks_the_suite: A refusal carrying only wording is deliberately no longer a capacity stop and the wait is taken in slices, so its pause test fails until adapted.
+    - file: tests/test_a_completed_run_pushes_its_branch.py
+      stage: implementer
+      reason: Reads CAPACITY_SIGNALS[0] for a signal string; supplies one of its own.
+      reverting_breaks_the_suite: CAPACITY_SIGNALS is deliberately retired, so the read fails until adapted.
+    - file: tests/test_a_completed_story_is_inspected.py
+      stage: implementer
+      reason: Reads CAPACITY_SIGNALS[0] at import for a signal string; supplies one of its own.
+      reverting_breaks_the_suite: CAPACITY_SIGNALS is deliberately retired, so the module fails at import until adapted.
+    - file: tests/test_opportunistic_sweep.py
+      stage: implementer
+      reason: Reads CAPACITY_SIGNALS[0] at import for a signal string; supplies one of its own.
+      reverting_breaks_the_suite: CAPACITY_SIGNALS is deliberately retired, so the module fails at import until adapted.
+    - file: tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py
+      stage: implementer
+      reason: Counts exactly one sleep call for the in-place wait; adapted to assert the run waited once for the whole wait.
+      reverting_breaks_the_suite: The wait is deliberately taken in slices so it can follow the wall clock and take an answer, so a count of one call fails until adapted.
+    - file: tests/test_a_paused_run_is_inspected_again_on_resume.py
+      stage: implementer
+      reason: Counts exactly one sleep call for the in-place wait; adapted to assert the run waited once for the whole wait.
+      reverting_breaks_the_suite: The wait is deliberately taken in slices so it can follow the wall clock and take an answer, so a count of one call fails until adapted.
+    - file: tests/test_a_usage_limit_is_recognised_by_its_flag.py
+      stage: tester
+      reason: New validation of recognition from the flag whatever the wording, of the reset from the structured record, and of a missing, unreadable or past reset counting as none.
+    - file: tests/test_a_usage_limit_offers_to_wait_stop_or_restart.py
+      stage: tester
+      reason: New validation of every route through the wait with a fake clock, a fake sleep and scripted answers, of the records, of a target committing its run directory, and of can_prompt's background answer.
+    - file: tests/test_l5_run_asks_when_a_usage_limit_stops_it.py
+      stage: tester
+      reason: New validation driving scripts/l5-run on a pseudo-terminal through a stage refused for a usage limit and an answer.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The capacity section — the classification paragraph, the wait, "Every wait comes from configuration" and its five hours, and the in-place resume.
+
+scope:
+  modify:
+    - orchestration/agent_runner.py
+    - orchestration/story_coordinator.py
+    - orchestration/plan_run_offer.py
+    - orchestration/usage_limit_question.py
+    - scripts/l5-run
+    - README.md
+    - schemas/harness-config.schema.json
+    - schemas/execution-history.schema.json
+    - schemas/cross-run-history.schema.json
+    - .harness/config.yaml
+    - templates/config.yaml
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_capacity_pause.py
+    - tests/test_config_keys_are_obeyed.py
+    - tests/test_a_completed_run_pushes_its_branch.py
+    - tests/test_a_completed_story_is_inspected.py
+    - tests/test_opportunistic_sweep.py
+    - tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py
+    - tests/test_a_paused_run_is_inspected_again_on_resume.py
+    - tests/test_a_run_whose_agent_cannot_log_in_pauses.py
+    - tests/test_a_usage_limit_is_recognised_by_its_flag.py
+    - tests/test_a_usage_limit_offers_to_wait_stop_or_restart.py
+    - tests/test_l5_run_asks_when_a_usage_limit_stops_it.py
+  do_not_modify:
+    - The pause commit and the paused-run resume in orchestration/story_coordinator.py — pause_commit_message, pause_commit_subject, paused_story, the order _pause writes in, and resume_from_capacity (a pause is committed before anything waits and a paused run resumes at its stage with every counter as it was; brief 503 leaves both as they are)
+    - The login-stop behaviour — agent_runner.login_stop, and the login branch of the stage loop, _login_paused and login_continuation in the coordinator (a run whose agent cannot log in still pauses without asking or waiting, recognised by its own flag, and says how to log in again; brief 503 leaves it alone)
+    - orchestration/inspection.py and orchestration/story_inspection.py (the inspector's own calls need not route on capacity: the inspection before the verifier is made again when the stage restarts, and the one after completion says it could not be made without touching the completed run)
+    - orchestration/held_answers.py and orchestration/worktrees.py (their statements that a pause waiting in place stays inside the run, with its held answers read on both sides, stay true however long the wait)
+    - orchestration/command_transport.py (its comment contrasts its sixty-second default with the zero max_pause_wait_seconds defaults to, and that default stays zero)
+    - orchestration/plan_mandate.py, orchestration/plan_approval.py, orchestration/story_picker.py and orchestration/run_status.py (they ask can_prompt and get its background answer through it; how each reads its own answer stays as it is)
+    - README.md's opening paragraph and its "How runs log in" section (the opening already says a run pauses when capacity runs out and continues where it stopped, and the login section is the login-stop handling brief 503 leaves alone)
+    - tests/test_a_run_commits_the_history_it_writes.py, tests/test_story_mandate.py, tests/test_baseline_honesty.py, tests/test_coordinator_contract.py and tests/test_l5_run_offers_a_list_when_naming_no_story.py (they build capacity stops and bounds of their own, and passing unchanged is what shows CapacityStop and the pause commit kept their shape)
+
+verification_requirements:
+  - Confirm from the tests, not from reading the code alone, that a flagged refusal worded as no list ever held pauses, that an unflagged refusal carrying the 2026-11-20 wording does not, and that the reset comes from the structured record and never from text.
+  - Confirm each route through the wait with tests driven by a fake clock, a fake sleep and scripted answers — the reset first, each answer first, wait beyond the bound, no reset time, the bound passing unanswered, a restart refused again, a bound of zero, no terminal, a background process group, an interrupt, and a clock that jumps forward as it does after the machine sleeps.
+  - Confirm a test drives scripts/l5-run on a pseudo-terminal through a stage refused for a usage limit and an answer, so the question is shown wired from the script and not only from run_story.
+  - Confirm with a target that commits its run directory that each route ending the process leaves a tree the next l5-run accepts.
+  - Confirm the adapted tests still assert what they asserted, each reading any value it needs from its declaration or supplying its own, and that the one behaviour a rewritten assertion stops holding is the one this story deliberately changes — a reset already past, which no longer waits.
+  - Confirm max_pause_wait_seconds is still declared, parsed and checked at pre-flight as before, so no configuration carrying it is refused.
+
+constraints:
+  - The pause is written and committed exactly as today before anything is shown or waited on; the pause commit, its subject and the paused-run resume are unchanged, apart from the reason text the stop now words from the flag.
+  - A run whose agent cannot log in still pauses without asking anything and never waits.
+  - A failure the CLI does not flag as `rate_limit` or `overloaded` self-routes or escalates exactly as today, and a budget stop still escalates.
+  - Every restart goes through resume_from_capacity, and every restart command the run names is the one resume_command composes.
+  - What asks the developer is handed to run_story the way the runner, sleep and clock are, and a run_story handed nothing asks nothing, so every existing caller behaves as a run with no terminal.
+  - CapacityStop stays constructible as CapacityStop(signal, reset_at).
+  - max_pause_wait_seconds keeps its name, its string type, its absent-means-zero default and its pre-flight check.
+  - Standard library only.
+
+gaps_left:
+  - While a run waits in place, possibly for days after an answer of wait, nothing stops a second l5-run of the same story from another terminal or from l5-run's list, so the story could run twice (it lies in a different part of the system: the run lock refusing a second l5-run of a live run, which brief #320, already filed and running now as story-256, adds; no new brief filed, the developer agreeing on 2026-11-20 to leave it to #320)
+
+brief_key: 503
+brief_label: #503
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-20 16:02:07
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan

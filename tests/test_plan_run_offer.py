@@ -1,8 +1,15 @@
-"""Independent validation for story-059: l5-plan offers to run the story it
-just planned.
+"""Independent validation for story-059: l5-plan runs the story it just
+planned, when the developer asks it to.
 
-The subject is a *script that has just committed and pushed something and then
-asks a question*, so almost nothing here is asserted from source. The throwaway
+Since story-262 there is no separate offer to run the story: the approval menu
+that ends planning offers approve and run beside approve and exit, and this
+module holds what each does once the plan is committed and pushed — approve
+and run starts the run in the planning worktree on the developer's terminal,
+approve and exit starts nothing and prints the command that runs the story
+later. Every reply is composed from the menu's declaration.
+
+The subject is a *script that commits and pushes something on an answer it
+read*, so almost nothing here is asserted from source. The throwaway
 target repository, the stub `claude` on PATH and the bare remote are
 `tests/test_plan_commit.py`'s, imported rather than rebuilt; what this module
 adds is a mirrored harness root whose `scripts/l5-plan` is a copy of the shipped
@@ -20,15 +27,21 @@ only thing that differs is the sibling it launches.
 Every assertion here that claims an absence carries a control showing the same
 observation reporting the violation it exists to catch:
 
-  * "a declined offer starts nothing" sits beside the same fixture answered
-    with Enter, where the run stub's log does appear;
-  * "a commit that fails offers nothing" and "a push that fails offers nothing"
-    each sit beside the same repository with the failure removed, where the
-    offer is made and the command is printed;
-  * "a session with more than one artifact offers nothing" sits beside a
-    single-artifact run on the same kind of terminal, which does offer;
+  * "approve and exit starts nothing" sits beside the same fixture answered
+    with approve and run, where the run stub's log does appear;
+  * "a commit that fails starts nothing" and "a push that fails starts
+    nothing" each sit beside the same repository with the failure removed,
+    where the command is printed;
+  * "a commit or a push that fails after approve and run starts nothing"
+    each sit beside the same repository with the failure removed, answered
+    with approve and run, where the run stub's log does appear;
+  * "approve and exit into a failed commit or push says nothing of a run not
+    started" sits beside the same failure answered with approve and run, where
+    the line saying no run was started is printed;
+  * "a session with more than one artifact is not offered approve and run"
+    sits beside a single-artifact run on the same kind of terminal, which is;
   * "stdin that is not a terminal exits rather than blocking" sits beside a
-    harness whose offer asks regardless of the terminal and reads from a fifo
+    harness whose menu asks regardless of the terminal and reads from a fifo
     nothing writes to, where the same invocation is heard asking and a bounded
     wait then reports the block;
   * "the launch passes no capture or redirect argument" sits beside the same
@@ -52,7 +65,9 @@ import brief_key
 import context_assembler
 import harness_config
 import plan_approval
+import plan_mandate
 import plan_run_offer
+import story_coordinator
 import worktrees
 
 from test_plan_commit import (  # noqa: F401 - fixtures used by name
@@ -84,6 +99,18 @@ STORY_OPTION = brief_key.STORY_OPTION
 #: planned under and none of them reaches the proposal at all.
 PLANNED_WORKFLOW = "story-workflow"
 
+#: The approving answers, composed from the menu's declaration.
+RUNS = conftest.APPROVES_AND_RUNS.encode()
+EXITS = conftest.APPROVES.encode()
+
+#: The menu line offering approve and run, as the short screen prints it.
+APPROVE_AND_RUN_LINE = (
+    f"{plan_approval.APPROVE_AND_RUN.number}  {plan_approval.APPROVE_AND_RUN.words}"
+)
+
+#: The prompt beneath the menu at the end of planning.
+PLANNING_PROMPT = plan_approval.question("l5-plan")
+
 #: A stub `l5-run`. It records the argument list it was given, the directory it
 #: was started in and whether its three standard streams are a terminal, and
 #: exits with the status it was told to. It starts no story and reads no
@@ -108,30 +135,28 @@ sys.stdout.flush()
 sys.exit(int(os.environ.get("L5_RUN_STUB_EXIT", "0")))
 '''
 
-#: The offer, redefined to ask whatever stdin is and to read from a fifo
-#: nothing writes to. Appended to the working tree's own source, never to a
-#: pinned revision, and used once: as the control for the non-terminal case,
-#: where it is the version that blocks.
+#: The terminal check, redefined to answer yes whatever stdin is. Appended to
+#: the working tree's own source, never to a pinned revision, and used once: as
+#: the control for the non-terminal case, where it is what lets the menu ask.
 BLOCKING_OFFER = '''
 
 def can_prompt(stream):
     return True
 
 
-def should_run(stream):
-    with open(os.environ["L5_BLOCK_FIFO"], encoding="utf-8") as blocking:
-        return blocking.readline().strip() == ""
 '''
 
-#: The approval l5-plan asks for before it stamps anything, answered yes
-#: whatever stdin is. The control below drives a /dev/null stdin, where the
-#: real approval reads end of input and rejects — so without this the run stops
-#: before it reaches the offer, and the control would be reporting the approval
-#: rather than the offer it is about.
+#: The menu's reader, redefined to print its prompt and read from a fifo
+#: nothing writes to, whatever stdin is — the version the terminal check
+#: exists to prevent. With the terminal check above answering yes, the same
+#: /dev/null invocation reaches the menu and blocks there.
 APPROVING_MANDATE = '''
 
-def approval_given(stream, question):
-    return True
+def menu_choice(stream, prompt, answers):
+    import os
+    print(prompt, end="", flush=True)
+    with open(os.environ["L5_BLOCK_FIFO"], encoding="utf-8") as blocking:
+        return answers.get(blocking.readline().strip())
 '''
 
 
@@ -184,7 +209,8 @@ def stubbed_harness(tmp_path: Path, offer_source: str | None = None,
     if offer_source is None:
         os.symlink(HARNESS_ROOT / "orchestration", root / "orchestration")
     else:
-        shutil.copytree(HARNESS_ROOT / "orchestration", root / "orchestration")
+        shutil.copytree(HARNESS_ROOT / "orchestration", root / "orchestration",
+                        copy_function=story_coordinator.copy_with_current_access_time)
         (root / "orchestration" / PLAN_RUN_OFFER.name).write_text(
             offer_source, encoding="utf-8")
         if approve_source is not None:
@@ -254,15 +280,10 @@ def plan_on_a_terminal(harness: Harness, planning: Planning, *args: str,
 
     The reply is written to the pty as soon as the process starts, the way
     `test_plan_commit`'s interrupt test writes its own: nothing between here and
-    the offer reads stdin — the stub session does not — so the bytes wait in the
-    terminal's buffer until the offer reads them.
-
-    An approving reply is written ahead of it, because since story-088 the
-    offer is the *second* question the script asks: it approves the plan first,
-    and only an approved plan is stamped, committed and pushed as far as the
-    offer. `reply` therefore still means what it always meant here — the answer
-    to the offer — and a test that writes none still leaves the offer
-    unanswered, which is what its own control turns on.
+    the approval menu reads stdin — the stub session does not — so the bytes
+    wait in the terminal's buffer until the menu reads them. It defaults to
+    approve and exit, and the end of input follows it, so a reply the menu does
+    not settle is rejected rather than left waiting.
     """
     import pty
 
@@ -275,9 +296,8 @@ def plan_on_a_terminal(harness: Harness, planning: Planning, *args: str,
         start_new_session=True,
     )
     os.close(slave)
-    os.write(master, conftest.APPROVES.encode())
-    if reply is not None:
-        os.write(master, reply)
+    os.write(master, (EXITS if reply is None else reply)
+             + conftest.END_OF_INPUT.encode())
     return drain(process, master)
 
 
@@ -314,24 +334,25 @@ def sentence_for(harness: Harness, planning: Planning, story_id: str,
 
 
 def offered_now(printed: str, story_id: str) -> bool:
-    """Whether the offer to run `story_id` now was asked: the question names
-    the story, and its title after it, before asking whether to run it now."""
-    return re.search(rf"run {re.escape(story_id)}\b[^\n]* now\?", printed) is not None
+    """Whether the menu offering approve and run was shown about `story_id`:
+    the short screen names the story, and the menu beneath it offers approve
+    and run."""
+    return story_id in printed and APPROVE_AND_RUN_LINE in printed
 
 
 # --------------------------------------------------------------------------
-# Enter runs it, and the run is the terminal's.
+# Approve and run runs it, and the run is the terminal's.
 # --------------------------------------------------------------------------
 
 
-def test_enter_starts_the_run_for_the_story_that_was_just_committed(
+def test_approve_and_run_starts_the_run_for_the_story_that_was_just_committed(
         harness: Harness, planning: Planning):
     """The artifact is committed and pushed, and then the run is launched."""
     remote = planning.remote
     refs_before = remote_refs(remote)
 
     status, _ = plan_on_a_terminal(harness, planning, "add a thing",
-                                   reply=b"\n", L5_STUB_WRITE=wrote(),
+                                   reply=RUNS, L5_STUB_WRITE=wrote(),
                                    L5_RUN_STUB_EXIT=6)
 
     # Where the plan landed since story-117: on the story branch, committed in
@@ -353,7 +374,7 @@ def test_enter_starts_the_run_for_the_story_that_was_just_committed(
 def test_the_run_is_given_the_terminal_l5_plan_was_given(harness: Harness,
                                                          planning: Planning):
     """Nothing captures, pipes or buffers the run's output."""
-    plan_on_a_terminal(harness, planning, "add a thing", reply=b"\n",
+    plan_on_a_terminal(harness, planning, "add a thing", reply=RUNS,
                        L5_STUB_WRITE=wrote())
 
     assert harness.launched()["tty"] == [True, True, True]
@@ -404,12 +425,13 @@ def test_the_launch_passes_no_capture_or_redirect_argument():
 
 
 # --------------------------------------------------------------------------
-# Anything else skips, and the skip path prints a command instead.
+# Approve and exit starts nothing, and prints a command instead.
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("reply", [b"n\n", b"no\n", b"maybe not\n"])
-def test_a_non_empty_reply_skips_and_starts_nothing(harness: Harness,
+@pytest.mark.parametrize("reply", [EXITS, b"maybe not\n\n" + EXITS],
+                         ids=["approve and exit", "asked again, then approve and exit"])
+def test_approve_and_exit_starts_nothing(harness: Harness,
                                                     planning: Planning,
                                                     reply: bytes):
     status, output = plan_on_a_terminal(harness, planning, "add a thing",
@@ -419,10 +441,10 @@ def test_a_non_empty_reply_skips_and_starts_nothing(harness: Harness,
     assert not harness.log.exists()
     assert command_for(harness, planning, "story-900") in output
 
-    # Control: the same harness and the same repository, answered with Enter,
-    # where the run is launched — so "nothing was started" is the reply's doing
+    # Control: the same harness and the same repository, answered with approve
+    # and run, where the run is launched — so "nothing was started" is the reply's doing
     # rather than a stub that never records anything.
-    plan_on_a_terminal(harness, planning, "add another thing", reply=b"\n",
+    plan_on_a_terminal(harness, planning, "add another thing", reply=RUNS,
                        L5_STUB_WRITE=wrote("story-901"))
     assert harness.launched()["argv"] == [str(harness.run_script), STORY_OPTION, "story-901"]
 
@@ -437,7 +459,7 @@ def test_the_printed_command_taken_verbatim_starts_the_story_unmodified(
     than by having no offer made.
     """
     _, output = plan_on_a_terminal(harness, planning, "add a thing",
-                                   reply=b"n\n", L5_STUB_WRITE=wrote())
+                                   reply=EXITS, L5_STUB_WRITE=wrote())
     command = command_for(harness, planning, "story-900")
     assert command in output
 
@@ -480,11 +502,13 @@ def test_the_command_names_the_script_as_it_must_be_typed(
     assert harness.launched()["argv"][1:] == [STORY_OPTION, "story-900"]
 
 
-def test_the_reply_is_read_once_and_never_re_asked():
+def test_the_menu_is_read_until_a_choice_is_named_and_no_further():
     """Driven directly, so what is asserted is the number of reads.
 
-    A version that looped until it recognised an answer would read again; this
-    one reads a line, decides, and leaves everything after it unread.
+    Since story-262 the run is chosen on the approval menu, whose reader asks
+    again on an answer naming no choice on offer — so a word and an empty line
+    are read past, the number is read and decides, and everything after it is
+    left unread.
     """
     class CountingTerminal:
         def __init__(self, text: str):
@@ -499,16 +523,20 @@ def test_the_reply_is_read_once_and_never_re_asked():
             line, _, self.remaining = self.remaining.partition("\n")
             return f"{line}\n"
 
-    stream = CountingTerminal("maybe\nSTILL-UNREAD\n")
-    assert plan_run_offer.should_run(stream) is False
-    assert stream.reads == 1
+    answers = {choice.number: choice for choice in plan_approval.PLANNING_MENU}
+    stream = CountingTerminal(f"maybe\n\n{conftest.APPROVES_AND_RUNS}STILL-UNREAD\n")
+    assert plan_mandate.menu_choice(stream, PLANNING_PROMPT, answers) \
+        == plan_approval.APPROVE_AND_RUN
+    assert stream.reads == 3
     assert "STILL-UNREAD" in stream.remaining
 
-    # Control: the same reader over an empty line does consume it and does say
-    # run, so one read above is a decision rather than a reader that never looked.
-    accepting = CountingTerminal("\nSTILL-UNREAD\n")
-    assert plan_run_offer.should_run(accepting) is True
-    assert accepting.reads == 1
+    # Control: the same reader over approve and exit chooses that and reads
+    # once, so the three reads above are the asking again rather than a reader
+    # that reads everything.
+    exiting = CountingTerminal(f"{conftest.APPROVES}STILL-UNREAD\n")
+    assert plan_mandate.menu_choice(exiting, PLANNING_PROMPT, answers) \
+        == plan_approval.APPROVE_AND_EXIT
+    assert exiting.reads == 1
 
 
 # --------------------------------------------------------------------------
@@ -572,39 +600,37 @@ def test_stdin_that_is_not_a_terminal_is_never_prompted_and_exits(
     assert lines[3] == "l5-plan: " + sentence_for(harness, planning, "story-900")
     assert result.stdout.endswith("\n")
     assert result.stdout.count(command_for(harness, planning, "story-900")) == 1
-    assert "story-900 now?" not in result.stdout
+    assert PLANNING_PROMPT not in result.stdout
     assert not offered_now(result.stdout, "story-900")
 
 
-#: How long the control below lets the blocked offer stand before it asks
+#: How long the control below lets the blocked menu stand before it asks
 #: whether l5-plan returned. It is reached only once l5-plan has said it is at
-#: the offer, so the only thing it bounds is a read from a fifo nothing writes
+#: the menu, so the only thing it bounds is a read from a fifo nothing writes
 #: to, which no machine finishes inside any limit.
 BLOCKED_OFFER_LIMIT = 20
 
-#: What l5-plan prints on its way into the offer, before it reads the reply:
-#: the end of the question the offer asks. Hearing it is l5-plan saying it is
-#: at the offer, past the commit and the push.
-AT_THE_OFFER = "now?"
+#: What l5-plan prints on its way into the menu's read: the prompt beneath the
+#: menu. Hearing it is l5-plan saying it is at the menu.
+AT_THE_OFFER = PLANNING_PROMPT
 
 
 def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
                                                           planning: Planning):
     """The control for the test above.
 
-    The harness here carries an offer that asks whatever stdin is and reads
-    from a fifo nothing ever writes to — the version the terminal check exists
-    to prevent. The same invocation, given the same /dev/null stdin, is heard
-    asking the question, and then does not return, and the bounded wait says
-    so. Without this, "it exited" would be a claim about a wait that has never
-    had anything to wait for.
+    The harness here carries a terminal check that answers yes whatever stdin
+    is and a menu reader that reads from a fifo nothing ever writes to — the
+    version the terminal check exists to prevent. The same invocation, given
+    the same /dev/null stdin, is heard offering the menu, and then does not
+    return, and the bounded wait says so. Without this, "it exited" would be a
+    claim about a wait that has never had anything to wait for.
 
-    The commit and the push are established from what l5-plan says on its way
-    into the offer rather than from l5-plan finishing everything ahead of it
-    inside the limit: the question is printed only after both, so they are
-    read once it has been heard. A machine that did not let l5-plan get that
-    far is reported inconclusive by the helper that listens for it, and the
-    limit is reached only by the blocked offer.
+    The menu is offered before anything is stamped or committed, so the
+    observation that the block is at the menu is that nothing was committed.
+    A machine that did not let l5-plan get that far is reported inconclusive
+    by the helper that listens for it, and the limit is reached only by the
+    blocked menu.
     """
     blocking = stubbed_harness(
         tmp_path / "blocking",
@@ -622,9 +648,9 @@ def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
     try:
         heard = wait_for_the_pty_to_say(process.stdout.fileno(), AT_THE_OFFER)
         assert offered_now(heard, "story-900"), heard
-        # The commit and the push happened: the block is at the offer, after
-        # everything this story leaves alone.
-        assert planning.planned_paths() == [".harness/stories/story-900.yaml"]
+        # Nothing was committed: the block is at the menu, ahead of the stamp.
+        assert planning.git("log", "--all", "--format=%H", "--",
+                            ".harness/stories/story-900.yaml").stdout.strip() == ""
         with pytest.raises(subprocess.TimeoutExpired):
             process.wait(timeout=BLOCKED_OFFER_LIMIT)
     finally:
@@ -646,7 +672,7 @@ def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
 
 def test_base_reaches_the_launched_run(harness: Harness, planning: Planning):
     plan_on_a_terminal(harness, planning, "--base", "main", "add a thing",
-                       reply=b"\n", L5_STUB_WRITE=wrote())
+                       reply=RUNS, L5_STUB_WRITE=wrote())
 
     assert harness.launched()["argv"] == [
         str(harness.run_script), STORY_OPTION, "story-900", "--base", "main"]
@@ -655,7 +681,7 @@ def test_base_reaches_the_launched_run(harness: Harness, planning: Planning):
 def test_base_reaches_the_printed_command(harness: Harness, planning: Planning):
     """Declined on a terminal, for the reason the skip-path test above is."""
     _, output = plan_on_a_terminal(harness, planning, "--base", "main",
-                                   "add a thing", reply=b"n\n",
+                                   "add a thing", reply=EXITS,
                                    L5_STUB_WRITE=wrote())
 
     with_base = command_for(harness, planning, "story-900", "main")
@@ -692,7 +718,7 @@ def test_a_commit_that_fails_returns_1_and_offers_nothing(harness: Harness,
     before = planning.head()
 
     status, output = plan_on_a_terminal(harness, planning, "add a thing",
-                                        reply=b"n\n", L5_STUB_WRITE=wrote())
+                                        reply=EXITS, L5_STUB_WRITE=wrote())
 
     assert status == 1
     assert planning.head() == before
@@ -700,20 +726,20 @@ def test_a_commit_that_fails_returns_1_and_offers_nothing(harness: Harness,
     assert not harness.log.exists()
     # Since story-231 a commit that fails names the command that offers the
     # plan for approval later, in the sentence every such outcome ends with;
-    # what this holds is that the offer to run the story now is not made, and
-    # that the command is printed in that sentence and nowhere else.
-    assert not offered_now(output, "story-900"), output
+    # what this holds is that approve and exit's line handing over the command
+    # is not printed, and that the command is printed in that sentence and
+    # nowhere else.
+    assert f"with: {command_for(harness, planning, 'story-900')}" not in output
     assert output.count(sentence_for(harness, planning, "story-900")) == 1, output
     assert output.count(command_for(harness, planning, "story-900")) == 1
 
-    # Control: the same repository with the hook removed. The commit succeeds,
-    # the offer is made, and the question this test asserts the absence of is
-    # asked — so the absence above is the failure's doing.
+    # Control: the same repository with the hook removed. The commit succeeds
+    # and approve and exit hands over the command — so the absence above is
+    # the failure's doing.
     planning.root.joinpath(".git", "hooks", "pre-commit").unlink()
     _, control = plan_on_a_terminal(harness, planning, "add another thing",
-                                    reply=b"n\n", L5_STUB_WRITE=wrote("story-901"))
-    assert command_for(harness, planning, "story-901") in control
-    assert offered_now(control, "story-901"), control
+                                    reply=EXITS, L5_STUB_WRITE=wrote("story-901"))
+    assert f"with: {command_for(harness, planning, 'story-901')}" in control
 
 
 def test_a_push_that_fails_returns_1_and_offers_nothing(tmp_path: Path,
@@ -723,7 +749,7 @@ def test_a_push_that_fails_returns_1_and_offers_nothing(tmp_path: Path,
     assert remoteless.git("remote").stdout.strip() == ""
 
     status, output = plan_on_a_terminal(harness, remoteless, "add a thing",
-                                        reply=b"n\n", L5_STUB_WRITE=wrote())
+                                        reply=EXITS, L5_STUB_WRITE=wrote())
 
     assert status == 1
     assert remoteless.planned_paths() == [".harness/stories/story-900.yaml"]
@@ -735,16 +761,113 @@ def test_a_push_that_fails_returns_1_and_offers_nothing(tmp_path: Path,
     # succeeds, the offer is made, and the command appears.
     bare_remote(tmp_path / "remoteless", remoteless, upstream=True)
     _, control = plan_on_a_terminal(harness, remoteless, "add another thing",
-                                    reply=b"n\n", L5_STUB_WRITE=wrote("story-901"))
+                                    reply=EXITS, L5_STUB_WRITE=wrote("story-901"))
     assert command_for(harness, remoteless, "story-901") in control
+
+
+#: What l5-plan says when a run the developer chose on the menu was not
+#: started, matched as the words both places say it in rather than as a line.
+NO_RUN_STARTED = "started no run"
+
+
+def lines_saying_no_run_was_started(output: str) -> list[str]:
+    """The lines of a pty's output that say no run was started.
+
+    The pty carries a carriage return before each newline; the lines are about
+    their content, so they are dropped before the output is split.
+    """
+    return [line for line in output.replace("\r", "").splitlines()
+            if NO_RUN_STARTED in line]
+
+
+def test_a_commit_that_fails_after_approve_and_run_says_no_run_was_started(
+        harness: Harness, planning: Planning):
+    """The run is chosen on the menu, before the commit; a commit that fails
+    then starts no run and says so, where approve and exit, which asked for no
+    run, says nothing about one."""
+    refuse_to_commit(planning)
+    before = planning.head()
+
+    # Approve and exit into the failure: no run was asked for, so nothing is
+    # said about one not being started.
+    status, exited = plan_on_a_terminal(harness, planning, "add a thing",
+                                        reply=EXITS, L5_STUB_WRITE=wrote())
+    assert status == 1
+    assert "could not commit" in exited
+    assert lines_saying_no_run_was_started(exited) == [], exited
+
+    # Approve and run into the same failure: the commit fails as it did, no run
+    # is launched, and the output says none was started. This is also the
+    # control for the absence above: the same observation, on the same failure,
+    # reporting the line where a run was asked for.
+    status, ran = plan_on_a_terminal(harness, planning, "add another thing",
+                                     reply=RUNS, L5_STUB_WRITE=wrote("story-901"))
+    assert status == 1
+    assert planning.head() == before
+    assert "could not commit" in ran
+    assert not harness.log.exists()
+    assert lines_saying_no_run_was_started(ran), ran
+
+    # Control for "no run is launched": the same repository with the hook
+    # removed, answered with approve and run, where the stub records the
+    # launch — so its silence above is the failure's doing.
+    planning.root.joinpath(".git", "hooks", "pre-commit").unlink()
+    plan_on_a_terminal(harness, planning, "add a third thing", reply=RUNS,
+                       L5_STUB_WRITE=wrote("story-902"))
+    assert harness.launched()["argv"] == [str(harness.run_script), STORY_OPTION,
+                                          "story-902"]
+
+
+def test_a_push_that_fails_after_approve_and_run_names_the_command_that_starts_it(
+        tmp_path: Path, harness: Harness):
+    """A repository with no remote: the commit is made and the push cannot be.
+
+    After approve and run the output says no run was started and, on that
+    line, names the command that starts the run once the commit is pushed —
+    the story named by its id, the way the command offering a plan later names
+    it. After approve and exit it says nothing about a run.
+    """
+    remoteless = make_planning(tmp_path / "remoteless")
+    assert remoteless.git("remote").stdout.strip() == ""
+
+    # Approve and exit into the failure: nothing is said about a run.
+    status, exited = plan_on_a_terminal(harness, remoteless, "add a thing",
+                                        reply=EXITS, L5_STUB_WRITE=wrote())
+    assert status == 1
+    assert "push it yourself." in exited
+    assert lines_saying_no_run_was_started(exited) == [], exited
+
+    # Approve and run into the same failure, which is also the control for the
+    # absence above: the commit is made, the push is not, no run is launched,
+    # and the line saying so carries the command for the story by its id.
+    status, ran = plan_on_a_terminal(harness, remoteless, "add another thing",
+                                     reply=RUNS, L5_STUB_WRITE=wrote("story-901"))
+    assert status == 1
+    assert remoteless.planned_paths("story-901") == [
+        ".harness/stories/story-901.yaml"]
+    assert "push it yourself." in ran
+    assert not harness.log.exists()
+    command = command_for(harness, remoteless, "story-901")
+    assert f"{STORY_OPTION} story-901" in command
+    assert any(command in line
+               for line in lines_saying_no_run_was_started(ran)), ran
+
+    # Control for "no run is launched": the same repository given somewhere to
+    # push to, answered with approve and run, where the push lands and the stub
+    # records the launch.
+    bare_remote(tmp_path / "remoteless", remoteless, upstream=True)
+    plan_on_a_terminal(harness, remoteless, "add a third thing", reply=RUNS,
+                       L5_STUB_WRITE=wrote("story-902"))
+    assert harness.launched()["argv"] == [str(harness.run_script), STORY_OPTION,
+                                          "story-902"]
 
 
 def test_more_than_one_artifact_prints_a_command_for_each_and_offers_nothing(
         harness: Harness, planning: Planning):
-    """A terminal is there to ask on; the offer is still not made.
+    """A terminal is there to ask on; approve and run is still not offered.
 
-    Nothing is written to the pty, so a version that asked would wait for an
-    answer that never comes and the wait below would report it.
+    Approve and exit is the answer, so the commands are printed and no run is
+    started; the menu above it shows no approve-and-run line.
     """
     status, output = plan_on_a_terminal(
         harness, planning, "add two things",
@@ -756,14 +879,15 @@ def test_more_than_one_artifact_prints_a_command_for_each_and_offers_nothing(
 
     assert status == 0
     assert not harness.log.exists()
+    assert APPROVE_AND_RUN_LINE not in output
     for story_id in ("story-903", "story-904"):
         assert command_for(harness, planning, story_id) in output
 
-    # Control: one artifact, the same terminal, nothing written to it either —
-    # and this time the offer is made, which is why the run starts when the
-    # answer arrives. Answered here so the process ends.
+    # Control: one artifact, the same terminal — and this time approve and run
+    # is offered, which is why the run starts when it is chosen.
     _, control = plan_on_a_terminal(harness, planning, "add one thing",
-                                    reply=b"\n", L5_STUB_WRITE=wrote("story-905"))
+                                    reply=RUNS, L5_STUB_WRITE=wrote("story-905"))
+    assert APPROVE_AND_RUN_LINE in control
     assert harness.launched()["argv"] == [str(harness.run_script), STORY_OPTION, "story-905"]
 
 

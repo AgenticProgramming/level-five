@@ -35,6 +35,10 @@
             "required_behavior": {
               "type": "string",
               "description": "What must be true for the finding to clear."
+            },
+            "guidance_entry": {
+              "type": "string",
+              "description": "The entry of the retry guidance in force that this issue fell under, as the verifier recorded it; absent where it fell under none. Declared here as well as in verification-result.schema.json because this validator subset has no cross-file reference and a blocking issue recorded in history must validate identically to one in the verdict, so the two declarations are edited together."
             }
           }
         }

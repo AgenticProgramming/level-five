@@ -68,7 +68,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="coordinator-contract-workflow",
 )
 
@@ -546,7 +545,8 @@ def copy_of_run(shared: SharedRun, tmp_path: Path, shape: str) -> Path:
     reaches only its copy.
     """
     copy = tmp_path / shape.replace("_", "-")
-    shutil.copytree(shared.run_dir, copy, symlinks=True)
+    shutil.copytree(shared.run_dir, copy, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return copy
 
 

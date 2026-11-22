@@ -2493,8 +2493,10 @@ def test_l5_run_forwards_the_base_and_decides_nothing_itself(monkeypatch):
     seen: list[dict] = []
     approvals: list[dict] = []
 
+    # `question` is story-259's addition to what l5-run hands run_story; the
+    # spy accepts it so this test keeps asking what it asked.
     def spy(story_id, harness_root, target_root, runner=None, start_stage=None,
-            base=None):
+            base=None, question=None):
         seen.append({"story_id": story_id, "start_stage": start_stage,
                      "base": base})
         return 0

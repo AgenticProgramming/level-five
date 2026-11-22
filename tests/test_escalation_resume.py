@@ -39,9 +39,11 @@ story-021 closed that limit, from the start of the run rather than the end,
 and the test went red exactly as it was written to. It is repointed rather
 than deleted, keeping its subject and its strictness:
 `test_the_escalation_commit_carries_only_what_the_run_produced` and
-`test_the_completion_commit_stages_the_same_way` now assert the guarantee, and
-the second also states the one case it does not cover — a resumed crashed run,
-whose dirty tree is that run's own unfinished work.
+`test_the_completion_commit_stages_the_same_way` now assert the guarantee. The
+second used to state the one case it did not cover — a resumed crashed run,
+whose dirty tree is that run's own unfinished work — and since story-256 the
+guarantee covers that case too: such a resume is refused until the developer
+has committed or discarded what the dead run left.
 
 Nothing here invokes a model: every run goes through a fake agent runner and
 every clone source is a local filesystem path.
@@ -63,6 +65,7 @@ import conftest
 
 import harness_config
 import story_coordinator
+import suite_pass
 import worktrees
 from agent_runner import AgentResult
 
@@ -110,7 +113,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="escalation-resume-workflow",
 )
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]
@@ -1738,16 +1740,20 @@ def test_a_crashed_resume_is_refused_by_nothing_the_unchanged_guard_decides(
     assert blocked.calls == []
 
 
-def test_a_crashed_resume_still_exempts_a_dirty_tree_and_the_archive_leaves_it_alone(
+def test_a_crashed_resume_is_refused_over_its_work_and_the_archive_leaves_the_tree_alone(
     target, harness_root, monkeypatch,
 ):
-    """The pre-flight exemption and the archive do not interact: the pre-flight
-    reads the working tree and the archive touches only the run directory.
+    """Until story-256 a crashed resume was exempt from the clean-tree
+    pre-flight; now it is refused over a half-finished file the dead run left,
+    and goes on once that file is discarded, with only the dead run's own
+    record left uncommitted in a record directory beside the run directory.
 
-    The dirty paths are read either side of the archive call itself. Paths
-    outside the run directory are unchanged across it; paths inside it are not,
-    which is the control — a comparison that saw nothing at all would satisfy
-    the first assertion and fail the second.
+    The pre-flight and the archive still do not interact: the pre-flight reads
+    the working tree and the archive touches only the run directory. The dirty
+    paths are read either side of the archive call itself. Paths outside the
+    run directory are unchanged across it; paths inside it are not, which is
+    the control — a comparison that saw nothing at all would satisfy the first
+    assertion and fail the second.
     """
     escalate(target, harness_root)
     run_dir = run_dir_of(target)
@@ -1757,6 +1763,21 @@ def test_a_crashed_resume_still_exempts_a_dirty_tree_and_the_archive_leaves_it_a
     tree = working_tree(target)
     write(tree / "src" / "half-finished.py", "value = ")
     crashed(target)
+
+    refusing = Runner(target)
+    assert story_coordinator.run_story(
+        STORY_ID, harness_root, target, refusing) == 1
+    assert refusing.calls == []
+
+    # Discarded, as the refusal asks, and the dead run's own record left in a
+    # record directory other than the run directory, which the pre-flight
+    # leaves out for a dead run's resume and the archive must leave alone.
+    (tree / "src" / "half-finished.py").unlink()
+    beside = next(
+        tree / relative for relative in suite_pass.record_directories(
+            tree, harness_config.load_config(tree))
+        if tree / relative not in run_dir.parents)
+    write(beside / "left-by-the-dead-run.txt", "its own record\n")
 
     seen: list[tuple[set[str], set[str]]] = []
     real_archive = story_coordinator.archive_attempt
@@ -1984,11 +2005,12 @@ def test_l5_run_passes_the_stage_through_and_decides_nothing_itself(
     script = load_l5_run()
     seen: list[dict] = []
 
-    # `base` is story-030's addition to run_story's signature; the spy accepts
-    # it so this test keeps asking what it asked — that the script forwards the
-    # stage it was given and defaults nothing itself.
+    # `base` is story-030's addition to run_story's signature, and `question`
+    # story-259's to what l5-run hands it; the spy accepts both so this test
+    # keeps asking what it asked — that the script forwards the stage it was
+    # given and defaults nothing itself.
     def spy(story_id, harness_root, target_root, runner=None, start_stage=None,
-            base=None):
+            base=None, question=None):
         seen.append({"story_id": story_id, "start_stage": start_stage})
         return 0
 
@@ -2590,15 +2612,15 @@ def test_the_escalation_commit_carries_only_what_the_run_produced(
 
 def test_the_completion_commit_stages_the_same_way(target, harness_root):
     """The other half of the same statement, so it is about both terminal
-    commits and neither can regress alone without this going red — and the one
-    case the guarantee does not cover, stated here rather than left to be
-    discovered.
+    commits and neither can regress alone without this going red.
 
-    A resumed *crashed* run is that case: nothing commits when a process dies,
-    so its working tree holds the run's own unfinished work and the pre-flight
-    does not apply. Its completion commit therefore stages whatever the tree
-    held, the stray file included. When that stops being true this fails, and
-    the exclusion is what should be re-read rather than the assertion relaxed.
+    A resumed *crashed* run was the one case the guarantee did not cover:
+    nothing commits when a process dies, its working tree held the run's own
+    unfinished work and the pre-flight did not apply, so its completion commit
+    staged the stray file. Since story-256 the guarantee holds for it too: the
+    resume is refused over the stray file, and once the developer has
+    committed it the completion commit does not carry it — the developer's
+    commit does, which is the control.
     """
     write(target / STRAY, "no stage wrote this\n")
     git(target, "add", "--", STRAY)
@@ -2610,8 +2632,7 @@ def test_the_completion_commit_stages_the_same_way(target, harness_root):
     assert "src/app.py" in files_in(target)
     assert STRAY not in files_in(target)
 
-    # The exclusion: a run left `running` is resumed on its own dirty tree, so
-    # its completion commit does carry a file no stage recorded.
+    # A run left `running`, its tree holding a file no stage recorded.
     crashed = build_target(target.parent / "crashed")
     story_coordinator.save_state(
         run_directory_a_run_left(crashed),
@@ -2624,23 +2645,33 @@ def test_the_completion_commit_stages_the_same_way(target, harness_root):
     write(working_tree(crashed) / STRAY,
           "the crashed run's own unfinished work\n")
 
+    refused = Runner(crashed, {WRITING: [edits_the_module]})
+    assert run(crashed, harness_root, runner=refused, verdicts=[PASS])[0] == 1
+    assert refused.calls == []
+    assert STRAY not in files_in(crashed)
+
+    git(working_tree(crashed), "add", "-A")
+    git(working_tree(crashed), "commit", "-q", "-m", "what the resume starts from")
+    developers = git(working_tree(crashed), "rev-parse", "HEAD").stdout.strip()
     resumed = Runner(crashed, {WRITING: [edits_the_module]})
     assert run(crashed, harness_root, runner=resumed, verdicts=[PASS])[0] == 0
     assert resumed.calls[0] == VALIDATING
-    assert STRAY in files_in(crashed)
+    assert STRAY not in files_in(crashed)
+    assert STRAY in files_in(crashed, developers)          # the control
 
 
 def test_the_coordinator_states_that_where_the_commits_are_made():
     """Stated in the coordinator as a property of the coordinator. story-020
     put a limit here and story-021 repointed it to the guarantee and its one
     exclusion, which is why one statement moved rather than prose being hunted
-    for. The control is that the same search finds nothing in a rendering with
-    the prose stripped out."""
+    for; story-256 removed the exclusion, so the statement now covers a run
+    whose process died. The control is that the same search finds nothing in a
+    rendering with the prose stripped out."""
     source = (REPO_ROOT / "orchestration" / "story_coordinator.py").read_text(
         encoding="utf-8")
     stated = [line for line in source.splitlines()
               if "working tree" in line and ("add -A" in line or "stage" in line)]
     assert stated
-    assert any("crashed" in line for line in source.splitlines())
+    assert any("process died" in line for line in source.splitlines())
     assert [line for line in executable_source(source).splitlines()
             if "working tree" in line and "add -A" in line] == []

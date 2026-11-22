@@ -182,7 +182,6 @@ def build(name: str, *, bookkeeping: object = BOOKKEEPING_BUDGET) -> dict:
     return conftest.build_workflow(
         declaring_stage(bookkeeping=bookkeeping),
         checking_stage(bookkeeping=bookkeeping),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=name)
 
 

@@ -22,11 +22,12 @@ can report the violation it exists to catch:
     identical target — and that module is shown to differ, by proceeding on the
     very tree the current one refuses;
   * "an escalated resume with a dirty tree refuses" sits beside the same run
-    with the tree committed, which resumes, and beside the same dirty tree
-    under a `running` state, which is not refused;
+    with the tree committed, which resumes; since story-256 the same dirty
+    tree under a `running` state — a run whose process died — is refused too;
   * "the completion commit carries nothing that predated the run" sits beside
-    the developer's own commit, which does carry it, and beside the one
-    excluded case — a resumed crashed run — whose commit does too;
+    the developer's own commit, which does carry it, for every entry — since
+    story-256 a resumed crashed run included, which is refused until the
+    developer commits what it left;
   * "a story artifact never appears in a story commit again" sits beside
     the frozen evidence of the pre-story coordinator absorbing the artifact on
     the same fixture;
@@ -829,27 +830,32 @@ def test_the_same_resume_proceeds_once_that_tree_is_committed(
     assert state_of(target)["status"] == "completed"
 
 
-def test_a_resume_of_a_run_still_running_is_not_refused_for_a_dirty_tree(
-    make_target, harness_root,
+def test_a_resume_of_a_run_whose_process_died_is_refused_for_a_dirty_tree(
+    make_target, harness_root, capsys,
 ):
-    """Nothing commits when a process dies, so that tree holds the run's own
-    unfinished work and refusing it would refuse the run its own state."""
+    """Nothing commits when a process dies, so that tree holds the run's
+    unfinished work and anything changed since. Until story-256 a resume of a
+    run recorded as running was exempt from the clean-tree check for that
+    reason; now that the run lock tells a dead run from one still going, it is
+    refused like every other entry, naming the path, and invokes nothing."""
     target = make_target("crashed-target")
     crashed_run(target)
     write(working_tree(target) / STRAY,
           "the crashed run's own unfinished work\n")
 
+    capsys.readouterr()
     code, runner = run(target, harness_root)
-    assert code == 0
-    assert runner.calls[0] == VALIDATING      # the stage the crashed state names
+    assert code == 1
+    assert runner.calls == []
+    assert STRAY in capsys.readouterr().err
 
 
 def test_the_same_dirty_tree_under_an_escalated_state_is_refused(
     make_target, harness_root,
 ):
-    """The control for the exclusion above, and the whole of the difference
-    between the two: the same repository, the same dirty file, the same
-    recorded stage — one state field apart."""
+    """The same refusal one state field apart: the same repository, the same
+    dirty file, the same recorded stage, under an escalated state, which was
+    the control for the crashed-run exclusion until story-256 removed it."""
     target = make_target("escalated-state-target")
     crashed_run(target)
     write(working_tree(target) / STRAY, "identical to the crashed case\n")
@@ -1126,9 +1132,10 @@ def test_a_resumed_escalated_runs_commit_carries_nothing_that_predated_it(
     """The same statement for the resumed escalated run, which is the case
     story-020 added and the one this story had to decide about.
 
-    Its control is the crashed resume in the test below, where the identical
-    stray file is carried through — so this absence is the pre-flight applying
-    and not a resume being unable to commit anything at all.
+    Its control is the developer's own commit, where the same reading finds
+    the identical stray file — so this absence is the pre-flight applying and
+    not a resume being unable to commit anything at all. (Until story-256 the
+    crashed resume below carried that file through; it no longer does.)
     """
     target = make_target("resumed-escalated-target")
     escalate(target, harness_root)
@@ -1153,29 +1160,39 @@ def test_a_resumed_escalated_runs_commit_carries_nothing_that_predated_it(
     assert STRAY in files_in(target, developers)       # the control
 
 
-def test_the_one_remaining_limit_is_a_resumed_crashed_run(
+def test_a_resumed_crashed_run_commits_nothing_that_predated_it(
     make_target, harness_root,
 ):
-    """Stated by a test rather than left for a reader to discover: a resumed
-    crashed run is the one case where a terminal commit stages more than the
-    run produced, because its working tree is the run's own unfinished work.
+    """A resumed crashed run was the one case where a terminal commit staged
+    more than the run produced, because its working tree held the run's own
+    unfinished work and the pre-flight did not ask about it. Since story-256
+    the guarantee holds for every entry: the resume is refused over the stray
+    file and commits nothing; once the developer has committed it, as the
+    refusal asks, the resumed run's completion commit carries nothing that
+    predated it.
 
-    Asserted positively — the stray file *is* in the commit — so when the
-    exclusion stops holding this goes red rather than quietly passing, and the
-    exclusion is what should be re-read rather than the assertion relaxed.
+    The control is the developer's own commit, where the same reading finds
+    the stray file, and the escalated case beside it, which never reaches a
+    commit either.
     """
     target = make_target("limit-target")
     crashed_run(target, stage=WRITING)
     write(working_tree(target) / STRAY,
           "the crashed run's own unfinished work\n")
 
-    code, _ = run(target, harness_root)
-    assert code == 0
-    assert STRAY in files_in(target)
-    assert STRAY not in recorded_paths(target)
+    assert run(target, harness_root)[0] == 1
+    assert STRAY not in files_in(target)
 
-    # The control: the same file, the same repository, one state field apart —
-    # the case the pre-flight does govern, which never reaches a commit.
+    developers = commit(working_tree(target), "what the resumed run starts from")
+    code, runner = run(target, harness_root)
+    assert code == 0
+    assert runner.calls[0] == "implementer"
+    assert STRAY not in files_in(target)
+    assert STRAY not in recorded_paths(target)
+    assert STRAY in files_in(target, developers)            # the control
+
+    # The same file, the same repository, one state field apart — the case
+    # the pre-flight always governed, which never reaches a commit.
     governed = make_target("limit-control-target")
     escalate(governed, harness_root)
     write(governed / STRAY, "identical file, escalated state\n")
@@ -1183,8 +1200,10 @@ def test_the_one_remaining_limit_is_a_resumed_crashed_run(
     assert STRAY not in files_in(governed)
 
 
-def test_the_coordinator_states_the_guarantee_and_its_one_exclusion():
-    """Where the commits are made, so a reader of `git add -A` meets it there.
+def test_the_coordinator_states_the_guarantee_where_the_commits_are_made():
+    """Where the commits are made, so a reader of `git add -A` meets it there,
+    and — since story-256 removed its one exclusion — that it holds for a run
+    whose process died as well.
 
     The control is the same search over a rendering with the prose stripped
     out, which finds nothing — otherwise a search that had stopped matching
@@ -1192,7 +1211,7 @@ def test_the_coordinator_states_the_guarantee_and_its_one_exclusion():
     """
     lines = COORDINATOR_SOURCE.splitlines()
     assert [line for line in lines if "add -A" in line and "working tree" in line]
-    assert [line for line in lines if "crashed" in line]
+    assert [line for line in lines if "process died" in line]
     stripped = executable_source(COORDINATOR_SOURCE)
     assert [line for line in stripped.splitlines() if "add -A" in line] == []
 

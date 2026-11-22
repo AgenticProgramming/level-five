@@ -1,0 +1,242 @@
+story:
+  id: story-264
+  title: The suite's sample-target template is a repository git never works on in the background, and is found under everything its build is given
+  description: |
+    Most of the suite's tests get a copy of a small sample git repository of
+    their own. The repository is built once per test worker and then copied
+    for each test. On git's default settings, every commit starts a
+    maintenance process that detaches from the commit and goes on for a
+    moment after the commit has returned, holding a lock file inside the
+    repository's `.git` folder until it ends. A test that copies the sample
+    repository in that moment lists the lock file, finds it gone by the time
+    it copies it, and errors before the test starts. CI hit exactly this on
+    PR #508 and passed only on its retry. It never shows on the machine this
+    was planned on, because the developer's own git settings keep that
+    maintenance in the foreground. The same fixture has a second, quieter
+    weakness: the sample repository is found by the name of its workflow
+    alone, so a later fixture that gave the build a second setting would be
+    handed a repository built with a different value, and nothing would
+    notice.
+
+    This story builds the sample repository with git's automatic
+    maintenance, automatic garbage collection and file-system monitor
+    switched off in the repository's own settings before its first commit.
+    After that, no git command run in it, or in any copy of it, leaves work
+    running after it returns, whatever the developer's own git settings turn
+    on. Every copy carries those settings, so the tests that copy their own
+    repository a second time are covered too. The story also finds the
+    sample repository by everything its build is given, stated in one place,
+    so a setting added to the build later becomes part of the lookup without
+    a second edit. It is planned from brief #516 and folds in brief #201.
+
+    The copy itself is left strict. It still fails if anything under it
+    changes, which is right: with git's background work switched off nothing
+    should change, and a copy that skipped vanished files could hand a test
+    a half-copied repository without saying so. How the copy treats a
+    file's access and modification times, which story-253 settled, stays as
+    it is. So do the coordinator's own copies, which copy single
+    working-tree files and clone over git's own transport rather than
+    copying a `.git` folder.
+
+    Evidence. CI run 44872873693 (PR #508, first attempt) errored at setup
+    of `tests/test_two_runs_merge_without_contending.py::test_two_runs_from_one_base_touch_no_history_file_in_common`
+    with `shutil.Error: ... Could not copy
+    .../sample-target-template16/sample-target/.git/objects/maintenance.lock
+    ... [Errno 2] No such file or directory`, and passed on the job's single
+    retry of failed tests. Planning traced the cause the brief had only
+    inferred. Under git 2.54 with no global configuration, as CI runs it,
+    `git commit` starts `git maintenance run --auto --quiet --detach`; that
+    process takes `.git/objects/maintenance.lock` before it detaches, and a
+    `GIT_TRACE2_EVENT` trace shows its detached half exiting after the
+    commit itself had exited. The developer's global configuration sets
+    `gc.autodetach false`, which git falls back to when
+    `maintenance.autoDetach` is unset, so on that machine the same commit
+    runs maintenance with `--no-detach` and the race cannot happen, which is
+    why it was never reproduced on demand. With `maintenance.auto false` in
+    the repository, a traced commit starts no maintenance at all, and
+    neither does a commit in a copy of it. A file-system monitor enabled in
+    a stand-in global configuration started `git fsmonitor--daemon` during
+    the build, which left a socket at `.git/fsmonitor--daemon.ipc` that
+    `shutil.copytree` cannot copy (`[Errno 102] Operation not supported on
+    socket`), so every copy failed; `core.fsmonitor false` in the
+    repository stopped it.
+
+    Where. `build_sample_target` in `tests/conftest.py` writes
+    `maintenance.auto false`, `gc.auto 0` and `core.fsmonitor false` into
+    the new repository's configuration before its `git add -A`, and keeps
+    every command it ran. `maintenance.auto` is the one switch every
+    automatic maintenance task starts through, so turning it off is not
+    disabling one writer among several; `gc.auto 0` covers a git older than
+    automatic maintenance, which runs `git gc --auto` after a commit
+    instead; `core.fsmonitor false` stops a daemon a developer's global
+    configuration would otherwise start. A repository's own configuration is
+    read after the global one, so the settings hold whatever the global
+    configuration says. `target_template` states the build's inputs once,
+    today the configured workflow name alone, and uses that one value both
+    as its key into `sample_target_templates` and as the arguments
+    `build_sample_target` is called with, which is the resolution brief #201
+    proposed. #201's proposed assertion is not written: the testing standard
+    says a test of a test helper is not needed, and the module it named was
+    removed by story-249.
+
+    Why not a different copy. The architecture document records story-033's
+    lesson: prefer a copy that cannot meet a concurrent writer to disabling
+    the writer found, where the class is cheap to remove. For the template,
+    the copy that cannot meet a writer is a git clone per test over the
+    transport, which spawns git for every test, the per-test path the
+    template exists to keep free of processes, and hands each test a
+    repository with a remote and refs the per-test build never had. A copy
+    that skipped files which vanish would trade a loud failure for a
+    possibly silent half-copy. So the template turns git's background work
+    off at its source and keeps its copy strict.
+
+    Stages. The change is the story's own deliverable and lives in
+    `tests/conftest.py`, so the implementer makes it under a grant for that
+    one file, as stories 038, 056 and 158 did: without it the revert check
+    would undo the edit silently, because removing a fix for a rare race
+    leaves the suite green. No test is written for it: a test of the
+    template's configuration or of its lookup would test a test helper,
+    which the testing standard says is not needed, and the run tests that
+    take `target_root` already fail where a copy is wrong. The documenter
+    brings the section "The sample target is built once and copied per
+    test" in `.harness/docs/ARCHITECTURE.md` into line.
+
+    What the change could break, question by question. Another path doing
+    the same job: every other copy the suite makes of a repository is a copy
+    of the template or of a test's own copy of it (the second targets in
+    tests/test_correction_pass.py, tests/test_repair_pass.py,
+    tests/test_changed_files_records.py, tests/test_execution_history.py,
+    tests/test_a_run_estimates_the_whole_story.py and
+    tests/test_an_operation_announces_what_it_has_taken_before.py, the
+    template copies in tests/test_cross_run_history_retention.py, and the
+    git clones of a test's own target in
+    tests/test_a_story_the_base_has_finished_is_not_run_again.py and
+    tests/test_clean_clone_check.py) or a repository the same builder writes,
+    in tests/test_a_check_that_could_not_run_is_run_again_on_resume.py and
+    tests/test_coordinator_contract.py. Each carries the settings through
+    the repository's configuration, so none needs to move with it. The
+    coordinator's own copies in orchestration/story_coordinator.py copy
+    single working-tree files and clone with `--no-local`, and the other
+    trees the suite copies (the harness copies in
+    tests/test_config_keys_are_obeyed.py, the run directories in
+    tests/test_coordinator_contract.py) are not repositories. Looked in
+    tests/ (every `shutil.copytree`, `shutil.move` and `git clone`),
+    orchestration/, scripts/ and .github/workflows/tests.yml. The related
+    path that does not carry the settings is recorded under gaps_left.
+
+    Validation that can fail: nothing in the suite would fail if the
+    settings were wrong, because git stores a key it does not recognise
+    without complaint, so a misspelt setting would leave maintenance running
+    with every test green, and the race is too rare for the suite to catch.
+    So the property is established by observation: the implementer records
+    a trace of the build's commit and of a commit in a copy, under a global
+    configuration that leaves git's defaults in place, and the verifier
+    checks or repeats it.
+
+    A value that is absent or cannot be written: the settings are written
+    with `git config` under `check=True`, so a failure to write them stops
+    the build with git's own error at the first test that asks for the
+    template, rather than handing out a repository that might still run
+    maintenance. A git that predates a setting stores it and ignores it,
+    which is why `gc.auto 0` is written beside `maintenance.auto false`.
+
+    Written statements made untrue: `build_sample_target`'s docstring
+    ("Every command is as it was ... a test must observe exactly the target
+    it observed when the tree was built per test"); the docstrings of
+    `sample_target_templates` ("one per workflow name", "the first time a
+    workflow name is asked for") and `target_template`; and in
+    ARCHITECTURE.md's section, "lifted out with every command as it was",
+    "The template is keyed by workflow name because the fixture takes
+    `configured_workflow` ... must join the key", "git runs only when a
+    name's template is first built", and the closing guidance for a later
+    template, which gains turning git's background work off before the first
+    commit. Looked in the places the sweep covered (orchestration/,
+    scripts/, prompts/, schemas/, workflows/, hooks/, templates/, tests/,
+    .harness/docs/ARCHITECTURE.md and .harness/standards/), plus README.md,
+    plugin/, .github/workflows/tests.yml and the developer's main checkout,
+    which stands on the same commit.
+
+    Found nothing: whether it adds a second implementation, searched in the
+    system itself (orchestration/, scripts/) and in the machinery that
+    validates it (tests/conftest.py's fixtures and helpers, and every
+    module's own repository builders and copies), where the change adds
+    settings to the one builder and changes the one lookup, with no second
+    builder, copy or key; and whether it is right the second time through,
+    since the settings are written once per template and read by git on
+    every later command, in the template and in every copy, and the key is
+    computed the same way each time.
+  workflow: story-workflow
+
+tasks:
+  - Make the sample-target builder write the settings that keep git from starting work that outlives a command - automatic maintenance off, automatic garbage collection off, the file-system monitor off - into the new repository's own configuration before its first `git add`, keeping every command it already runs.
+  - Find the template by everything its build is given, stated once and used both as the lookup key and as the build's arguments, so an input added to the build joins the key by construction (brief #201).
+  - Bring the docstrings of `build_sample_target`, `sample_target_templates`, `target_template` and `target_root` into line with what the template now is and why.
+  - Record in the implementation summary a trace of the build's commit and of a commit in a copy of the template, made under a global git configuration that leaves git's defaults in place, showing that neither starts maintenance or a file-system monitor.
+  - Bring the section "The sample target is built once and copied per test" in `.harness/docs/ARCHITECTURE.md` into line - the settings and the evidence for them, why the build turns the background work off rather than changing the copy (read against story-033's lesson), that copies carry the settings, that the template is found under its build's inputs stated in one place, and the guidance for a later template.
+
+acceptance_criteria:
+  - No git command run while the sample-target template is built, and no git command later run in a copy of it, leaves git work running after it returns - neither automatic maintenance nor automatic garbage collection is started, and no file-system monitor daemon is started, whatever the developer's global git configuration enables.
+  - Every test that takes `target_root` still receives a repository of its own holding the same working-tree files and the same single commit the build wrote, on the branch git's own configuration chose; the repository's configuration differs from what the build wrote before only by the settings that keep git's background work off.
+  - The template a test receives is the one built from the inputs that test's fixtures give the build, and an input added to the build later becomes part of the key the template is found under without a second edit.
+  - The copy of the template is unchanged - a file that cannot be copied still fails it, and each file's times are treated as story-253 left them.
+  - The docstrings of the builder and its fixtures, and the architecture document's section on the sample target, say that the build switches git's background work off and why, that every copy carries the settings, and that the template is found under everything its build is given; neither still says the build runs only the commands it ran before or that the template is keyed by workflow name alone.
+  - The full suite passes.
+
+technical_plan:
+  implementation_steps:
+    - In build_sample_target, after `git init -q` and the two identity settings, set `maintenance.auto false`, `gc.auto 0` and `core.fsmonitor false` with `git config`, each under check=True as the other commands are, before `git add -A`; leave every other command and everything the build writes as it is.
+    - In target_template, state the build's inputs once - a tuple holding the configured workflow name, today its only input - and use that one value as the key into sample_target_templates and, unpacked after the root, as build_sample_target's arguments; the annotation and docstring of sample_target_templates follow the key.
+    - Update the docstrings - build_sample_target says which settings it adds and why (a copy lists a directory and then copies what it listed, so a file git is still writing in the background can vanish in between), and why the build does this rather than tolerate vanished files or clone per test; sample_target_templates and target_template say the template is found under everything its build is given; target_root says the copy carries the template's configuration, so git starts no background work in a test's copy either.
+    - Make the trace however is convenient, for example with an inline script under .venv/bin/python that builds a template into a temporary directory through conftest.build_sample_target with GIT_TRACE=1 and GIT_CONFIG_GLOBAL pointed at an empty file, copies it the way target_root does and commits once in the copy, and confirms neither trace shows `git maintenance`; repeat with GIT_CONFIG_GLOBAL pointed at a file setting core.fsmonitor true and confirm `git fsmonitor--daemon status` reports nothing watching, stopping any daemon it finds. Put the commands and their output in implementation-summary.md.
+    - Write the architecture section's changes last, from the change as made.
+  likely_file_changes:
+    - file: tests/conftest.py
+      stage: implementer
+      reason: The builder's settings, the lookup by the build's inputs, and the docstrings of the builder and its fixtures; the grant below lifts the implementer's restriction for this one file.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The section on the sample target - the settings and their evidence, why the build turns git's background work off rather than changing the copy, that copies carry the settings, the lookup by the build's inputs, and the guidance for a later template.
+
+scope:
+  modify:
+    - tests/conftest.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/story_coordinator.py (its copy keeps a file's content, permission bits and modification time and gives it a current access time, as story-253 settled, and its clone is built over git's transport for the reason its docstring gives; the template's copy keeps calling that copy and neither changes)
+    - .harness/standards/testing.md (its rules on how a copy treats a file's times, and its criteria for a test that is not needed, under which no test is written here, stay as they are)
+    - tests/test_correction_pass.py, tests/test_repair_pass.py, tests/test_changed_files_records.py, tests/test_execution_history.py, tests/test_a_run_estimates_the_whole_story.py, tests/test_an_operation_announces_what_it_has_taken_before.py, tests/test_cross_run_history_retention.py (each copies a test's own target, or the template itself, a second time; the copy carries the template's configuration, so the fix reaches it with no edit, and what each compares between its two targets stays as it is)
+    - tests/test_a_check_that_could_not_run_is_run_again_on_resume.py, tests/test_coordinator_contract.py (they call the builder directly and receive the same settings with no edit; the targets they build and the runs they drive stay as they are)
+    - tests/test_a_story_the_base_has_finished_is_not_run_again.py, tests/test_clean_clone_check.py (their git clones read a test's own target, which carries the template's settings, so nothing writes in it while they clone; what they clone and assert stays as it is)
+    - every module under tests/ that overrides configured_workflow (its override stays the input the template is built from and found under, so it still receives a target configured for the workflow it names)
+    - .github/workflows/tests.yml (its account of the one retry stays true - the retry is kept for the next unknown cause, and this story removes one cause without changing the retry)
+
+verification_requirements:
+  - Establish the first acceptance criterion by observation rather than from the builder's text - check the trace the implementation summary records, or repeat it - tracing the commit of a freshly built template and a commit in a copy of it with GIT_CONFIG_GLOBAL pointed at an empty file, because the developer's global configuration keeps maintenance in the foreground and would hide the difference, and again with a stand-in global file enabling core.fsmonitor; confirm neither starts `git maintenance` or a file-system monitor daemon.
+  - Confirm from the diff that every command the builder already ran is still run as it was, and that the copy in `target_root`, its copy function and the coordinator's copies are unchanged.
+  - Confirm from the diff that the template's lookup key and the build's arguments come from one statement of the build's inputs.
+  - Confirm that no test was written for the template's configuration or its lookup, and that no existing test was removed, skipped or loosened.
+  - Confirm the full suite passes in the clean clone.
+
+constraints:
+  - The settings live in the sample-target repository's own configuration. Nothing changes the suite's environment or the developer's global git configuration, so git behaves as it did everywhere outside the sample target and its copies.
+  - The builder keeps every command it ran - `git init -q` with no `-b`, so the branch stays whatever git's own configuration chooses; the identity; `git add -A`; `git commit -q -m initial`. The settings are added before `git add -A`, and nothing else the build writes changes.
+  - The copy in `target_root` stays `shutil.copytree(template, root, symlinks=True, copy_function=story_coordinator.copy_with_current_access_time)`, strict about a file it cannot copy.
+  - No test is written for the template's git configuration or for how the template is found - either would test a test helper, which the testing standard says is not needed.
+
+gaps_left:
+  - A local `git clone` of a bare remote another module builds for itself, made right after a push into it - as in tests/test_a_completed_run_pushes_its_branch.py and tests/test_planning_runs_on_its_own_worktree.py - can meet maintenance that the push started in the remote; git's clone skips a file already gone when it lists the remote's folder, and fails only if the lock vanishes between listing it and linking it, which has never been observed (a different part of the system - git's own clone of repositories other modules build, not the suite's copy of its template; the developer declined a brief, since a story for a window never observed would not pay for itself)
+
+stage_exceptions:
+  - stage: implementer
+    create: tests/conftest.py
+    reason: This story's implementation is the sample-target builder and its lookup in tests/conftest.py, the suite's shared fixture library rather than a test module. Without the grant the revert check governs the edit and would undo it silently, because the race it closes is rare enough that reverting the fix leaves the suite green. The grant names this one file and leaves every other path under tests/ governed; stories 038, 056 and 158 made the same grant for the same file and reason.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-21 10:55:16
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 516
+brief_label: #516

@@ -1,10 +1,13 @@
 import json
 from pathlib import Path
 
+import pytest
+
 import context_assembler
 import harness_config
 import conftest
 import schema_validator
+import story_coordinator
 import story_parser
 
 
@@ -245,3 +248,79 @@ def test_latest_verifier_finding_reads_newest_iteration(tmp_path: Path):
     (run_dir / "verification" / "iteration-2.json").write_text(json.dumps({"status": "passed"}))
     finding = context_assembler.latest_verifier_finding(run_dir)
     assert "passed" in finding
+
+
+def _verdicts(directory: Path, numbers) -> None:
+    """One verdict file per iteration number under `directory`, each naming
+    its own number and its directory, so a reading says which file it read."""
+    (directory / "verification").mkdir(parents=True, exist_ok=True)
+    for number in numbers:
+        (directory / "verification" / f"iteration-{number}.json").write_text(
+            json.dumps({"status": "failed", "iteration": number,
+                        "written_under": directory.name}))
+
+
+def _read_back(run_dir: Path) -> dict | None:
+    finding = context_assembler.latest_verifier_finding(run_dir)
+    return None if finding is None else json.loads(finding)
+
+
+@pytest.mark.parametrize("highest", [2, 9, 10, 11])
+def test_the_most_recent_verdict_is_the_highest_numbered_iteration(tmp_path, highest):
+    """One entry can pass more than nine verifications — the workflows allow
+    five correction and five repair passes — and from the tenth on a sort by
+    name puts iteration-10 before iteration-2. The reading takes the highest
+    number. Up to nine the two sorts agree, which is the control that the
+    reading reads the files at all; from ten on only the numeric choice
+    returns the highest."""
+    _verdicts(tmp_path, range(1, highest + 1))
+    by_name = sorted((tmp_path / "verification").glob("iteration-*.json"))[-1]
+    assert _read_back(tmp_path)["iteration"] == highest
+    assert (json.loads(by_name.read_text())["iteration"] == highest) is (highest < 10)
+
+
+def test_before_an_entrys_first_verdict_the_most_recent_earlier_entrys_latest_is_read(
+        tmp_path):
+    """A resumed entry that has not been verified yet reads the latest verdict
+    of the most recent earlier entry, through the entry layout the resume
+    writes: entry 2's highest iteration, not entry 1's, and not entry 2's first.
+    The entries are numbered past nine too, so the most recent is chosen by
+    number rather than by name."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "verification").mkdir()
+    _verdicts(story_coordinator.entry_dir(run_dir, 2), [1, 2])
+    _verdicts(story_coordinator.entry_dir(run_dir, 10), [1, 2, 3])
+    _verdicts(story_coordinator.entry_dir(run_dir, 1), [1, 2, 3, 4])
+
+    read = _read_back(run_dir)
+    assert read["written_under"] == story_coordinator.entry_dir(run_dir, 10).name
+    assert read["iteration"] == 3
+
+
+def test_an_entry_holding_a_verdict_of_its_own_reads_its_own(tmp_path):
+    """The control for the fallback: the same earlier entries, and one verdict
+    of the entry now running. That one is the most recent finding, so the
+    fallback is taken only before the entry's first verdict."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    _verdicts(story_coordinator.entry_dir(run_dir, 1), [1, 2, 3])
+    _verdicts(run_dir, [1])
+
+    read = _read_back(run_dir)
+    assert read["written_under"] == run_dir.name
+    assert read["iteration"] == 1
+
+
+def test_a_run_with_no_verdict_anywhere_has_no_most_recent_finding(tmp_path):
+    """No verdict at the run root and none under an earlier entry reads as
+    nothing. The control is the same layout with one earlier verdict written,
+    which the same reading returns."""
+    run_dir = tmp_path / "run"
+    (run_dir / "verification").mkdir(parents=True)
+    earlier = story_coordinator.entry_dir(run_dir, 1)
+    (earlier / "verification").mkdir(parents=True)
+    assert context_assembler.latest_verifier_finding(run_dir) is None
+
+    _verdicts(earlier, [1])
+    assert _read_back(run_dir)["written_under"] == earlier.name     # control

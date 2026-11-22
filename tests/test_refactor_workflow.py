@@ -360,7 +360,8 @@ def deployed_harness(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("deployed-harness")
     ignore = shutil.ignore_patterns("__pycache__")
     for directory in ("workflows", "prompts", "rules", "schemas"):
-        shutil.copytree(REPO_ROOT / directory, root / directory, ignore=ignore)
+        shutil.copytree(REPO_ROOT / directory, root / directory, ignore=ignore,
+                        copy_function=story_coordinator.copy_with_current_access_time)
     return root
 
 

@@ -1053,7 +1053,8 @@ def test_a_seeded_history_changes_what_the_run_says_and_not_what_it_does(
     rather than two runs that were identical anyway.
     """
     seeded = tmp_path / "seeded-target"
-    shutil.copytree(target_root, seeded, symlinks=True)
+    shutil.copytree(target_root, seeded, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     seed(seeded, seeded_durations(), seeded_executions())
 
     plain_code, plain_runner, plain_dir = run(target_root, harness_root)
@@ -1082,7 +1083,8 @@ def test_the_seeded_run_adds_exactly_one_kind_to_the_stream(
     it is the one this module names — so the literal above is pinned to the
     behaviour rather than merely agreeing with the schema."""
     seeded = tmp_path / "seeded-target"
-    shutil.copytree(target_root, seeded, symlinks=True)
+    shutil.copytree(target_root, seeded, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     seed(seeded, seeded_durations(), seeded_executions())
 
     _, _, plain_dir = run(target_root, harness_root)

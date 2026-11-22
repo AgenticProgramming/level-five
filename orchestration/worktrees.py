@@ -188,6 +188,17 @@ def _ask_common_dir(root: Path) -> tuple[tuple[Path | None, list[str]], bool]:
     return (common, []), True
 
 
+def common_git_dir(root: Path) -> tuple[Path | None, list[str]]:
+    """The common git directory for the tree at `root`, for a caller outside.
+
+    The same answer `_common_dir` gives: the one directory every working tree
+    of the repository resolves alike, which is why something that belongs to
+    the repository rather than to one tree of it — a run's lock among them —
+    is kept there.
+    """
+    return _common_dir(root)
+
+
 def _exclude_file(root: Path) -> tuple[Path | None, list[str]]:
     """The repository's common exclude file for the tree at `root`.
 
@@ -217,6 +228,11 @@ def link_build_state(
     not grow it. Together with skipping a destination that already has the path,
     that makes a second call over the same tree do nothing at all.
 
+    Nothing is linked where the exclusion cannot be written: where the exclude
+    file cannot be located the call links nothing, and where it cannot then be
+    written the links this call made are taken back and the failure returned
+    among the problems, so no link stands without its exclusion.
+
     Nothing is created, moved or removed under `source_root`: it is read for
     what it holds and linked to.
     """
@@ -245,17 +261,59 @@ def link_build_state(
             continue
         linked.append(name)
 
-    already = set()
-    if exclude.is_file():
-        already = {
-            line.strip() for line in exclude.read_text(encoding="utf-8").splitlines()
-        }
-    excluded = [name for name in linked if name not in already]
-    if excluded:
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        with open(exclude, "a", encoding="utf-8") as handle:
-            handle.write("\n".join(["", *excluded]) + "\n")
+    excluded, unwritten = exclude_from_git(destination, linked)
+    if unwritten:
+        # The same rule as above, met after the links are made: no link stands
+        # without its exclusion, so the links this call made are taken back and
+        # the failure is returned among the problems. Nothing raises.
+        for name in linked:
+            try:
+                (destination / name).unlink()
+            except OSError as error:
+                problems.append(
+                    f"could not take back the link {name} in {destination}, whose "
+                    f"exclusion could not be written: {error}"
+                )
+        return BuildState(problems=problems + unwritten)
     return BuildState(linked, excluded, problems)
+
+
+def exclude_from_git(root: Path, patterns: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Append each pattern to the repository's common exclude file, once.
+
+    The one append to that file: `link_build_state` calls it for the links it
+    makes, and planning calls it for the draft a session writes, so both are
+    kept out of every working tree of the repository the same way. A pattern
+    already on a line of the file is not appended again, because for a worktree
+    that file belongs to the developer's own repository and must not grow on
+    every call.
+
+    Returns the patterns newly appended and what could not be done — the file
+    could not be located, read or written — in git's own words or the operating
+    system's. Nothing raises, and no caller refuses on an exclusion it could not
+    write: planning says so in one line and carries on, and `link_build_state`
+    takes back the links it made and returns the failure among its problems.
+    """
+    if not patterns:
+        return [], []
+    exclude, problems = _exclude_file(root)
+    if exclude is None:
+        return [], problems
+    try:
+        already = set()
+        if exclude.is_file():
+            already = {
+                line.strip()
+                for line in exclude.read_text(encoding="utf-8").splitlines()
+            }
+        excluded = [pattern for pattern in patterns if pattern not in already]
+        if excluded:
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            with open(exclude, "a", encoding="utf-8") as handle:
+                handle.write("\n".join(["", *excluded]) + "\n")
+    except OSError as error:
+        return [], [f"could not write the exclude file {exclude}: {error}"]
+    return excluded, []
 
 
 def worktree_root(target_root: Path, config: dict) -> Path:

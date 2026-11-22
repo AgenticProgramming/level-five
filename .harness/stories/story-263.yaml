@@ -1,0 +1,342 @@
+story:
+  id: story-263
+  title: A verdict that fails a retry on problems no guidance entry covers spends a retry, and only a failure under an entry the verdict calls met is treated as guidance that sanctioned it
+  description: |
+    A run can stop for good when it should simply have retried. After a
+    retry, the verifier reports, entry by entry, whether the retry did what
+    its guidance asked. Today, if every entry was met and the verifier still
+    fails the work, the harness concludes the guidance itself was wrong —
+    that it approved the very outcome being failed — so it spends no retry,
+    re-runs the verifier once, and stops the run if the verdict comes back
+    the same. That reasoning holds only when the failure is about something
+    the guidance covered. When the retry did what it was asked and the
+    verifier found new problems — ones the retry introduced somewhere the
+    guidance never named, drift its changes caused, or something noticed for
+    the first time — the guidance approved nothing, and the right move is an
+    ordinary retry. The verdict has no way to say so. #54's run (story-261)
+    stopped this way twice, the second time after a resume with no retry
+    spent, on small mechanical problems.
+
+    This story lets each blocking problem in a verdict say which guidance
+    entry it falls under, or none, and the harness decides from that alone:
+    when no problem falls under an entry, the failure is ordinary and spends a
+    retry like any other, and only when at least one problem falls under an
+    entry the same verdict reports met does the harness treat the guidance as
+    defective and re-run the verifier. The verifier's instructions say how to
+    tell the two apart. What it is told on that re-run gains the answer it
+    lacks today — that the problems are new and fall under no entry — and
+    stops implying that rewriting the guidance settles the matter, which never
+    changed how the verdict was routed. The summary written when a run stops
+    shows which entry each problem falls under. Folded in from #294, the story
+    also corrects passages of the architecture document and of the self-route
+    record's schema that no longer say what the code does.
+
+    It leaves alone the check that a verdict accounts for every guidance entry
+    exactly, the rule that an entry reported unmet means an ordinary retry, the
+    stop for a verdict saying retrying cannot finish the work, and the single
+    re-run the verifier's own budget allows. Each is right as it stands.
+
+    Planned from brief #517. It also carries #294, which is closed as
+    superseded by this story.
+
+    The field. Each item of blocking_issues in
+    schemas/verification-result.schema.json gains an optional string naming
+    the entry of the retry guidance in force that the issue falls under,
+    echoed verbatim as guidance_outcomes echoes an entry: the entry whose
+    condition, met, is what the issue fails. Absent means the issue falls
+    under no entry, the presence-as-signal shape unmet and
+    unfinishable_by_retry already use, and it is always absent where no
+    guidance is in force. The coordinator declares the field's name once,
+    beside RESUME_STAGE_FIELD (orchestration/story_coordinator.py:13020), so a
+    test reads the name rather than types it. schemas/retry-history.schema.json
+    declares a blocking issue inline, field for field, because the validator
+    has no cross-file reference, so the field is declared there as well;
+    append_retry_record already copies a verdict's blocking issues whole, so
+    the history carries it with no change to that function.
+
+    The decision. compare_guidance_outcomes
+    (orchestration/story_coordinator.py:4972) gains what the verdict's
+    blocking issues name, split into the entries of the guidance in force some
+    blocking issue names and the names equal to no entry in force, by string
+    equality and with nothing read as language. The defective-guidance branch
+    (:19841, below the mismatch escalation at :19811) is taken only where
+    guidance is in force, the echoed set matched, no entry is unmet, and at
+    least one blocking issue names an entry in force. Every other failed
+    verdict falls through to the branches an ordinary failed verdict reaches —
+    unfinishable_by_retry, the retry below the ceiling, and the two
+    escalations after it. Where every entry was reported met and no blocking
+    issue names one, the run's events say so at that verification, naming any
+    name that matched no entry, so the route taken is reconstructable from
+    events.log and state.json.
+
+    What the re-run verifier is told. self_route_statement's defective-guidance
+    text (:8559) names verbatim each entry the verdict's blocking issues fall
+    under, still carries every entry in force so the verifier can account for
+    them again, and says what each answer does to the route. The recorded
+    reason names the entries the blocking issues fall under rather than every
+    entry in force; story-261's events.log line carried all twelve, twice.
+    Today's second answer, to write guidance that does not authorize the
+    outcome the verifier will fail, never changed the route: the coordinator
+    compares the verdict with the guidance in force recorded in state.json,
+    never with the guidance written for the next attempt. The statement says
+    so instead, and says that a failed verdict recommending a retry writes the
+    next attempt's guidance in this invocation, because a retry carries only
+    the guidance the invocation that routed it wrote (the per-turn snapshot at
+    :17932) and none where it wrote none.
+
+    What the verifier is asked. The paragraph of prompts/story-verifier.md
+    (:363-386) and prompts/refactor-verifier.md (:377-400) beginning "If every
+    entry was met and you are still failing the work" is rewritten identically
+    in both: how to place a blocking issue, what each placement does to the
+    route, and the answers on arriving back with a self-route result. Neither
+    prompt states the field's type or optionality, which the injected schema
+    carries.
+
+    The stop summary. _issue_line (about :12510) renders the entry an issue
+    names, so the Outstanding Issues and Retry History sections of
+    escalation-summary.md show which entry each problem was placed under
+    without the verdict being opened.
+
+    #294, checked against this story's base. .harness/docs/ARCHITECTURE.md:1103
+    says "since story-050 four call sites"; there are six self_route calls,
+    and the paragraph gives the unsplit escalation wording as every stage's,
+    where :1111 states the split rule correctly. The paragraph drops the count
+    and leaves the wording to :1111, and self_route's docstring
+    (orchestration/story_coordinator.py:8669-8671) stops listing its causes,
+    two of which it misses. schemas/self-route-result.schema.json's try says
+    "consecutive self-routes within this attempt, at or below the stage's
+    declared max_self_routes", where self_route writes the stage entry's total
+    re-entries across both budgets, which on a split stage passes
+    max_self_routes; its top description names four of the causes its failure
+    field declares and describes the defective one in words this story makes
+    untrue, and its stage description says the stage failed mechanically,
+    which two causes are not. .harness/docs/ARCHITECTURE.md:2210 says
+    story-165's "own run leaves those files byte-for-byte unchanged"; the
+    root-level execution-log.jsonl, retry-log.jsonl and inspection-log.jsonl
+    end with story-165's own records, no story-165 segment exists, and the
+    first story segment is story-166's. #294's part on which state.json fields
+    a resume rewrites, filed as #205, is already true at
+    .harness/docs/ARCHITECTURE.md:360, so nothing is done for it.
+
+    The tests. The fixtures that drive the defective path today report every
+    entry met with blocking issues that name nothing, so under this change
+    they would route an ordinary retry: fully_met in
+    tests/test_defective_retry_guidance.py, and MeetingItsGuidance in
+    tests/test_a_check_that_could_not_run_is_run_again_on_resume.py. One
+    helper in tests/conftest.py, beside echo_guidance and answering_guidance,
+    places a verdict's blocking issues under an entry in force, and both use
+    it, so each test still asserts what it asserted. The mutant in
+    test_disabling_the_branch_makes_both_absences_report anchors on the
+    branch's condition and moves with it. The new validation extends
+    tests/test_defective_retry_guidance.py with the routes the criteria state,
+    each beside the verdict that differs from it in one blocking issue's
+    name, and tests/test_escalation_summary.py with the rendered entry.
+
+    What the change would break, question by question.
+
+    A second implementation: which entry a blocking issue names is answered
+    inside compare_guidance_outcomes, the one comparison of a verdict against
+    the guidance in force, rather than by a second reader; the stop summary's
+    existing _issue_line renders it for both of its sections; and the test
+    composition that places a verdict's blocking issues under an entry goes in
+    tests/conftest.py beside echo_guidance and answering_guidance, where
+    guidance answering is composed for every module, so the two modules that
+    need it share one. The blocking-issue shape was already declared twice, in
+    the verdict schema and inline in the retry history's, so the field goes in
+    both and a test holds the two to the same properties. The new prompt
+    paragraph is written identically into both verifier prompts, an accepted
+    copy left under #380 and recorded in gaps_left. Searched for this:
+    orchestration/ (story_coordinator, story_inspection, run_status,
+    context_assembler), schemas/, prompts/, and the machinery that validates
+    the system — tests/conftest.py, the verdict builders of
+    tests/test_retry_routing.py and tests/test_defective_retry_guidance.py,
+    and the runners of
+    tests/test_a_check_that_could_not_run_is_run_again_on_resume.py.
+
+    Another path doing the same job: the refactor workflow's verifier is
+    routed by the same branch and told the same paragraph, so both prompts
+    change in step. The clean-clone reroute, the correction pass and the
+    repair pass each leave no guidance in force (:19409, :19520, :19725), so
+    the check never runs on the verification after them. A resume keeps
+    guidance_in_force in state.json, so a resumed verification meets the same
+    rule; story-261's resume met the old one and stopped a second time. Looked
+    in the source directories, the tests, the architecture document,
+    README.md, templates/ (what l5-init installs, which carries no prompt or
+    schema), and the installed Claude Code plugins, which carry no copy of
+    either.
+
+    The second time through: on the re-run, the new verdict meets the same
+    rule, and one whose blocking issues now name no entry routes an ordinary
+    retry carrying the guidance the re-run wrote; one still placing a problem
+    under a met entry stops on the spent budget as today. The rule applies
+    after a resume and on every verification while guidance is in force, not
+    only the first.
+
+    Whether the validation can fail: each route is asserted beside a verdict
+    differing from it in one blocking issue's name, so a coordinator ignoring
+    the field fails one side and one misreading it fails the other; the
+    existing mutant that disables the branch keeps its place with its anchor
+    moved; a name equal to no entry is asserted beside the exact entry.
+
+    A value that is absent or unreadable: absent means none, by design and in
+    the schema's words; a name equal to no entry in force counts as none, the
+    run spends a retry rather than stopping, and its events name the text; a
+    value of the wrong type fails the verdict's schema check, which the
+    coordinator already handles as it handles any malformed verdict; with no
+    guidance in force nothing is compared.
+
+    Written statements the change makes untrue: the guidance_outcomes
+    description in schemas/verification-result.schema.json; the top, stage,
+    try and failure descriptions in schemas/self-route-result.schema.json; the
+    coordinator's section comment above DEFECTIVE_RETRY_GUIDANCE, the
+    GuidanceComparison and compare_guidance_outcomes docstrings, the branch
+    comment, self_route_statement's docstring and its statement; the
+    paragraph in both verifier prompts; echo_guidance's docstring in
+    tests/conftest.py ("Passing None reports every entry met, which is the
+    contradiction"); the module docstring of
+    tests/test_defective_retry_guidance.py; the comment at
+    tests/test_self_routing_retry.py:646-652; and, in
+    .harness/docs/ARCHITECTURE.md, the section "Guidance may not sanction the
+    outcome it fails" (:984-1017), the unfinishable section's paragraph on the
+    branches above it (:1027), the self-route section's paragraph on this
+    cause (:1093), and the stop summary's account of what it renders (:502).
+    tests/history-fixtures/ carries the old wording too, and stays as it is
+    because it records an earlier revision. Looked in the same places as for
+    another path doing the same job.
+  workflow: story-workflow
+
+tasks:
+  - Give each blocking issue of a verdict an optional field naming verbatim the entry of the retry guidance in force that it falls under, in schemas/verification-result.schema.json and in the blocking issue schemas/retry-history.schema.json declares inline, and declare the field's name once in orchestration/story_coordinator.py beside RESUME_STAGE_FIELD.
+  - Extend compare_guidance_outcomes with the entries of the guidance in force that the verdict's blocking issues name and the names equal to none; take the defective-guidance re-run only when at least one blocking issue names an entry in force; let every other failed verdict reach the branches an ordinary failed verdict reaches; and where every entry was reported met and no blocking issue names one, record that in the run's events, naming any name that matched no entry.
+  - Rewrite the defective-guidance statement and its recorded reason as the description says, and render the entry a blocking issue names in the Outstanding Issues and Retry History sections of escalation-summary.md.
+  - Rewrite the paragraph on a fully met guidance in prompts/story-verifier.md and prompts/refactor-verifier.md, identically in both.
+  - Bring the descriptions in schemas/verification-result.schema.json and schemas/self-route-result.schema.json, and the coordinator's comments and docstrings for this mechanism, to what the code does, including #294's correction of the self-route record's try description and self_route's docstring.
+  - Adapt the existing tests this change breaks so each still asserts what it asserted, through one helper in tests/conftest.py that places a verdict's blocking issues under an entry in force, and bring echo_guidance's docstring to the new rule.
+  - Write the tests holding each criterion below, extending tests/test_defective_retry_guidance.py and tests/test_escalation_summary.py; have tests/test_defective_retry_guidance.py read the self-route failure's name from its declaration; and bring that module's docstring and the comment at tests/test_self_routing_retry.py:646-652 to the new rule.
+  - Bring .harness/docs/ARCHITECTURE.md to the new rule wherever it states the old one, and correct #294's passages at .harness/docs/ARCHITECTURE.md:1103 and :2210.
+
+acceptance_criteria:
+  - A blocking issue in a verdict can name the entry of the retry guidance in force that it falls under, quoting it exactly as guidance_outcomes quotes an entry, or name none; the verdict schema declares this as an optional field of a blocking issue, and a verdict carrying it nowhere validates as it did before.
+  - A failed verdict judged under guidance in force that accounts for every entry, reports none unmet, and places no blocking issue under an entry of that guidance routes as the same verdict reporting an entry unmet would; where it recommends a retry below the ceiling the retry is spent, and otherwise it reaches the same escalation, and the verifier is not run again for it and no defective-retry-guidance self-route record is written.
+  - A failed verdict that accounts for every entry, reports none unmet, and places at least one blocking issue under an entry of the guidance in force spends no retry and archives nothing; the verifier runs again in place on its own stage's self-route budget, and where that budget is spent the run escalates with a reason naming both the defective guidance and the spent budget.
+  - A failed verdict reporting any entry unmet routes as an ordinary failure whatever its blocking issues name, and a verdict whose guidance_outcomes does not match the guidance in force escalates naming the mismatch exactly as before.
+  - Whether a blocking issue falls under an entry is decided by exact equality with an entry of the guidance in force; a name equal to no entry counts as naming none and the run's events name it, and rewording a blocking issue's other fields, or rewording the guidance while the names still equal its entries, changes no route.
+  - A failed verdict carrying no blocking issue routes as an ordinary failure, and with no guidance in force a verdict routes as a first verification does whatever its blocking issues name.
+  - A verdict reporting every entry met and carrying unfinishable_by_retry ends the run on that judgement when no blocking issue falls under an entry, and runs the verifier again in place when one does.
+  - Where a failed verdict reports every entry of the guidance in force met and no blocking issue falls under one, the run's events say so at that verification.
+  - After a defective-guidance re-run the new verdict is decided by the same rule, and one whose blocking issues name no entry routes an ordinary retry carrying the guidance that re-run wrote; after a resume, a verification under the guidance still in force is decided by the same rule.
+  - The statement given to the re-running verifier names verbatim each entry its blocking issues fall under and still carries every entry in force; it says that an entry whose condition did not hold is reported unmet and routes an ordinary retry, that problems which are new name no entry and, where no blocking issue names one, route an ordinary failure that spends a retry, and that a failure which does fall under a met entry and stays there ends the run when this stage has no re-run left; it says that rewriting the guidance does not by itself change how this verdict routes; and it says that a failed verdict recommending a retry writes the next attempt's guidance in this invocation. The recorded reason names the entries the blocking issues fall under rather than every entry in force.
+  - Both verifier prompts, identically, tell the verifier that a blocking issue falls under the entry whose met condition it fails; that it falls under none where the retry introduced it while carrying out an entry in a place or respect the entry did not address, where it is drift the retry's changes caused, or where it is noticed for the first time; that only a blocking issue under an entry reported met makes the guidance what is defective; and that a failure whose blocking issues fall under no entry spends a retry like any other, so no entry is reported unmet to keep a run going. Neither prompt states the field's type or optionality.
+  - The Outstanding Issues and Retry History sections of escalation-summary.md render, beside a blocking issue's four recorded fields, the entry it falls under where it names one, and render an issue naming none as before.
+  - The retry history's declaration of a blocking issue declares the same properties as the verdict's, and a test holds the two declarations to that.
+  - The descriptions in schemas/verification-result.schema.json and schemas/self-route-result.schema.json, and the coordinator's comments and docstrings for this mechanism, say what the code does; the self-route record's try is described as the count of the stage entry's re-entries across both of its budgets, the record's descriptions of what a self-route is cover every cause its failure field declares, and self_route's docstring does not list its causes.
+  - .harness/docs/ARCHITECTURE.md describes the new rule wherever it described the old one, including what the stop summary renders; its introduction to the self-route decision states no count of call sites and leaves the escalation wording to the paragraph stating the split rule; and its history section says that story-165's own records are in the root-level files and that the first story segment belongs to the run after it, and why.
+  - The tests that drove the defective-guidance path before this story still drive it and still assert what they asserted, through one shared helper that places a verdict's blocking issues under an entry in force; tests/test_defective_retry_guidance.py reads the self-route failure's name from its declaration; and every existing test passes alongside the new ones.
+
+technical_plan:
+  implementation_steps:
+    - Declare the field's name beside RESUME_STAGE_FIELD, and add the optional property to the blocking issue in schemas/verification-result.schema.json and schemas/retry-history.schema.json, describing it as the description's paragraph on the field does.
+    - Extend GuidanceComparison and compare_guidance_outcomes with the entries in force that the verdict's blocking issues name and the names equal to none, reading the field by its declared name.
+    - Gate the defective-guidance branch at orchestration/story_coordinator.py:19841 on a blocking issue naming an entry in force; where it is not taken under a fully met guidance, append a note saying so and naming any unmatched name, and fall through to the branches below it.
+    - Rewrite the branch's reason and the defective-guidance text of self_route_statement, handing it the entries the blocking issues name beside every entry in force.
+    - Render the named entry in _issue_line.
+    - Rewrite the paragraph in both verifier prompts identically.
+    - Bring the schema descriptions and the coordinator's comments and docstrings to what the code does, including #294's try description, the self-route record's cause list and stage description, and self_route's docstring.
+    - Add the shared helper to tests/conftest.py, use it in fully_met and MeetingItsGuidance, move the mutant's anchor, and run tests/test_defective_retry_guidance.py, tests/test_a_check_that_could_not_run_is_run_again_on_resume.py, tests/test_escalation_summary.py and tests/test_retry_history.py.
+    - Write the new validation, each route beside its one-name control, including a run shaped like story-261's final verdict.
+    - Bring the architecture document's passages to the new rule and correct #294's two passages.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The field's declared name, the comparison of what blocking issues name, the gated defective-guidance branch and its events note, the statement and reason, the rendered entry in the stop summary, and the comments and docstrings the description lists.
+    - file: schemas/verification-result.schema.json
+      stage: implementer
+      reason: The optional field on a blocking issue, and the guidance_outcomes description.
+    - file: schemas/retry-history.schema.json
+      stage: implementer
+      reason: The same optional field on the blocking issue it declares inline.
+    - file: schemas/self-route-result.schema.json
+      stage: implementer
+      reason: The defective cause's description, and #294's try description, cause list and stage description.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: The paragraph on a fully met guidance, rewritten.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same paragraph, rewritten identically.
+    - file: tests/conftest.py
+      stage: implementer
+      reason: One helper placing a verdict's blocking issues under an entry in force, and echo_guidance's docstring.
+      reverting_breaks_the_suite: Reverting the helper, with or without the two modules that call it, leaves their fully met verdicts naming no entry, which under the new rule routes an ordinary retry, so the tests asserting the defective-guidance re-run fail.
+    - file: tests/test_defective_retry_guidance.py
+      stage: implementer
+      reason: fully_met places its blocking issue under an entry in force through the shared helper, the mutant's anchor follows the branch's new condition, and any phrase check the prompt's rewording drops follows the new wording.
+      reverting_breaks_the_suite: Before the adaptation its fully met verdicts name no entry, so under the new rule they route an ordinary retry and every test asserting the defective-guidance re-run fails, and the mutant's anchor no longer occurs in the coordinator.
+    - file: tests/test_a_check_that_could_not_run_is_run_again_on_resume.py
+      stage: implementer
+      reason: MeetingItsGuidance places its verdict's blocking issue under an entry in force through the shared helper.
+      reverting_breaks_the_suite: Its verdict reports every entry met with a blocking issue naming none, which under the new rule routes an ordinary retry, so the self-route its case counts never happens and the case fails.
+    - file: tests/test_defective_retry_guidance.py
+      stage: tester
+      reason: The routes the criteria state, each beside the verdict differing in one blocking issue's name; the statement, the reason and the events note; the schemas' declarations and their agreement; the failure name read from its declaration; and the module docstring.
+    - file: tests/test_escalation_summary.py
+      stage: tester
+      reason: The entry a blocking issue falls under rendered in Outstanding Issues and Retry History, beside an issue naming none.
+    - file: tests/test_self_routing_retry.py
+      stage: tester
+      reason: The comment describing the defective-guidance cause.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The passages the description lists, and #294's passages at :1103 and :2210.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - schemas/verification-result.schema.json
+    - schemas/retry-history.schema.json
+    - schemas/self-route-result.schema.json
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - tests/conftest.py
+    - tests/test_defective_retry_guidance.py
+    - tests/test_a_check_that_could_not_run_is_run_again_on_resume.py
+    - tests/test_self_routing_retry.py
+    - tests/test_escalation_summary.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - workflows/story-workflow.json and workflows/refactor-workflow.json (the verifier's max_self_routes, which a defective-guidance re-run spends, stays as declared, so a run still gets one re-run before it stops)
+    - schemas/retry-guidance.schema.json (the guidance's shape and its satisfied_when stay as they are, and its statement that satisfied_when makes a sanctioning clause visible stays true)
+    - tests/history-fixtures/ (frozen copies of earlier revisions of the prompts that tests compare against; editing them would stop them recording the revisions they name)
+    - orchestration/story_inspection.py (its readers of a verdict's entries read locations and slugs, and an optional field on a blocking issue passes through them unchanged)
+    - tests/test_retry_history.py (its field-for-field check compares what the history recorded with the blocking issues its own fixture wrote, which stays true when a verdict may carry one more optional field)
+    - tests/test_coordinator_contract.py (its contract that the stop summary renders each blocking issue's four recorded fields stays true; the entry an issue falls under is asserted in tests/test_escalation_summary.py)
+    - the test modules that answer guidance through conftest.answering_guidance with its default (they report every entry unmet, which routes as an ordinary failure before and after this story, so what each asserts is untouched)
+    - prompts/story-tester.md and tests/test_baseline_honesty.py (the sanctioned route they name is the route to the history helpers, not retry guidance, and nothing in them states this rule)
+
+verification_requirements:
+  - The diff of orchestration/story_coordinator.py reaches the defective-guidance branch only where a blocking issue names an entry of the guidance in force, decides that by string equality alone, and leaves the mismatch escalation, the unmet route, the unfinishable_by_retry escalation and the self-route budget as they were.
+  - The new tests include a run whose verdict has story-261's shape — every entry met, a retry recommended, every blocking issue naming no entry — that spends a retry, beside the same verdict with one blocking issue naming an entry, which runs the verifier again in place.
+  - Each adapted test still asserts what it asserted before the story, and no existing test is removed, skipped or loosened.
+  - The rewritten paragraph reads identically in both verifier prompts, and a verifier prompt a run renders carries it.
+  - Each changed passage of the architecture document and of the schemas matches the code as it now stands, and #294's part on which state.json fields a resume rewrites was already true at the story's base.
+  - The whole suite passes and the clean-clone check passes.
+
+constraints:
+  - No configured value, workflow key, retry category, self-route failure value or stage is added, and the coordinator stays deterministic.
+  - The verifier's self-route budget, as the workflows declare it, is spent by the defective-guidance re-run exactly as before.
+  - No test types the field's name, the self-route failure's name or a budget; each reads its declaration or supplies a value of its own.
+  - The test adaptations this change forces change how a fixture builds its verdict and nothing about what a test asserts.
+  - What the stop summary renders for a blocking issue naming no entry, and everything else it renders, is unchanged.
+
+gaps_left:
+  - The new instruction on placing a blocking issue under a guidance entry is written into both verifier prompts, extending the text the two prompts state identically rather than stating it once (left because it lies in a different part of the system, moving the text both verifier prompts share into one file both read being prompt-assembly work, as the developer decided; carried by brief #380, already filed, which is now blocked by #517 so that it moves this story's wording; no new brief was filed)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-21 10:54:17
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 517
+brief_label: #517

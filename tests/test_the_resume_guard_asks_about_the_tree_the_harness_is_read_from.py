@@ -32,6 +32,14 @@ file the verifying stage is rendered from is the harness source a fix is made
 to, and the fake runner records the prompt it was handed, so "the fix reached
 the stage" is read off what the stage received rather than inferred.
 
+Story-255 adds the case the leg's prose now describes: what the leg compares is
+the revision of the harness root a resume was invoked from with the revision
+recorded from the harness root the escalation was invoked from. A run that
+escalated while invoked from inside its own worktree recorded a story-branch
+commit, so a resume from the base checkout is admitted though nothing changed,
+while the same escalation resumed from that worktree is refused. The guard's
+decisions are unchanged; that case is driven here beside its refused control.
+
 Every absence asserted here carries a demonstration that the same check reports
 the situation it exists to catch:
 
@@ -48,6 +56,9 @@ the situation it exists to catch:
   * "the recorded revision is what the worktree case compares" is shown by
     clearing the field in memory, which clears the guard here and does not
     clear it under one checkout standing on the branch;
+  * "an escalation from inside the worktree resumed from the base finds no
+    evidence" sits beside the same escalation resumed from that worktree,
+    which the same guard refuses with all three comparisons established;
   * "the prose no longer carries the two false claims" is a scan whose control
     is today's text with each claim written back into it, which the same scan
     reports.
@@ -66,9 +77,9 @@ from conftest import function_source
 import story_coordinator
 
 from test_resume_guard import (COORDINATOR_PATH, DEFAULT_BRANCH, FAIL, PASS,
-                               QUIET_GITIGNORE, STORY_BRANCH, STORY_ID,
-                               VERIFIER_STAGE, Runner, build_target, escalate,
-                               git, guard, run_dir_in, write)
+                               QUIET_GITIGNORE, STAGE_NAMES, STORY_BRANCH,
+                               STORY_ID, VERIFIER_STAGE, Runner, build_target,
+                               escalate, git, guard, run_dir_in, write)
 
 #: What a harness fix on the base says, appended to the verifying stage's
 #: prompt template and looked for in the prompt the resumed stage receives.
@@ -436,6 +447,122 @@ def test_the_recorded_revision_is_what_the_worktree_case_compares(tmp_path):
     escalate(one, one)
     assert guard(one, one, changes={"harness_revision": ""}) != []      # control
     assert guard(one, one, changes={"harness_revision": "0" * 40}) != []
+
+
+# --------------------------------------------------------------------------
+# A resume invoked from another tree than the escalation was (story-255)
+# --------------------------------------------------------------------------
+
+
+def escalate_from_inside_the_worktree(root: Path) -> Path:
+    """Drive the shared repository to an escalation invoked from inside the
+    run's own worktree, and answer that worktree.
+
+    The run escalates once from the base, as every case above has it. The
+    developer then stands in the worktree, commits a change on the branch so
+    the guard has something to see, and re-runs from there with both roots
+    that worktree, naming the writing stage so the work the run then does
+    gives this escalation a commit of its own; the run escalates again. That
+    second escalation is the subject: its harness root was the worktree, so
+    the revision it recorded is a story-branch commit — reachable from the
+    story branch and not from the base the other checkout stands on.
+    """
+    escalate_in_a_worktree(root)
+    tree = conftest.run_root_for(root, STORY_ID)
+    first_escalation = state_in(tree)["escalation_commit"]
+    write(tree / "src" / "app.py", "print('a developer, in the worktree')\n")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-q", "-m", "a developer's change, in the worktree")
+    runner = PromptRecordingRunner(tree, FAIL)
+    assert story_coordinator.run_story(STORY_ID, tree, tree, runner,
+                                       STAGE_NAMES[0]) == 2
+    recorded = state_in(tree)["harness_revision"]
+    assert state_in(tree)["status"] == "escalated"
+    assert state_in(tree)["escalation_commit"] not in ("", first_escalation)
+    assert git(tree, "merge-base", "--is-ancestor", recorded, STORY_BRANCH,
+               check=False).returncode == 0
+    assert git(root, "merge-base", "--is-ancestor", recorded, DEFAULT_BRANCH,
+               check=False).returncode != 0
+    assert recorded != revision(root)
+    return tree
+
+
+def test_an_escalation_from_inside_the_worktree_resumed_from_another_checkout_is_admitted(
+    tmp_path, capsys,
+):
+    """The case the guard's corrected prose describes, driven, beside the
+    same escalation resumed from the tree it was invoked from.
+
+    Nothing changes after the escalation from inside the worktree: the story
+    artifact, the branch and the base all stay where they were. Resumed from
+    that worktree — the control — the resume is refused with nothing invoked
+    and the state byte for byte as the escalation left it, the harness being
+    that same tree and its branch exactly the escalation commit. Resumed from
+    the base checkout instead, differing in nothing but the tree it is
+    invoked from, the same escalation is admitted and its stage runs: the leg
+    compares the base's revision with the story-branch commit the escalation
+    recorded, and the two cannot agree.
+
+    The admission is the third comparison's alone: put to the worktree as
+    harness root the guard establishes all three comparisons, so the first
+    two hold for the subject too, and what differs is the harness root the
+    resume was invoked from. That refusal is also the control for the empty
+    evidence the subject's guard returns.
+    """
+    root = shared(tmp_path)
+    tree = escalate_from_inside_the_worktree(root)
+    recorded_stage = state_in(tree)["current_stage"]
+    state_before = state_bytes_in(tree)
+    tip_before = revision(tree, STORY_BRANCH)
+    base_before = revision(root)
+    capsys.readouterr()
+
+    code, refused = resume(tree)                                    # control
+    message = capsys.readouterr().err
+    assert code == 1
+    assert refused.calls == []
+    assert state_bytes_in(tree) == state_before
+    evidence = guard(root, tree)
+    assert len(evidence) == 3
+    for line in evidence:
+        assert line in message
+    assert SHARED_CHECKOUT_PHRASE in evidence[2]
+
+    # Nothing changed between the two resumes: the refusal above wrote
+    # nothing, the branch tip and the base are where they were.
+    assert revision(tree, STORY_BRANCH) == tip_before
+    assert revision(root) == base_before
+    assert git(tree, "status", "--porcelain").stdout.strip() == ""
+
+    assert guard(root, root) == []
+    code, admitted = resume(root)
+    assert code == 0
+    assert admitted.calls[0] == recorded_stage
+    assert state_in(tree)["status"] == "completed"
+
+
+#: What the guard's docstring and its harness leg's comment both say the leg
+#: compares, and what they both say of an escalation invoked from inside the
+#: run's worktree and resumed from another checkout — the case driven above.
+LEG_COMPARES = ("the harness root this resume was invoked from",
+                "recorded from the harness root the escalation was invoked from",
+                "invoked from inside its own worktree",
+                "admitted though nothing changed")
+
+
+def test_the_prose_at_the_leg_says_which_two_trees_it_compares():
+    """The guard's docstring and its harness leg's comment each say that the
+    leg compares the revision of the harness root the resume was invoked from
+    with the one recorded from the harness root the escalation was invoked
+    from, and that an escalation invoked from inside the run's worktree and
+    resumed from another checkout is admitted though nothing changed — read
+    apart, so neither place can carry the other."""
+    source = function_source(COORDINATOR_PATH.read_text(encoding="utf-8"),
+                             "unchanged_since_escalation")
+    docstring, comments = leg_prose(source)
+    for claim in LEG_COMPARES:
+        assert claim in docstring, claim
+        assert claim in comments, claim
 
 
 # --------------------------------------------------------------------------

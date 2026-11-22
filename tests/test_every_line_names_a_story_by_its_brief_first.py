@@ -1,10 +1,15 @@
-"""Independent validation for story-248: every line `l5-plan`, `l5-run` and
-`l5-status` print names a story by its brief first, its number in parentheses,
-and every `l5-run` command the harness prints reaches the story it is for.
+"""Independent validation for story-248, extended by story-269: every line
+`l5-plan`, `l5-run` and `l5-status` print names a story by its brief first, its
+number in parentheses, and every `l5-run` command the harness prints reaches
+the story it is for.
 
 A developer tracks work by the brief it was filed under, and the harness used
-to name a story only by the number it reserved. Written from the story's
-acceptance criteria rather than from the implementation:
+to name a story only by the number it reserved. story-248 left one kind of line
+naming the number alone — what `l5-plan` says about a planning session's claim
+on a number: reserving it, giving it back, and claiming the number a plan
+carries in the reserved one's place — and story-269 names those the same way.
+Written from the stories' acceptance criteria rather than from the
+implementation:
 
   * **the name, worked out by hand.** A story recording a label is named by
     the label, one recording only a key by the key, each followed by its
@@ -21,9 +26,30 @@ acceptance criteria rather than from the implementation:
     the story branch holds, or as the argument of the option a printed `l5-run`
     command names a story by — the names the story keeps its number in — and
     nowhere else. `lines_naming_the_number` is that reading, and is shown
-    reporting a constructed line beside staying silent on each exempt form.
-    An `l5-plan` session is read from its approval screen on, because what it
-    prints before then is the reservation of the number itself.
+    reporting a constructed line beside staying silent on each exempt form; a
+    reservation and a release, each naming the number alone and each naming
+    the story, are among the lines constructed. An `l5-plan` session is read
+    from its first line, so the line saying the number was reserved is read
+    with the rest.
+
+  * **the lines about a planning session's claim.** Each story such a line
+    names is named as the rest of the session names it: the plan's story as
+    the approval screen names it — by a brief key the plan carries of its own,
+    where it carries one — and the reserved story by the brief the session was
+    planned from. Each path is driven with a brief through the real `l5-plan`
+    and every line it prints is read: a session that writes no plan; one whose
+    plan carries another number, approved, with and without a key of its own;
+    one whose claim on that number is refused because another planning
+    session holds it, where the advice naming the number the plan must be
+    given, with the command that then offers it, is the one line naming the
+    number alone, because there it is what the developer types; the form
+    printed with no remote; a worktree that cannot be created; and a release
+    that cannot be made. A claim that cannot be recorded, and a worktree git
+    cannot say the commit of, are driven through `hold_carried_id` as
+    `l5-plan` calls it, each beside the same call made for a session planned
+    from request text, whose lines name the numbers alone and which the same
+    reading reports. Each reading that finds no line naming a number alone
+    sits beside the claim line it is about, found carrying the name.
 
   * **the lines those drives do not reach.** The inspection's announcements,
     made once and made again; the refusal of a resume nothing has changed
@@ -40,7 +66,9 @@ acceptance criteria rather than from the implementation:
     composition are each replaced by one producing a marker, and every row,
     the detail view, the list, a refusal, the approval screen, the printed run
     command, the offer sentence and the coordinator's resume command must then
-    carry the marker: a site composing its own name or command would not.
+    carry the marker: a site composing its own name or command would not. So
+    must every line `give_back` and `hold_carried_id` print, down each path
+    they print on.
 
   * **the commands printed reach the story.** The command `l5-plan` prints for
     a plan, and the coordinator's resume command in its login, pause and
@@ -59,7 +87,13 @@ acceptance criteria rather than from the implementation:
 
 `l5-run` is driven through the lookup module's `l5_run`, whose spies stand in
 for the run-time approval and `run_story`. Planning targets, stub sessions
-and the built workflows are the planning fixtures'; the coordinator run is
+and the built workflows are the planning fixtures'; the planning tree a
+reservation was claimed for, and the number a plan carries in place of the
+reserved one, are
+`tests/test_a_waiting_plan_is_found_by_the_id_it_carries.py`'s; a plan
+carrying a key of its own is
+`tests/test_an_approved_plan_is_published_onto_the_item_it_names.py`'s; the
+coordinator run is
 `tests/test_a_brief_follows_its_story.py`'s target, runner and harness; the
 inspection's is `tests/test_a_completed_story_is_inspected.py`'s, the
 escalated resume's `tests/test_resume_guard.py`'s, and the stub `l5-run` a
@@ -86,10 +120,12 @@ import plan_approval
 import plan_run_offer
 import run_status
 import story_coordinator
+import story_ids
 import story_inspection
 import story_lookup
 import story_picker
 import suite_pass
+import worktrees
 
 from test_a_story_is_found_by_its_brief import (  # noqa: F401 - shared builders
     L5_STATUS,
@@ -151,10 +187,17 @@ from test_a_brief_follows_its_story import (  # noqa: F401 - the run fixtures
 from test_an_unapproved_plan_is_approved_when_its_story_is_run import (
     REJECTS,
     next_reserved_id,
+    planning_record,
     run_l5_run,
     stories_relative,
 )
-from test_plan_commit import remote_refs, writes
+from test_a_waiting_plan_is_found_by_the_id_it_carries import (
+    CARRIED,
+    a_planning_tree_reserved_on_a_remote,
+    reserved_beside,
+)
+from test_an_approved_plan_is_published_onto_the_item_it_names import carrying
+from test_plan_commit import PLANNED_WORKFLOW, remote_refs, writes
 from test_plan_from_a_brief import KEY, a_brief
 from test_the_status_lists_every_story_in_flight_wherever_its_work_lives import (  # noqa: F401
     NOW,
@@ -166,7 +209,6 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
     ADDING,
     APPROVES,
     CONFIRMS,
-    DECLINES,
     plan_on_a_terminal,
     planning_harness,
     story_text,
@@ -230,11 +272,18 @@ def test_the_reading_reports_a_line_naming_the_number_and_passes_the_kept_forms(
     story_id, name = "story-001", named("story-001", "item-17", "#17")
     subject = "Plan story-001: A planned story"
     command = f"{RUN_SCRIPT} {STORY_OPTION} {story_id}"
+    # The claim lines among them, each carrying the branch the claim is made
+    # as, which holds the number inside a word the reading passes: so a claim
+    # line naming the number alone beside it is reported, and the same line
+    # naming the story is not.
     reported = [
         "l5-plan: story-001 runs on a mandate conferred by A Developer",
         "[stamp] item status in_progress sent for story-001",
         "story-001",
         f"story-001 stopped; run it again with: {command}",
+        "l5-plan: reserved story-001 on origin as story/story-001.",
+        "l5-plan: released the claim on story-001 (story/story-001 on origin); "
+        "the session wrote no artifact.",
     ]
     kept = [
         f"l5-plan: {name}: A planned story",
@@ -243,6 +292,9 @@ def test_the_reading_reports_a_line_naming_the_number_and_passes_the_kept_forms(
         "l5-plan: planning in /tmp/a-target-worktrees/story-001, cut from main.",
         "story-0010 is another story altogether",
         f"{name} stopped; run it again with: {command}",
+        f"l5-plan: reserved {name} on origin as story/story-001.",
+        f"l5-plan: released the claim on {name} (story/story-001 on origin); "
+        f"the session wrote no artifact.",
     ]
     # An empty subject among them leaves the reading as it was.
     assert lines_naming_the_number("\n".join(reported), story_id, name,
@@ -263,12 +315,24 @@ def subjects_on_the_story_branch(planning, story_id: str) -> tuple[str, ...]:
     return tuple(line for line in result.stdout.splitlines() if line)
 
 
-def from_the_screen_on(output: str, name: str) -> str:
-    """What a session printed from the first line naming the story by its
-    name — its approval screen — onward."""
+def the_line(text: str, *phrases: str) -> str:
+    """The one line of `text` holding every one of `phrases`: how a line a
+    command prints is found to be printed before what it names is read."""
+    found = [line for line in text.splitlines()
+             if all(phrase in line for phrase in phrases)]
+    assert len(found) == 1, (phrases, text)
+    return found[0]
+
+
+def the_screen(output: str, name: str) -> str:
+    """The approval screen's line naming the story: the last line naming it
+    above the first choice of the menu the screen is shown with. Found by the
+    menu rather than as the first line naming the story, because the lines
+    about the claim, which come first, name it too."""
     lines = output.splitlines()
-    first = next(index for index, line in enumerate(lines) if name in line)
-    return "\n".join(lines[first:])
+    menu = next(index for index, line in enumerate(lines)
+                if plan_approval.READ.words in line)
+    return next(line for line in reversed(lines[:menu]) if name in line)
 
 
 @pytest.fixture
@@ -276,19 +340,20 @@ def approved(tmp_path, planning_harness):
     """One brief-driven `l5-plan` session, approved and its run declined."""
     planning = a_planning_target(tmp_path, "named", answer_naming(brief=a_brief()))
     status, output, story_id = plan_from_the_brief(
-        planning, planning_harness, CONFIRMS + APPROVES + DECLINES)
+        planning, planning_harness, CONFIRMS + APPROVES)
     assert status == 0, output
     return planning, output, story_id
 
 
 def test_every_line_l5_plan_prints_about_the_story_names_it_brief_first(approved):
+    """Read from the session's first line: the reservation is read with the
+    rest, and is found naming the story by its brief."""
     planning, output, story_id = approved
     name = named(story_id, CANONICAL, LABEL)
 
-    printed = from_the_screen_on(output, name)
-
+    assert name in the_line(output, "l5-plan: reserved "), output
     assert lines_naming_the_number(
-        printed, story_id, name,
+        output, story_id, name,
         subjects_on_the_story_branch(planning, story_id)) == []
 
 
@@ -318,7 +383,7 @@ def test_the_screen_the_offer_and_the_skip_line_name_the_story_and_the_command_r
         approved, monkeypatch):
     planning, output, story_id = approved
     name = named(story_id, CANONICAL, LABEL)
-    screen = next(line for line in output.splitlines() if name in line)
+    screen = the_screen(output, name)
     assert screen.split(name, 1)[1].startswith(":"), screen
 
     [skip] = skip_lines(output)
@@ -372,7 +437,7 @@ def test_plans_split_from_one_brief_are_each_printed_with_story(
 
     status, output = plan_on_a_terminal(
         planning, planning_harness, "--brief", KEY,
-        reply=CONFIRMS + APPROVES + DECLINES, L5_STUB_WRITE=writes(*written))
+        reply=CONFIRMS + APPROVES, L5_STUB_WRITE=writes(*written))
 
     assert status == 0, output
     lines = skip_lines(output)
@@ -403,7 +468,7 @@ def test_a_brief_a_merged_story_here_records_is_printed_with_story_and_reaches_t
     assert pushed.returncode == 0, pushed.stderr
 
     status, output, story_id = plan_from_the_brief(
-        planning, planning_harness, CONFIRMS + APPROVES + DECLINES)
+        planning, planning_harness, CONFIRMS + APPROVES)
 
     assert status == 0, output
     assert story_id != earlier
@@ -426,7 +491,7 @@ def test_every_line_a_run_time_approval_prints_about_the_story_names_it_brief_fi
         planning, planning_harness, CONFIRMS + REJECTS.encode())
     assert status == 1, output
 
-    result = run_l5_run(planning, story_id, conftest.APPROVES,
+    result = run_l5_run(planning, story_id, conftest.APPROVES_AND_RUNS,
                         script=planning_harness / "scripts" / "l5-run")
 
     name = named(story_id, CANONICAL, LABEL)
@@ -596,6 +661,104 @@ def test_every_site_naming_a_story_names_it_through_the_one_composition(
         "key-of-417", "#417")
     plan_approval.show("l5-plan", [plan])
     assert marked("story-417") in capsys.readouterr().out
+
+
+#: The process the claim lines below are printed for. This module's input:
+#: each line begins with whatever process it is handed.
+PROCESS = "a-planning-process"
+
+
+def refusing_deletes(remote: Path) -> None:
+    """A hook in the bare `remote` refusing every push that deletes a ref and
+    accepting every other, so a claim is made there and its release refused."""
+    hook = remote / "hooks" / "pre-receive"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\n"
+        "while read old new ref; do\n"
+        '  case "$new" in\n'
+        "    *[!0]*) ;;\n"
+        '    *) echo "this remote refuses every delete" >&2; exit 1 ;;\n'
+        "  esac\n"
+        "done\n"
+        "exit 0\n",
+        encoding="utf-8")
+    hook.chmod(0o755)
+
+
+def test_every_line_about_a_claim_names_its_stories_through_the_one_composition(
+        tmp_path, monkeypatch, capsys):
+    """The one-composition check, carried to `give_back` and
+    `hold_carried_id`: with the name composition replaced by the marker, every
+    line either prints naming a story carries the marker, down each path it
+    prints on — the plan's number claimed, recorded and the reserved claim
+    given back; that claim refused, because the number is held now; a
+    worktree git cannot say the commit of; the form with no remote; the
+    plan's number claimed and its record not written, so that claim is given
+    back; and a release made and one refused, each handed no name, so that
+    the story is named by the composition of its number alone. A name
+    composed on its own leaves its number outside a marker, which the check
+    reports even on a line whose other name carries one.
+
+    The plan's story is named as the approval screen names it, through
+    `names_of` over the plan read and named by the brief, as `l5-plan` names
+    it before handing the names over."""
+    planning, config, reserved, tree = a_planning_tree_reserved_on_a_remote(
+        tmp_path / "marked")
+    unrecorded, unrecorded_config, unrecorded_reserved, unrecorded_tree = \
+        a_planning_tree_reserved_on_a_remote(tmp_path / "unrecorded")
+    plan_path = tree / stories_relative(planning, CARRIED)
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    plan_path.write_text(f"story:\n  id: {CARRIED}\n", encoding="utf-8")
+    monkeypatch.setattr(brief_key, "story_name", marked)
+    [plan] = plan_approval.read_plans([plan_path])
+    names = plan_approval.names_of([plan_approval.with_brief(plan, CANONICAL, LABEL)])
+
+    def held(worktree: Path, remote: str = "origin") -> bool:
+        return plan_approval.hold_carried_id(
+            PROCESS, planning.root, worktree, config, remote, reserved, CARRIED,
+            PLANNED_WORKFLOW, CANONICAL, LABEL, names=names)
+
+    carried_branch = planning.planned_branch(CARRIED)
+    capsys.readouterr()
+    assert held(tree) is True
+    assert held(tree) is False
+    assert held(tmp_path / "a-worktree-that-is-not-there") is False
+    assert held(tree, remote="") is True
+    assert plan_approval.give_back(PROCESS, planning.root, "origin", CARRIED,
+                                   carried_branch, "a reason") is True
+    made, detail = story_ids.claim(planning.root, "origin", carried_branch, "main")
+    assert made, detail
+    refusing_deletes(planning.remote)
+    assert plan_approval.give_back(PROCESS, planning.root, "origin", CARRIED,
+                                   carried_branch, "a reason") is False
+
+    lines = capsys.readouterr().out.splitlines()
+    assert any(marked(reserved) in line for line in lines), lines
+    for line in lines:
+        assert marked(reserved) in line or marked(CARRIED) in line, line
+        # The marker on one name does not vouch for the other: a number
+        # standing outside its own marker, and outside a branch or a path, is
+        # reported.
+        assert lines_naming_the_number(line, reserved, marked(reserved)) == [], line
+        assert lines_naming_the_number(line, CARRIED, marked(CARRIED)) == [], line
+
+    # The plan's number claimed and its record not written, so that claim is
+    # given back. Read apart from the lines above, because the line saying the
+    # record could not be written names no story and carries no marker.
+    record = planning_record(unrecorded_tree)
+    record.unlink()
+    record.mkdir()
+    assert plan_approval.hold_carried_id(
+        PROCESS, unrecorded.root, unrecorded_tree, unrecorded_config, "origin",
+        unrecorded_reserved, CARRIED, PLANNED_WORKFLOW, CANONICAL, LABEL,
+        names=names) is False
+    printed = capsys.readouterr().out
+    assert marked(unrecorded_reserved) in the_line(printed, "; claimed "), printed
+    assert marked(CARRIED) in the_line(printed, "released the claim on"), printed
+    assert lines_naming_the_number(printed, CARRIED, marked(CARRIED)) == []
+    assert lines_naming_the_number(printed, unrecorded_reserved,
+                                   marked(unrecorded_reserved)) == []
 
 
 def marked_arguments(story_id: str, key: str = "", *, shared: bool = False) -> list[str]:
@@ -852,3 +1015,279 @@ def test_the_suite_pass_lines_name_the_story_brief_first(tmp_path, harness_root,
     refused, _ = printed["refused"]
     [bound] = [line for line in refused.splitlines() if suite_pass.TIMEOUT_KEY in line]
     assert name in bound, bound
+
+
+# ==========================================================================
+# 7. The lines about a planning session's claim on a number
+#
+# Each session below is planned from a brief, so the reserved story's name is
+# the brief's label then its number; each control made for a session planned
+# from request text says so where it is made. A plan written under
+# another number is named as the approval screen names it: by the session's
+# brief where it carries no key, and by its own key where it carries one.
+# ==========================================================================
+
+
+#: A key a plan carries of its own, which is not the brief the session was
+#: planned from. This module's input.
+PLAN_S_OWN_KEY = "a-key-the-plan-carries-of-its-own"
+
+
+def a_briefed_target(tmp_path: Path, name: str):
+    """A planning target whose filed-query command answers a brief, with the
+    canonical key and label every name below is worked out from."""
+    return a_planning_target(tmp_path, name, answer_naming(brief=a_brief()))
+
+
+def the_plan_under(planning, story_id: str) -> str:
+    """What the stub session writes: one plan, under `story_id`."""
+    return writes((stories_relative(planning, story_id),
+                   story_text(ADDING["name"], story_id=story_id, mandate=False)))
+
+
+def test_a_session_that_writes_no_plan_names_the_story_brief_first_on_every_line(
+        tmp_path, planning_harness):
+    """Nothing is written, so the claim is given back. Read from the first
+    line, the reservation and the release each name the story by its brief,
+    and no line names its number alone."""
+    planning = a_briefed_target(tmp_path, "nothing")
+    reserved = next_reserved_id(planning)
+
+    status, output = plan_on_a_terminal(planning, planning_harness, "--brief", KEY,
+                                        reply=CONFIRMS)
+
+    assert status == 0, output
+    name = named(reserved, CANONICAL, LABEL)
+    assert name in the_line(output, "l5-plan: reserved "), output
+    assert name in the_line(output, "released the claim on"), output
+    assert lines_naming_the_number(output, reserved, name) == []
+
+
+#: Each plan a session writes under a number other than the one it reserved,
+#: as what is done to the plan the stub writes, and the key and label the
+#: approval screen then names it by.
+CARRYING = {
+    "the session's brief": (lambda text: text, (CANONICAL, LABEL)),
+    "a key of its own": (lambda text: carrying(text, PLAN_S_OWN_KEY),
+                         (PLAN_S_OWN_KEY, "")),
+}
+
+
+@pytest.mark.parametrize("plan", list(CARRYING))
+def test_a_plan_carrying_another_number_names_both_stories_brief_first_on_every_line(
+        plan, tmp_path, planning_harness):
+    """The plan's number is claimed in the reserved one's place, recorded, and
+    the reserved claim given back with the reason; approved, the plan is
+    branched on its own number. Every line names the plan's story as the
+    approval screen names it and the reserved story by the session's brief,
+    and neither by its number alone outside a branch, a path or the subject of
+    a commit the plan's branch holds."""
+    planning = a_briefed_target(tmp_path, "carried")
+    reserved = reserved_beside(planning)
+    written, (key, label) = CARRYING[plan]
+    text = written(story_text(ADDING["name"], story_id=CARRIED, mandate=False))
+
+    status, output = plan_on_a_terminal(
+        planning, planning_harness, "--brief", KEY, reply=CONFIRMS + APPROVES,
+        L5_STUB_WRITE=writes((stories_relative(planning, CARRIED), text)))
+
+    assert status == 0, output
+    carried = named(CARRIED, key, label)
+    reserved_name = named(reserved, CANONICAL, LABEL)
+    assert the_screen(output, carried).split(carried, 1)[1].startswith(":"), output
+    claim = the_line(output, "; claimed ")
+    assert carried in claim and reserved_name in claim, claim
+    assert carried in the_line(output, "the planning record names"), output
+    release = the_line(output, "released the claim on")
+    assert reserved_name in release and carried in release, release
+    branching = the_line(output, "branching as")
+    assert carried in branching and reserved_name in branching, branching
+    subjects = subjects_on_the_story_branch(planning, CARRIED)
+    assert lines_naming_the_number(output, CARRIED, carried, subjects) == []
+    assert lines_naming_the_number(output, reserved, reserved_name, subjects) == []
+
+
+def test_a_claim_another_session_holds_is_refused_naming_both_stories_brief_first(
+        tmp_path, planning_harness):
+    """A first session leaves a plan under a number it claimed, unapproved; a
+    second planned from the same brief writes its plan under that number too,
+    so its claim is refused and the plan must carry the number it reserved.
+    Every line the second session prints names both stories by their brief,
+    except the advice naming the number the plan must be given, with the
+    command that then offers it: that is the one line naming the reserved
+    number alone, because there the number is what the developer types."""
+    planning = a_briefed_target(tmp_path, "held")
+    reserved_beside(planning)
+    first, said = plan_on_a_terminal(
+        planning, planning_harness, "--brief", KEY,
+        reply=CONFIRMS + REJECTS.encode(),
+        L5_STUB_WRITE=the_plan_under(planning, CARRIED))
+    assert first == 1, said
+    reserved = reserved_beside(planning)
+
+    status, output = plan_on_a_terminal(
+        planning, planning_harness, "--brief", KEY, reply=CONFIRMS,
+        L5_STUB_WRITE=the_plan_under(planning, CARRIED))
+
+    assert status == 1, output
+    # The claim kept is the reservation predicted above.
+    assert f"refs/heads/{planning.planned_branch(reserved)}" \
+        in remote_refs(planning.remote)
+    carried = named(CARRIED, CANONICAL, LABEL)
+    reserved_name = named(reserved, CANONICAL, LABEL)
+    assert carried in the_line(output, "could not claim"), output
+    assert carried in the_line(
+        output, "could not make the planning worktree hold"), output
+    refusal = the_line(output, "the session wrote")
+    assert carried in refusal and reserved_name in refusal, refusal
+    assert reserved_name in the_line(output, "is kept"), output
+    assert lines_naming_the_number(output, CARRIED, carried) == []
+    advice = lines_naming_the_number(output, reserved, reserved_name)
+    assert len(advice) == 1 and f"{STORY_OPTION} {reserved}" in advice[0], advice
+
+
+def test_with_no_remote_a_plan_carrying_another_number_names_both_stories_brief_first(
+        tmp_path, planning_harness):
+    """No remote, so nothing is reserved or claimed: the line saying so, and
+    the line saying the plan carries another number that the planning record
+    names in the reserved one's place, each name the stories by the brief."""
+    planning = a_briefed_target(tmp_path, "remoteless")
+    [remote] = planning.git("remote").stdout.split()
+    removed = planning.git("remote", "remove", remote)
+    assert removed.returncode == 0, removed.stderr
+    planning.remote = None
+    reserved = reserved_beside(planning)
+
+    status, output = plan_on_a_terminal(
+        planning, planning_harness, "--brief", KEY,
+        reply=CONFIRMS + REJECTS.encode(),
+        L5_STUB_WRITE=the_plan_under(planning, CARRIED))
+
+    assert status == 1, output
+    carried = named(CARRIED, CANONICAL, LABEL)
+    reserved_name = named(reserved, CANONICAL, LABEL)
+    assert reserved_name in the_line(output, "no reservation was made"), output
+    unclaimed = the_line(output, "nothing was claimed")
+    assert carried in unclaimed and reserved_name in unclaimed, unclaimed
+    assert lines_naming_the_number(output, CARRIED, carried) == []
+    assert lines_naming_the_number(output, reserved, reserved_name) == []
+
+
+def test_a_worktree_that_cannot_be_created_gives_the_claim_back_naming_the_story_brief_first(
+        tmp_path, planning_harness):
+    """Something already stands where the planning worktree would be made, so
+    none is, and the claim is given back naming the story by its brief."""
+    planning = a_briefed_target(tmp_path, "occupied")
+    reserved = next_reserved_id(planning)
+    occupied = worktrees.worktree_path(planning.root,
+                                       harness_config.load_config(planning.root),
+                                       planning.planned_branch(reserved))
+    occupied.mkdir(parents=True)
+    (occupied / "in-the-way").write_text("where the worktree would go\n",
+                                         encoding="utf-8")
+
+    status, output = plan_on_a_terminal(planning, planning_harness, "--brief", KEY,
+                                        reply=CONFIRMS)
+
+    assert status != 0, output
+    name = named(reserved, CANONICAL, LABEL)
+    assert name in the_line(output, "released the claim on"), output
+    assert lines_naming_the_number(output, reserved, name) == []
+
+
+def test_a_release_that_could_not_be_made_names_the_story_brief_first(
+        tmp_path, planning_harness):
+    """The remote refuses deletes, so the claim of a session that wrote nothing
+    stays where it is, and the line saying it could not be given back names
+    the story by its brief."""
+    planning = a_briefed_target(tmp_path, "unreleased")
+    refusing_deletes(planning.remote)
+    reserved = next_reserved_id(planning)
+
+    status, output = plan_on_a_terminal(planning, planning_harness, "--brief", KEY,
+                                        reply=CONFIRMS)
+
+    assert status == 0, output
+    assert f"refs/heads/{planning.planned_branch(reserved)}" \
+        in remote_refs(planning.remote)
+    name = named(reserved, CANONICAL, LABEL)
+    assert name in the_line(output, "could not release the claim on"), output
+    assert lines_naming_the_number(output, reserved, name) == []
+
+
+def held_for(planning, config, reserved: str, tree: Path, *, briefed: bool) -> bool:
+    """`hold_carried_id` called as `l5-plan` calls it: for a session planned
+    from a brief, the plan named as the approval screen names one carrying a
+    key of its own; or, `briefed` false, for one planned from request text,
+    with no brief and no names."""
+    if not briefed:
+        return plan_approval.hold_carried_id(
+            PROCESS, planning.root, tree, config, "origin", reserved, CARRIED,
+            PLANNED_WORKFLOW, None)
+    return plan_approval.hold_carried_id(
+        PROCESS, planning.root, tree, config, "origin", reserved, CARRIED,
+        PLANNED_WORKFLOW, CANONICAL, LABEL,
+        names={CARRIED: named(CARRIED, PLAN_S_OWN_KEY)})
+
+
+def test_a_claim_that_cannot_be_recorded_is_given_back_naming_the_plan_s_story_brief_first(
+        tmp_path, capsys):
+    """The planning record's path is a directory, so the claim made on the
+    plan's number cannot be recorded and is given back. For a session planned
+    from a brief, the claim and its release name the plan's story as the
+    screen names it and the reserved story by the brief.
+
+    The control is the same call made for a session planned from request
+    text: the same reading, looking for the same names, reports its claim line
+    and its release, each naming the numbers alone."""
+    def unrecordable(where: str, briefed: bool) -> tuple[str, str]:
+        planning, config, reserved, tree = a_planning_tree_reserved_on_a_remote(
+            tmp_path / where)
+        record = planning_record(tree)
+        record.unlink()
+        record.mkdir()
+        capsys.readouterr()
+        assert held_for(planning, config, reserved, tree, briefed=briefed) is False
+        return reserved, capsys.readouterr().out
+
+    reserved, printed = unrecordable("from-a-brief", True)
+    carried = named(CARRIED, PLAN_S_OWN_KEY)
+    reserved_name = named(reserved, CANONICAL, LABEL)
+    claim = the_line(printed, "; claimed ")
+    assert carried in claim and reserved_name in claim, claim
+    assert carried in the_line(printed, "released the claim on"), printed
+    assert lines_naming_the_number(printed, CARRIED, carried) == []
+    assert lines_naming_the_number(printed, reserved, reserved_name) == []
+
+    _, unbriefed = unrecordable("from-request-text", False)
+    assert lines_naming_the_number(unbriefed, CARRIED, carried) == [
+        the_line(unbriefed, "; claimed "),
+        the_line(unbriefed, "released the claim on")]
+
+
+def test_a_worktree_git_cannot_say_the_commit_of_names_the_plan_s_story_brief_first(
+        tmp_path, capsys):
+    """The worktree's git directory is gone, so git cannot say which commit it
+    stands at and the plan's number is not claimed; for a session planned from
+    a brief, the line saying so names the plan's story as the screen names it.
+
+    The control is the same call made for a session planned from request
+    text, whose line the same reading reports naming the number alone."""
+    def unreadable(where: str, briefed: bool) -> str:
+        planning, config, reserved, tree = a_planning_tree_reserved_on_a_remote(
+            tmp_path / where)
+        (tree / ".git").write_text(
+            f"gitdir: {tmp_path / where / 'a-git-directory-that-is-gone'}\n",
+            encoding="utf-8")
+        capsys.readouterr()
+        assert held_for(planning, config, reserved, tree, briefed=briefed) is False
+        return capsys.readouterr().out
+
+    printed = unreadable("from-a-brief", True)
+    carried = named(CARRIED, PLAN_S_OWN_KEY)
+    assert carried in the_line(printed, "could not claim"), printed
+    assert lines_naming_the_number(printed, CARRIED, carried) == []
+
+    unbriefed = unreadable("from-request-text", False)
+    assert lines_naming_the_number(unbriefed, CARRIED, carried) == [
+        the_line(unbriefed, "could not claim")]

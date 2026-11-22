@@ -5,8 +5,10 @@ terminal.
 Every age here is measured against a clock the test supplies — the listing
 takes the current time as a parameter — and every source an age is read from
 is set to a known moment before it: a run's execution history written with its
-own timestamps, a planning record's and a plan's modification time set, a
-branch's tip committed at a stated date. So each assertion is an exact figure,
+own timestamps, a planning record's and a plan's modification time set --
+that time alone, through the suite's helper for it, so neither file looks
+unused to the cleaner that helper describes -- and a branch's tip committed
+at a stated date. So each assertion is an exact figure,
 and none depends on how long anything took. The one path that reads the
 machine's clock is `main`, which is asked only whether it highlights a row
 whose source is years old; no wall-clock bound appears anywhere.
@@ -98,11 +100,6 @@ def with_history(run_dir: Path, entries: list[tuple[str, float]]) -> Path:
 def rows_of(root: Path) -> dict:
     return {each.story_id: each
             for each in run_status.in_flight(root, config_of(root), NOW).rows}
-
-
-def aged(path: Path, when: float) -> Path:
-    os.utime(path, (when, when))
-    return path
 
 
 # --------------------------------------------------------------------------
@@ -235,15 +232,17 @@ def test_a_run_whose_history_cannot_give_a_true_figure_gives_none(repository, sp
 
 def test_a_tree_being_planned_is_aged_from_its_planning_record(repository):
     tree = a_planning_tree(repository, PLANNING)
-    aged(git_path(tree, plan_approval.PLANNING_RECORD), NOW - 2 * HOUR - 5 * MINUTE)
+    conftest.set_modification_time(git_path(tree, plan_approval.PLANNING_RECORD),
+                                   NOW - 2 * HOUR - 5 * MINUTE)
 
     assert rows_of(repository)[PLANNING].age == 2 * HOUR + 5 * MINUTE
 
 
 def test_a_plan_waiting_for_approval_is_aged_from_when_it_was_last_written(repository):
     tree = a_planning_tree(repository, WAITING, plan=True)
-    aged(git_path(tree, plan_approval.PLANNING_RECORD), NOW - 9 * DAY)
-    aged(plan_of(tree, WAITING), NOW - 3 * DAY - 5 * MINUTE)
+    conftest.set_modification_time(git_path(tree, plan_approval.PLANNING_RECORD),
+                                   NOW - 9 * DAY)
+    conftest.set_modification_time(plan_of(tree, WAITING), NOW - 3 * DAY - 5 * MINUTE)
 
     assert rows_of(repository)[WAITING].age == 3 * DAY + 5 * MINUTE
 
@@ -274,7 +273,8 @@ def record_gone(tree: Path) -> None:
 
 
 def record_in_the_future(tree: Path) -> None:
-    aged(git_path(tree, plan_approval.PLANNING_RECORD), NOW + HOUR)
+    conftest.set_modification_time(git_path(tree, plan_approval.PLANNING_RECORD),
+                                   NOW + HOUR)
 
 
 @pytest.mark.parametrize("spoil", [record_gone, record_in_the_future])
@@ -291,7 +291,7 @@ def test_a_planning_tree_whose_record_cannot_give_a_true_figure_gives_none(
 def test_a_plan_written_in_the_future_and_a_branch_committed_there_give_no_figure(
         repository):
     tree = a_planning_tree(repository, WAITING, plan=True)
-    aged(plan_of(tree, WAITING), NOW + DAY)
+    conftest.set_modification_time(plan_of(tree, WAITING), NOW + DAY)
     a_story_branch(repository, APPROVED, finished=False, when=NOW + DAY)
 
     found = rows_of(repository)
@@ -327,8 +327,9 @@ def a_repository_with_rows_of_every_age(repository: Path) -> Path:
     threshold = run_status.A_DAY
     for story_id, age in ((UNDER_A_DAY, threshold - MINUTE),
                           (AT_A_DAY, threshold), (DAYS, 3 * threshold)):
-        aged(git_path(a_planning_tree(repository, story_id),
-                      plan_approval.PLANNING_RECORD), NOW - age)
+        conftest.set_modification_time(
+            git_path(a_planning_tree(repository, story_id),
+                     plan_approval.PLANNING_RECORD), NOW - age)
     a_run(repository, STORY)
     return repository
 
@@ -364,8 +365,9 @@ def test_main_highlights_only_on_a_terminal_with_no_color_unset_or_empty(
     stream the listing is printed to, and is supplied here; so is NO_COLOR.
     The row is years old, so it is a day or more in its state whatever the
     machine's clock says."""
-    aged(git_path(a_planning_tree(repository, PLANNING),
-                  plan_approval.PLANNING_RECORD), LONG_AGO)
+    conftest.set_modification_time(
+        git_path(a_planning_tree(repository, PLANNING),
+                 plan_approval.PLANNING_RECORD), LONG_AGO)
     asked: list[bool] = []
 
     def can_prompt(stream) -> bool:
@@ -392,8 +394,9 @@ def test_the_shipped_command_prints_plain_text_into_a_pipe(repository, monkeypat
     """The entry point with its output piped and NO_COLOR unset prints no
     highlight for a row years in its state. The control is the same
     repository asked through `main` with a terminal supplied, which does."""
-    aged(git_path(a_planning_tree(repository, PLANNING),
-                  plan_approval.PLANNING_RECORD), LONG_AGO)
+    conftest.set_modification_time(
+        git_path(a_planning_tree(repository, PLANNING),
+                 plan_approval.PLANNING_RECORD), LONG_AGO)
     environment = {name: value for name, value in os.environ.items()
                    if name != run_status.NO_COLOR}
 

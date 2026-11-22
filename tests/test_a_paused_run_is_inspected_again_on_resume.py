@@ -81,7 +81,10 @@ the violation it exists to catch:
   * "the stage did not run when the set-aside failed" sits beside the next
     process, which runs it.
 
-Nothing here reaches a model and nothing here sleeps.
+Nothing here reaches a model and nothing here sleeps. Every run is handed the
+capacity module's fixed clock, and every reset a stop carries is set against
+it, so whether a capacity pause is waited out in place never depends on how
+long a loaded machine took to reach the decision.
 """
 from __future__ import annotations
 
@@ -162,7 +165,6 @@ SECOND_ATTEMPTS_ENTRY = (FIRST_ENTRY + 1 + STAGES.index(INSPECTED)
 #: Enough retries for the one case that reaches a second attempt, owned here.
 RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 
@@ -306,11 +308,17 @@ class Story:
     def run(self, start_stage: str | None = None) -> Run:
         """One process, entering at `start_stage` where one is named, as
         `l5-run --stage` does. The Inspector goes where the imported autouse
-        guard put its own, which restores the original when the test ends."""
+        guard put its own, which restores the original when the test ends.
+
+        The run is handed `capacity.fixed_clock`, the moment the stops this
+        story returns set their resets from, so a reset inside the bound is
+        exactly its offset from the decision however many runs came before it
+        and however loaded the machine is."""
         agent_runner.run_agent = self.inspector
         code = story_coordinator.run_story(
             STORY_ID, self.harness, self.target, self.runner,
-            start_stage=start_stage, sleep=self.slept.append)
+            start_stage=start_stage, sleep=self.slept.append,
+            clock=capacity.fixed_clock)
         return Run(code, self.target, self.journal, self.inspector,
                    self.runner)
 
@@ -420,7 +428,12 @@ def test_a_capacity_pause_waited_out_in_place_is_inspected_again(story):
     run = subject.run()
 
     assert run.code == 0
-    assert len(subject.slept) == 1
+    # One wait, in pieces, to the reset and the margin the stage is restarted
+    # after it: the reset is set against the clock the run is handed, so the
+    # wait is exactly that long however loaded the machine is.
+    assert subject.slept
+    assert sum(subject.slept) == float(capacity.INSIDE_THE_BOUND
+                                       + capacity.MARGIN)
     assert len(subject.inspector.invocations) == 2
     assert run.lines == BEFORE_THE_INSPECTED_STAGE + [
         INSPECTED_LINE, stopped(INSPECTED), INSPECTED_LINE, entered(INSPECTED)]
@@ -821,9 +834,12 @@ def test_a_run_paused_elsewhere_and_resumed_at_the_inspected_stage_is_inspected_
 
 def test_a_set_aside_that_cannot_be_made_stops_the_run_before_the_stage(
         story, monkeypatch):
-    """Moving the records fails, and the resume raises rather than letting the
+    """Moving the records fails, and the resume stops rather than letting the
     stage read the interrupted record: no stage is invoked, no inspection is
-    made, the record is where it was and the run is still paused.
+    made and the record is where it was. Until story-256 the resume raised;
+    since then a write the run cannot make stops it the way every other stop
+    does, so it returns the escalation's status, recorded as escalated, with a
+    reason naming the move that failed.
 
     The control is the next process, with the move working again: it sets the
     record aside, inspects again and invokes the stage — so "no stage was
@@ -843,17 +859,20 @@ def test_a_set_aside_that_cannot_be_made_stops_the_run_before_the_stage(
 
     with monkeypatch.context() as patched:
         patched.setattr(story_coordinator.shutil, "move", refusing)
-        with pytest.raises(OSError):
-            subject.run()
+        stopped = subject.run()
 
     # What failed was a move of the interrupted attempt's own records, so the
-    # raise is the set-aside's rather than some other move's.
+    # stop is the set-aside's rather than some other move's.
     assert asked
     assert set(asked) <= {findings_name(), held_name()}
+    assert stopped.code == 2
     assert subject.runner.invoked == invoked
     assert len(subject.inspector.invocations) == 1
     assert paused.findings_record(1)["findings"] == [FIRST[0]]
-    assert paused.state["status"] == "paused"
+    assert stopped.state["status"] == "escalated"
+    escalated = [line for line in stopped.messages
+                 if line.startswith("escalated:")]
+    assert escalated and "move" in escalated[-1]
 
     resumed = subject.run()
     assert resumed.code == 0

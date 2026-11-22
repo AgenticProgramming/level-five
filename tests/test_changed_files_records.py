@@ -235,7 +235,8 @@ def test_enforcement_follows_declaration_not_stage_name(target_root, harness_roo
     proving enforcement is driven by the workflow definition."""
     harness_copy = tmp_path / "harness-copy"
     for sub in ("prompts", "workflows", "rules", "schemas"):
-        shutil.copytree(harness_root / sub, harness_copy / sub)
+        shutil.copytree(harness_root / sub, harness_copy / sub,
+                        copy_function=story_coordinator.copy_with_current_access_time)
     workflow_path = harness_copy / "workflows" / "story-workflow.json"
     workflow = json.loads(workflow_path.read_text())
     del stage_recording(workflow["stages"],
@@ -318,7 +319,8 @@ def _harness_without_documenter_declaration(harness_root: Path,
     """
     harness_copy = tmp_path / "harness-before-story-044"
     for sub in ("prompts", "workflows", "rules", "schemas"):
-        shutil.copytree(harness_root / sub, harness_copy / sub)
+        shutil.copytree(harness_root / sub, harness_copy / sub,
+                        copy_function=story_coordinator.copy_with_current_access_time)
     workflow_path = harness_copy / "workflows" / "story-workflow.json"
     workflow = json.loads(workflow_path.read_text())
     stage = stage_recording(workflow["stages"], conftest.DOCUMENTER_CHANGED_FILES)
@@ -403,7 +405,8 @@ def _schema_files_naming(directory: Path, name: str) -> list[str]:
 def test_documenter_schema_scan_reports_a_planted_schema_file(harness_root, tmp_path):
     """The control for the absence asserted above, kept beside it."""
     copy = tmp_path / "schemas"
-    shutil.copytree(harness_root / "schemas", copy)
+    shutil.copytree(harness_root / "schemas", copy,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     documenter = documenter_stage()["name"]
     planted_name = f"{documenter}-record.schema.json"
     (copy / planted_name).write_text("{}\n")
@@ -444,7 +447,8 @@ def test_no_orchestration_source_names_the_documenters_record(harness_root, tmp_
         orchestration / "story_coordinator.py").read_text(encoding="utf-8")
 
     planted = tmp_path / "orchestration-with-the-name"
-    shutil.copytree(orchestration, planted)
+    shutil.copytree(orchestration, planted,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     (planted / "planted.py").write_text(
         f'RECORD = "{record}"\n', encoding="utf-8")
     assert _sources_naming(planted, record) == [
@@ -520,7 +524,8 @@ def test_documenter_blocked_path_message_has_the_shape_the_tester_produces(
     # Copied before either run, so the second run starts from a target no run
     # has touched rather than from one already carrying a story branch.
     second_target = tmp_path / "second-target"
-    shutil.copytree(target_root, second_target)
+    shutil.copytree(target_root, second_target,
+                    copy_function=story_coordinator.copy_with_current_access_time)
 
     record = blocked_record(harness_root)
     documenter_runner = StageRunner(target_root, documenter_record=record)
@@ -568,7 +573,8 @@ def test_documenter_enforcement_comes_from_the_declaration(
     """
     harness_copy = _harness_without_documenter_declaration(harness_root, tmp_path)
     second_target = tmp_path / "target-without-record"
-    shutil.copytree(target_root, second_target)
+    shutil.copytree(target_root, second_target,
+                    copy_function=story_coordinator.copy_with_current_access_time)
 
     all_stages = stage_names(shipped_stages())
     blocked_runner = StageRunner(target_root,

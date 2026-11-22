@@ -19,17 +19,41 @@ removed and the error is raised as the operating system gave it, and the
 record that was there before is left exactly as it was, or no record where
 there was none. Whoever calls this decides what a failure costs.
 
-Its callers are the durable queue's entries and the inspection's three
-records in a run directory — the findings record, the held record and the
-decisions record. The queue passes its own temporary prefix, its own suffix
-and its sorted key order, so an entry is written byte for byte as it was
-before the write moved here.
+`write_text` is the same write for text that is not JSON, and `write_json`
+renders its value and hands it there; `copy_file` is the same write again with
+its bytes read from another file. So there is one temporary, flush, sync and
+replace in the harness rather than three. `append_text` is the other half: a
+log a later run reads is appended to rather than rewritten, and an append that
+fails partway — the disk fills after half a line — is cut back to the length
+the log had before it, so a reader finds the log as it was or with the whole
+new line, and never a half line it would refuse to parse.
+
+`keep_previous` and `put_back` are for a write that may have to be taken back
+when nothing more can be written: the first gives a file a second name before
+a whole-file write replaces it, and the second puts the kept file back. Both
+work on names alone and need no space, so the previous version can be
+restored on a disk that has just filled. The story coordinator keeps the run's
+state this way while a completion records itself, so a completion that cannot
+finish leaves no completed status behind.
+
+Its callers are the durable queue's entries, the inspection's three records
+in a run directory — the findings record, the held record and the decisions
+record — and every file the story coordinator writes whole into a run
+directory: the run's state, its structured history, its retry and cost
+records, the checks' records and the suite output beside them, the reports
+that end a run, and the rest. Every file the coordinator copies into a run
+directory — an archived attempt, a stage's baseline, the edits a check
+undid — goes through `copy_file`. The coordinator's appends to the cross-run
+history logs go through `append_text`. The queue passes its own temporary
+prefix, its own suffix and its sorted key order, so an entry is written byte
+for byte as it was before the write moved here.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -50,21 +74,164 @@ def write_json(path: Path, value, *, prefix: str | None = None,
     Returns the path written. Raises whatever the write met, after removing
     the temporary, so the record already at `path` is untouched.
     """
+    text = json.dumps(value, indent=2, sort_keys=sort_keys) + "\n"
+    return write_text(path, text, prefix=prefix, suffix=suffix)
+
+
+def write_text(path: Path, text: str, *, prefix: str | None = None,
+               suffix: str = PARTIAL_SUFFIX) -> Path:
+    """Write `text` to `path` through a temporary replaced into place.
+
+    The same write `write_json` makes, for text already rendered. Returns the
+    path written; raises whatever the write met, after removing the temporary,
+    so the file already at `path` is untouched.
+    """
+    return _into_place(
+        path, lambda open_file: open_file.write(text),
+        binary=False, prefix=prefix, suffix=suffix,
+    )
+
+
+def copy_file(source: Path, destination: Path, *, prefix: str | None = None,
+              suffix: str = PARTIAL_SUFFIX) -> Path:
+    """Copy `source` to `destination` through a temporary replaced into place.
+
+    The same write `write_text` makes, with the bytes read from `source`: a
+    copy the disk cuts off partway, or whose replace is refused, leaves
+    `destination` as it was, or absent where there was none, and no
+    temporary beside it. The copy keeps the source's permission bits and
+    times, as `shutil.copy2` does. Returns the path written; raises whatever
+    the copy met, after removing the temporary.
+    """
+    def copied(open_file) -> None:
+        with open(source, "rb") as original:
+            shutil.copyfileobj(original, open_file)
+
+    def stamped(temporary: str) -> None:
+        shutil.copystat(source, temporary)
+
+    return _into_place(destination, copied, binary=True, prefix=prefix,
+                       suffix=suffix, finish=stamped)
+
+
+def _into_place(path: Path, fill, *, binary: bool, prefix: str | None,
+                suffix: str, finish=None) -> Path:
+    """The one temporary, flush, sync and replace every whole write goes through.
+
+    `fill` writes the new content to the open temporary; `finish`, where
+    given, is handed the temporary's path once it is complete and synced and
+    before it is replaced into place. On any failure the temporary is removed
+    and the error raised as it was met.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(value, indent=2, sort_keys=sort_keys) + "\n"
     handle, temporary = tempfile.mkstemp(
         dir=str(path.parent),
         prefix=f".{path.name}." if prefix is None else prefix,
         suffix=suffix,
     )
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as open_file:
-            open_file.write(text)
+        mode = {"mode": "wb"} if binary else {"mode": "w", "encoding": "utf-8"}
+        with os.fdopen(handle, **mode) as open_file:
+            fill(open_file)
             open_file.flush()
             os.fsync(open_file.fileno())
+        if finish is not None:
+            finish(temporary)
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
     return path
+
+
+def append_text(path: Path, text: str) -> Path:
+    """Append `text` to the file at `path`, leaving it as it was on failure.
+
+    The file is opened for appending and never for writing, so nothing already
+    in it is rewritten. Its length is read before the append; where the write
+    or the sync fails, the file is cut back to that length before the error is
+    raised as the operating system gave it, so a reader finds the log as it
+    was and never a line cut off partway. A file absent before the append is
+    removed again on failure. The bytes go straight to the descriptor, with no
+    buffer that closing the file could still try to write after the cut.
+    Returns the path appended to.
+    """
+    path = Path(path)
+    existed = path.exists()
+    data = text.encode("utf-8")
+    descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        before = os.lseek(descriptor, 0, os.SEEK_END)
+        try:
+            written = 0
+            while written < len(data):
+                written += os.write(descriptor, data[written:])
+            os.fsync(descriptor)
+        except BaseException:
+            _cut_back(path, descriptor, before, existed)
+            raise
+    finally:
+        os.close(descriptor)
+    return path
+
+
+def keep_previous(path: Path, keep: Path) -> Path:
+    """Give the file at `path` a second name, `keep`, taking no space for it.
+
+    A hard link, so the file is not copied: a later whole-file write at `path`
+    puts a new file into place rather than changing the one it replaces, and
+    the one it replaced stays readable under `keep`, byte for byte. A file
+    already at `keep` — one a run that stopped left behind — is removed
+    first. Both names must be on one filesystem. Raises what the operating
+    system raised. Returns `keep`.
+    """
+    keep = Path(keep)
+    try:
+        os.unlink(keep)
+    except FileNotFoundError:
+        pass
+    os.link(path, keep)
+    return keep
+
+
+def put_back(kept: Path, path: Path) -> None:
+    """Put the file kept under `kept` back at `path`, needing no space for it.
+
+    A replace first, which is one step. Where the replace is refused, the name
+    at `path` is removed and `kept` is linked there instead: a disk that will
+    not put one file into place over another still lets a name be removed and
+    a file it already holds be given another, though between the two there is
+    no file at `path`. `kept` is gone afterwards either way. Raises what the
+    operating system raised where neither way succeeds.
+    """
+    kept, path = Path(kept), Path(path)
+    try:
+        os.replace(kept, path)
+    except OSError:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        os.link(kept, path)
+    # A replace between two names for one file does nothing and leaves both.
+    try:
+        os.unlink(kept)
+    except FileNotFoundError:
+        pass
+
+
+def _cut_back(path: Path, descriptor: int, length: int, existed: bool) -> None:
+    """Return a file a failed append touched to the length it had before."""
+    try:
+        os.ftruncate(descriptor, length)
+    except OSError:
+        try:
+            os.truncate(path, length)
+        except OSError:
+            pass
+    if not existed and length == 0:
+        try:
+            path.unlink()
+        except OSError:
+            pass

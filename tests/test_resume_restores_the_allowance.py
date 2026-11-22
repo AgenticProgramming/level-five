@@ -16,7 +16,7 @@ than one it inherits from what this repository happens to ship.
 
 The motivating case is asserted at both ends, because a test that only states
 the new behaviour says nothing about whether anything changed. The other end is
-today's coordinator with the reset and the move taken out, loaded through the
+today's coordinator with the counters' reset taken out, loaded through the
 shared mutation loader — a working-tree mutation, never a pinned revision.
 
 Every absence asserted here carries a demonstration that the same check can
@@ -74,7 +74,6 @@ COORDINATOR_PATH = REPO_ROOT / COORDINATOR_REL
 MAX_RETRIES = 1
 RULES = {
     "max_retries": MAX_RETRIES,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 
@@ -91,7 +90,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="resume-allowance-workflow",
 )
 STAGES = WORKFLOW["stages"]
@@ -437,23 +435,26 @@ def executable_source(text: str) -> str:
 # A run that escalated at the retry ceiling and is then resumed takes a retry
 # on its first failing verdict rather than escalating. Stating only that would
 # say nothing about whether anything changed, so the other end is stated too:
-# the same run, driven by today's coordinator with the reset and the move taken
+# the same run, driven by today's coordinator with the counters' reset taken
 # out, escalates a second time on that same verdict.
 # --------------------------------------------------------------------------
 
 
-#: The reset and the move, as they stand in the resume branch. Taking them out
-#: leaves the branch the story found: the counters carried forward and nothing
-#: archived. `load_mutant` fails if the anchor has moved, so this cannot
-#: silently become a mutation that changes nothing.
+#: The reset, as it stands in the resume branch. Taking it out carries the
+#: retry and verification counters forward into the new entry. The move and
+#: the advance of the resume count stay: since story-266 the entered stage's
+#: resume record is written and read back by that count, so a mutant that
+#: also held the count back would stop on an unreadable record before the
+#: verifier reported, rather than on the ceiling. `load_mutant` fails if the
+#: anchor has moved, so this cannot silently become a mutation that changes
+#: nothing.
 THE_RESET = """\
-        moved = move_entry_artifacts(run_dir, entry_artifacts(run_dir, stages), opened)
         state.resume_count = entry
         state.retry_count = 0
         state.verification_iterations = 0
 """
 WITHOUT_THE_RESET = """\
-        moved = []
+        state.resume_count = entry
 """
 
 

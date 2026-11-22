@@ -86,6 +86,7 @@ import inspection
 import outbox
 import schema_validator
 import story_brief
+import story_coordinator
 import workflow_selection
 
 import test_inspection as producer
@@ -1409,7 +1410,8 @@ def test_the_same_validation_fails_on_a_manifest_this_test_broke(
     otherwise a green validation says nothing about the shipped one.
     """
     copy = tmp_path / "broken-plugin"
-    shutil.copytree(PLUGIN_DIR, copy)
+    shutil.copytree(PLUGIN_DIR, copy,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     manifest = copy / ".claude-plugin" / "plugin.json"
     assert manifest.is_file(), manifest
     original = json.loads(manifest.read_text(encoding="utf-8"))

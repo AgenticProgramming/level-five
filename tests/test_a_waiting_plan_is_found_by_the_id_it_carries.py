@@ -75,6 +75,7 @@ from test_a_run_says_which_story_it_is import run_command_as_the_script_types_it
 from test_an_unapproved_plan_is_approved_when_its_story_is_run import (
     AT_PLANNING,
     AT_RUN_TIME,
+    APPROVES,
     HARNESS_ROOT,
     REJECTS,
     RUN_QUESTION,
@@ -102,6 +103,7 @@ from test_plan_commit import (
     remote_refs,
     writes,
 )
+from test_planning_declares_how_hard_it_thinks import session_id_of
 from test_the_status_lists_every_story_in_flight_wherever_its_work_lives import (
     a_planning_tree,
     plan_of,
@@ -171,7 +173,7 @@ def test_a_plan_carrying_another_id_is_asked_about_and_lands_on_that_id_s_branch
         tmp_path: Path):
     """The plan carries an id other than the one its session reserved. Running
     the reserved id finds nothing to ask about; running the id the plan carries
-    shows it, asks, and on y places it on that id's branch at the base, stamped
+    shows it, asks, and on approve and run places it on that id's branch at the base, stamped
     and checked, with the conferring record beneath it, pushed onto the claim
     planning made — and the run starts there."""
     planning = a_target(tmp_path)
@@ -191,10 +193,10 @@ def test_a_plan_carrying_another_id_is_asked_about_and_lands_on_that_id_s_branch
     assert RUN_QUESTION not in by_reserved.stdout, by_reserved.stdout
     assert state_of(unapproved) == untouched
 
-    result = run(unapproved, conftest.APPROVES)
+    result = run(unapproved, APPROVES)
 
     assert result.stdout.count(RUN_QUESTION) == 1, result.stdout + result.stderr
-    assert unapproved.relative in result.stdout[:result.stdout.index(RUN_QUESTION)]
+    assert f"{AT_RUN_TIME}: {CARRIED}" in result.stdout[:result.stdout.index(RUN_QUESTION)]
     after = remote_refs(planning.remote)
     tip = after[claim]
     # Pushed onto the claim: the remote gained no ref, and the claim moved from
@@ -236,6 +238,9 @@ def test_planning_claims_the_carried_id_records_it_and_gives_back_the_reserved_b
     assert record[plan_approval.CLAIMED_ID] == CARRIED
     assert record["workflow"] == PLANNED_WORKFLOW
     assert plan_approval.read_planning_record(unapproved.worktree).claimed_id == CARRIED
+    # The rewrite keeps the session the interview was started under, so the
+    # session is still the one the record names.
+    assert record[plan_approval.SESSION_ID] == session_id_of(planning.session())
 
     claimed = printed.index(f"claimed {CARRIED}")
     recorded = printed.index(f"names {CARRIED} as the id this worktree holds")
@@ -371,10 +376,12 @@ def test_a_plan_is_looked_for_only_in_worktrees_planning_created(tmp_path: Path)
     assert found is not None
     assert found.worktree.resolve() == unapproved.worktree.resolve()
     assert found.refused == ()
-    asked = run(unapproved, REJECTS)
-    assert asked.stdout.count(RUN_QUESTION) == 1, asked.stdout + asked.stderr
-    screen = asked.stdout[:asked.stdout.index(RUN_QUESTION)]
-    assert str(unapproved.path) in screen or unapproved.relative in screen
+    # Since story-262 where the plan is is the full view's to say, so the plan
+    # is read in full before it is rejected, and the menu is asked again after.
+    asked = run(unapproved, conftest.READS + REJECTS)
+    assert asked.stdout.count(RUN_QUESTION) == 2, asked.stdout + asked.stderr
+    viewed = asked.stdout[asked.stdout.index(RUN_QUESTION):asked.stdout.rindex(RUN_QUESTION)]
+    assert str(unapproved.path) in viewed or unapproved.relative in viewed
 
 
 # --------------------------------------------------------------------------

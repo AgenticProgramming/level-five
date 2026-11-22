@@ -546,7 +546,8 @@ def shipped_prompt_harness(tmp_path: Path, name: str) -> Path:
     because those are inputs to the render and not its subject.
     """
     root = producer.harness_mirror(tmp_path, name=name)
-    shutil.copytree(REPO_ROOT / "prompts", root / "prompts", dirs_exist_ok=True)
+    shutil.copytree(REPO_ROOT / "prompts", root / "prompts", dirs_exist_ok=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return root
 
 

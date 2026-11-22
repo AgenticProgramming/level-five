@@ -101,7 +101,6 @@ PLACEHOLDER = re.compile(r"\{\{[a-z_]+\}\}")
 
 RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 
@@ -159,7 +158,6 @@ def runnable_workflow(name: str, writing: str, validating: str,
             retry_routing={"implementation-defect": {
                 "stage": conftest.StageRef(0),
                 "when": "the behaviour the story asked for is missing"}}),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=name,
         **extra,
     )

@@ -988,7 +988,8 @@ def build_harness(tmp_path: Path) -> Path:
     root = tmp_path / "xyzzy-harness"
     ignore = shutil.ignore_patterns("__pycache__")
     for directory in ("prompts", "rules", "schemas"):
-        shutil.copytree(REPO_ROOT / directory, root / directory, ignore=ignore)
+        shutil.copytree(REPO_ROOT / directory, root / directory, ignore=ignore,
+                        copy_function=story_coordinator.copy_with_current_access_time)
     (root / "workflows").mkdir()
 
     shipped = json.loads(
@@ -1337,8 +1338,9 @@ def test_the_same_reader_returns_the_declared_names_from_a_copied_schema(tmp_pat
     """
     root = tmp_path / "well-formed"
     (root / "schemas").mkdir(parents=True)
-    shutil.copy2(REPO_ROOT / "schemas" / "harness-config.schema.json",
-                 root / "schemas" / "harness-config.schema.json")
+    story_coordinator.copy_with_current_access_time(
+        REPO_ROOT / "schemas" / "harness-config.schema.json",
+        root / "schemas" / "harness-config.schema.json")
     assert harness_config.declared_config_keys(root) == DECLARED
 
 
@@ -2904,10 +2906,9 @@ class PausingRunner(RecordingRunner):
             })
             return AgentResult(
                 ok=False,
-                result_text="Claude AI usage limit reached|"
-                            f"{int(PAUSE_PROOF_NOW) + self.offset}",
+                result_text="a usage limit was reached",
                 capacity=CapacityStop(
-                    signal="claude ai usage limit reached",
+                    signal="a capacity stop",
                     reset_at=PAUSE_PROOF_NOW + self.offset,
                 ),
             )
@@ -2954,12 +2955,15 @@ def test_max_pause_wait_seconds_is_the_only_bound_on_an_in_place_wait(tmp_path):
     configuration carries — and a harness that had stopped reading the key
     would fall back to never waiting and fail the first half.
 
-    Both resets are set against the clock the runs are handed, so the wait
-    is the offset exactly and neither half's verdict depends on how long the
-    machine took to reach the decision.
+    Both resets are set against the clock the runs are handed, so the whole
+    wait is the offset and the restart margin exactly, and neither half's
+    verdict depends on how long the machine took to reach the decision.
     """
     inside, slept = paused_run(tmp_path / "inside", WITHIN_THE_BOUND)
-    assert slept and slept[0] == float(WITHIN_THE_BOUND)
+    # The whole wait, taken in pieces: the offset to the reset and the margin
+    # the coordinator restarts after it.
+    assert sum(slept) == float(
+        WITHIN_THE_BOUND + story_coordinator.RESTART_MARGIN_SECONDS)
     assert inside.code == 0
     assert inside.state["status"] == "completed"
     # Re-entered at the same stage — the first the definition declares, which
@@ -3118,14 +3122,15 @@ def build_harness_copy(root: Path) -> Path:
     invisible.
     """
     ignore = shutil.ignore_patterns("__pycache__")
+    copy = story_coordinator.copy_with_current_access_time
     for directory in COPIED_TREES:
-        shutil.copytree(REPO_ROOT / directory, root / directory, ignore=ignore)
+        shutil.copytree(REPO_ROOT / directory, root / directory, ignore=ignore,
+                        copy_function=copy)
     (root / ".harness").mkdir()
-    shutil.copy2(REPO_ROOT / ".harness" / "config.yaml",
-                 root / ".harness" / "config.yaml")
+    copy(REPO_ROOT / ".harness" / "config.yaml", root / ".harness" / "config.yaml")
     (root / "tests").mkdir()
     for name in COPIED_TESTS:
-        shutil.copy2(TESTS_DIR / name, root / "tests" / name)
+        copy(TESTS_DIR / name, root / "tests" / name)
     return root
 
 
@@ -3151,7 +3156,8 @@ def harness_copy_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("throwaway-harness-template") / "throwaway-harness"
     build_harness_copy(root)
     pristine = tmp_path_factory.mktemp("throwaway-harness-pristine") / "throwaway-harness"
-    shutil.copytree(root, pristine, symlinks=True)
+    shutil.copytree(root, pristine, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     result = run_nodes(pristine, *sorted(
         proof.node_id for proof in KEY_PROOFS.values()))
     assert result.returncode == 0, result.stdout + result.stderr
@@ -3164,7 +3170,8 @@ def harness_copy_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def harness_copy(tmp_path: Path, harness_copy_template: Path) -> Path:
     """A copy of the template at the path the per-test build always used."""
     root = tmp_path / "throwaway-harness"
-    shutil.copytree(harness_copy_template, root, symlinks=True)
+    shutil.copytree(harness_copy_template, root, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return root
 
 
@@ -3235,11 +3242,13 @@ INVENTORY_TESTS = ("conftest.py", "machine_load.py", "test_schema_validator.py",
 def inventory_copy(tmp_path: Path) -> Path:
     root = tmp_path / "inventory-harness"
     ignore = shutil.ignore_patterns("__pycache__")
+    copy = story_coordinator.copy_with_current_access_time
     for directory in ("orchestration", "schemas"):
-        shutil.copytree(REPO_ROOT / directory, root / directory, ignore=ignore)
+        shutil.copytree(REPO_ROOT / directory, root / directory, ignore=ignore,
+                        copy_function=copy)
     (root / "tests").mkdir()
     for name in INVENTORY_TESTS:
-        shutil.copy2(TESTS_DIR / name, root / "tests" / name)
+        copy(TESTS_DIR / name, root / "tests" / name)
     return root
 
 

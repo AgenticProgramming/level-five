@@ -120,7 +120,6 @@ WORKFLOW = conftest.build_workflow(
                 "stage": conftest.StageRef(0),
                 "when": "the behaviour the story asked for is missing"},
         }),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="retry-routing-workflow",
 )
 

@@ -1,19 +1,22 @@
 """story-225 validation: a plan left unapproved at planning is approved when its story is run.
 
-A developer who answered anything but y at the end of planning used to lose
-the approval for good: the plan sat uncommitted in its planning worktree, a run
+A developer who did not approve at the end of planning used to lose the
+approval for good: the plan sat uncommitted in its planning worktree, a run
 of the story refused it for the mandate it did not carry, and the only way back
-was planning it again. What is validated here is that `l5-run <id>`, from a
-terminal, now finds that plan, shows it the way planning shows it, asks the
-same question, and on y leaves exactly what an approval at planning leaves.
+was planning it again. What is validated here is that `l5-run --story <id>`,
+from a terminal, now finds that plan, shows it on the short screen planning
+shows, offers the same numbered menu less approve and exit, and on approve and
+run leaves exactly what an approval at planning leaves. Since story-262 every
+reply is composed from the menu's declaration.
 
 How it is driven. Every case runs the real `scripts/l5-plan` and
 `scripts/l5-run` as subprocesses against a throwaway git target with a bare
 remote, built by the planning fixtures `tests/test_plan_commit.py` owns, with
 the stub `claude` writing the artifact. The terminal the developer answers at
 is `tests/conftest.py`'s pty with the replies already in it, and every reply
-sequence written to an approval question ends in an answer that settles it:
-an approval, a rejection, or the end of input a pty delivers for Ctrl-D.
+sequence written to the approval menu ends in an answer that settles it —
+an approval, a rejection, or the end of input a pty delivers for Ctrl-D — and
+the fixture writes the end of input after it besides.
 
 Where a case needs a run to stop once the approval is done, it names a stage
 no shipped workflow defines. The run refuses that stage only after reading
@@ -48,6 +51,7 @@ import re
 import signal
 import subprocess
 import sys
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -107,13 +111,16 @@ AT_RUN_TIME = plan_mandate.RUN_RECORDED_BY
 
 #: The question as each place asks it, composed by the module that composes it,
 #: so "the question was asked" is a search for exactly what is printed.
-RUN_QUESTION = plan_approval.question(AT_RUN_TIME)
+RUN_QUESTION = plan_approval.question(AT_RUN_TIME, plan_approval.RUN_TIME_MENU)
 
-#: A reply that rejects. Derived from what approves rather than picked, so a
-#: spelling that quietly became affirmative cannot turn a rejection case into an
-#: approval case that still passes.
-REJECTS = "no\n"
-assert REJECTS.strip().lower() not in plan_mandate.APPROVALS
+#: A reply that rejects, composed from the menu's declaration, so a number that
+#: quietly came to approve cannot turn a rejection case into an approval case
+#: that still passes.
+REJECTS = conftest.REJECTS
+assert plan_approval.REJECT not in plan_approval.APPROVING
+
+#: The one approving answer the run-time menu offers.
+APPROVES = conftest.APPROVES_AND_RUNS
 
 #: What a pty delivers to a reader when Ctrl-D is typed at the start of a line:
 #: a read that returns nothing, which is the end of input.
@@ -363,6 +370,15 @@ def mandate_of(text: str) -> dict:
     return story_coordinator.read_story(text).parsed[plan_mandate.MANDATE_KEY]
 
 
+def read_in(result: subprocess.CompletedProcess) -> str:
+    """What reading the full plan printed: everything between the first
+    prompt and the next, where a menu answered first with read is answered
+    again."""
+    printed = result.stdout
+    first = printed.index(RUN_QUESTION) + len(RUN_QUESTION)
+    return printed[first:printed.index(RUN_QUESTION, first)]
+
+
 def line_holding(printed: str, text: str) -> str:
     """The one printed line carrying `text`."""
     lines = [line for line in printed.splitlines() if text in line]
@@ -375,14 +391,14 @@ def line_holding(printed: str, text: str) -> str:
 # --------------------------------------------------------------------------
 
 
-#: An opening one paragraph longer than the screen shows, whatever bound the
-#: coordinator declares, and gaps the plan leaves, so what the screen leaves
-#: out is as observable as what it shows.
-PARAGRAPHS = tuple(
-    f"Opening paragraph {number} says in plain English one thing about the plan."
-    for number in range(1, story_coordinator.OPENING_PARAGRAPHS_MAX + 2))
-SHOWN = PARAGRAPHS[:story_coordinator.OPENING_PARAGRAPHS_MAX]
-UNSHOWN = PARAGRAPHS[story_coordinator.OPENING_PARAGRAPHS_MAX:]
+#: A description of several paragraphs, and gaps the plan leaves, so what the
+#: short screen leaves out is as observable as what the full view shows.
+PARAGRAPHS = (
+    "The first paragraph says in plain English what the plan changes.",
+    "The second paragraph says why a developer would want the change.",
+    "The third paragraph says what the plan deliberately leaves alone.",
+    "The fourth paragraph names paths and checks, past the plain opening.",
+)
 GAPS = (
     "a cache for parsed briefs (it lies in a different part of the system)",
     "a second tracker (it waits on a decision the developer chooses not to make now)",
@@ -391,11 +407,10 @@ SESSION_DESCRIPTION = "    A stand-in story written by the stub session.\n"
 
 
 def screened(story_id: str) -> str:
-    """The session's artifact with the longer opening and the gaps written in.
+    """The session's artifact with the longer description and the gaps written in.
 
-    Refuses an opening the screen would show whole, and an artifact missing any
-    paragraph or gap: the absence of the later paragraphs from the screen would
-    pass on an artifact that never had them.
+    Refuses an artifact missing any paragraph or gap: their absence from the
+    short screen would pass on an artifact that never had them.
     """
     text = artifact(story_id)
     assert SESSION_DESCRIPTION in text
@@ -403,9 +418,6 @@ def screened(story_id: str) -> str:
     gaps = "".join(f"  - {gap}\n" for gap in GAPS)
     written = text.replace(SESSION_DESCRIPTION, opening) \
         + f"\n{story_coordinator.GAPS_LEFT}:\n{gaps}"
-    assert UNSHOWN, (
-        "the shipped opening bound shows every paragraph this module writes, so "
-        "no case can observe a paragraph the screen leaves out")
     for paragraph in PARAGRAPHS + GAPS:
         assert paragraph in written, (
             f"the screened artifact lost {paragraph!r}, so its absence from the "
@@ -421,44 +433,50 @@ def tree_of(unapproved: Unapproved, where: str) -> Path:
 
 
 @pytest.mark.parametrize("where", TREES)
-def test_the_plan_is_shown_with_where_it_will_go_before_the_question(
+def test_the_short_screen_names_the_plan_and_the_full_view_says_where_it_will_go(
         tmp_path: Path, where: str):
-    """Id and title, the opening, each gap on its own line, the path, then the
-    branch, base, workflow and brief key, and then the question."""
+    """The short screen holds the name, the title and the gap count and no
+    paragraph, gap text or path; reading prints the full view — every
+    paragraph, every gap, the path, the branch and base, the workflow and the
+    brief key — and then the same screen and menu again."""
     unapproved = leave_unapproved(tmp_path, screened)
     cwd = tree_of(unapproved, where)
     before = state_of(unapproved)
 
-    result = run(unapproved, REJECTS, cwd=cwd)
+    result = run(unapproved, conftest.READS + REJECTS, cwd=cwd)
     printed = result.stdout
-    assert printed.count(RUN_QUESTION) == 1, printed + result.stderr
+    assert printed.count(RUN_QUESTION) == 2, printed + result.stderr
     asked = printed.index(RUN_QUESTION)
     screen = printed[:asked]
+    after_reading = printed[asked + len(RUN_QUESTION):printed.rindex(RUN_QUESTION)]
 
     prefix = f"{AT_RUN_TIME}:"
-    subject = screen.index(f"{unapproved.story_id}: Stub planned story")
-    positions = [subject]
-    for text in SHOWN + GAPS:
-        line = line_holding(screen, text)
-        assert line.startswith(prefix) and line.endswith(text), line
-        positions.append(screen.index(text))
-    path_line = line_holding(screen, unapproved.relative)
-    assert path_line.startswith(prefix)
-    positions.append(screen.index(unapproved.relative))
-    assert positions == sorted(positions), screen
-    for text in UNSHOWN:
-        assert text not in printed
-
-    below_the_path = screen[positions[-1]:]
+    assert f"{unapproved.story_id}: Stub planned story" in screen
+    count = line_holding(screen, plan_approval.gaps_said(
+        plan_approval.read_plans([unapproved.path])[0]))
+    assert count.startswith(prefix)
+    assert str(len(GAPS)) in count
+    for choice in plan_approval.RUN_TIME_MENU:
+        assert f"{choice.number}  {choice.words}" in screen
+    assert f"{plan_approval.APPROVE_AND_EXIT.number}  " not in screen
+    # Nothing the full view holds is on the short screen; the control is the
+    # same text found in what reading printed.
     config = unapproved.config()
     base = story_coordinator.resolve_base(unapproved.planning.root, config, None)
-    placement = line_holding(below_the_path, unapproved.branch)
+    for text in PARAGRAPHS + GAPS + (unapproved.relative, unapproved.branch):
+        assert text not in screen, (text, screen)
+        assert text in after_reading, (text, after_reading)
+    placement = line_holding(after_reading, f"{unapproved.branch} at the tip")
     assert base in placement, placement
-    assert PLANNED_WORKFLOW in below_the_path
-    assert "brief key" in below_the_path
+    assert PLANNED_WORKFLOW in after_reading
+    assert "brief key" in after_reading
+    assert "brief key" not in screen
+    # Reading shows the screen and the menu again.
+    again = printed[asked + len(RUN_QUESTION):]
+    assert f"{unapproved.story_id}: Stub planned story" in again
 
     assert result.returncode != 0
-    assert run_command(unapproved, cwd) in printed[asked:]
+    assert run_command(unapproved, cwd) in printed[printed.rindex(RUN_QUESTION):]
     assert state_of(unapproved) == before
 
 
@@ -469,8 +487,12 @@ def test_planning_leaves_its_record_beside_the_worktree_and_out_of_every_tree(
     unapproved = leave_unapproved(tmp_path)
     record = planning_record(unapproved.worktree)
 
-    assert json.loads(record.read_text(encoding="utf-8")) == {
-        "workflow": PLANNED_WORKFLOW}
+    held = json.loads(record.read_text(encoding="utf-8"))
+    # The session id l5-plan generates afresh for every session, since
+    # story-268: read off the record and held to being a UUID, so every other
+    # field is still compared whole.
+    uuid.UUID(held.pop(plan_approval.SESSION_ID))
+    assert held == {"workflow": PLANNED_WORKFLOW}
     assert plan_approval.PLANNING_RECORD not in json.dumps(
         sorted(files_under(unapproved.worktree)))
     assert plan_approval.PLANNING_RECORD not in unapproved.worktree_git(
@@ -500,23 +522,28 @@ def test_with_no_terminal_the_run_refuses_names_the_plan_and_changes_nothing(
     assert UNDEFINED_STAGE not in result.stderr
     assert state_of(unapproved) == before
 
-    approved = run(unapproved, conftest.APPROVES)
+    approved = run(unapproved, APPROVES)
     assert RUN_QUESTION in approved.stdout, approved.stdout + approved.stderr
     after = state_of(unapproved)
     assert after["worktree head"] != before["worktree head"]
     assert after["remote refs"] != before["remote refs"]
 
 
-@pytest.mark.parametrize("reply", [REJECTS, "later\n", END_OF_INPUT],
-                         ids=["no", "another word", "end of input"])
+@pytest.mark.parametrize(
+    "reply, asked",
+    [(REJECTS, 1), ("later\n", 2), (conftest.APPROVES, 2), (END_OF_INPUT, 1)],
+    ids=["reject", "another word", "approve and exit", "end of input"])
 def test_any_other_answer_changes_nothing_and_says_how_to_approve_later(
-        tmp_path: Path, reply: str):
+        tmp_path: Path, reply: str, asked: int):
+    """Reject and the end of input end it at once; an answer naming no choice
+    on offer — the approve-and-exit number among them, which this menu does
+    not offer — asks again and then meets the end of input."""
     unapproved = leave_unapproved(tmp_path)
     before = state_of(unapproved)
 
     result = run(unapproved, reply)
 
-    assert result.stdout.count(RUN_QUESTION) == 1
+    assert result.stdout.count(RUN_QUESTION) == asked
     assert result.returncode != 0
     after_the_question = result.stdout[result.stdout.index(RUN_QUESTION):]
     assert run_command(unapproved) in after_the_question
@@ -690,7 +717,7 @@ def test_approval_places_the_plan_on_the_moved_base_pushes_it_and_starts_the_run
     new_base = move_the_base(planning, "moved.txt")
     cwd = tree_of(unapproved, where)
 
-    result = run(unapproved, conftest.APPROVES, cwd=cwd)
+    result = run(unapproved, APPROVES, cwd=cwd)
 
     assert result.stdout.count(RUN_QUESTION) == 1, result.stdout + result.stderr
     tip = remote_refs(planning.remote)[remote_branch]
@@ -745,7 +772,7 @@ def test_an_approval_at_run_time_leaves_what_an_approval_at_planning_leaves(
 
     unapproved = leave_unapproved(tmp_path / "at-run-time")
     assert unapproved.story_id == story_id and unapproved.text == session
-    later = run(unapproved, conftest.APPROVES)
+    later = run(unapproved, APPROVES)
     assert later.stdout.count(RUN_QUESTION) == 1, later.stdout + later.stderr
 
     def landed(planning: Planning):
@@ -809,7 +836,7 @@ def test_a_plan_staged_in_its_worktree_is_offered_as_an_untracked_one_is(
 
     # The control for each absence above: the same fixture, given a terminal
     # and y, is asked, changes what was read, and starts the run.
-    approved = run(unapproved, conftest.APPROVES)
+    approved = run(unapproved, APPROVES)
 
     assert approved.stdout.count(RUN_QUESTION) == 1, approved.stdout + approved.stderr
     after = state_of(unapproved)
@@ -873,7 +900,7 @@ def test_an_artifact_commit_refused_after_the_record_s_leaves_a_branch_the_next_
     hook = refuse_commits_of_story_artifacts(planning, tmp_path / "hooks")
     initial = state_of(unapproved)
 
-    hooked = run(unapproved, conftest.APPROVES)
+    hooked = run(unapproved, APPROVES)
 
     assert hooked.stdout.count(RUN_QUESTION) == 1, hooked.stdout + hooked.stderr
     assert hooked.returncode != 0
@@ -975,7 +1002,7 @@ def test_a_plan_planning_approved_and_refused_is_refused_alike_and_approved_once
     assert FORCED_FILE in "\n".join(at_planning)
     refs = remote_refs(planning.remote)
 
-    refused = run(unapproved, conftest.APPROVES)
+    refused = run(unapproved, APPROVES)
 
     printed = refused.stdout
     asked = printed.index(RUN_QUESTION)
@@ -996,7 +1023,7 @@ def test_a_plan_planning_approved_and_refused_is_refused_alike_and_approved_once
     assert plan_mandate.carries_a_mandate(earlier)
 
     new_base = move_the_base(planning, FORCED_FILE, "# the file the plan forces\n")
-    repaired = run(unapproved, conftest.APPROVES)
+    repaired = run(unapproved, APPROVES)
 
     assert repaired.stdout.count(RUN_QUESTION) == 1, repaired.stdout + repaired.stderr
     assert UNDEFINED_STAGE in repaired.stderr, repaired.stderr
@@ -1054,17 +1081,16 @@ def test_the_plan_is_checked_against_the_workflow_the_planning_record_names(
     record.write_text(json.dumps({"workflow": ANOTHER_WORKFLOW}), encoding="utf-8")
     refs = remote_refs(unapproved.planning.remote)
 
-    refused = run(unapproved, conftest.APPROVES)
+    refused = run(unapproved, conftest.READS + APPROVES)
 
-    screen = refused.stdout[:refused.stdout.index(RUN_QUESTION)]
-    assert ANOTHER_WORKFLOW in screen
+    assert ANOTHER_WORKFLOW in read_in(refused)
     assert ANOTHER_WORKFLOW in "\n".join(refusal_naming(refused.stderr, unapproved.path))
     assert refused.returncode != 0
     assert UNDEFINED_STAGE not in refused.stderr
     assert remote_refs(unapproved.planning.remote) == refs
 
     record.write_text(json.dumps({"workflow": PLANNED_WORKFLOW}), encoding="utf-8")
-    passed = run(unapproved, conftest.APPROVES)
+    passed = run(unapproved, APPROVES)
     assert UNDEFINED_STAGE in passed.stderr, passed.stdout + passed.stderr
     assert remote_refs(unapproved.planning.remote) != refs
 
@@ -1074,15 +1100,15 @@ CARRIED_KEY = "xyzzy-the-key-the-plan-carries"
 
 def test_with_no_planning_record_the_plan_s_own_workflow_and_key_are_used(
         tmp_path: Path):
-    """The screen says so before the question, and the approval proceeds on
-    that basis, keeping the key the artifact carries."""
+    """The full view says so, and the approval proceeds on that basis,
+    keeping the key the artifact carries."""
     unapproved = leave_unapproved(tmp_path, declaring(PLANNED_WORKFLOW, CARRIED_KEY))
     planning_record(unapproved.worktree).unlink()
 
-    result = run(unapproved, conftest.APPROVES)
+    result = run(unapproved, conftest.READS + APPROVES)
 
-    screen = result.stdout[:result.stdout.index(RUN_QUESTION)]
-    assert "no planning record" in line_holding(screen, f" {PLANNED_WORKFLOW}")
+    screen = read_in(result)
+    assert "no planning record" in line_holding(screen, f"workflow {PLANNED_WORKFLOW}")
     assert CARRIED_KEY in screen
     assert UNDEFINED_STAGE in result.stderr, result.stdout + result.stderr
     committed = unapproved.planning.planned_file(unapproved.relative,
@@ -1123,13 +1149,14 @@ def test_the_key_the_planning_record_names_is_carried_and_published(
     session, story_id, worktree = brief_planned_and_unapproved(
         tmp_path, planning_harness)
     planning = session.planning
-    assert json.loads(planning_record(worktree).read_text(encoding="utf-8")) == {
-        "workflow": ADDING["name"], brief_key_field.FIELD: KEY}
+    held = json.loads(planning_record(worktree).read_text(encoding="utf-8"))
+    uuid.UUID(held.pop(plan_approval.SESSION_ID))
+    assert held == {"workflow": ADDING["name"], brief_key_field.FIELD: KEY}
 
-    result = run_l5_run(planning, story_id, conftest.APPROVES,
+    result = run_l5_run(planning, story_id, conftest.READS + APPROVES,
                         script=planning_harness / "scripts" / "l5-run")
 
-    screen = result.stdout[:result.stdout.index(RUN_QUESTION)]
+    screen = read_in(result)
     assert KEY in screen, result.stdout + result.stderr
     committed = planning.planned_file(stories_relative(planning, story_id), story_id)
     assert f"{brief_key_field.FIELD}: {KEY}\n" in committed
@@ -1149,11 +1176,11 @@ def test_a_key_the_artifact_already_carries_is_kept_and_published_instead(
         tmp_path, planning_harness, carrying=OWN_KEY)
     planning = session.planning
 
-    result = run_l5_run(planning, story_id, conftest.APPROVES,
+    result = run_l5_run(planning, story_id, conftest.READS + APPROVES,
                         script=planning_harness / "scripts" / "l5-run")
 
-    screen = result.stdout[:result.stdout.index(RUN_QUESTION)]
-    # The screen names the story by OWN_KEY too, so the key line is found by
+    screen = read_in(result)
+    # The full view names the story by OWN_KEY too, so the key line is found by
     # what it says about the key.
     key_line = line_holding(screen, f"brief key {OWN_KEY}")
     assert KEY in key_line, key_line
@@ -1206,7 +1233,7 @@ def test_an_interrupt_during_the_acts_exits_with_the_interrupted_status_and_undo
     monkeypatch.setattr(plan_approval, "push", interrupted)
     outcome = plan_approval.approve_waiting_plan(
         unapproved.story_id, HARNESS_ROOT, planning.root,
-        stream=Replies(conftest.APPROVES))
+        stream=Replies(APPROVES))
 
     assert outcome == plan_approval.Outcome(False, plan_approval.INTERRUPTED_EXIT_CODE)
     assert remote_refs(planning.remote) == refs
@@ -1280,7 +1307,7 @@ def test_a_story_with_no_planning_worktree_is_asked_nothing_and_runs_as_before(
 #: Each wrapper the approval is composed of, and the act beneath it that
 #: already existed, named as (module, function).
 ACTS = {
-    "approve": ("plan_mandate", "approval_given"),
+    "approve": ("plan_mandate", "menu_choice"),
     "stamp": ("plan_mandate", "confer"),
     "record_conferrals": ("plan_mandate", "record"),
     "record_keys": ("brief_key", "record"),
@@ -1288,6 +1315,16 @@ ACTS = {
     "commit": ("plan_commit", "commit_artifacts"),
     "push": ("plan_commit", "push_commit"),
     "publish": ("item_update", "publish"),
+}
+
+
+#: The functions beside a wrapper that may reach its act for something other
+#: than the approval, each named, so the scan below still reports every other
+#: caller. Since story-268 the question asked when a planning session ends with
+#: a draft and no story is read through the approval menu's reader, as its
+#: choices are declared beside the menu's; it approves nothing.
+OTHER_READERS = {
+    "approve": ("ask_about_draft",),
 }
 
 
@@ -1317,7 +1354,10 @@ def act_problems(approval: str, planning_script: str) -> list[str]:
         act = f"{aliases.get(module, module)}.{function}"
         if not calls(body, act):
             problems.append(f"{wrapper} does not call {act}")
-        if calls(approval.replace(body, ""), act):
+        elsewhere = approval.replace(body, "")
+        for reader in OTHER_READERS.get(wrapper, ()):
+            elsewhere = elsewhere.replace(conftest.function_source(approval, reader), "")
+        if calls(elsewhere, act):
             problems.append(f"{act} is called outside {wrapper}")
         if calls(planning_script, f"{script_aliases.get(module, module)}.{function}"):
             problems.append(f"l5-plan calls {module}.{function} itself")

@@ -164,7 +164,6 @@ SEALED = "sealed/"
 
 RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", ".harness/history/",
                       ".harness/stories/", SEALED],
 }

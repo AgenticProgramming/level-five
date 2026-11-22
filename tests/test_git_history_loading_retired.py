@@ -41,6 +41,7 @@ from pathlib import Path
 
 import pytest
 
+import story_coordinator
 from conftest import (
     BASELINE,
     function_source,
@@ -436,9 +437,17 @@ RESTATED = [
     pytest.param(
         "tests/test_story_024_validation.py",
         "test_an_escalation_writes_no_new_file_to_the_run_directory",
-        '    (run_dir / "escalation-summary.md").write_text(summary, encoding="utf-8")',
-        '    (run_dir / "escalation-summary.md").write_text(summary, encoding="utf-8")\n'
-        '    (run_dir / "a-stray-artifact.json").write_text("{}\\n", encoding="utf-8")',
+        # Since story-256 the summary is written as one part of a recording
+        # that attempts every part; the stray artifact is planted after it.
+        '            escalation_summary(run_dir, state, reason),\n'
+        '        ),\n'
+        '    )\n'
+        '    return 2\n',
+        '            escalation_summary(run_dir, state, reason),\n'
+        '        ),\n'
+        '    )\n'
+        '    (run_dir / "a-stray-artifact.json").write_text("{}\\n", encoding="utf-8")\n'
+        '    return 2\n',
         id="024-escalation-run-directory"),
     pytest.param(
         "tests/test_story_024_validation.py",
@@ -588,7 +597,8 @@ def copy_repository(destination: Path, source: Path = REPO_ROOT) -> Path:
         return {name for name in names if f"{prefix}{name}" in excluded}
 
     shutil.copytree(source, destination, ignore=leave_behind,
-                    dirs_exist_ok=True)
+                    dirs_exist_ok=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     run_git(["reset", "--quiet"], cwd=destination)
     return destination
 

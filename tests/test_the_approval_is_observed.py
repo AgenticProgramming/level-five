@@ -1,7 +1,7 @@
 """story-088 validation: the approval is observed, not inferred.
 
-The subject is the question `l5-plan` asks between the end of a planning
-session and the first thing it stamps. Before this story the mandate was
+The subject is the approval `l5-plan` asks for between the end of a planning
+session and the first thing it stamps — since story-262 a numbered menu. Before this story the mandate was
 stamped on one condition — a terminal was attached and the session created a
 file — so a present developer who said no was indistinguishable from one who
 said yes. What is validated here is that the block is now the record of an
@@ -9,12 +9,13 @@ answer the process read.
 
 What is asserted, and at what altitude:
 
-* **The decision** — `plan_mandate.approval_given` — is driven directly
+* **The decision** — `plan_mandate.menu_choice` — is driven directly
   against streams this module constructs, because it is a function over a
-  stream and its question and needs no repository, no session and no clock.
-  The affirmative replies are read off `plan_mandate.APPROVALS` rather than
-  spelled, so a change to what answers yes moves these cases with it. Since
-  story-225 an empty answer asks the question again, so every stream here
+  stream, its prompt and the answers on offer and needs no repository, no
+  session and no clock. The approving numbers are read off
+  `plan_approval.APPROVING` rather than spelled, so a change to what approves
+  moves these cases with it. An empty answer, or one naming no choice on
+  offer, asks again, so every stream here
   answers with a finite list of replies ending in one that settles it, and a
   read past the last fails rather than waiting.
 
@@ -46,7 +47,7 @@ Every absence asserted here but one carries a demonstration that it can fail:
 * "a stream that is not a terminal is never read" sits beside the same stream
   claiming to be one, where the read happens and raises;
 * "`confer` reads no stream" is driven with `sys.stdin` replaced by an object
-  that raises on any use, and sits beside `approval_given` under the same
+  that raises on any use, and sits beside `menu_choice` under the same
   replacement, where it raises;
 * "the strip removed the block and nothing else" is an equality against the
   artifact the case was built from, so a strip that removed too much or too
@@ -61,8 +62,8 @@ message, and carries no control of its own.
 
 Two guarantees this story restates are held by scans that already exist and
 are not duplicated here: that `report` writes nothing and removes nothing
-(`tests/test_plan_time_validation.py`), and that the run offer's own reply is
-still read by the offer (`tests/test_plan_run_offer.py`).
+(`tests/test_plan_time_validation.py`), and that approve and run and approve
+and exit each do what they say (`tests/test_plan_run_offer.py`).
 
 No model is invoked anywhere in this file, and nothing here resolves a
 baseline out of this repository's commit graph.
@@ -80,6 +81,7 @@ import pytest
 
 import harness_config
 import plan_mandate
+import plan_approval
 import plan_run_offer
 import schema_validator
 import story_coordinator
@@ -173,62 +175,68 @@ class Answering:
         return self.replies[self.reads - 1]
 
 
-#: The question the reading is handed. A fixture's own wording: what is decided
-#: here is the answer, and the question is printed as the caller composed it.
-QUESTION = "approve this fixture's plan? "
+#: The prompt the reading is handed. A fixture's own wording: what is decided
+#: here is the choice, and the prompt is printed as the caller composed it.
+QUESTION = "choose for this fixture's plan: "
+
+#: The menu at the end of planning, as the reader is handed it.
+ANSWERS = {choice.number: choice for choice in plan_approval.PLANNING_MENU}
 
 
-@pytest.mark.parametrize("reply", sorted(plan_mandate.APPROVALS))
-def test_every_reply_the_module_calls_an_approval_approves(reply: str):
-    """Read off `APPROVALS` rather than spelled, in both spellings a developer
-    types: the reply as it stands and the reply as a terminal delivers it,
-    with a newline and whatever case they used."""
-    assert plan_mandate.approval_given(Answering(reply), QUESTION)
-    assert plan_mandate.approval_given(Answering(f"{reply.upper()}\n"), QUESTION)
-    assert plan_mandate.approval_given(Answering(f"  {reply}  \n"), QUESTION)
+@pytest.mark.parametrize("choice", plan_approval.APPROVING,
+                         ids=[choice.words for choice in plan_approval.APPROVING])
+def test_every_number_the_menu_calls_an_approval_approves(choice):
+    """Read off the menu's declaration rather than spelled, in the spellings a
+    developer types: the number as it stands, and as a terminal delivers it,
+    with a newline and whatever whitespace surrounded it."""
+    assert plan_mandate.menu_choice(Answering(choice.number), QUESTION, ANSWERS) == choice
+    assert plan_mandate.menu_choice(
+        Answering(choice.number + "\n"), QUESTION, ANSWERS) == choice
+    assert plan_mandate.menu_choice(
+        Answering("  " + choice.number + "  \n"), QUESTION, ANSWERS) == choice
 
 
-@pytest.mark.parametrize("reply", ["n\n", "no\n", "later\n", "yep\n", "y n\n"])
-def test_every_other_answer_rejects(reply: str):
-    """Read once: an answer that carries something settles the question."""
-    stream = Answering(reply)
-    assert not plan_mandate.approval_given(stream, QUESTION)
-    assert stream.reads == 1
-
-
-@pytest.mark.parametrize("settling, approves", [("no\n", False), ("y\n", True)])
-def test_the_empty_line_is_no_answer_and_the_question_is_asked_again(
-        settling: str, approves: bool):
-    """Enter alone neither approves nor rejects.
-
-    Not an approval, because the run offer risks a run nobody wanted and this
-    risks a mandate nobody conferred; and since story-225 not a rejection
-    either, because an Enter pressed out of habit lost an approval the
-    developer meant to give. The answer after it is the one that decides.
-    """
-    stream = Answering("\n", settling)
-    assert plan_mandate.approval_given(stream, QUESTION) is approves
+@pytest.mark.parametrize("reply", ["n\n", "no\n", "y\n", "yes\n", "later\n"])
+def test_every_answer_naming_no_choice_is_asked_again(reply: str):
+    """An answer that carries something and names no choice on offer settles
+    nothing: it is asked again, and the reject after it decides."""
+    stream = Answering(reply, plan_approval.REJECT.number + "\n")
+    assert plan_mandate.menu_choice(stream, QUESTION, ANSWERS) == plan_approval.REJECT
     assert stream.reads == 2
 
 
-def test_the_two_questions_read_one_line_the_opposite_way():
-    """Stated as the difference it is, so neither default can drift into the
-    other unnoticed: the same empty line runs the story at the offer and
-    asks the approval again."""
-    assert plan_run_offer.should_run(Answering("\n"))
-    asked_again = Answering("\n", "no\n")
-    assert not plan_mandate.approval_given(asked_again, QUESTION)
-    assert asked_again.reads == 2
+@pytest.mark.parametrize("settling", [plan_approval.REJECT, plan_approval.APPROVE_AND_EXIT],
+                         ids=["reject", "approve and exit"])
+def test_the_empty_line_is_no_answer_and_the_menu_is_asked_again(settling):
+    """Enter alone neither approves nor rejects.
+
+    Not an approval, because no mandate is conferred by default; and since
+    story-225 not a rejection either, because an Enter pressed out of habit
+    lost an approval the developer meant to give. The answer after it is the
+    one that decides.
+    """
+    stream = Answering("\n", settling.number + "\n")
+    assert plan_mandate.menu_choice(stream, QUESTION, ANSWERS) == settling
+    assert stream.reads == 2
 
 
-def test_end_of_input_at_the_approval_prompt_is_a_rejection():
+def test_the_empty_line_runs_nothing_either():
+    """The same empty line that once ran the story at the run offer is asked
+    again here, so no default can come back as an answer unnoticed."""
+    asked_again = Answering("\n", "\n", plan_approval.REJECT.number + "\n")
+    assert plan_mandate.menu_choice(asked_again, QUESTION, ANSWERS) == plan_approval.REJECT
+    assert asked_again.reads == 3
+
+
+def test_end_of_input_at_the_menu_chooses_nothing():
     """The same one-directional bias `can_prompt` already takes.
 
-    An input that ended is an input with nobody behind it, and answering yes
-    to that is exactly the inference this story removes.
+    An input that ended is an input with nobody behind it, and approving on
+    that is exactly the inference this story removes; the approval reads the
+    nothing chosen as a rejection.
     """
     ended = Answering("")
-    assert not plan_mandate.approval_given(ended, QUESTION)
+    assert plan_mandate.menu_choice(ended, QUESTION, ANSWERS) is None
     assert ended.reads == 1, "end of input must be read once, not re-asked"
 
 
@@ -239,22 +247,23 @@ def test_a_stream_that_is_not_a_terminal_is_never_read():
     claiming to be a terminal, is read — so the silence here is the terminal
     test's and not the stream's.
     """
-    piped = Answering(plan_mandate.APPROVALS[0], terminal=False)
-    assert not plan_mandate.approval_given(piped, QUESTION)
+    piped = Answering(conftest.APPROVES, terminal=False)
+    assert plan_mandate.menu_choice(piped, QUESTION, ANSWERS) is None
     assert piped.reads == 0
 
-    terminal = Answering(plan_mandate.APPROVALS[0], terminal=True)
-    assert plan_mandate.approval_given(terminal, QUESTION)
+    terminal = Answering(conftest.APPROVES, terminal=True)
+    assert plan_mandate.menu_choice(terminal, QUESTION, ANSWERS) \
+        == plan_approval.APPROVE_AND_EXIT
     assert terminal.reads == 1
 
 
 def test_the_terminal_test_is_the_offer_s_own_rather_than_a_second_spelling():
     """One question, one answer. A second `isatty` reading here could disagree
-    with the offer's, and the two would then differ on whether a developer is
-    present."""
+    with the one `plan_run_offer` holds, and the two would then differ on
+    whether a developer is present."""
     source = conftest.function_source(
         (Path(plan_mandate.__file__)).read_text(encoding="utf-8"),
-        "approval_given")
+        "menu_choice")
     assert "plan_run_offer.can_prompt" in source
     assert "isatty" not in source
 
@@ -272,8 +281,12 @@ BODY = artifact(PLANNED_ID)
 #: followed immediately by the word `now`.
 PLANNED_TITLE = "Stub planned story"
 
-#: The run offer's question as the script now writes it.
-RUN_OFFER = f"run {PLANNED_ID}: {PLANNED_TITLE} now?"
+#: The line approve and exit hands over the command that runs the story by,
+#: as the script now writes it — the last step of an approval at planning.
+RUN_OFFER = f"run {PLANNED_ID}: {PLANNED_TITLE} with: "
+
+#: The prompt beneath the approval menu at the end of planning.
+PROMPT = plan_approval.question(plan_mandate.RECORDED_BY)
 
 #: The blank line separating the artifact from whatever was appended after it.
 #: It is not part of the block — the block's extent starts at its key line — so
@@ -460,7 +473,7 @@ def test_confer_neither_prompts_nor_reads_any_stream(tmp_path, monkeypatch):
     assert not conferred.discarded_block
 
     with pytest.raises(AssertionError):
-        plan_mandate.approval_given(sys.stdin, QUESTION)
+        plan_mandate.menu_choice(sys.stdin, QUESTION, ANSWERS)
 
 
 def test_confer_told_to_discard_strips_the_block_before_appending_its_own(
@@ -506,12 +519,11 @@ def test_confer_not_told_to_discard_still_refuses_and_touches_nothing(tmp_path):
 # --------------------------------------------------------------------------
 
 
-#: A reply that rejects. Anything that is not an approval does, so it is
-#: derived from what approves rather than picked: a spelling that quietly
-#: became affirmative would otherwise turn every rejection test below into an
-#: approval test that still passed.
-REJECTS = "no\n"
-assert REJECTS.strip().lower() not in plan_mandate.APPROVALS
+#: A reply that rejects, composed from the menu's declaration: a number that
+#: quietly came to approve would otherwise turn every rejection test below into
+#: an approval test that still passed.
+REJECTS = conftest.REJECTS
+assert plan_approval.REJECT not in plan_approval.APPROVING
 
 
 def reject_plan(planning: Planning, **stub) -> subprocess.CompletedProcess:
@@ -706,7 +718,7 @@ def test_an_approval_produces_the_same_steps_in_the_same_order(
         positions.append(printed.index(step))
     assert positions == sorted(positions), printed
 
-    question = "approve this plan?"
+    question = PROMPT
     assert printed.count(question) == 1
     assert printed.index(question) < positions[0]
 
@@ -738,7 +750,7 @@ def test_the_conferred_time_is_when_the_approval_was_read(planning: Planning):
     wait_for_the_planning_session_to_write(planning, PLANNED_REL)
     session_ended = time.time()
     time.sleep(held)
-    os.write(master, (conftest.APPROVES + conftest.DECLINES).encode())
+    os.write(master, (conftest.APPROVES).encode())
     status, output = drain(process, master)
     assert status == 0, output
 
@@ -774,7 +786,7 @@ def test_a_session_written_block_is_put_to_the_developer_as_a_decision(
 
     told = printed.index(f"carries a {plan_mandate.MANDATE_KEY} block")
     discards = printed.index("approving discards", told)
-    assert told < discards < printed.index("approve this plan?")
+    assert told < discards < printed.index(PROMPT)
 
 
 def test_approving_a_carried_block_discards_it_and_stamps_exactly_one(
@@ -914,7 +926,7 @@ def test_a_headless_session_with_no_block_behaves_as_story_087_left_it(
     assert "no terminal" in result.stdout
     # The refusal it gets is the schema's, which is the outcome story-087
     # chose: the block it does not carry is what refuses it.
-    assert "approve this plan?" not in result.stdout
+    assert PROMPT not in result.stdout
 
 
 def test_the_headless_invocation_reads_nothing_at_all(planning: Planning,
@@ -930,7 +942,7 @@ def test_the_headless_invocation_reads_nothing_at_all(planning: Planning,
     """
     result = plan_without_a_terminal(planning,
                                      L5_STUB_WRITE=session_writing(BODY))
-    assert "approve this plan?" not in result.stdout
+    assert PROMPT not in result.stdout
     assert RUN_OFFER not in result.stdout
 
     second = make_planning(tmp_path / "with-a-terminal")
@@ -938,7 +950,7 @@ def test_the_headless_invocation_reads_nothing_at_all(planning: Planning,
                                 upstream=True)
     approving = run_plan(second, L5_STUB_WRITE=session_writing(BODY))
     assert approving.returncode == 0, approving.stdout + approving.stderr
-    assert "approve this plan?" in approving.stdout
+    assert PROMPT in approving.stdout
     assert RUN_OFFER in approving.stdout
 
 

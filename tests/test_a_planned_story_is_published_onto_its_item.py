@@ -78,6 +78,7 @@ import item_update
 import machine_load
 import plan_mandate
 import story_coordinator
+import story_ids
 
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     INTERPRETER,
@@ -128,7 +129,7 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
     ADDING,
     APPROVES,
     CONFIRMS,
-    DECLINES,
+    REJECTS,
     PLANNED_ID,
     plan_on_a_terminal,
     planned,
@@ -1298,11 +1299,18 @@ NAMES_NONE = object()
 
 def a_publishing_target(tmp_path: Path, name: str, *,
                         command: str | object | None = None,
+                        answer: dict | None = None,
+                        asked: Path | None = None,
                         **settings) -> Session:
     """A target configured to fetch a brief and to publish what it planned.
 
     The questions directory is created whether or not anything is published, so
     "nothing was published" is an empty directory rather than a missing one.
+
+    `answer` is what the target's filed-query command answers, the brief alone
+    where it is not given; `asked`, where it is given, is the directory that
+    command records each question it is asked in, which `questions_put_to`
+    reads back.
     """
     questions = tmp_path / f"questions-{name}"
     questions.mkdir()
@@ -1316,7 +1324,9 @@ def a_publishing_target(tmp_path: Path, name: str, *,
         invoked = command
     planning = asking(
         tmp_path, name,
-        answering_command(tmp_path / f"query-{name}", {"brief": a_brief()}),
+        answering_command(tmp_path / f"query-{name}",
+                          {"brief": a_brief()} if answer is None else answer,
+                          recording_to=asked),
         **({} if invoked is None else {COMMAND_KEY: invoked}), **settings)
     if command is None:
         # Written after the target has its remote, and at the path already
@@ -1341,8 +1351,24 @@ def plan_session(session: Session, harness: Path, *args: str,
     written = artifacts or ((relative_artifact(), planned(ADDING["name"])),)
     return plan_on_a_terminal(
         session.planning, harness, *args,
-        reply=reply if reply is not None else CONFIRMS + APPROVES + DECLINES,
+        reply=reply if reply is not None else CONFIRMS + APPROVES,
         L5_STUB_WRITE=writes(*written))
+
+
+def reserved_in(output: str) -> str:
+    """The id a session reserved, read off the line saying it was reserved.
+
+    Since story-269 that line names the story the way every other line does —
+    by its brief first, its number in parentheses, and by the number alone in
+    a session with no brief — so the id is not the word after "reserved". It is
+    the one word on the line that, its parentheses aside, is a story id as
+    `story_ids` spells one; the branch it was reserved as holds the id too, but
+    inside a word carrying a `/`, which spells no id.
+    """
+    line = output.split("l5-plan: reserved ", 1)[1].splitlines()[0]
+    words = [word.strip("()") for word in line.split()]
+    [reserved] = [word for word in words if story_ids.story_id_of(word) == word]
+    return reserved
 
 
 def artifact_relative(story_id: str) -> str:
@@ -1471,7 +1497,7 @@ def test_a_session_planned_from_request_text_publishes_nothing(
     from_text = a_publishing_target(tmp_path, "from-text")
     status, output = plan_session(
         from_text, planning_harness, "--workflow", ADDING["name"],
-        "add a thing", reply=APPROVES + DECLINES)
+        "add a thing", reply=APPROVES)
     assert status == 0, output
     assert questions_asked(from_text.questions) == []
 
@@ -1517,7 +1543,7 @@ def test_a_plan_that_was_rejected_publishes_nothing(publishing,
     """
     status, output = plan_session(publishing, planning_harness,
                                          "--brief", KEY,
-                                         reply=CONFIRMS + DECLINES)
+                                         reply=CONFIRMS + REJECTS)
 
     assert status != 0, output
     assert publishes_asked(publishing.questions) == []
@@ -1635,7 +1661,7 @@ def test_a_failed_publish_prints_one_line_naming_the_story_and_the_reason(
     # the reason that line carries is the seam's own, which says the command
     # did not publish. The session writes an id other than the one reserved,
     # so the two lines name different stories.
-    reserved = output.split("l5-plan: reserved ")[1].split()[0]
+    reserved = reserved_in(output)
     assert reserved != PLANNED_ID, output
     lines = [line for line in output.splitlines()
              if "did not publish" in line and PLANNED_ID in line]

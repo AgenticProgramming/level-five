@@ -394,6 +394,17 @@ CLAUSES = {
               "evidence beside each, and appended to the story's judgement "
               "log as the run completes, so a drop can be overruled by filing "
               "the finding: "),
+    # Since story-254 a finding the run left to be filed — declined by a
+    # verification, or abandoned by a spent pass allowance — that the filing
+    # at completion could not file, because its text was not at hand, has a
+    # sentence of its own: it is not among the findings sent to the backlog,
+    # nobody judged it not worth filing, and the ground beside each says
+    # which way it was left. Since story-267 its text is not at hand either
+    # because its attempt's findings record could not be read or because the
+    # reading left its entry out, and the sentence is worded true of both.
+    "unfiled": ("Not filed and not sent to the backlog, because their "
+                "findings record could not be read or left their entry out, "
+                "each with the ground recorded for leaving it: "),
 }
 
 #: Where one finding's clause ends and the next begins: at the separator, and

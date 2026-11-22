@@ -92,7 +92,6 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
     ADDING,
     APPROVES,
     CONFIRMS,
-    DECLINES,
     invocations,
     plan_on_a_terminal,
     planning_harness,
@@ -310,7 +309,7 @@ def test_an_approved_plan_carries_the_canonical_key_and_label_and_the_session_wa
                                  answer_naming(brief=a_brief()))
 
     status, output, story_id = plan_from_the_brief(
-        planning, planning_harness, CONFIRMS + APPROVES + DECLINES)
+        planning, planning_harness, CONFIRMS + APPROVES)
 
     assert status == 0, output
     assert recorded_on(committed(planning, story_id)) == (CANONICAL, LABEL)
@@ -326,7 +325,7 @@ def test_a_command_answering_no_key_leaves_the_key_as_typed_and_no_label(
     planning = a_planning_target(tmp_path, "as-typed", {"brief": a_brief()})
 
     status, output, story_id = plan_from_the_brief(
-        planning, planning_harness, CONFIRMS + APPROVES + DECLINES)
+        planning, planning_harness, CONFIRMS + APPROVES)
 
     assert status == 0, output
     text = committed(planning, story_id)
@@ -352,7 +351,7 @@ def test_a_rejected_plan_leaves_the_pair_in_its_planning_record_and_a_run_time_a
         encoding="utf-8")
     assert f"{FIELD}:" not in left
 
-    result = run_l5_run(planning, story_id, conftest.APPROVES,
+    result = run_l5_run(planning, story_id, conftest.APPROVES_AND_RUNS,
                         script=planning_harness / "scripts" / "l5-run")
 
     screen = result.stdout[:result.stdout.index(RUN_QUESTION)]
@@ -371,7 +370,7 @@ def test_an_artifact_already_carrying_a_key_keeps_it_and_gains_no_label_at_plann
                                  answer_naming(brief=a_brief()))
 
     status, output, story_id = plan_from_the_brief(
-        planning, planning_harness, CONFIRMS + APPROVES + DECLINES,
+        planning, planning_harness, CONFIRMS + APPROVES,
         text_for=lambda sid: story_text(ADDING["name"], story_id=sid,
                                         mandate=False) + f"\n{FIELD}: {OWN_KEY}\n")
 

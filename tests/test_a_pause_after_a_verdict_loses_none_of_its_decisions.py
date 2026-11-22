@@ -71,7 +71,9 @@ reports what it exists to catch:
     that run beside the faulted run, which reports one.
 
 Nothing here reaches a model and nothing here sleeps: the capacity wait is
-handed the story driver's recorder in place of a clock.
+handed the story driver's recorder in place of a sleep, and the capacity
+module's fixed clock in place of the wall clock, with every reset set against
+it, so a pause waited out in place is waited out however loaded the machine is.
 """
 from __future__ import annotations
 
@@ -292,11 +294,16 @@ def paused_then_resumed(subject: paused.Story, *, fresh: bool = True,
     Where the pause ends the process: a first process that pauses, `between`
     applied to what it left, and a second that resumes — at `start_stage` where
     one is named, as `l5-run --stage` does. Where the pause is waited out: the
-    one process, which slept once.
+    one process, which waited once, in pieces, for the whole wait — exactly the
+    offset to the reset and the margin after it, since the stop's reset and the
+    run's clock are the capacity module's fixed `NOW` rather than a real clock
+    a loaded machine can carry past the reset before the run decides.
     """
     first = subject.run()
     if not fresh:
-        assert len(subject.slept) == 1
+        assert subject.slept
+        assert sum(subject.slept) == float(capacity.INSIDE_THE_BOUND
+                                           + capacity.MARGIN)
         assert first.code == 0, first.messages
         return first
     assert first.code == story_coordinator.PAUSE_EXIT_CODE, first.messages

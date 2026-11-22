@@ -131,7 +131,6 @@ WRITING, VERIFYING = [stage["name"] for stage in WORKFLOW["stages"]]
 #: than by the prefixes this repository happens to deploy.
 FIXTURE_RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 

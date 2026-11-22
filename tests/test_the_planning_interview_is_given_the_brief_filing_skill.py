@@ -66,6 +66,7 @@ import pytest
 import brief_filing
 import conftest
 import harness_config
+import story_coordinator
 import test_the_assist_agent_files_a_brief as filing
 from test_planning_declares_how_hard_it_thinks import (  # noqa: F401 - probe
     PLUGIN_ARGUMENT,                                     # is a fixture these
@@ -80,6 +81,7 @@ from test_planning_declares_how_hard_it_thinks import (  # noqa: F401 - probe
     plugin_dir_for,
     probe,
     prompt_of,
+    session_id_of,
 )
 from test_stage_tool_grants import _non_docstring_string_constants
 from test_workflow_proposal import (  # noqa: F401 - fixtures these cases request
@@ -173,7 +175,8 @@ def carrying_the_plugin(planning_harness) -> Path:
     """
     shutil.copytree(harness_config.plugin_dir(HARNESS_ROOT),
                     harness_config.plugin_dir(planning_harness),
-                    dirs_exist_ok=True)
+                    dirs_exist_ok=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     return planning_harness
 
 
@@ -309,7 +312,8 @@ def test_the_same_readings_report_an_interview_launched_without_the_skill(
 
     expected = interview_arguments(
         without.interview_mode, THE_CEILING, prompt_of(without.interview),
-        plugin_dir=plugin_dir_for(without.script))
+        plugin_dir=plugin_dir_for(without.script),
+        session_id=session_id_of(without.interview))
     at = expected.index(PLUGIN_ARGUMENT)
     del expected[at:at + 2]
     assert arguments_of(without.interview) == expected

@@ -44,8 +44,11 @@ reports the violation it exists to catch:
   * "the rerun was refused, and no agent ran" sits beside the same target whose
     trunk has not taken the story, where the run proceeds and an agent is
     invoked;
-  * "the escalation writers are unchanged" sits beside the same comparison for
-    `_complete`, which differs.
+  * "an escalation with nothing to commit answers an empty string" sits
+    beside the same writers on a tree whose commit git refuses, which raise
+    rather than answer it — story-256 asserted as behaviour what the
+    comparison of their text with a fixture stood for, once it changed that
+    text on purpose.
 
 And the module's own load-bearing halves are shown to be load-bearing:
 reverting `_complete` alone, and reverting `completion_commits` alone, each
@@ -54,7 +57,6 @@ make assertions here fail. Neither is passing on the other's behalf.
 Nothing here invokes a model: the one test that drives `run_story` goes through
 a fake agent runner that refuses to be called.
 """
-import ast
 import json
 import subprocess
 from pathlib import Path
@@ -838,7 +840,116 @@ def test_claim_support_treats_a_merged_escalated_story_as_merged(
 # --------------------------------------------------------------------------
 
 
+#: The escalation's two writers, which story-065 left untouched. It held them
+#: to the text they had before it, carried as a fixture and compared with the
+#: working tree, normalised for the one change story-080 made — the commit
+#: message lifted out as a parameter so a capacity pause could make the same
+#: two commits under a message of its own. story-256 changed both again, on
+#: purpose: a commit git refuses is now raised with git's words rather than
+#: read as a clean tree. A comparison of the current text with an older one is
+#: held to the change it is about and never to the current file, so the claim
+#: the comparison stood for — an escalation still does what it did — is
+#: asserted as what the two writers do, beside what story-256 added.
 ESCALATION_WRITERS = ("commit_escalated_work", "commit_escalated_tree")
+
+#: What the writers are told about why the run stopped, this module's own.
+ESCALATION_REASON = "an escalation reason this module wrote"
+
+
+def escalation_repository(tmp_path: Path) -> tuple[Path, Path, object]:
+    """A repository with everything committed, a run directory inside it, and
+    the state of a run that escalated at a stage."""
+    root = tmp_path / "escalation-writers"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "app.py").write_text("print('hello')\n", encoding="utf-8")
+    run_dir = root / RUNS_REL / STORY_ID
+    run_dir.mkdir(parents=True)
+    (run_dir / "state.json").write_text("{}\n", encoding="utf-8")
+    conftest.init_repository(root)
+    state = story_coordinator.RunState(
+        story_id=STORY_ID, branch=STORY_BRANCH, status="escalated",
+        current_stage=conftest.VERIFYING_STAGE)
+    return root, run_dir, state
+
+
+def left_work(root: Path, run_dir: Path) -> None:
+    """What an escalated run leaves: its record and some work, uncommitted."""
+    (run_dir / "state.json").write_text('{"status": "escalated"}\n',
+                                        encoding="utf-8")
+    (root / "src" / "app.py").write_text("print('left by the run')\n",
+                                         encoding="utf-8")
+
+
+def head_of(root: Path) -> str:
+    return git(root, "rev-parse", "HEAD").strip()
+
+
+def files_at(root: Path, revision: str) -> set[str]:
+    return set(git(root, "show", "--name-only", "--format=",
+                   revision).split())
+
+
+@pytest.mark.parametrize("message", [None, "a message of a pause's own"],
+                         ids=["the escalation's own message",
+                              "a message handed in"])
+def test_the_escalation_writers_still_make_the_two_commits_they_made(
+        tmp_path, message):
+    """What the text comparison stood for, asserted as behaviour. On a clean
+    tree the first writer commits nothing and answers "". On a tree holding
+    the run's record and the work it left, the first commits exactly the run
+    directory and answers that commit, and the second commits the rest; both
+    carry the escalation's own message where none is handed in, and the
+    message handed in where one is — the one parameter story-080 added.
+
+    The control for "" meaning a clean tree is the next case, where a commit
+    git refuses is raised rather than answered as "".
+    """
+    root, run_dir, state = escalation_repository(tmp_path)
+    expected = (message if message is not None
+                else story_coordinator.escalation_commit_message(
+                    state, ESCALATION_REASON))
+    keywords = {} if message is None else {"message": message}
+    clean = head_of(root)
+    assert story_coordinator.commit_escalated_work(
+        root, state, ESCALATION_REASON, run_dir=run_dir, **keywords) == ""
+    assert head_of(root) == clean
+
+    left_work(root, run_dir)
+    made = story_coordinator.commit_escalated_work(
+        root, state, ESCALATION_REASON, run_dir=run_dir, **keywords)
+    assert made == head_of(root) != clean
+    assert files_at(root, made) == {f"{RUNS_REL}/{STORY_ID}/state.json"}
+    assert git(root, "log", "-1", "--format=%B").strip() == expected.strip()
+
+    story_coordinator.commit_escalated_tree(root, state, ESCALATION_REASON,
+                                            **keywords)
+    assert git(root, "rev-parse", "HEAD~1").strip() == made
+    assert files_at(root, "HEAD") == {"src/app.py"}
+    assert git(root, "log", "-1", "--format=%B").strip() == expected.strip()
+    assert git(root, "status", "--porcelain").strip() == ""
+
+
+@pytest.mark.parametrize("name", ESCALATION_WRITERS)
+def test_a_commit_git_refuses_is_raised_in_gits_words_and_never_read_as_clean(
+        tmp_path, name):
+    """What story-256 changed in both writers, and the control for the case
+    above: on a tree with work to commit, a commit git refuses — here a hook
+    that refuses every commit — is raised carrying git's own words, and HEAD
+    is where it was. It is never answered as "", which is what a clean tree
+    answers."""
+    import test_a_run_that_cannot_write_stops_with_the_reason as stops
+
+    root, run_dir, state = escalation_repository(tmp_path)
+    stops.refusing_commits(root, tmp_path / "hook-ran")
+    left_work(root, run_dir)
+    before = head_of(root)
+
+    writer = getattr(story_coordinator, name)
+    keywords = {"run_dir": run_dir} if name == "commit_escalated_work" else {}
+    with pytest.raises(story_coordinator.RefusedCommit) as refused:
+        writer(root, state, ESCALATION_REASON, **keywords)
+    assert stops.HOOK_WORDS in str(refused.value)
+    assert head_of(root) == before
 
 
 def working_tree_function(name: str) -> str:
@@ -860,68 +971,11 @@ def pre_story_function(name: str) -> str:
         f"story_coordinator.{name}.at-story-065-baseline.py.txt")
 
 
-#: The one difference story-080 made to these two functions: the message each
-#: commit carries became a parameter, so a capacity pause can make the same two
-#: commits through the same functions under a message of its own. Normalising
-#: it away is what lets the comparison below keep asking its real question —
-#: does an escalation still do what it did — rather than forbidding any edit to
-#: the text forever.
-MESSAGE_DEFAULT = ("message if message is not None else "
-                   "escalation_commit_message(state, reason)")
-ESCALATION_MESSAGE = "escalation_commit_message(state, reason)"
-
-
-def statements(text: str) -> str:
-    """One function's statements, without its docstring and without comments.
-
-    Unparsed rather than compared as source, so a reworded docstring or an
-    added comment is not mistaken for a change to what the function does.
-    """
-    function = ast.parse(text).body[0]
-    body = function.body
-    first = body[0]
-    if (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
-            and isinstance(first.value.value, str)):
-        body = body[1:]
-    return "\n".join(ast.unparse(node) for node in body)
-
-
-def parameters(text: str) -> list[str]:
-    function = ast.parse(text).body[0]
-    return [arg.arg for arg in function.args.args + function.args.kwonlyargs]
-
-
-@pytest.mark.parametrize("name", ESCALATION_WRITERS)
-def test_the_escalation_writers_are_unchanged(name):
-    """The escalation's two-commit shape is load-bearing and was not touched.
-
-    The pre-story text, carried as a fixture, against the working tree. It was
-    byte equality until story-080 lifted the commit message out as a parameter
-    so a capacity pause could make the same two commits through these same
-    functions; byte equality would have forbidden that rather than judged it.
-    What is asserted instead is the claim the equality was standing for: with
-    the message parameter normalised away, every statement of each function is
-    the statement it was, and the only signature change is the parameter
-    itself. An escalation that carried a different message, committed a
-    different set, or stopped returning "" on a clean tree still goes red.
-
-    The control below is the same comparison for `_complete`, which story-065
-    did change — so an equality here is a statement about these two functions
-    and not about a comparison that cannot fail.
-    """
-    before = pre_story_function(name)
-    now = working_tree_function(name)
-    assert statements(now).replace(MESSAGE_DEFAULT, ESCALATION_MESSAGE) == \
-        statements(before)
-    assert parameters(now) == parameters(before) + ["message"]
-    # The normalisation is not a wildcard: it stands for one expression that
-    # is actually there, and the escalation's own message is what an unset
-    # parameter resolves to.
-    assert MESSAGE_DEFAULT in statements(now)
-
-
 def test_the_unchanged_comparison_can_report_a_change():
-    """The control for the equality above."""
+    """The control the text comparison of the escalation writers had, kept as
+    it was when story-256 asserted that comparison's claim as behaviour above:
+    `_complete`, which story-065 did change, differs from its story-065
+    fixture."""
     assert working_tree_function("_complete") != pre_story_function("_complete")
 
 
@@ -941,16 +995,16 @@ def revert_complete(tmp_path):
             # same subject — the amend arm removed, leaving the unconditional
             # commit `_complete` wrote before story-065.
             '    if stages_left_work:\n'
-            '        _git(target_root, "commit", "--allow-empty", "-m",\n'
-            '             completion_commit_message(state, title))\n'
+            '        committed = _git(target_root, "commit", "--allow-empty", "-m",\n'
+            '                         completion_commit_message(state, title))\n'
             '    elif _head_escalated(target_root) == state.story_id:\n'
-            '        _git(target_root, "commit", "--amend", "--allow-empty", "-m",\n'
-            '             completion_commit_message(state, title, amended=True))\n'
+            '        committed = _git(target_root, "commit", "--amend", "--allow-empty", "-m",\n'
+            '                         completion_commit_message(state, title, amended=True))\n'
             '    else:\n'
-            '        _git(target_root, "commit", "--allow-empty", "-m",\n'
-            '             completion_commit_message(state, title))\n',
-            '    _git(target_root, "commit", "--allow-empty", "-m",\n'
-            '         completion_commit_message(state, title))\n',
+            '        committed = _git(target_root, "commit", "--allow-empty", "-m",\n'
+            '                         completion_commit_message(state, title))\n',
+            '    committed = _git(target_root, "commit", "--allow-empty", "-m",\n'
+            '                     completion_commit_message(state, title))\n',
         )],
         name="coordinator_without_the_amend", tmp_path=tmp_path)
 

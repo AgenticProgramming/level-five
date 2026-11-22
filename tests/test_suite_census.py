@@ -554,7 +554,6 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="census-workflow",
 )
 

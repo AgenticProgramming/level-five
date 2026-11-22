@@ -1,22 +1,24 @@
-"""Offer to run the story a planning session just committed.
+"""Start the story a planning session just committed, or say how to run it.
 
 `l5-plan` commits the artifact its session wrote and pushes it, and the
-script that just committed the artifact is the thing best placed to offer to
-run it, so this module holds the mechanism: deciding whether there is a
-terminal to ask at all, deciding run or skip from the developer's reply,
-launching the run, and rendering the command a skipped run would have been
-started with. A launch starts the story it was offered by its number, through
-`--story`, because the offer knows exactly which story it means and a brief
-split across stories must not turn the run the developer just chose into a
-refusal; the command printed names the story the way every printed `l5-run`
-command does, through `brief_key.run_arguments` — by its brief where the
-caller passes its recorded key and knows of no other story carrying it, and by
-`--story` otherwise.
+approval menu that ended the session has already said whether to run the story
+now: approve and run starts it, approve and exit does not. So this module holds
+the mechanism both answers need: deciding whether there is a terminal to ask
+at all, launching the run, and rendering the command a run started later is
+started with. A launch starts the story by its number, through `--story`,
+because the choice was made about exactly that story and a brief split across
+stories must not turn the run the developer just chose into a refusal; the
+command printed names the story the way every printed `l5-run` command does,
+through `brief_key.run_arguments` — by its brief where the caller passes its
+recorded key and knows of no other story carrying it, and by `--story`
+otherwise. Beside it is the command that goes back to a planning session that
+ended with a draft and no story, `l5-plan --resume`, named the same way.
 
 Every function returns what happened rather than printing it, the way
 `plan_commit` does, so `l5-plan`'s `report()` remains the one place the
-developer-facing wording lives. Nothing here prompts, and nothing here decides
-what the offer is worth: the script asks, this module answers.
+developer-facing wording lives. Nothing here prompts and nothing here reads a
+reply: the approval menu is `plan_approval`'s and the reading of its answers
+`plan_mandate`'s.
 """
 from __future__ import annotations
 
@@ -30,53 +32,59 @@ import brief_key
 
 
 def can_prompt(stream: TextIO) -> bool:
-    """Whether there is a terminal on `stream` for the offer to be made to.
+    """Whether there is a terminal on `stream` for a person to be asked at.
 
-    Both halves of the offer ask this — the script, to decide whether to write
-    the prompt at all, and `should_run` below, to decide whether to read — so it
-    is answered here once rather than spelled in each. Two spellings of one
-    question are two answers that can disagree.
+    Everything that asks a person asks this first — the approval menu, before
+    it shows anything, and its reader, before it reads, and the scripts, to
+    decide whether to stamp, to propose a workflow or to list stories at all —
+    so it is answered here once rather than spelled in each. Two spellings of
+    one question are two answers that can disagree.
 
     A stream that cannot say whether it is a terminal is treated as not one, the
     same one-directional bias the rest of the harness takes: the cost of
-    answering no is a command printed instead of a prompt, and the cost of
+    answering no is a command printed instead of a menu, and the cost of
     answering yes wrongly is a read that never returns.
+
+    A terminal whose foreground process group is positively another one is not
+    one to ask at either: this process is a background job there, and a read
+    would have the shell stop it, which is a read that never returns by another
+    route. Where the foreground group cannot be determined — a stream with no
+    file descriptor, or a terminal that is not this process's controlling
+    terminal, which is what a pseudo-terminal in a new session is — the answer
+    is the one above, as it was before this check existed.
     """
     isatty = getattr(stream, "isatty", None)
     if not callable(isatty):
         return False
     try:
-        return bool(isatty())
+        if not isatty():
+            return False
     except ValueError:
         # A closed stream raises rather than answering. It is not a terminal.
         return False
+    return not _in_the_background(stream)
 
 
-def should_run(stream: TextIO) -> bool:
-    """Whether the developer's reply on `stream` asks for the run to start.
+def _in_the_background(stream: TextIO) -> bool:
+    """Whether `stream`'s terminal positively has another foreground group.
 
-    An empty line — Enter alone — runs it; any other reply skips. The reply is
-    read once and never re-asked, so a developer who types something the offer
-    does not recognise is not held at a prompt.
-
-    A stream that is not a terminal skips *without reading*, and so does a read
-    that reaches end of input, which is what keeps a scripted or cron
-    invocation from blocking on a prompt nothing can answer.
+    Answers False wherever that cannot be determined, so a caller falls back on
+    the terminal answer alone.
     """
-    if not can_prompt(stream):
+    try:
+        foreground = os.tcgetpgrp(stream.fileno())
+        own = os.getpgrp()
+    except (AttributeError, OSError, ValueError):
         return False
-    reply = stream.readline()
-    if reply == "":
-        return False
-    return reply.strip() == ""
+    return foreground != own
 
 
 def run_script(harness_root: Path) -> Path:
-    """The `l5-run` sibling of the `l5-plan` this offer was made from.
+    """The `l5-run` sibling of the `l5-plan` the approval was made in.
 
     The launch and the rendered command take the executable from here rather
-    than each spelling it, so what is printed on the skip path is what the run
-    path would have started.
+    than each spelling it, so what is printed after approve and exit is what
+    approve and run would have started.
     """
     return harness_root / "scripts" / "l5-run"
 
@@ -105,12 +113,13 @@ def launch_run(
 ) -> int:
     """Run the story as a child process, by its number, returning its status.
 
-    The story is named by `--story` and its id, never by its brief: the offer
-    knows exactly which story it means. No stdout, stderr or capture argument is passed at all, so the run inherits
-    the terminal `l5-plan` was given and nothing buffers its output.
+    The story is named by `--story` and its id, never by its brief: approve
+    and run was chosen about exactly that story. No stdout, stderr or capture
+    argument is passed at all, so the run inherits the terminal `l5-plan` was
+    given and nothing buffers its output.
 
-    `cwd` is the directory the run is started in, and it is what makes an
-    accepted offer *continue* in the planning worktree rather than start
+    `cwd` is the directory the run is started in, and it is what makes approve
+    and run *continue* in the planning worktree rather than start
     somewhere else: `l5-run` finds the target repository by walking up from
     where it was started, so a run started in the worktree the plan was written
     and committed in is a run whose invoked tree already stands on the story
@@ -149,6 +158,35 @@ def run_command(
     space, a `#` or a shell metacharacter must survive being pasted back.
     """
     argv = _arguments(harness_root, story_id, base, key, shared)
+    argv[0] = _typed_path(Path(argv[0]))
+    return shlex.join(argv)
+
+
+def plan_script(harness_root: Path) -> Path:
+    """The `l5-plan` a kept planning session is gone back to through."""
+    return harness_root / "scripts" / "l5-plan"
+
+
+def go_back_command(
+    harness_root: Path,
+    story_id: str,
+    base: str | None = None,
+    key: str = "",
+    shared: bool = False,
+) -> str:
+    """The command that goes back to a kept planning session, as it is typed.
+
+    Composed beside `run_command` and on its terms: the story is named by
+    `brief_key.run_arguments` — by `key` where one is given and `shared` does
+    not say another story carries it, by `--story` and its id otherwise — after
+    `--resume`, with `--base` ahead of it where the session was planned with
+    one, and the executable is written the way `run_command` writes its own, so
+    what is printed can be pasted back.
+    """
+    argv = [str(plan_script(harness_root))]
+    if base is not None:
+        argv += ["--base", base]
+    argv += ["--resume", *brief_key.run_arguments(story_id, key, shared=shared)]
     argv[0] = _typed_path(Path(argv[0]))
     return shlex.join(argv)
 

@@ -156,7 +156,6 @@ from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures 
 MAX_RETRIES = 2
 RULES = {
     "max_retries": MAX_RETRIES,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 

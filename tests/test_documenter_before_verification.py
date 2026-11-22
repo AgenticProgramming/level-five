@@ -133,7 +133,6 @@ WORKFLOW = conftest.build_workflow(
                 "stage": conftest.StageRef(2),
                 "when": "the defect is in the written description itself"},
         }),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="documents-before-verifying",
 )
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]

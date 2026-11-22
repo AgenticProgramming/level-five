@@ -474,7 +474,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="estimated-run-time-workflow",
 )
 
@@ -719,7 +718,8 @@ def test_a_seeded_log_changes_the_announcement_text_and_nothing_else(
     rather than two runs that were identical anyway.
     """
     seeded = tmp_path / "seeded-target"
-    shutil.copytree(target_root, seeded, symlinks=True)
+    shutil.copytree(target_root, seeded, symlinks=True,
+                    copy_function=story_coordinator.copy_with_current_access_time)
     seed(seeded, {"story-000": observations(WRITING, SEEDED)
                   + observations(VERIFYING, SEEDED, first=len(SEEDED))})
 
@@ -771,7 +771,6 @@ EVERY_TIMED = conftest.build_workflow(
                       "baseline": "stage-baseline",
                       "paths": [suite.GOVERNED_PREFIX]}),
     suite.verifying_stage(),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="every-timed-operation-workflow")
 
 TIMED_STAGES = [stage["name"] for stage in EVERY_TIMED["stages"]]

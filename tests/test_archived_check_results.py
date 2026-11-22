@@ -194,7 +194,6 @@ WORKFLOW = conftest.build_workflow(
         retry_routing={RETRY_CATEGORY: {
             "stage": StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="archived-check-results-workflow",
 )
 
