@@ -86,6 +86,7 @@ from __future__ import annotations
 import ast
 import re
 import shutil
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -162,6 +163,7 @@ EFFORT_ARGUMENT = "--effort"
 PROMPT_ARGUMENT = "--append-system-prompt"
 PERMISSION_ARGUMENT = "--permission-mode"
 PLUGIN_ARGUMENT = "--plugin-dir"
+SESSION_ARGUMENT = "--session-id"
 PRINT_ARGUMENT = "-p"
 TOOL_GRANT_ARGUMENT = "--allowedTools"
 WRITE_TOOL = "Write"
@@ -221,7 +223,7 @@ def declared_string(source: str, name: str) -> str:
 
 
 def interview_arguments(mode: str, level: str, prompt: str, *,
-                        plugin_dir: str) -> list[str]:
+                        plugin_dir: str, session_id: str) -> list[str]:
     """The whole argument list the planning interview is expected to carry.
 
     The rendered prompt is taken from what was captured rather than rendered a
@@ -229,13 +231,30 @@ def interview_arguments(mode: str, level: str, prompt: str, *,
     one is about the arguments around it. The mode is the caller's, read by
     `interview_mode_for` above. So is the plugin directory the interview has
     carried since story-239, read by `plugin_dir_for` below off its one
-    definition rather than written here.
+    definition rather than written here. So is the session id the interview has
+    been started under since story-268, which l5-plan generates afresh for every
+    session and is read by `session_id_of` below off what was captured.
     """
     return [PERMISSION_ARGUMENT, mode,
             PLUGIN_ARGUMENT, plugin_dir,
             EFFORT_ARGUMENT, level,
+            SESSION_ARGUMENT, session_id,
             PROMPT_ARGUMENT, prompt,
             REQUEST_ARGUMENT]
+
+
+def session_id_of(invocation: dict) -> str:
+    """The session id an invocation was started under, which must be a UUID.
+
+    Read off the captured argument list because l5-plan generates a new one for
+    every session; that it is a UUID is checked here, so an argument that is
+    present but is not a session id does not pass as one.
+    """
+    arguments = arguments_of(invocation)
+    assert SESSION_ARGUMENT in arguments, arguments
+    value = arguments[arguments.index(SESSION_ARGUMENT) + 1]
+    uuid.UUID(value)
+    return value
 
 
 def plugin_dir_for(script: Path) -> str:
@@ -663,7 +682,8 @@ def test_the_planning_interview_is_launched_at_the_ceiling(session):
     assert level_carried_by(session.interview) == THE_CEILING
     assert arguments_of(session.interview) == interview_arguments(
         session.interview_mode, THE_CEILING, prompt_of(session.interview),
-        plugin_dir=plugin_dir_for(session.script))
+        plugin_dir=plugin_dir_for(session.script),
+        session_id=session_id_of(session.interview))
 
 
 def test_the_classifying_turn_is_launched_below_the_interview(session):
@@ -755,7 +775,8 @@ def test_the_same_reading_reports_a_session_launched_without_the_flag(probe):
     assert level_carried_by(without.classifying) is None
     assert arguments_of(without.interview) != interview_arguments(
         without.interview_mode, THE_CEILING, prompt_of(without.interview),
-        plugin_dir=plugin_dir_for(without.script))
+        plugin_dir=plugin_dir_for(without.script),
+        session_id=session_id_of(without.interview))
     assert arguments_of(without.classifying) != classifying_arguments(
         without.classifying_mode, THE_CLASSIFYING_LEVEL,
         prompt_of(without.classifying))

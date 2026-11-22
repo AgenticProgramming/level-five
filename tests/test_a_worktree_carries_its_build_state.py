@@ -37,6 +37,9 @@ Every absence asserted here carries a demonstration that it can fail:
     the name's lines in the exclude file;
   * "an absolute word, a bare name and an absent root contribute nothing" sits
     beside a tree-relative word whose root is present, which contributes;
+  * "no link stands where its exclusion cannot be written" sits beside the same
+    call over a worktree whose exclude file can be written, which leaves the
+    link standing and excluded;
   * "nothing is refused when a root cannot be linked" sits beside the report a
     command that could not be run already produced before this story, which the
     two paths are required to share;
@@ -49,6 +52,7 @@ Every absence asserted here carries a demonstration that it can fail:
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -458,6 +462,36 @@ def test_a_name_already_on_a_line_of_the_exclude_file_is_not_appended_again(
     assert state.excluded == []
     assert excluded_lines(fresh_worktree, SUITE_ROOT) == [SUITE_ROOT]
     assert porcelain(fresh_worktree) == []
+
+
+def test_a_link_whose_exclusion_cannot_be_written_is_taken_back_and_said(
+    invoked_tree, fresh_worktree,
+):
+    """No link stands without its exclusion. A second worktree is cut, and the
+    common git directory's `info` is then made a file, so its exclude file
+    cannot be written once the link is made: the link is taken back, and the
+    failure is returned naming the exclude file, with nothing raised.
+
+    The control is the same call over the first worktree before the exclude
+    file was broken, which leaves the link standing and excluded, so the
+    missing link is the taking back and not a link never made.
+    """
+    linked = worktrees.link_build_state(invoked_tree, fresh_worktree, [SUITE_ROOT])
+    assert linked.linked == [SUITE_ROOT]
+    assert (fresh_worktree / SUITE_ROOT).is_symlink()
+    assert excluded_lines(fresh_worktree, SUITE_ROOT) == [SUITE_ROOT]
+
+    unwritable = cut_worktree(invoked_tree, "unwritable")
+    exclude = common_exclude(unwritable)
+    shutil.rmtree(exclude.parent)
+    exclude.parent.write_text("not a directory\n", encoding="utf-8")
+
+    state = worktrees.link_build_state(invoked_tree, unwritable, [SUITE_ROOT])
+
+    assert not os.path.lexists(unwritable / SUITE_ROOT), state
+    assert state.linked == []
+    assert state.excluded == []
+    assert [problem for problem in state.problems if str(exclude) in problem], state
 
 
 @pytest.mark.parametrize("word", [

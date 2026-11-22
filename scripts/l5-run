@@ -164,7 +164,12 @@ planning would have done it, published onto the item its committed artifact
 names, and then the run starts there. With no terminal nothing is shown or
 asked: the run is refused, naming where the plan is and saying, in
 the sentence planning prints too, the command that offers it from a terminal.
-A story with no such plan runs exactly as it did before.
+A story whose planning worktree holds no plan but records a planning session
+is still being planned — its session ended with a draft and no story, or is
+still open — and is refused before anything runs or is written, saying
+whether that session is open or ended, naming its draft where one is kept,
+and giving the l5-plan --resume command that goes back to it. Every other
+story with no such plan runs exactly as it did before.
 
 All of that lives in orchestration: this script parses its arguments, hands a
 brief key to story_lookup and a bare invocation to story_picker, and then makes

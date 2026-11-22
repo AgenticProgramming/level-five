@@ -724,17 +724,23 @@ def a_terminal_for_stdin(reply: str = APPROVES):
     one, or the artifact is refused for the block nobody conferred and the
     module's own subject is never reached.
 
-    There is one reply because the script asks one thing: the approval menu,
-    answered by default with approve and exit, which is what lets the run
-    reach a commit at all without starting a run of the story it committed —
-    a module about committing should not start a run.
+    The default reply answers the approval menu with approve and exit, which
+    is what lets the run reach a commit at all without starting a run of the
+    story it committed — a module about committing should not start a run. That
+    menu is what a session that wrote a story is asked. Since story-268 a
+    session that ended with a draft and no story is asked something else
+    instead — whether to go back to the session, keep the draft or discard it —
+    and a module driving that question passes the replies it needs, in the
+    order the script asks them: a reply that goes back to the session is
+    followed by the answer to whatever that session's next end asks.
 
     They are written before the child starts because a question nothing answers
     is a test that hangs rather than one that fails, and the end of input is
-    written after them for the same reason: the menu asks again on an answer
-    naming no choice on offer, so a reply that does not settle it meets the
-    end of input — which rejects — rather than a read that never returns. A
-    reply that settles the menu never reaches it. Nothing else about the
+    written after them for the same reason: both questions ask again on an
+    answer naming no choice on offer, so a reply that does not settle one meets
+    the end of input — which rejects the plan at the menu and keeps the draft
+    at the other question — rather than a read that never returns. A reply
+    that settles the question never reaches it. Nothing else about the
     invocation changes: stdout and stderr stay the caller's, so a module that
     captures them still captures them.
     """

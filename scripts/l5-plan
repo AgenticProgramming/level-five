@@ -4,14 +4,57 @@
 Usage: l5-plan [--base <branch>] [--workflow <name>] "<story request>"
        l5-plan [--base <branch>] [--workflow <name>] <brief-key>
        l5-plan [--base <branch>] [--workflow <name>] --brief <key>
+       l5-plan [--base <branch>] --resume <brief-key>
+       l5-plan [--base <branch>] --resume --story <number-or-id>
 A request of one word is a brief's key and plans that brief; a request of
 more than one word is planned as text. --brief is still accepted, and names a
-key with a space in it.
+key with a space in it. --resume goes back to a planning session that ended
+with a draft and no story.
 Starts an interactive Claude Code session carrying the planner prompt.
 The planner interviews you, iterates on the plan, and writes the approved
 story artifact to .harness/stories/. When the session ends, this script
 commits the artifact it caused to appear and pushes it, so committing is a
 mechanism rather than something an agent is asked to remember.
+
+The session is started under a session id this script generates and records
+in the planning record before the session starts, and the planner writes the
+whole of its current draft, each time it presents one, to a file in the
+planning worktree whose path is rendered into its prompt — the path
+orchestration derives from the worktree, kept out of git through the
+repository's common exclude file. Every end of the session is handled in one
+loop, judged against the snapshot taken before the first session. A session
+that wrote a story artifact has its draft deleted and goes to the approval
+below exactly as before. A session that wrote neither a story nor a draft is
+handled exactly as before: nothing is asked, the claim on its id is given back
+and its worktree removed. A session that wrote a draft and no story keeps the
+worktree, the claim and the draft, says so, and asks whether to go back to
+the session, keep the draft and leave, or discard it — read through the
+approval menu's reader, so an empty answer, or one naming no choice on offer,
+asks again. Going back resumes the same conversation in the worktree, with
+every argument the first launch carried but the request, and its end is
+handled by the same loop. Keeping, the end of input, an interrupt at the
+question and there being no terminal to ask at each keep the draft, name it
+and the worktree, print the command that goes back to the session, and exit
+non-zero, an interrupt with the interrupted status; discarding gives back the
+claim, removes the worktree with the draft in it, and exits zero.
+
+l5-plan --resume names the session by the story's brief key, taken as l5-run
+takes its positional key -- one argument, whatever it holds -- and resolved
+through the lookup l5-run uses, or by --story and a story number or id. Given
+no --base, it goes back on the base the session was planned on, which the
+planning record names. It refuses, invoking and changing nothing, where request
+text (more than one argument), --brief or --workflow is given beside it; where no planning worktree holds that story with its plan
+unwritten; where that worktree already holds a plan, naming the command that
+offers it for approval; where the planning record cannot be read or names no
+session; where the session is still open; where there is no terminal; and
+where the workflow the record names has no definition. Otherwise it renders
+the planner prompt again for that story and workflow, takes the planning
+lock, resumes the recorded session, and handles its end like any other. A
+kept draft is discarded by going back and choosing discard when that session
+ends. Asked to plan a brief whose earlier planning session is kept with no
+story, this script stops before anything is reserved, created or invoked,
+naming that session's worktree, whether it is still open, and the command that
+goes back to it.
 
 The interview starts in the permission mode the target's configuration names
 under interactive_permission_mode, read through harness_config, and in the
@@ -195,6 +238,7 @@ import os
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Sequence
 
@@ -213,12 +257,21 @@ import plan_run_offer  # noqa: E402
 import run_status  # noqa: E402
 import story_coordinator  # noqa: E402
 import story_ids  # noqa: E402
+import story_lookup  # noqa: E402
 import workflow_selection  # noqa: E402
 import worktrees  # noqa: E402
 
 #: The process this script is, as the screen prefixes its lines and as the
 #: mandate block and the conferring record name what observed the approval.
 PROCESS = plan_mandate.RECORDED_BY
+
+#: What this script says when an interrupt lands after a session ended that
+#: wrote a story, or wrote nothing: the one wording, whether it landed while
+#: the end was being checked or during the approval and everything after it.
+INTERRUPTED_AFTER_SESSION = (
+    "l5-plan: interrupted. Whatever had already been committed and pushed "
+    "stands; nothing after the interrupt was done."
+)
 
 #: How hard the planning interview thinks — the long session below that
 #: interviews the developer and writes the story artifact. At the ceiling,
@@ -268,12 +321,18 @@ def main() -> None:
     selected = None
     brief_key = None
     brief_label = ""
+    resume = False
     # --base, --workflow and --brief come ahead of the request; everything
     # after them is the request -- a brief's key where it is one word, and
     # otherwise the request text, passed to the session unchanged. A loop
     # rather than positional cases, so no option's presence decides whether
-    # another can be given.
-    while argv[:1] in (["--base"], ["--workflow"], ["--brief"]):
+    # another can be given. --resume takes no value: what follows it names the
+    # story whose kept planning session is gone back to.
+    while argv[:1] in (["--base"], ["--workflow"], ["--brief"], ["--resume"]):
+        if argv[0] == "--resume":
+            resume = True
+            argv = argv[1:]
+            continue
         if len(argv) < 2:
             sys.exit(__doc__.strip())
         if argv[0] == "--base":
@@ -283,6 +342,8 @@ def main() -> None:
         else:
             brief_key = argv[1]
         argv = argv[2:]
+    if resume:
+        sys.exit(resume_session(argv, base, selected, brief_key))
     # A brief and request text are two answers to what this session is planning,
     # and preferring one silently would plan something the developer did not
     # ask for. Refused rather than resolved, and above everything, so nothing
@@ -342,6 +403,7 @@ def main() -> None:
         if not fetched.fetched:
             sys.exit(refuse_fetch(brief_key, fetched.reason, given_bare=given_bare))
         brief = fetched.brief
+        typed_key = brief_key
         # From here on the key is the canonical one the command answered — the
         # key as typed where it answered none — so the planning record, the
         # move to planning, the request's key line and the artifact all name
@@ -350,6 +412,19 @@ def main() -> None:
         brief_key = fetched.key or brief_key
         brief_label = fetched.label
         request = brief_fetch.render(brief, brief_key)
+        # A brief whose earlier planning session is kept with no story is gone
+        # back to rather than planned a second time beside it: two sessions
+        # for one brief would leave two drafts and two claims, and a later
+        # lookup by the brief would find both. Stopped here, before anything
+        # is reserved, created or invoked, naming that session and the command
+        # that goes back to it.
+        kept = [
+            session
+            for session in plan_approval.kept_sessions(target_root, config)
+            if session.record.brief_key in {typed_key, brief_key}
+        ]
+        if kept:
+            sys.exit(refuse_kept_brief(target_root, config, brief_key, brief_label, kept))
     else:
         request = " ".join(argv)
     # The base the planning worktree is cut from, resolved by the coordinator's
@@ -463,14 +538,33 @@ def main() -> None:
     # Neither refuses anything: a plan with no record is approved later on the
     # workflow it names and the key it carries, and planning without the lock
     # is planning as it was before either existed.
+    #
+    # The record also names the session the interview is started under: an id
+    # generated here, before the session, and passed to it, so a session that
+    # ends with a draft and no story can be gone back to — inside this process
+    # from the question below, and later with --resume. A record that cannot be
+    # written leaves the session running under its id all the same, and going
+    # back inside this process still works; only a later l5-plan cannot find it.
+    # It names the --base the session was planned with, only where one was
+    # given, so the command a later l5-plan or l5-run prints to go back to a
+    # kept session carries the base this one was planned on rather than theirs.
+    session_id = str(uuid.uuid4())
     unrecorded = plan_approval.write_planning_record(
-        worktree, workflow_name, brief_key, brief_label=brief_label
+        worktree, workflow_name, brief_key, brief_label=brief_label,
+        session_id=session_id, base=base,
     )
     if unrecorded:
         print(f"l5-plan: {unrecorded}; planning carries on without it.")
     planning_lock = plan_approval.take_planning_lock(worktree)
     if planning_lock.handle is None:
         print(f"l5-plan: {planning_lock.problem}; planning carries on without it.")
+    # The draft the planner writes each time it presents one is kept out of git
+    # in every working tree of the repository, so it never dirties this tree,
+    # never reaches a commit, and goes when the worktree is removed. An
+    # exclusion that cannot be written is said, and planning carries on.
+    unexcluded = plan_approval.exclude_draft(worktree)
+    if unexcluded:
+        print(f"l5-plan: {unexcluded}; planning carries on.")
     # The build state the target's configured commands name, linked in above the
     # session that will need it: a fresh worktree holds tracked files alone, so
     # an interpreter the target configures inside its own tree is gitignored and
@@ -485,6 +579,293 @@ def main() -> None:
     )
     for problem in build_state.problems:
         print(f"l5-plan: {problem}")
+    planner_prompt = render_planner_prompt(
+        target_root, config, workflow, workflow_name, reservation.story_id, worktree
+    )
+    # Every step below the session is given the worktree as its target root: the
+    # snapshot that decides what the session produced, the stamp, the
+    # validation, the commit and the push all happen there.
+    stories_dir = worktree / config.get("stories_dir", ".harness/stories")
+    # Immediately before the session, every check that can refuse having passed
+    # and the worktree existing, the brief's item is moved to planning, carrying
+    # the id this session reserved. One status-only question through
+    # orchestration's wrapper over the coordinator's own status move; a session
+    # planned from request text, or a target configuring no item-update
+    # command, invokes nothing and says nothing, and a move that does not
+    # succeed is one line and refuses nothing.
+    plan_approval.move_to_planning(
+        PROCESS, brief_key, reservation.story_id, config, worktree, brief_label
+    )
+    # The snapshot every end of the session is judged against, taken once
+    # before the first session, so a session gone back to is judged exactly as
+    # the first one is.
+    before = plan_commit.snapshot(stories_dir)
+    sys.exit(run_sessions(
+        planner_prompt,
+        session_id,
+        request,
+        permission,
+        worktree,
+        stories_dir,
+        before,
+        workflow["stages"],
+        config,
+        base,
+        workflow_name,
+        reservation=reservation,
+        invoked_root=target_root,
+        remote=remote,
+        brief_key=brief_key,
+        brief_label=brief_label,
+        recorded=not unrecorded,
+    ))
+
+
+def resume_session(
+    argv: Sequence[str],
+    base: str | None,
+    selected: str | None,
+    brief_key: str | None,
+) -> int:
+    """Go back to a planning session that ended with a draft and no story.
+
+    `argv` is what followed --resume: the story's brief key, taken as l5-run
+    takes its positional key — one argument that is not empty and does not
+    start with a hyphen, whatever it contains — or --story and a story number
+    or id. A key is resolved through the lookup l5-run uses, so a key naming no
+    story or several is refused as l5-run refuses it; --story is read by the
+    same reader l5-run's --story is. More than one argument is request text.
+
+    Given no --base, the session is gone back to on the base its planning
+    record names it as planned with, and that one base is what everything here
+    prints and starts — the offer sentence of a refusal, the kept-draft lines,
+    the run commands and the run approve and run starts. A --base given here
+    wins over the recorded one.
+
+    Refused, invoking and changing nothing, where request text, --brief or
+    --workflow is given beside it; where no planning worktree holds the story
+    with its plan unwritten; where that worktree already holds a plan, naming
+    the command that offers it for approval; where the planning record cannot
+    be read or names no session; where the session is still open; where there
+    is no terminal; and where the workflow the record names has no definition.
+    Otherwise the planner prompt is rendered again for that story and
+    workflow, the planning lock is taken and held, and the recorded session is
+    resumed, its end handled exactly as the first session's is.
+    """
+    nothing = "Nothing was invoked, written or committed."
+    if brief_key is not None or selected is not None:
+        given = ["--brief " + brief_key] if brief_key is not None else []
+        given += ["--workflow " + selected] if selected is not None else []
+        return story_coordinator.refuse(
+            "l5-plan --resume was given an option it cannot take:",
+            [f"{one} was given beside --resume" for one in given],
+            f"A session gone back to keeps the brief and the workflow it was "
+            f"planned under. Name the story alone. {nothing}",
+        )
+    key = None
+    story_id = None
+    if list(argv[:1]) == [brief_key_field.STORY_OPTION] and len(argv) == 2:
+        story_id = story_ids.story_id_of(argv[1])
+        if story_id is None:
+            return story_coordinator.refuse(
+                f"l5-plan: {brief_key_field.STORY_OPTION} takes a story number "
+                f"or a story id:",
+                [f"{argv[1]} is neither"],
+                f"Give it as --resume {brief_key_field.STORY_OPTION} 239 or "
+                f"--resume {brief_key_field.STORY_OPTION} story-239. {nothing}",
+            )
+    elif len(argv) == 1 and argv[0] and not argv[0].startswith("-"):
+        # As l5-run reads its positional key: one argument, whatever it holds,
+        # since the command printed to go back here names the story by any key
+        # it records, one holding whitespace included.
+        key = argv[0]
+    elif not argv:
+        return usage()
+    else:
+        return story_coordinator.refuse(
+            "l5-plan --resume was given request text:",
+            [f"the request text is: {' '.join(argv)}"],
+            f"--resume goes back to a session already planning a story, so it "
+            f"takes the story's brief key, or {brief_key_field.STORY_OPTION} and "
+            f"its number, and nothing else. {nothing}",
+        )
+    if not plan_run_offer.can_prompt(sys.stdin):
+        return story_coordinator.refuse(
+            "l5-plan --resume has no terminal to go back to the session at:",
+            ["the planning interview is a conversation at a terminal, and "
+             "there is none here"],
+            f"Run it from a terminal. {nothing}",
+        )
+    target_root = harness_config.find_target_root(Path.cwd())
+    config = harness_config.load_config(target_root)
+    kinds_problems = harness_config.brief_categories_problems(
+        target_root, config, HARNESS_ROOT
+    )
+    if kinds_problems:
+        return story_coordinator.refuse_unloadable_brief_categories(
+            target_root, kinds_problems
+        )
+    permission = harness_config.interactive_permission_mode(config)
+    if permission.problems:
+        return refuse_permission_mode(target_root, permission.problems)
+    if key is not None:
+        found = story_lookup.look_up(key, HARNESS_ROOT, target_root, config)
+        if not found.story_id:
+            return story_lookup.refuse(PROCESS, found)
+        if found.unresolved:
+            print(f"{PROCESS}: {story_lookup.unresolved_note(found)}", file=sys.stderr)
+        story_id = found.story_id
+    refusing = f"l5-plan will not go back to the planning session for {story_id}:"
+    kept = plan_approval.kept_session(target_root, config, story_id)
+    if kept is None:
+        return story_coordinator.refuse(
+            refusing,
+            [f"no planning worktree holds {story_id} with its plan unwritten"],
+            f"A session is gone back to while its planning worktree is kept, "
+            f"which is after it ended with a draft and no story. {nothing}",
+        )
+    # The base everything below prints and starts: the one declared here where
+    # one was, and otherwise the one the session was planned on, as its record
+    # names it, so going back without --base keeps the session's own base.
+    if base is None:
+        base = kept.base
+    if kept.tree.plans:
+        return story_coordinator.refuse(
+            refusing,
+            [f"the planning worktree {kept.worktree} already holds a plan: "
+             f"{', '.join(str(path) for path in kept.tree.plans.values())}"],
+            f"The plan is written, so there is no session to go back to; "
+            f"{plan_approval.offer_sentence(HARNESS_ROOT, story_id, base)} "
+            f"{nothing}",
+        )
+    record = kept.record
+    if record.problems:
+        return story_coordinator.refuse(
+            refusing, list(record.problems),
+            f"The planning record names the session to go back to, and one "
+            f"that cannot be read is not guessed past. {nothing}",
+        )
+    if not kept.session_id:
+        return story_coordinator.refuse(
+            refusing,
+            [f"the planning record in {kept.worktree} names no session"
+             if record.present else
+             f"the planning worktree {kept.worktree} holds no planning record"],
+            f"Only a session whose id was recorded can be gone back to; its "
+            f"worktree, and any draft in it, are still there to read. {nothing}",
+        )
+    try:
+        workflow = harness_config.load_workflow(HARNESS_ROOT, record.workflow, config)
+    except harness_config.UnknownWorkflow as unknown:
+        return story_coordinator.refuse_unknown_workflow(unknown)
+    except harness_config.UnresolvedWorkflowToken as unresolved:
+        return story_coordinator._refuse_unresolved_workflow_token(unresolved)
+    worktree = kept.worktree
+    # Held from here until this process exits, across every session it goes
+    # back to, so no run offers a plan this session is still writing.
+    planning_lock = plan_approval.take_planning_lock(worktree)
+    if planning_lock.handle is None:
+        if planning_lock.held_elsewhere:
+            return story_coordinator.refuse(
+                refusing,
+                [f"the planning session for {story_id} is still open in {worktree}"],
+                f"Go back to it at the terminal it is open in. {nothing}",
+            )
+        print(f"l5-plan: {planning_lock.problem}; planning carries on without it.")
+    unexcluded = plan_approval.exclude_draft(worktree)
+    if unexcluded:
+        print(f"l5-plan: {unexcluded}; planning carries on.")
+    remote = git_remote.resolve(target_root)
+    # The claim this worktree holds, as a reservation, so an end that discards
+    # the draft gives back what the first session's end would have given back.
+    reservation = story_ids.Reservation(
+        story_id=story_id,
+        branch=story_coordinator.story_branch(config, story_id),
+        remote=remote,
+        reserved=True,
+        local=not remote,
+    )
+    planner_prompt = render_planner_prompt(
+        target_root, config, workflow, record.workflow, story_id, worktree
+    )
+    stories_dir = worktree / config.get("stories_dir", ".harness/stories")
+    # The worktree holds no plan, so the stories directory holds exactly what it
+    # held before the first session, and a snapshot taken now is that one.
+    before = plan_commit.snapshot(stories_dir)
+    name = brief_key_field.story_name(story_id, record.brief_key or "", record.brief_label)
+    print(f"l5-plan: going back to the planning session for {name} in {worktree}.",
+          flush=True)
+    status = run_sessions(
+        planner_prompt,
+        kept.session_id,
+        None,
+        permission,
+        worktree,
+        stories_dir,
+        before,
+        workflow["stages"],
+        config,
+        base,
+        record.workflow,
+        reservation=reservation,
+        invoked_root=target_root,
+        remote=remote,
+        brief_key=record.brief_key,
+        brief_label=record.brief_label,
+        recorded=True,
+    )
+    planning_lock.release()
+    return status
+
+
+def refuse_kept_brief(
+    target_root: Path,
+    config: dict,
+    brief_key: str,
+    brief_label: str,
+    kept: Sequence,
+) -> int:
+    """Refuse planning a brief again while its earlier planning session is kept.
+
+    Names each kept session's worktree, whether that session is still open, its
+    draft where one is kept, and the command that goes back to it, composed by
+    orchestration as every line naming the way back is — on the base each kept
+    session was planned with, never this invocation's.
+    """
+    shown = brief_label or brief_key
+    said = []
+    for session in kept:
+        said += plan_approval.kept_session_said(
+            PROCESS, session, HARNESS_ROOT, target_root, config
+        )
+    return story_coordinator.refuse(
+        f"l5-plan will not plan {shown} again, because an earlier planning "
+        f"session for it is kept with no story:",
+        said,
+        "Go back to that session, and finish or discard its draft there, before "
+        "planning this brief again. Nothing was reserved, created or invoked.",
+    )
+
+
+def usage() -> int:
+    """The usage, as every argument this script cannot read is answered."""
+    print(__doc__.strip(), file=sys.stderr)
+    return 1
+
+
+def render_planner_prompt(
+    target_root: Path,
+    config: dict,
+    workflow: dict,
+    workflow_name: str,
+    story_id: str,
+    worktree: Path,
+) -> str:
+    """The planner prompt a session of `story_id` in `worktree` is started with.
+
+    One function, used by a new session and by --resume, so a session gone back
+    to later is handed the prompt a new session of that story and workflow is.
+    """
     rules = harness_config.load_rules(HARNESS_ROOT)
     # The planner is not a workflow stage, so no coordinator renders its
     # template. Render it here against the same schema and workflow context
@@ -519,7 +900,11 @@ def main() -> None:
     # The id the planner writes, told to it rather than derived by it. Listing
     # the stories directory is a reading of one clone; this is the id the remote
     # has already agreed nobody else will use.
-    context["story_id"] = reservation.story_id
+    context["story_id"] = story_id
+    # Where the planner writes its draft each time it presents one: the path
+    # orchestration derives from the worktree, which is the path looked at when
+    # the session ends.
+    context["draft_path"] = str(plan_approval.draft_path(worktree))
     # The shared prose partial, resolved through the same helper build_context
     # uses, so the planner is held to the rule every stage that writes prose is
     # held to — the first of the stale counts it exists against was written in
@@ -530,46 +915,54 @@ def main() -> None:
     )
     if prose is not None:
         context["prose_layer"] = prose
-    planner_prompt = context_assembler.render(template, context)
-    # Every step below the session is given the worktree as its target root: the
-    # snapshot that decides what the session produced, the stamp, the
-    # validation, the commit and the push all happen there.
-    stories_dir = worktree / config.get("stories_dir", ".harness/stories")
-    # The session runs as a child rather than through os.execvp, so this
-    # script outlives it and can commit what it wrote. Its argument list
-    # carries the permission mode read above -- the one the target's
-    # configuration names, or the default where it names none -- the
-    # harness's plugin directory, the effort declared above, the rendered
-    # planner prompt and the request; stdin, stdout and stderr are inherited,
-    # so the developer's terminal is the session's terminal. Its working
-    # directory is the worktree, which is what makes the session write its
-    # artifact there rather than into the developer's own checkout.
-    #
-    # The plugin directory and this harness's root, in the variable the
-    # shipped skills read, are what carry the brief-filing skill into the
-    # session, so the planner can file each gap the plan leaves through the
-    # skill and entry point an assist session uses, whatever target it is
-    # planning for. Both come from the one definition l5-assist reads, and the
-    # variable is put into this session's environment alone: this script gives
-    # the classifying turn above neither, and nothing it starts after this
-    # session inherits the variable from it.
-    #
-    # Where the target named the mode, the developer is told which mode was
-    # asked for and which setting asked, just before the session takes the
-    # terminal, because what Claude Code then does with it is not something
-    # this script can see. A target naming nothing prints nothing new.
-    #
-    # Immediately before it, every check that can refuse having passed and the
-    # worktree existing, the brief's item is moved to planning, carrying the id
-    # this session reserved. One status-only question through orchestration's
-    # wrapper over the coordinator's own status move; a session planned from
-    # request text, or a target configuring no item-update command, invokes
-    # nothing and says nothing, and a move that does not succeed is one line
-    # and refuses nothing.
-    plan_approval.move_to_planning(
-        PROCESS, brief_key, reservation.story_id, config, worktree, brief_label
-    )
-    before = plan_commit.snapshot(stories_dir)
+    return context_assembler.render(template, context)
+
+
+def run_interview(
+    permission,
+    planner_prompt: str,
+    session_id: str,
+    worktree: Path,
+    request: str | None = None,
+) -> int:
+    """Run one planning session as a child and return the status it ended with.
+
+    The session's command line is composed here once, for both of its forms.
+    Given a request, the start form: the session is started under `session_id`
+    and handed the request. Given none, the resume form: the conversation
+    recorded under `session_id` is resumed, and no request is handed it. Every
+    other argument is the same in both — the permission mode read from the
+    target's configuration, or the default where it names none, the harness's
+    plugin directory, the effort declared above and the rendered planner
+    prompt. Claude Code reuses a resumed conversation's own system prompt until
+    it compacts the conversation, and passing the planner prompt again covers
+    compaction and versions that do not.
+
+    The session runs as a child rather than through os.execvp, so this script
+    outlives it and can deal with what it wrote. stdin, stdout and stderr are
+    inherited, so the developer's terminal is the session's terminal. Its
+    working directory is the worktree, which is what makes the session write
+    its artifact and its draft there rather than into the developer's own
+    checkout.
+
+    The plugin directory on the command line and this harness's root, in the
+    variable the shipped skills read, are what carry the brief-filing skill
+    into the session, so the planner can file each gap the plan leaves through
+    the skill and entry point an assist session uses, whatever target it is
+    planning for. Both come from the one definition l5-assist reads, and the
+    variable is put into this session's environment alone: the classifying
+    turn is given neither.
+
+    Where the target named the mode, the developer is told which mode was
+    asked for and which setting asked, just before the session takes the
+    terminal, because what Claude Code then does with it is not something this
+    script can see. A target naming nothing prints nothing new.
+
+    An interrupted session ends like any other end, with the shell's own 130,
+    the status orchestration defines for both entry points that ask for
+    approval; a session killed by a signal reports it as a negative return
+    code, and a shell reports the same end as 128 + the signal.
+    """
     if permission.named:
         print(f"l5-plan: {permission.announcement('planning interview')}",
               flush=True)
@@ -583,9 +976,11 @@ def main() -> None:
                 str(harness_config.plugin_dir(HARNESS_ROOT)),
                 "--effort",
                 PLANNING_INTERVIEW_EFFORT,
+                *(["--resume", session_id] if request is None
+                  else ["--session-id", session_id]),
                 "--append-system-prompt",
                 planner_prompt,
-                f"Story request: {request}",
+                *([] if request is None else [f"Story request: {request}"]),
             ],
             cwd=worktree,
             env={
@@ -594,58 +989,232 @@ def main() -> None:
             },
         ).returncode
     except KeyboardInterrupt:
-        # An interrupted session ends like any other end: whatever it already
-        # wrote is committed, and the exit status is the shell's own 130, the
-        # one orchestration defines for both entry points that ask for
-        # approval. Everything above the session — the base refresh, the id
-        # reservation, the worktree, the build-state link and the script's own
-        # workflow-confirmation prompt — is outside both guards and still dies
-        # by the signal.
         status = plan_approval.INTERRUPTED_EXIT_CODE
+    if status < 0:
+        status = 128 - status
+    return status
+
+
+def run_sessions(
+    planner_prompt: str,
+    session_id: str,
+    request: str | None,
+    permission,
+    worktree: Path,
+    stories_dir: Path,
+    before,
+    stages,
+    config: dict,
+    base: str | None,
+    workflow_name: str,
+    *,
+    reservation,
+    invoked_root: Path,
+    remote: str,
+    brief_key: str | None,
+    brief_label: str,
+    recorded: bool,
+) -> int:
+    """Run the session, and deal with every end of it the same way.
+
+    Every end — the first session's, each one gone back to, and one entered
+    with --resume — is judged against the snapshot taken before the first, and
+    decided in one place. A session that wrote a story artifact has its draft
+    deleted and goes to the approval exactly as it always did. A session that
+    wrote neither a story nor a draft is handled exactly as before: the claim
+    is released and the worktree removed. A session that wrote a draft and no
+    story keeps the worktree, the claim and the draft and asks whether to go
+    back to the session, keep the draft for later, or discard it; going back
+    resumes the same conversation and loops. `request` is what the first
+    session is handed, and None where the first is itself a resume. Only discarding
+    removes anything. The end of input, an interrupt at the question and no
+    terminal to ask at each keep the draft.
+
+    The planning lock this process holds is held across all of it, because
+    this process does not exit until the loop returns.
+
+    Every act after a session ends is inside a guard, because an interrupt
+    that lands there is the same end reached at a different moment, and an act
+    left outside one would let the process die by the signal with a traceback
+    and no word of the way back. An end that wrote a story, or wrote nothing,
+    is answered as `end_with_report` answers one. A draft-only end interrupted
+    before any choice that removes something keeps the draft and prints the
+    lines every keeping outcome prints; where the interrupt landed before the
+    way back was composed, it is composed with no brief key, which names the
+    story by --story and reads no enumeration. An interrupt during a discard
+    says that whatever was already given back or removed stands. Each exits
+    with the interrupted status.
+    """
+    name = brief_key_field.story_name(
+        reservation.story_id, brief_key or "", brief_label
+    )
+    while True:
+        status = run_interview(
+            permission, planner_prompt, session_id, worktree, request
+        )
+        draft = plan_approval.draft_path(worktree)
+        artifacts = None
+        kept = None
+        discarding = False
+        try:
+            artifacts = plan_commit.new_artifacts(stories_dir, before)
+            ends_with_a_draft = not artifacts and draft.is_file()
+            if artifacts:
+                # A story artifact replaces the draft, so the draft is deleted
+                # before the approval menu: a run later started in this worktree
+                # never reads a draft the story has replaced.
+                undeleted = plan_approval.remove_draft(worktree)
+                if undeleted:
+                    print(f"l5-plan: {undeleted}; the approval goes on.")
+            if ends_with_a_draft:
+                way_back = plan_approval.go_back_sentence(
+                    HARNESS_ROOT, reservation.story_id, base, brief_key,
+                    invoked_root, config,
+                )
+                kept = "\n".join(plan_approval.kept_lines(
+                    PROCESS, draft, worktree, way_back, recorded
+                ))
+                if not plan_run_offer.can_prompt(sys.stdin):
+                    print(
+                        f"l5-plan: the planning session for {name} ended with a "
+                        f"draft and no story, and there is no terminal here to "
+                        f"ask what becomes of it."
+                    )
+                    print(kept)
+                    return status or 1
+                try:
+                    choice = plan_approval.ask_about_draft(
+                        PROCESS, name, draft, worktree
+                    )
+                except KeyboardInterrupt:
+                    print()
+                    print("l5-plan: interrupted at the question; nothing was "
+                          "removed.")
+                    print(kept)
+                    return plan_approval.INTERRUPTED_EXIT_CODE
+                if choice == plan_approval.GO_BACK:
+                    print(f"l5-plan: going back to the planning session for "
+                          f"{name}.", flush=True)
+                    request = None
+                    continue
+                if choice == plan_approval.DISCARD_DRAFT:
+                    discarding = True
+                    release_claim(
+                        invoked_root, remote, reservation, "its draft was discarded"
+                    )
+                    discard_worktree(
+                        invoked_root, worktree,
+                        "the draft in it was discarded with it",
+                    )
+                    print(f"l5-plan: discarded the draft {draft}.")
+                    return 0
+                print(kept)
+                return status or 1
+        except KeyboardInterrupt:
+            return interrupted_after_session(
+                worktree, stories_dir, before, draft, artifacts, kept, discarding,
+                reservation=reservation, base=base, invoked_root=invoked_root,
+                config=config, recorded=recorded,
+            )
+        return end_with_report(
+            status, worktree, stories_dir, before, stages, config, base,
+            workflow_name, reservation=reservation, invoked_root=invoked_root,
+            remote=remote, brief_key=brief_key, brief_label=brief_label,
+        )
+
+
+def interrupted_after_session(
+    worktree: Path,
+    stories_dir: Path,
+    before,
+    draft: Path,
+    artifacts,
+    kept: str | None,
+    discarding: bool,
+    *,
+    reservation,
+    base: str | None,
+    invoked_root: Path,
+    config: dict,
+    recorded: bool,
+) -> int:
+    """Answer an interrupt that landed after a session ended, and return its status.
+
+    During a discard, whatever was already given back or removed stands. An
+    end that wrote a story, or wrote nothing, is answered as `end_with_report`
+    answers one, in its words. A draft-only end keeps the draft and prints the
+    lines every keeping outcome prints; where the way back had not been
+    composed yet, it is composed with no brief key, which names the story by
+    --story and reads no enumeration, so an interrupted process is not held
+    while one is read. Where the interrupt landed before the end was checked,
+    the end is checked here, from the stories directory and the draft alone.
+    """
+    print()
+    if discarding:
+        print("l5-plan: interrupted while discarding the draft; whatever had "
+              "already been given back or removed stands.")
+        return plan_approval.INTERRUPTED_EXIT_CODE
+    if artifacts is None:
+        try:
+            artifacts = plan_commit.new_artifacts(stories_dir, before)
+        except Exception:  # noqa: BLE001 — the draft alone then tells the end
+            artifacts = []
+    if artifacts or not draft.is_file():
+        print(INTERRUPTED_AFTER_SESSION)
+        return plan_approval.INTERRUPTED_EXIT_CODE
+    if kept is None:
+        way_back = plan_approval.go_back_sentence(
+            HARNESS_ROOT, reservation.story_id, base, None, invoked_root, config
+        )
+        kept = "\n".join(plan_approval.kept_lines(
+            PROCESS, draft, worktree, way_back, recorded
+        ))
+    print("l5-plan: interrupted; nothing was removed.")
+    print(kept)
+    return plan_approval.INTERRUPTED_EXIT_CODE
+
+
+def end_with_report(
+    status: int,
+    worktree: Path,
+    stories_dir: Path,
+    before,
+    stages,
+    config: dict,
+    base: str | None,
+    workflow_name: str,
+    **arguments,
+) -> int:
+    """Hand an end that wrote a story, or wrote nothing, to `report`.
+
+    Committing happens whatever the session's status was, so it is done before
+    the status is consulted at all. The session's own status then wins; the
+    status of committing is what is left to say when the session ended cleanly
+    and the push did not.
+    """
     try:
-        if status < 0:
-            # A session killed by a signal reports it as a negative return
-            # code; a shell reports the same end as 128 + the signal, and an
-            # interrupt is 130 either way.
-            status = 128 - status
-        # Committing happens whatever the session's status was, so it is done
-        # before the status is consulted at all. The session's own status then
-        # wins; the commit's is what is left to say when the session ended
-        # cleanly and the push did not.
         committing = report(
-            worktree,
-            stories_dir,
-            before,
-            workflow["stages"],
-            config,
-            base,
-            workflow_name,
-            reservation=reservation,
-            invoked_root=target_root,
-            remote=remote,
-            brief_key=brief_key,
-            brief_label=brief_label,
+            worktree, stories_dir, before, stages, config, base, workflow_name,
+            **arguments,
         )
     except KeyboardInterrupt:
         # An interrupt that lands *after* the session is the same end reached
-        # at a different moment, and until this guard it was the one moment the
-        # script did not handle: the try above covers the session alone, so an
-        # interrupt arriving while this script was committing, stamping,
-        # validating, publishing or waiting at one of its own prompts left main
-        # through an uncaught KeyboardInterrupt and the process died by the
-        # signal rather than exiting. A shell shows 130 for both, which is why
-        # it went unnoticed; anything reading the process's return code sees
-        # -SIGINT for one and 130 for the other.
+        # at a different moment. Until a guard here caught it, an interrupt
+        # arriving while this script was committing, stamping, validating,
+        # publishing or waiting at one of its own prompts left main through an
+        # uncaught KeyboardInterrupt and the process died by the signal rather
+        # than exiting. A shell shows 130 for both, which is why it went
+        # unnoticed; anything reading the process's return code sees -SIGINT
+        # for one and 130 for the other.
         #
         # Nothing is undone, retried or completed here. Whatever the steps
         # above had already committed, stamped, pushed or published stands
         # exactly as they left it, and the steps below the interrupt did not
         # happen — which is what the process dying by the signal already meant.
         # All that changes is that the script says so in its exit status.
-        print("l5-plan: interrupted. Whatever had already been committed and "
-              "pushed stands; nothing after the interrupt was done.")
-        sys.exit(plan_approval.INTERRUPTED_EXIT_CODE)
-    sys.exit(status or committing)
+        print(INTERRUPTED_AFTER_SESSION)
+        return plan_approval.INTERRUPTED_EXIT_CODE
+    return status or committing
 
 
 def release_claim(
@@ -655,8 +1224,12 @@ def release_claim(
 
     A claim is consumed by the plan commit that is pushed onto the ref it
     reserved, so a successful session releases nothing. A session that wrote
-    no artifact, and a worktree that could not be created, leave a ref nobody
-    can ever use again, so it is given back. A session whose artifact carries
+    neither a story nor a draft, a draft the developer chose to discard, and a
+    worktree that could not be created, leave a ref nobody can ever use again,
+    so it is given back. A session that ended with a draft kept, whether by the
+    developer's choice, the end of input, an interrupt or there being no
+    terminal to ask at, keeps its claim, because the session can still be gone
+    back to and its plan written under that id. A session whose artifact carries
     another id has its reservation given back too, but only once the id the
     artifact carries is claimed and recorded in its place, by
     `plan_approval.hold_carried_id`. The release and its wording are
@@ -1062,10 +1635,12 @@ def report(
 
     Cleanup is conditional on the push having landed, and nothing here removes
     a worktree there is any reason to keep. A push that landed after approve
-    and exit removes it, and after approve and run keeps it for the run; a push that failed keeps it and names it,
-    because the commit is only there; artifacts to repair keep it and name it,
-    because that is where they are; a session that wrote nothing removes it,
-    because there is nothing in it.
+    and exit removes it, and after approve and run keeps it for the run; a push
+    that failed keeps it and names it, because the commit is only there;
+    artifacts to repair keep it and name it, because that is where they are; a
+    session that wrote neither a story nor a draft removes it, because there is
+    nothing in it. A session that wrote a draft and no story never reaches
+    here: `run_sessions` keeps that worktree and asks what becomes of the draft.
     """
     artifacts = plan_commit.new_artifacts(stories_dir, before)
     # The commit the worktree was cut from, taken before anything is committed,
@@ -1449,10 +2024,13 @@ def discard_worktree(
 ) -> None:
     """Remove a planning worktree there is nothing left in to keep.
 
-    Reached where the session wrote nothing, so there is no artifact, and
-    no commit and no branch — nothing this removes anybody could want. A removal
-    that failed is said rather than passed over, because a worktree left behind
-    is one the next plan of that id would collide with.
+    Reached where the session wrote neither a story nor a draft, so there is
+    no artifact, no commit and no branch, and where the developer chose to
+    discard a draft, which goes with the worktree — nothing this removes
+    anybody could want. A worktree whose session ended with a draft kept is
+    never removed here. A removal that failed is said rather than passed over,
+    because a worktree left behind is one the next plan of that id would
+    collide with.
     """
     if invoked_root is None:
         return

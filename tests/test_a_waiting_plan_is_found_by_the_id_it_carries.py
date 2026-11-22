@@ -103,6 +103,7 @@ from test_plan_commit import (
     remote_refs,
     writes,
 )
+from test_planning_declares_how_hard_it_thinks import session_id_of
 from test_the_status_lists_every_story_in_flight_wherever_its_work_lives import (
     a_planning_tree,
     plan_of,
@@ -237,6 +238,9 @@ def test_planning_claims_the_carried_id_records_it_and_gives_back_the_reserved_b
     assert record[plan_approval.CLAIMED_ID] == CARRIED
     assert record["workflow"] == PLANNED_WORKFLOW
     assert plan_approval.read_planning_record(unapproved.worktree).claimed_id == CARRIED
+    # The rewrite keeps the session the interview was started under, so the
+    # session is still the one the record names.
+    assert record[plan_approval.SESSION_ID] == session_id_of(planning.session())
 
     claimed = printed.index(f"claimed {CARRIED}")
     recorded = printed.index(f"names {CARRIED} as the id this worktree holds")

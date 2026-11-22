@@ -165,6 +165,16 @@ cannot finish is the expensive thing this question exists to avoid.
    succeed, in which case tell the developer what the skill reported. A
    gap folded into the plan while the draft is iterated is fixed by the
    plan and has no brief.
+   Each time you present a draft, write the whole of it — every paragraph
+   of it, not the part that changed — to {{draft_path}}, replacing what
+   was there. That file is how a draft outlives a session the developer
+   leaves before the story is written: l5-plan looks there when this
+   session ends, keeps the file out of every commit, and deletes it once the
+   story is written. When you ask the developer to approve the draft, say
+   outright that the story is not written yet; that leaving the session now
+   ends it before the story is written, and that l5-plan then offers to
+   bring them back to this conversation, to keep the draft for later, or to
+   discard it; and that typing approve approves the draft.
 6. The story id is {{story_id}}. Write the approved artifact to
    .harness/stories/{{story_id}}.yaml and give it that id. Do not derive an
    id by listing that directory: the id above was reserved on the remote
@@ -443,4 +453,6 @@ Use reason to say why this story needs the restriction lifted:
 	    create: <path that stage's own restriction normally governs>
 	    reason: <why this story needs the restriction lifted>
 
-After writing the artifact, tell the developer the story id.
+After writing the artifact, tell the developer the story id, say that the
+story is now written, and say that leaving the session now brings up
+l5-plan's approval menu.

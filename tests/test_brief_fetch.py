@@ -922,11 +922,13 @@ def test_the_fetch_is_imported_by_the_planning_entry_point_and_the_lookup_alone(
     `scripts/`: the planning entry point, which plans from the brief, and the
     lookup, which reaches the fetch question for the canonical key alone, are
     the only importers, so a second importer fails here and either one that
-    stopped importing fails here too. The lookup in turn is imported by the two
-    entry points that resolve a typed key and by nothing else, which is what
-    makes "no coordinator, run, resume or sweep path reaches the fetch" a fact
-    about the whole graph: a module a run reaches cannot reach either without
-    appearing here.
+    stopped importing fails here too. The lookup in turn is imported by the
+    entry points that resolve a typed key and by nothing else — the run and the
+    status listing, and since story-268 the planning entry point, whose
+    --resume reaches a kept session's story through the lookup as l5-run does
+    and which already imports the fetch — which is what makes "no coordinator,
+    run, resume or sweep path reaches the fetch" a fact about the whole graph:
+    a module a run reaches cannot reach either without appearing here.
 
     Its control is beside it, where the same scan over a throwaway root with an
     importer planted in it reports that importer.
@@ -934,6 +936,7 @@ def test_the_fetch_is_imported_by_the_planning_entry_point_and_the_lookup_alone(
     lookup = str(Path("orchestration") / "story_lookup.py")
     assert sources_importing(FETCH_MODULE, REPO_ROOT) == {PLANNING_ENTRY_POINT, lookup}
     assert sources_importing(Path(lookup).stem, REPO_ROOT) == {
+        PLANNING_ENTRY_POINT,
         str(Path("scripts") / "l5-run"),
         str(Path("scripts") / "l5-status"),
     }

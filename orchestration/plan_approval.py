@@ -54,6 +54,22 @@ claim.
 plan uncommitted; `offer_lines` adds what the outcome left that would stop that
 command from asking.
 
+**A session that ended with a draft and no story.** The planning record also
+names the Claude Code session the interview runs under and, where the session
+was planned with --base, that base, and the planner writes its draft to the one
+file `draft_path` derives from the worktree, which `exclude_draft` keeps out of
+git. When a session ends with that draft and no story, `l5-plan` asks the
+question `DRAFT_QUESTION` declares — go back, keep the draft and leave, or
+discard it — through the approval menu's reader; nothing chosen keeps.
+`kept_session` is the one reading of a planning worktree holding a story whose
+plan is not written, shared by `l5-plan --resume`, the guard on planning a
+brief again (through `kept_sessions`) and `l5-run`, which refuses such a story
+in `approve_waiting_plan` because it is still being planned. Every line naming
+the way back takes it from `go_back_sentence`, and a line printed by a later
+process builds it from the base the kept session's record names, never from
+that process's own. The run-time approval deletes a draft left beside the plan
+it offers, through the same `remove_draft` planning uses, before its menu.
+
 **The publish and the planning move.** An approved plan is published onto the
 item its committed artifact names, at either place, through one `publish`
 called the same way. A session planned from a brief moves that brief's item to
@@ -180,6 +196,21 @@ RUN_TIME_MENU = (READ, APPROVE_AND_RUN, REJECT)
 #: The choices that approve. Nothing else does: not an empty answer, not the
 #: end of input, not a number a place does not offer.
 APPROVING = (APPROVE_AND_EXIT, APPROVE_AND_RUN)
+
+#: The question asked when a planning session ends having written a draft and
+#: no story, declared beside the menu and read through the menu's reader. Only
+#: the discard choice removes anything; choosing nothing — the end of input, an
+#: interrupt, no terminal to ask at — keeps the draft, as keeping does.
+GO_BACK = Choice("1", "go back to the session")
+KEEP_DRAFT = Choice("2", "keep the draft and leave")
+DISCARD_DRAFT = Choice("3", "discard the draft")
+DRAFT_QUESTION = (GO_BACK, KEEP_DRAFT, DISCARD_DRAFT)
+
+#: The draft's name inside the planning worktree, declared once. The planner
+#: writes the whole of its current draft there each time it presents one; it
+#: sits at the worktree's top, outside the stories directory, so what a session
+#: wrote as a story is still decided by what appeared there alone.
+DRAFT = "l5-planning-draft.md"
 
 
 @dataclass(frozen=True)
@@ -805,6 +836,16 @@ def _git_path(worktree: Path, name: str) -> tuple[Path | None, str]:
 #: its worktree holds.
 CLAIMED_ID = "claimed_id"
 
+#: The planning record's property naming the Claude Code session the planning
+#: interview runs under: the id `l5-plan` generated before the session started
+#: and passed to it, which is what going back to the session resumes.
+SESSION_ID = "session_id"
+
+#: The planning record's property naming the --base the session was planned
+#: with, written only where one was given: what the command that goes back to a
+#: kept session is built from when a later process prints it.
+BASE = "base"
+
 
 def write_planning_record(
     worktree: Path,
@@ -812,15 +853,23 @@ def write_planning_record(
     brief_key: str | None,
     claimed_id: str | None = None,
     brief_label: str = "",
+    session_id: str = "",
+    base: str | None = None,
 ) -> str:
     """Leave the record of what a planning session was started for.
 
     Returns the empty string when it was written, and otherwise one sentence
     saying why not, for the caller to print: planning carries on without it,
     and a plan with no record is approved later on the workflow it names and
-    the key it carries. `claimed_id` is written where the session's plan
-    carries an id other than the reserved one and planning claimed it; the
-    record is then rewritten whole, so it names the id the worktree holds.
+    the key it carries. `session_id` is the id the interview is started under,
+    written before the session starts so a session that ends with a draft and
+    no story can be gone back to. `base` is the --base the session was planned
+    with, written only where one was given, so the record of a session planned
+    without one is unchanged; the command that goes back to a kept session is
+    built from it wherever it is printed. `claimed_id` is written where the
+    session's plan carries an id other than the reserved one and planning
+    claimed it; the record is then rewritten whole, so it names the id the
+    worktree holds, and it keeps the session id and the base beside it.
     """
     path, problem = _git_path(worktree, PLANNING_RECORD)
     if path is None:
@@ -832,6 +881,10 @@ def write_planning_record(
             record[brief_key_field.LABEL_FIELD] = brief_label
     if claimed_id is not None:
         record[CLAIMED_ID] = claimed_id
+    if session_id:
+        record[SESSION_ID] = session_id
+    if base is not None:
+        record[BASE] = base
     try:
         path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     except OSError as error:
@@ -849,7 +902,10 @@ class PlanningRecord:
     JSON, or not the declared shape. Only a present record with no problems
     carries a workflow and, where the session was planned from a brief, that
     brief's key — whichever form named it, the bare key or --brief — and,
-    where planning claimed the id the plan carries, that id.
+    where planning claimed the id the plan carries, that id, and the id of the
+    Claude Code session the interview runs under, where one was recorded, and
+    the --base the session was planned with, where one was given (the empty
+    string otherwise).
     """
 
     present: bool
@@ -858,6 +914,8 @@ class PlanningRecord:
     problems: tuple[str, ...] = ()
     claimed_id: str = ""
     brief_label: str = ""
+    session_id: str = ""
+    base: str = ""
 
 
 def read_planning_record(worktree: Path) -> PlanningRecord:
@@ -885,6 +943,8 @@ def read_planning_record(worktree: Path) -> PlanningRecord:
         data.get(brief_key_field.FIELD),
         claimed_id=data.get(CLAIMED_ID, ""),
         brief_label=data.get(brief_key_field.LABEL_FIELD, ""),
+        session_id=data.get(SESSION_ID, ""),
+        base=data.get(BASE, ""),
     )
 
 
@@ -948,6 +1008,8 @@ def hold_carried_id(
     workflow: str,
     brief_key: str | None,
     brief_label: str = "",
+    session_id: str = "",
+    base: str | None = None,
 ) -> bool:
     """Make the planning worktree hold the id its plan carries, not the reserved one.
 
@@ -964,12 +1026,25 @@ def hold_carried_id(
     the record cannot be made, whatever this claimed is given back, the
     reserved claim is kept, and it returns False for the caller to refuse:
     the plan then has to carry the reserved id before running that id offers it.
+
+    The record is rewritten whole, and it keeps the session id and the base the
+    record already names — `session_id` and `base` where the caller gives them,
+    and otherwise the ones read back from the record — so rewriting it never
+    loses the session the interview runs under or the base it was planned on.
     """
     reserved_branch = story_coordinator.story_branch(config, reserved_id)
     carried_branch = story_coordinator.story_branch(config, carried_id)
+    if not session_id or base is None:
+        previous = read_planning_record(worktree)
+        if previous.present and not previous.problems:
+            if not session_id:
+                session_id = previous.session_id
+            if base is None and previous.base:
+                base = previous.base
     if not remote:
         unrecorded = write_planning_record(
-            worktree, workflow, brief_key, claimed_id=carried_id, brief_label=brief_label
+            worktree, workflow, brief_key, claimed_id=carried_id,
+            brief_label=brief_label, session_id=session_id, base=base,
         )
         if unrecorded:
             print(f"{process}: {unrecorded}.")
@@ -999,8 +1074,9 @@ def hold_carried_id(
         f"{reserved_id}; claimed {carried_id} on {remote} as {carried_branch}."
     )
     unrecorded = write_planning_record(
-            worktree, workflow, brief_key, claimed_id=carried_id, brief_label=brief_label
-        )
+        worktree, workflow, brief_key, claimed_id=carried_id,
+        brief_label=brief_label, session_id=session_id, base=base,
+    )
     if unrecorded:
         print(f"{process}: {unrecorded}.")
         give_back(
@@ -1324,6 +1400,324 @@ def _branch_problems(
 
 
 # --------------------------------------------------------------------------
+# A planning session that ended with a draft and no story
+# --------------------------------------------------------------------------
+
+
+def draft_path(worktree: Path) -> Path:
+    """Where a planning session's draft is, derived from its worktree alone.
+
+    The one derivation: `l5-plan` renders this path into the planner's prompt,
+    looks here when the session ends, and every reading of a kept session below
+    looks here too, so the file the planner writes is the file asked about.
+    """
+    return worktree / DRAFT
+
+
+def exclude_draft(worktree: Path) -> str:
+    """Keep the draft out of git in every working tree of the repository.
+
+    Through the repository's common exclude file, by the append the build-state
+    links use, anchored at the worktree's top. So the draft never dirties the
+    worktree, never trips the run-time approval's check that the planning
+    worktree holds nothing but the session's artifacts, never reaches a commit,
+    and goes when the worktree is removed. Returns the empty string where the
+    exclusion is in place, and otherwise one sentence saying why not, for the
+    caller to say: planning carries on without it.
+    """
+    _, problems = worktrees.exclude_from_git(worktree, [f"/{DRAFT}"])
+    if problems:
+        return (
+            f"the draft {draft_path(worktree)} could not be excluded from git: "
+            f"{'; '.join(problems)}"
+        )
+    return ""
+
+
+def remove_draft(worktree: Path) -> str:
+    """Delete the draft once the session has written a story artifact.
+
+    Before the approval menu, so a run later started in that worktree never
+    reads a draft the story has replaced. Two callers: planning's session loop,
+    once a session has written a story, and the run-time approval in
+    `approve_waiting_plan`, before its menu, for a draft left beside the plan it
+    offers. Returns the empty string where there is no draft left, and
+    otherwise one sentence saying why it could not be deleted, for the caller
+    to say: the approval goes on.
+    """
+    draft = draft_path(worktree)
+    try:
+        draft.unlink(missing_ok=True)
+    except OSError as error:
+        return f"the draft {draft} could not be deleted: {error}"
+    return ""
+
+
+def go_back_command(
+    harness_root: Path,
+    story_id: str,
+    base: str | None,
+    key: str | None,
+    invoked_root: Path,
+    config: dict,
+) -> str:
+    """The command that goes back to a kept planning session, as it is typed.
+
+    Named by the brief where the story has a key and no other story this clone
+    knows records it, and by `--story` otherwise — the rule `l5-plan` applies to
+    the run commands it prints, through `run_status.recorded_elsewhere` and the
+    one composition in `plan_run_offer`. Where that enumeration cannot be read,
+    `--story` is printed, which reaches the story whatever else records the key.
+    """
+    key = key or ""
+    shared = False
+    if key:
+        # Imported here because run_status reads the planning trees this
+        # module holds, and a module-scope import back would close a cycle.
+        import run_status
+
+        try:
+            shared = run_status.recorded_elsewhere(key, story_id, invoked_root, config)
+        except Exception:  # noqa: BLE001 — --story reaches the story whatever else records the key
+            shared = True
+    return plan_run_offer.go_back_command(
+        harness_root, story_id, base, key=key, shared=shared
+    )
+
+
+def go_back_sentence(
+    harness_root: Path,
+    story_id: str,
+    base: str | None,
+    key: str | None,
+    invoked_root: Path,
+    config: dict,
+) -> str:
+    """The sentence naming the way back to a kept planning session.
+
+    Composed here and nowhere else, so every line that names the way back —
+    the lines a kept draft ends with, the refusal of planning a brief again
+    while its session is kept, and `l5-run`'s refusal of a story still being
+    planned — says it in the same words with the same command.
+    """
+    command = go_back_command(harness_root, story_id, base, key, invoked_root, config)
+    return (
+        f"to go back to the planning session, run {command} from a terminal; it "
+        f"resumes the same conversation, and the session ends as any planning "
+        f"session does."
+    )
+
+
+def ask_about_draft(
+    process: str,
+    name: str,
+    draft: Path,
+    worktree: Path,
+    stream: TextIO | None = None,
+) -> Choice | None:
+    """Ask what becomes of a session that ended with a draft and no story.
+
+    Says that the story is not written, that the worktree, the claim on the id
+    and the draft are kept, and offers going back to the session, keeping the
+    draft and leaving, and discarding it. Read through the approval menu's
+    reader, so an empty answer, or one naming no choice on offer, asks again.
+    Returns the choice made, or None where nothing was chosen — the end of
+    input, or a stream that is not a terminal — which the caller keeps.
+    """
+    stream = sys.stdin if stream is None else stream
+    print(
+        f"{process}: the planning session for {name} ended with a draft and no "
+        f"story; the story is not written."
+    )
+    print(
+        f"{process}: kept the worktree {worktree}, the claim on the id and the "
+        f"draft {draft}."
+    )
+    for choice in DRAFT_QUESTION:
+        print(f"{process}:   {choice.number}  {choice.words}")
+    answers = {choice.number: choice for choice in DRAFT_QUESTION}
+    prompt = (
+        f"{process}: choose {_listed([choice.number for choice in DRAFT_QUESTION])}; "
+        f"an empty answer, or one naming no choice here, asks again, and the end "
+        f"of input keeps the draft: "
+    )
+    return plan_mandate.menu_choice(stream, prompt, answers)
+
+
+def kept_lines(
+    process: str,
+    draft: Path,
+    worktree: Path,
+    way_back: str,
+    recorded: bool,
+) -> list[str]:
+    """The lines every outcome that keeps a draft ends with.
+
+    The draft and the worktree it is in, named, and the way back — the go-back
+    sentence — or, where the session id could not be recorded, that this draft
+    cannot be gone back to from a later `l5-plan`, because nothing outside this
+    process knows which conversation it was.
+    """
+    lines = [
+        f"{process}: kept the draft {draft}, in the worktree {worktree}, with "
+        f"the claim on its id; nothing was committed or pushed."
+    ]
+    if recorded:
+        lines.append(f"{process}: {way_back}")
+    else:
+        lines.append(
+            f"{process}: the session id could not be recorded, so this draft "
+            f"cannot be gone back to from a later l5-plan; the draft is kept in "
+            f"{draft} to read or plan from."
+        )
+    return lines
+
+
+@dataclass(frozen=True)
+class KeptSession:
+    """A planning worktree holding a story whose plan is not written yet.
+
+    `story_id` is the id the worktree holds; `tree` is what reading it found,
+    its planning record among it; `draft` is the draft kept in it, or None
+    where there is none. A worktree whose story is committed — at its own HEAD,
+    at the HEAD of the tree asked from, or on the local story branch — is not
+    one: its planning is over.
+    """
+
+    story_id: str
+    tree: PlanningTree
+    draft: Path | None
+
+    @property
+    def worktree(self) -> Path:
+        return self.tree.worktree
+
+    @property
+    def record(self) -> PlanningRecord:
+        return self.tree.record
+
+    @property
+    def session_id(self) -> str:
+        """The session the record names, or the empty string where the record
+        is absent, cannot be read, or names none."""
+        record = self.tree.record
+        return record.session_id if record.present and not record.problems else ""
+
+    @property
+    def base(self) -> str | None:
+        """The --base the record names the session as planned with, or None
+        where the record is absent, cannot be read, or names none."""
+        record = self.tree.record
+        if record.present and not record.problems and record.base:
+            return record.base
+        return None
+
+    @property
+    def kept(self) -> bool:
+        """Whether this is a session kept with no story: no plan in the tree,
+        and a session recorded to go back to."""
+        return not self.tree.plans and bool(self.session_id)
+
+
+def _story_committed(tree: Path, invoked_root: Path, config: dict, story_id: str) -> bool:
+    stories = config.get("stories_dir", ".harness/stories")
+    relative = f"{stories}/{story_id}.yaml"
+    branch = story_coordinator.story_branch(config, story_id)
+    return (
+        _committed_at_head(tree, relative)
+        or _committed_at_head(invoked_root, relative)
+        or story_coordinator.story_on_branch(invoked_root, branch, relative) is not None
+    )
+
+
+def _kept(tree: PlanningTree) -> KeptSession:
+    draft = draft_path(tree.worktree)
+    return KeptSession(tree.held_id, tree, draft if draft.is_file() else None)
+
+
+def kept_session(
+    invoked_root: Path,
+    config: dict,
+    story_id: str,
+    trees: Sequence[PlanningTree] | None = None,
+) -> KeptSession | None:
+    """The planning worktree holding `story_id` with its story unwritten, or None.
+
+    The one reading of a kept planning session: `l5-plan --resume` asks it
+    for the story it was named, the guard on planning a brief again asks it of
+    every planning tree through `kept_sessions`, and `l5-run` asks it before a
+    story with no plan waiting is run. It reads the planning trees through
+    `planning_trees` and each record through `read_planning_record`, and
+    decides nothing: whether the tree holds a plan, whether its record can be
+    read and names a session, and whether that session is still open are each
+    the caller's to ask of what is returned.
+    """
+    for tree in planning_trees(invoked_root, config) if trees is None else trees:
+        if tree.held_id != story_id:
+            continue
+        if _story_committed(tree.worktree, invoked_root, config, story_id):
+            continue
+        return _kept(tree)
+    return None
+
+
+def kept_sessions(invoked_root: Path, config: dict) -> list[KeptSession]:
+    """Every planning session kept with no story, in the order git lists them."""
+    found = []
+    for tree in planning_trees(invoked_root, config):
+        if _story_committed(tree.worktree, invoked_root, config, tree.held_id):
+            continue
+        kept = _kept(tree)
+        if kept.kept:
+            found.append(kept)
+    return found
+
+
+def session_open(worktree: Path) -> bool:
+    """Whether the planning session in `worktree` is still open.
+
+    Asked of the planning lock the session's `l5-plan` holds until it exits,
+    by taking it without waiting and giving it straight back. A lock held
+    elsewhere is an open session; a lock that cannot be taken for any other
+    reason says nothing either way, and is answered as not open.
+    """
+    lock = take_planning_lock(worktree)
+    if lock.handle is None:
+        return lock.held_elsewhere
+    lock.release()
+    return False
+
+
+def kept_session_said(
+    process: str,
+    kept: KeptSession,
+    harness_root: Path,
+    invoked_root: Path,
+    config: dict,
+) -> list[str]:
+    """What a refusal says about a kept planning session: where it is, whether
+    it is still open, the draft where one is kept, and the way back.
+
+    The way back is built from the base the kept session's record names, None
+    where it names none — never from a base of the process printing it — so
+    the guard on planning a brief again and `l5-run`'s refusal both print the
+    base the session was planned with.
+    """
+    open_now = session_open(kept.worktree)
+    said = [
+        f"the planning session for {kept.story_id} in {kept.worktree} is "
+        + ("still open" if open_now else "ended, with no story written")
+    ]
+    if kept.draft is not None:
+        said.append(f"its draft is kept in {kept.draft}")
+    said.append(go_back_sentence(
+        harness_root, kept.story_id, kept.base, kept.record.brief_key,
+        invoked_root, config,
+    ))
+    return said
+
+
+# --------------------------------------------------------------------------
 # The run-time approval
 # --------------------------------------------------------------------------
 
@@ -1347,7 +1741,11 @@ def approve_waiting_plan(
     """Offer a plan planning left unapproved, and place it on approve and run.
 
     Called by `l5-run` before the run. A story with no plan waiting goes on to
-    the run exactly as it always did. Otherwise the run refuses before asking,
+    the run exactly as it always did, unless its planning worktree holds no
+    plan but records a session: that story is still being planned, and is
+    refused before anything runs or is written, saying whether the session is
+    open or ended, naming the draft where one is kept, and giving the command
+    that goes back to it. Otherwise the run refuses before asking,
     asks nothing and starts nothing when the plan carries an id other than the
     one its planning worktree holds, when more than one planning worktree
     holds a plan for the story, when there is no terminal, when a planning
@@ -1355,9 +1753,10 @@ def approve_waiting_plan(
     anything but the session's artifacts, when the planning record cannot be
     used, when the workflow cannot be loaded, when the base or the remote
     cannot be used, or when the story branch carries a commit the base does
-    not. Then it shows the short screen and a menu offering read, approve and
-    run, and reject — the key line and where the plan will be placed are in
-    the full view, which reading opens. A refusal for a plan carrying
+    not. Then a draft left beside the plan is deleted, as planning deletes one
+    before its own menu, and it shows the short screen and a menu offering
+    read, approve and run, and reject — the key line and where the plan will be
+    placed are in the full view, which reading opens. A refusal for a plan carrying
     another id ends with the command that offers it: where its worktree also
     holds a plan under the held id, the held id's, which offers both together
     and needs no renaming; otherwise `RENAME_ADVICE`, naming the held id, and
@@ -1385,9 +1784,27 @@ def approve_waiting_plan(
     lock: PlanningLock | None = None
     try:
         config = harness_config.load_config(invoked_root)
-        waiting = find_waiting_plan(invoked_root, config, story_id)
+        trees = planning_trees(invoked_root, config)
+        waiting = waiting_among(trees, invoked_root, config, story_id)
         if waiting is None:
-            return Outcome(True)
+            # A story whose planning worktree holds no plan but records a
+            # session is still being planned: its session ended with a draft and
+            # no story, or is still open. Refused before anything runs or is
+            # written, naming the way back to it. Every other story with no plan
+            # waiting goes on exactly as it always did, a record that cannot be
+            # read or names no session among them.
+            kept = kept_session(invoked_root, config, story_id, trees)
+            if kept is None or not kept.kept:
+                return Outcome(True)
+            named = brief_key_field.story_name(
+                story_id, kept.record.brief_key or "", kept.record.brief_label
+            )
+            return Outcome(False, story_coordinator.refuse(
+                f"l5-run will not run {named}, because it is still being planned:",
+                kept_session_said(process, kept, harness_root, invoked_root, config),
+                "Its plan is not written yet, so there is nothing to approve or "
+                "run. Nothing was run, written, committed or pushed.",
+            ))
         # Every line below names the story brief-first, through the one name
         # composition, from the key the planning record holds: the plan
         # itself carries none until it is approved.
@@ -1540,6 +1957,15 @@ def approve_waiting_plan(
             f"the run.",
             f"it is checked against the workflow {selected}, {source}.",
         ]
+        # A draft left beside the plan — l5-plan ended between the session's end
+        # and its own deletion of the draft, or that deletion failed — is
+        # deleted here as planning deletes it, before the menu, because approve
+        # and run starts the run in this same worktree and a run must never read
+        # a draft the plan replaced. One that cannot be deleted is said, and the
+        # approval goes on.
+        undeleted = remove_draft(waiting.worktree)
+        if undeleted:
+            print(f"{process}: {undeleted}; the approval goes on.")
         # The menu here offers no approve-and-exit, because approving already
         # starts the run; the key line and the placement lines are the full
         # view's, so the short screen says what it says at planning.
