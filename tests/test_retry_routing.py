@@ -1288,8 +1288,18 @@ def test_a_verdict_naming_a_retry_target_still_satisfies_its_schema():
     assert schema_validator.validate(incomplete, schema) != []
 
 
-def test_the_history_schema_can_describe_where_a_retry_went():
+def test_the_history_schema_can_describe_where_a_retry_went(target, harness_root):
+    """The fields that say where a retry went are taken from the entry the
+    coordinator wrote for one, so the schema is held to what a run records
+    rather than to a list of names typed here."""
+    runner = Runner(target, [failing(CATEGORIES[0]), PASS])
+    assert story_coordinator.run_story(
+        STORY_ID, harness_root, target, runner) == 0
+    entry = routed_retries(target)[0]
+    fields = [key for key in entry if key.startswith("retry_")]
+    assert fields, entry
+
     properties = schema_of("execution-history")["items"]["properties"]
-    for field in ("retry_category", "retry_stage", "retry_decision", "retry_reason"):
+    for field in fields:
         assert field in properties, field
-        assert properties[field]["description"].strip()
+        assert properties[field]["description"].strip(), field

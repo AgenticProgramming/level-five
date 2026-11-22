@@ -404,13 +404,33 @@ def minimal_instance(schema: dict) -> dict:
             for name in schema["required"]}
 
 
-@pytest.mark.parametrize("stem", SCHEMA_STEMS)
-def test_each_record_declares_the_scope_as_an_array_of_strings(stem):
-    schema = schema_validator.load_schema(stem)
-    declaration = schema["properties"][SCOPE]
+def the_record_written_for(key: str, scope: tuple[str, ...]) -> dict:
+    """The record the coordinator writes for the check a declaration key names:
+    the revert check embeds the clean-clone result in a record of its own, and
+    the declared suite run and the clean-clone check write that result as it
+    is."""
+    result = RESULT(**MINIMAL, scope=scope)
+    if key == "revert_check":
+        return story_coordinator.RevertCheckResult(
+            result=result, paths=("some/path",), permitted=True).as_record()
+    return result.as_record()
 
-    assert declaration["type"] == "array"
-    assert declaration["items"]["type"] == "string"
+
+@pytest.mark.parametrize("key", sorted(RECORD_SCHEMAS))
+def test_each_record_declares_the_scope_as_an_array_of_strings(key):
+    """The record the coordinator writes, carrying a selection, validates
+    against the schema describing it; the same record with its scope, or one
+    of its items, replaced by a value of another type is refused. So the
+    schema admits the scope the coordinator writes and holds it to that
+    shape, whatever words it uses to declare it."""
+    schema = schema_validator.load_schema(RECORD_SCHEMAS[key])
+    record = the_record_written_for(key, ("tests/test_x.py::test_y",))
+
+    assert schema_validator.validate(record, schema) == []
+    for wrong in ({**record, SCOPE: "tests/test_x.py::test_y"},
+                  {**record, SCOPE: [7]}):
+        problems = schema_validator.validate(wrong, schema)
+        assert any(SCOPE in problem for problem in problems), (wrong, problems)
 
 
 @pytest.mark.parametrize("stem", SCHEMA_STEMS)

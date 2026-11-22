@@ -3484,12 +3484,11 @@ def test_the_baseline_template_stated_none_of_what_this_story_added():
 
 
 def test_the_story_schema_declares_gaps_left_as_a_list_of_strings_outside_the_required_list():
-    """The declaration, and what it means for an artifact. gaps_left is a
-    top-level array whose items are strings and is not in the required list;
-    so the sample story every coordinator test runs against, which carries no
-    gaps_left, validates, and so does the same story carrying a list of
-    strings, while one carrying something other than a list, or a list
-    holding something other than strings, is refused naming the field.
+    """What the declaration means for an artifact. gaps_left is not in the
+    required list, so the sample story every coordinator test runs against,
+    which carries no gaps_left, validates; the same story carrying a list of
+    strings validates too, while one carrying something other than a list, or
+    a list holding something other than strings, is refused naming the field.
 
     The control that "validates without it" is the validator deciding rather
     than a validator that has stopped refusing anything is beside it: the same
@@ -3497,9 +3496,7 @@ def test_the_story_schema_declares_gaps_left_as_a_list_of_strings_outside_the_re
     schema-directed parser's to read as one type: an artifact's gaps_left
     parses as the list of strings it was written as."""
     schema = schema_validator.load_schema("story")
-    field = schema["properties"][GAPS_LEFT]
-    assert field["type"] == "array"
-    assert field["items"] == {"type": "string"}
+    assert GAPS_LEFT in schema["properties"], GAPS_LEFT
     assert GAPS_LEFT not in schema["required"]
 
     parsed = story_parser.parse(conftest.STORY, schema)
@@ -3878,17 +3875,20 @@ def test_the_baseline_template_carried_neither_the_filing_instruction_nor_the_na
 # The backstop's rule, applied to what l5-plan renders
 #
 # The backstop is a prompt rule read off facts the assembler injects, so the
-# only way to hold that it decides correctly for the shipped workflows is to
-# render each through the function l5-plan renders them with and apply the
-# rule mechanically to the rendered lines. Nothing here spells a stage name,
-# a prefix or a sense: the rendered lines are read back into facts through
-# the wording `StageRestriction.wording` composes, the tests directory is
-# read off the rendering's own `tests_dir` — the line the planner is told it
-# by since story-174 — and the rule below is the backstop's own question. A
-# rendering for another target's
-# configuration loads the shipped definition against that configuration, so
-# it is the rendering that target gets and not this repository's declarations
-# beside another directory.
+# only way to hold that it decides correctly is to render a definition through
+# the function l5-plan renders with and apply the rule mechanically to the
+# rendered lines. Nothing here spells a stage name, a prefix or a sense: the
+# rendered lines are read back into facts through the wording
+# `StageRestriction.wording` composes, the tests directory is read off the
+# rendering's own `tests_dir` — the line the planner is told it by since
+# story-174 — and the rule below is the backstop's own question. The
+# definitions it is asked about are ones this module builds, one confining a
+# stage to the tests directory and one not, written where a definition is
+# loaded from by name, so which the rule admits is the module's own input and
+# not an outcome typed for a shipped definition. A rendering for another
+# target's configuration loads the definition against that configuration, so
+# it is the rendering that target gets and not the declarations resolved for
+# this repository beside another directory.
 # --------------------------------------------------------------------------
 
 
@@ -3904,23 +3904,26 @@ def sense_phrase(sense: str) -> str:
     return StageRestriction(stage="", prefix="", sense=sense, prefixes=()).wording.strip()
 
 
-def rendered_facts(workflow: str | dict, config: dict | None = None) -> dict:
+def rendered_facts(workflow: str | dict, config: dict | None = None,
+                   root: Path = REPO_ROOT) -> dict:
     """What l5-plan hands the planner about a workflow, rendered the same way:
     `context_assembler.workflow_context` against the shipped rules, with the
     target's own facts merged over it through `config_context` — since
     story-174 the planner is told the tests directory as `tests_dir` rather
     than left to recognise it from a restriction's prefix.
 
-    A shipped definition is passed by name and loaded here, through
+    A definition written under a harness root — this repository's unless the
+    caller names its own — is passed by name and loaded here, through
     `harness_config.load_workflow` against the same configuration the facts
     are rendered from, so its `{{tests_dir}}` declarations resolve to what
     that configuration names — the rendering a target with that
-    configuration actually gets, not this repository's declarations beside
-    another target's directory. A definition built in a test is passed as
-    the dict it was built as; its prefixes are literals and resolve against
-    nothing. The configuration defaults to this repository's."""
+    configuration actually gets, not declarations resolved for this
+    repository beside another target's directory. A definition built in a
+    test may instead be passed as the dict it was built as; its prefixes are
+    then literals and resolve against nothing. The configuration defaults to
+    this repository's."""
     config = conftest.repository_config() if config is None else config
-    definition = (harness_config.load_workflow(REPO_ROOT, workflow, config)
+    definition = (harness_config.load_workflow(root, workflow, config)
                   if isinstance(workflow, str) else workflow)
     rendered = context_assembler.workflow_context(
         definition, harness_config.load_rules(REPO_ROOT))
@@ -3983,7 +3986,7 @@ def backstop_refuses(rendered: dict) -> bool:
 
 
 def configured_tests_dir() -> str:
-    """The value the shipped declarations' `{{tests_dir}}` resolves to, from
+    """The value a declaration's `{{tests_dir}}` resolves to, from
     this repository's own configuration, as tests/test_refactor_workflow.py
     reads it."""
     return conftest.repository_config()["tests_dir"]
@@ -3993,24 +3996,71 @@ def shipped(name: str) -> dict:
     return conftest.shipped_workflow(REPO_ROOT, name)
 
 
-def test_the_backstop_refuses_the_refactor_workflow_and_admits_the_story_workflow():
-    """The assertion the brief named as missing: the refusal for the refactor
-    workflow and the interview for story-workflow, held by applying the rule
-    to what l5-plan renders rather than by the wording of either statement.
-    Both of the rule's inputs — the restrictions and the tests directory —
-    are read off the same rendering, so this is decided from what the planner
-    sees and nothing read off the configuration beside it."""
-    assert backstop_refuses(rendered_facts("refactor-workflow"))
-    assert not backstop_refuses(rendered_facts("story-workflow"))
+#: The two definitions the backstop is asked about below, by the name each is
+#: written and loaded under: the first confines a stage to the tests
+#: directory, the second does not. Both are built by `backstop_root`.
+CONFINING_DEFINITION = "confines-a-stage-to-the-tests-directory"
+UNCONFINED_DEFINITION = "confines-no-stage-to-the-tests-directory"
+
+#: How a built declaration names the configured tests directory, so it
+#: resolves against whatever configuration it is loaded for, as a shipped
+#: definition's declarations do.
+TESTS_DIR_REFERENCE = "{{tests_dir}}"
+
+#: A directory both built definitions confine a stage to, so each carries a
+#: restriction whatever tests directory it is rendered for, or none.
+ELSEWHERE_PREFIX = "docs/zzz-elsewhere/"
 
 
-def test_the_rendering_names_the_tests_directory_the_declarations_resolved_against():
+@pytest.fixture
+def backstop_root(tmp_path: Path) -> Path:
+    """A harness root holding the two definitions named above, written where
+    `harness_config.load_workflow` finds a definition by name, so each is
+    loaded through `rendered_facts` the way a shipped definition is and its
+    tests-directory references resolve against the configuration it is
+    rendered for. Both restrict creation under the tests directory and
+    confine a stage elsewhere; the first also confines a stage to the tests
+    directory, where the second leaves that stage free."""
+    for name, middle in (
+            (CONFINING_DEFINITION,
+             conftest.workflow_stage(may_only_change=[TESTS_DIR_REFERENCE])),
+            (UNCONFINED_DEFINITION, conftest.workflow_stage())):
+        conftest.materialize_workflow(conftest.build_workflow(
+            conftest.workflow_stage(may_not_create=[TESTS_DIR_REFERENCE]),
+            middle,
+            conftest.workflow_stage(may_only_change=[ELSEWHERE_PREFIX]),
+            name=name), tmp_path)
+    return tmp_path
+
+
+def confinements_to_the_tests_directory(rendered: dict) -> list[str]:
+    """The stages a rendering confines to the tests directory it names."""
+    return [stage for stage, sense, prefix in restriction_facts(rendered)
+            if sense == CONFINEMENT and prefix == rendered["tests_dir"]]
+
+
+def test_the_backstop_refuses_the_refactor_workflow_and_admits_the_story_workflow(
+        backstop_root: Path):
+    """The assertion the brief named as missing: the refusal for a definition
+    confining no stage to the tests directory and the interview for one that
+    does, held by applying the rule to what l5-plan renders rather than by the
+    wording of either statement. Both of the rule's inputs — the restrictions
+    and the tests directory — are read off the same rendering, so this is
+    decided from what the planner sees and nothing read off the configuration
+    beside it."""
+    assert backstop_refuses(rendered_facts(UNCONFINED_DEFINITION, root=backstop_root))
+    assert not backstop_refuses(
+        rendered_facts(CONFINING_DEFINITION, root=backstop_root))
+
+
+def test_the_rendering_names_the_tests_directory_the_declarations_resolved_against(
+        backstop_root: Path):
     """Control for the comparison inside the rule: the `tests_dir` the
     rendering carries is this repository's configured one, and it is the
-    prefix the story workflow's confinement resolved to — so an equality
+    prefix the built definition's confinement resolved to — so an equality
     between the two is a directory named twice from one configuration, not
     a value that could not have differed."""
-    rendered = rendered_facts("story-workflow")
+    rendered = rendered_facts(CONFINING_DEFINITION, root=backstop_root)
     assert rendered["tests_dir"] == configured_tests_dir()
     assert rendered["tests_dir"] in {
         prefix for _, sense, prefix in restriction_facts(rendered)
@@ -4018,62 +4068,70 @@ def test_the_rendering_names_the_tests_directory_the_declarations_resolved_again
     # And both move together: rendered for a target configuring another
     # directory, the declarations resolve to that directory and the rendering
     # names it, so the confinement is still to what the rendering names.
-    elsewhere = rendered_facts("story-workflow", {"tests_dir": PROBE_TESTS_DIR})
+    elsewhere = rendered_facts(CONFINING_DEFINITION, {"tests_dir": PROBE_TESTS_DIR},
+                               root=backstop_root)
     assert elsewhere["tests_dir"] == PROBE_TESTS_DIR
     assert elsewhere["tests_dir"] != configured_tests_dir()
     assert {prefix for _, sense, prefix in restriction_facts(elsewhere)
-            if sense == CONFINEMENT} == {PROBE_TESTS_DIR}
+            if sense == CONFINEMENT} == {PROBE_TESTS_DIR, ELSEWHERE_PREFIX}
     assert configured_tests_dir() not in {
         prefix for _, _, prefix in restriction_facts(elsewhere)}
 
 
-def test_under_another_directory_the_shipped_workflows_are_decided_the_same_way():
+def test_under_another_directory_the_shipped_workflows_are_decided_the_same_way(
+        backstop_root: Path):
     """What a target declaring another tests directory gets: its rendering
-    of each shipped definition carries that directory both as `tests_dir`
-    and as the prefix the story workflow's confinement resolved to, so the
-    rule admits story-workflow and refuses refactor-workflow there exactly
-    as it does here. The directory is one nothing in this repository
-    configures, so an admission is the two resolving together and not this
-    repository's directory read twice."""
+    of each built definition carries that directory both as `tests_dir`
+    and as the prefix the confining definition's confinement resolved to, so
+    the rule admits the one and refuses the other there exactly as it does
+    here. The directory is one nothing in this repository configures, so an
+    admission is the two resolving together and not this repository's
+    directory read twice."""
     assert PROBE_TESTS_DIR != configured_tests_dir()
-    assert not backstop_refuses(
-        rendered_facts("story-workflow", {"tests_dir": PROBE_TESTS_DIR}))
-    assert backstop_refuses(
-        rendered_facts("refactor-workflow", {"tests_dir": PROBE_TESTS_DIR}))
+    assert not backstop_refuses(rendered_facts(
+        CONFINING_DEFINITION, {"tests_dir": PROBE_TESTS_DIR}, root=backstop_root))
+    assert backstop_refuses(rendered_facts(
+        UNCONFINED_DEFINITION, {"tests_dir": PROBE_TESTS_DIR}, root=backstop_root))
 
 
-def test_a_rendering_naming_no_tests_directory_is_refused_whatever_it_carries():
+def test_a_rendering_naming_no_tests_directory_is_refused_whatever_it_carries(
+        backstop_root: Path):
     """The absent case the template states: rendered for a target that
     declares no tests directory, `tests_dir` is None and the backstop refuses
-    — for the story workflow, which the rule admits when the directory is
-    named, and for the refactor workflow, whose restrictions the rule already
-    refuses. The configuration is this repository's less its `tests_dir`, so
-    the rendering still carries restrictions and the refusal is the absent
-    directory and not an empty rendering. The story-workflow half is the
-    control: the same definition is admitted a line above and refused here,
+    — for each shipped definition, for the built definition the rule admits
+    when the directory is named, and for the one whose restrictions the rule
+    already refuses. The configuration is this repository's less its
+    `tests_dir`, so the rendering still carries restrictions and the refusal
+    is the absent directory and not an empty rendering. The confining
+    definition is the control: it is admitted a line above and refused here,
     so the refusal is the absent directory and not the restrictions."""
-    for name in SHIPPED_DEFINITIONS:
-        absent = rendered_facts(name, configuration_without_a_tests_directory())
+    absent_config = configuration_without_a_tests_directory()
+    renderings = {name: rendered_facts(name, absent_config)
+                  for name in SHIPPED_DEFINITIONS}
+    renderings.update({
+        name: rendered_facts(name, absent_config, root=backstop_root)
+        for name in (CONFINING_DEFINITION, UNCONFINED_DEFINITION)})
+    for name, absent in renderings.items():
         assert absent["tests_dir"] is None, name
         assert absent["stage_path_restrictions"] is not None, name
         assert backstop_refuses(absent), name
-    assert not backstop_refuses(rendered_facts("story-workflow"))
+    assert not backstop_refuses(
+        rendered_facts(CONFINING_DEFINITION, root=backstop_root))
 
 
-def test_the_distinguishing_fact_is_a_confinement_to_the_tests_directory():
+def test_the_distinguishing_fact_is_a_confinement_to_the_tests_directory(
+        backstop_root: Path):
     """What the rule read: story-workflow's rendering carries a confinement
-    to the tests directory the rendering names, and the refactor workflow's
-    carries restrictions — it is not empty — and no such confinement among
-    them."""
-    confinements_to_tests = {}
-    for name in SHIPPED_DEFINITIONS:
-        rendered = rendered_facts(name)
-        confinements_to_tests[name] = [
-            stage for stage, sense, prefix in restriction_facts(rendered)
-            if sense == CONFINEMENT and prefix == rendered["tests_dir"]]
-    assert len(confinements_to_tests["story-workflow"]) == 1
-    assert confinements_to_tests["refactor-workflow"] == []
-    assert restriction_facts(rendered_facts("refactor-workflow")) != []
+    to the tests directory the rendering names; a definition restricting
+    creation under that directory carries restrictions — it is not empty —
+    and no such confinement among them; and the same reading finds the
+    confinement in the built definition that declares one."""
+    assert confinements_to_the_tests_directory(rendered_facts("story-workflow"))
+    unconfined = rendered_facts(UNCONFINED_DEFINITION, root=backstop_root)
+    assert confinements_to_the_tests_directory(unconfined) == []
+    assert restriction_facts(unconfined) != []
+    assert confinements_to_the_tests_directory(
+        rendered_facts(CONFINING_DEFINITION, root=backstop_root))
 
 
 def built_without_a_validation_stage() -> dict:

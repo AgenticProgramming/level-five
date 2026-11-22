@@ -698,8 +698,8 @@ def test_the_escalations_own_evidence_is_committed_with_the_work(
         return git(working_tree(target),"show", f"HEAD:{run_relative}/{name}",
                    check=False).stdout
 
-    assert committed("changed-files.json") \
-        == (run_dir / "changed-files.json").read_text()           # the control
+    assert committed(conftest.CHANGED_FILES) \
+        == (run_dir / conftest.CHANGED_FILES).read_text()         # the control
     for evidence in ("state.json", "events.log", "execution-history.json",
                      "escalation-summary.md"):
         assert committed(evidence) == (run_dir / evidence).read_text(), evidence
@@ -842,7 +842,7 @@ def test_the_escalation_body_names_the_reason_and_the_way_back(
 ):
     escalate(target, harness_root)
     reason = json.loads(
-        (run_dir_of(target) / "verification-result.json").read_text())["status"]
+        (run_dir_of(target) / conftest.VERIFICATION_RESULT).read_text())["status"]
     summary = (run_dir_of(target) / "escalation-summary.md").read_text()
     recorded = summary.split("## Reason", 1)[1].split("##", 1)[0].strip()
     body = body_of(target)
@@ -1252,8 +1252,9 @@ def test_the_interrupted_attempt_is_archived_before_the_resumed_stage_runs(
     escalate(target, harness_root)
     run_dir = run_dir_of(target)
     assert not (run_dir / "attempts").exists()
-    escalated_verdict = (run_dir / "verification-result.json").read_text()
-    escalated_prompt = (run_dir / "prompt-verifier-attempt-1.md").read_text()
+    verifier_prompt = story_coordinator.prompt_file(VERIFYING, 1)
+    escalated_verdict = (run_dir / conftest.VERIFICATION_RESULT).read_text()
+    escalated_prompt = (run_dir / verifier_prompt).read_text()
 
     change_the_code(target)
     ready_to_resume(target)
@@ -1265,12 +1266,13 @@ def test_the_interrupted_attempt_is_archived_before_the_resumed_stage_runs(
     assert archives_at_entry == ["attempt-1"]
 
     archived = archived_attempt(run_dir, 1)
-    assert (archived / "verification-result.json").read_text() == escalated_verdict
-    assert (archived / "prompt-verifier-attempt-1.md").read_text() == escalated_prompt
+    assert (archived / conftest.VERIFICATION_RESULT).read_text() \
+        == escalated_verdict
+    assert (archived / verifier_prompt).read_text() == escalated_prompt
     # The stage artifacts the workflow declares are archived too, so the
     # archive is the attempt rather than the prompts alone.
-    assert (archived / "changed-files.json").is_file()
-    assert (archived / "test-results.json").is_file()
+    assert (archived / conftest.CHANGED_FILES).is_file()
+    assert (archived / conftest.TEST_RESULTS).is_file()
 
 
 def test_the_archive_carries_every_stage_artifact_the_workflow_declares():
@@ -1296,7 +1298,7 @@ def test_a_resume_whose_archive_directory_exists_refuses_naming_it(
     change_the_code(target)
     occupied = story_coordinator.attempt_dir(run_dir_of(target), 1)
     occupied.mkdir(parents=True)
-    write(occupied / "verification-result.json", "hand-written evidence\n")
+    write(occupied / conftest.VERIFICATION_RESULT, "hand-written evidence\n")
     # Committed, so the refusal below can only be the archive directory's:
     # a dirty tree would refuse first, for story-021's reason instead of this
     # one, and the message assertion would be checking the wrong refusal.
@@ -1310,7 +1312,7 @@ def test_a_resume_whose_archive_directory_exists_refuses_naming_it(
     assert code == 1
     assert blocked.calls == []
     assert str(occupied) in message
-    assert (occupied / "verification-result.json").read_text() \
+    assert (occupied / conftest.VERIFICATION_RESULT).read_text() \
         == "hand-written evidence\n"
     assert state_of(target)["status"] == "escalated"
 

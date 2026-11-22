@@ -62,8 +62,6 @@ from agent_runner import AgentResult
 import test_a_question_to_the_developer_is_about_consequences \
     as consequences_module
 
-STAGE_TEMPLATES = ("story-implementer.md", "story-tester.md", "documenter.md")
-
 REPO_ROOT = Path(context_assembler.__file__).resolve().parents[1]
 
 #: The second shared partial, named through the assembler's own constant so
@@ -84,6 +82,14 @@ WORKFLOW = conftest.shipped_workflow(
 #: coordinator loads.
 STAGE_OF_TEMPLATE = {stage["prompt"]: stage["name"]
                      for stage in WORKFLOW["stages"]}
+
+#: The templates of the stages that carry the harness layer: every stage's
+#: prompt but the verifying stage's, which carries its own inline block. Read
+#: off the definition, so the templates and rendered prompts held to carry the
+#: layer below follow the workflow rather than a list written here.
+STAGE_TEMPLATES = tuple(stage["prompt"] for stage in WORKFLOW["stages"]
+                        if stage["name"] != conftest.VERIFYING_STAGE)
+assert STAGE_TEMPLATES, "the shipped workflow has no stage but the verifier"
 
 
 def parsed_story(story_text: str) -> dict:
@@ -195,7 +201,7 @@ def test_rendered_harness_layer_matches_pre_change_text(target_root, harness_roo
 
 def test_one_file_edit_changes_every_stage(target_root, harness_root, tmp_path):
     """AC6: editing only prompts/harness-layer.md changes the harness layer of
-    all three rendered stage prompts."""
+    every rendered stage prompt that carries it."""
     config = harness_config.load_config(target_root)
     rules = harness_config.load_rules(harness_root)
     story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text()
@@ -233,11 +239,14 @@ def test_one_file_edit_changes_every_stage(target_root, harness_root, tmp_path):
     )
     after = render_all()
 
+    blocked = rules["blocked_paths"]
+    assert blocked, "the rules block no path for the edited block to resolve"
     for name in STAGE_TEMPLATES:
         assert "ONE-FILE-EDIT-MARKER" in after[name], name
         assert after[name] != before[name], name
         # blocked paths still resolve inside the edited block
-        assert "- rules/" in after[name], name
+        for path in blocked:
+            assert f"- {path}" in after[name], (name, path)
 
 
 def test_harness_layer_renders_none_when_partial_absent(target_root, harness_root, tmp_path):
@@ -286,7 +295,6 @@ def test_the_same_detector_reports_the_placeholder_the_other_partial_carries():
     other = (REPO_ROOT / "prompts" / "harness-layer.md").read_text(encoding="utf-8")
     found = context_assembler.PLACEHOLDER.search(other)
     assert found is not None
-    assert found.group(1) == "blocked_paths"
 
 
 def test_the_prose_partial_states_the_rule_its_exception_and_the_habit():

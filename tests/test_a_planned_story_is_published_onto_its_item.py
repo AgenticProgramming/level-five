@@ -88,7 +88,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     SYNC_JOB,
     TEMPLATES,
     asked,
-    A_COLUMN_A_HUMAN_MOVED_IT_TO,
+    IN_PROGRESS_OPTION_CONSTANT,
     PROJECT_CONSTANT,
     STATUS_FIELD_CONSTANT,
     TEMPLATE_CONSTANTS,
@@ -98,6 +98,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     bodies,
     branch_source,
     differences_that_are_not_constant_values,
+    gh_column_key,
     in_a_case_the_board_does_not_use,
     sync_constants,
     file_through_the_reference_sync,
@@ -110,6 +111,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     sources_importing,
     sources_reading,
     stub_tracker,
+    this_targets,
 )
 from test_plan_commit import (  # noqa: F401 - shared idioms
     Planning,
@@ -1715,6 +1717,21 @@ def move_through_the_reference_script(
              KEY_VARIABLE: key})
 
 
+def the_in_progress_option(script: Path) -> str:
+    """The column a copy moves an item to for the in-progress token, as that
+    copy declares it — read off the copy being driven rather than written
+    here, so the move is held to where that copy says it goes."""
+    return this_targets(IN_PROGRESS_OPTION_CONSTANT,
+                        sync_constants(script.read_text(encoding="utf-8")))
+
+
+def moved_to(ledger: Path, column: str) -> list[dict]:
+    """Every item the board reports in `column` of this target's Status field,
+    keyed the way gh keys that field's column."""
+    return [one for one in board_items(ledger)
+            if one.get(gh_column_key(THIS_TARGETS_STATUS_FIELD)) == column]
+
+
 @needs_jq
 def test_the_item_branch_resolves_a_field_name_the_board_spells_differently(
         tmp_path):
@@ -1742,7 +1759,8 @@ def test_the_item_branch_resolves_a_field_name_the_board_spells_differently(
         status=item_update.IN_PROGRESS, extra=named)
 
     assert result.returncode == 0, result.stderr
-    assert board_items(ledger)[0]["status"] == A_COLUMN_A_HUMAN_MOVED_IT_TO
+    assert board_items(ledger)[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
+        the_in_progress_option(TEMPLATE_ITEM)
 
 
 @needs_jq
@@ -1754,7 +1772,9 @@ def test_that_same_move_fails_where_the_field_name_is_matched_verbatim(
     comparison rather than a file that has since been deleted: the shared rule
     is replaced by an equality against the board's own name, which is what the
     item script carried, and the same drive must then report a field the
-    project does not have and move nothing.
+    project does not have and move nothing. That "nothing moved" is itself
+    controlled: the shipped copy driven the same way afterwards moves the item,
+    and the same read reports it.
     """
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
@@ -1774,9 +1794,15 @@ def test_that_same_move_fails_where_the_field_name_is_matched_verbatim(
     assert result.returncode != 0
     assert "no field named" in result.stderr
     # Nothing was moved: the board reports the column the passing case above
-    # reaches for no item at all.
-    assert [one for one in board_items(ledger)
-            if one.get("status") == A_COLUMN_A_HUMAN_MOVED_IT_TO] == []
+    # reaches — the one the driven copy declares — for no item at all.
+    column = the_in_progress_option(verbatim)
+    assert moved_to(ledger, column) == []
+
+    shipped = move_through_the_reference_script(
+        tmp_path, environment, key=item, story_id=STORY,
+        status=item_update.IN_PROGRESS, extra=named)
+    assert shipped.returncode == 0, shipped.stderr
+    assert len(moved_to(ledger, column)) == 1, board_items(ledger)
 
 
 def test_this_repositorys_installed_copy_names_a_project_for_the_item_branch():

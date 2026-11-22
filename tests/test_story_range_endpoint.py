@@ -80,11 +80,19 @@ def test_changing_the_subjects_shape_moves_the_writer_and_the_reader_together(
     round-trips: the reader recognises what that coordinator writes, and stops
     recognising what today's writes. Two spellings of the shape could not do
     both.
+
+    The anchor is the template's own text after its marker, spelled as its
+    f-string source spells it, so rewording the template leaves the anchor on
+    the line the mutation changes.
     """
+    template = story_coordinator.ESCALATION_SUBJECT_TEMPLATE
+    marker = story_coordinator.ESCALATION_COMMIT_MARKER
+    assert template.startswith(marker), (
+        "ESCALATION_SUBJECT_TEMPLATE no longer opens with ESCALATION_COMMIT_MARKER")
+    anchor = template.removeprefix(marker).replace("{", "{{").replace("}", "}}")
     mutant = load_mutant(
         REPO_ROOT / COORDINATOR_REL,
-        [("{story_id}} stopped at {{stage}}",
-          "{story_id}} halted within {{stage}}")],
+        [(anchor, anchor.replace("{{story_id}}", "{{story_id}} halted,", 1))],
         name="restyled_escalation_subject", tmp_path=tmp_path)
 
     restyled = mutant.escalation_commit_subject(CONSTRUCTED_STORY_ID, "verifier")

@@ -1,0 +1,3 @@
+{"story_id": "story-257", "timestamp": "2026-11-22 02:54:11", "stage": "verifier", "retry_decision": "retry", "retry_category": "validation", "retry_stage": "tester"}
+{"story_id": "story-257", "timestamp": "2026-11-22 05:13:40", "stage": "verifier", "retry_decision": "retry", "retry_category": "validation", "retry_stage": "tester"}
+{"story_id": "story-257", "timestamp": "2026-11-22 09:16:12", "stage": "documenter", "retry_stage": "documenter"}

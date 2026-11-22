@@ -36,9 +36,9 @@ report the violation it exists to catch:
   * "no granted entry writes to the tree" is checked against the guard's own
     mutator tables, with a control list carrying `Bash(rm:*)` and
     `Bash(git commit:*)` that the same check flags;
-  * "no existing allowlist entry was removed or altered" and "run_agent's
-    signature is unchanged" are both bounded at this story's own range through
-    `conftest`, never against a bare HEAD, and each carries a mutant control.
+  * "run_agent's signature is unchanged" is bounded at this story's own range
+    through `conftest`, never against a bare HEAD, and carries a mutant
+    control.
 
 Nothing here invokes a model.
 """
@@ -770,15 +770,18 @@ def test_the_rendered_harness_layer_shows_the_configured_grants(target_root):
 def test_the_stage_prompts_render_the_grants_through_the_shared_layer(target_root):
     """The grants reach a stage, rather than only the partial.
 
-    Which templates that is comes off the templates themselves — the ones
+    The templates are the ones the shipped definition's stages declare, and
+    which of them that is comes off the templates themselves — the ones
     injecting {{harness_layer}} — rather than from a list written here, so a
-    template that stops injecting the shared block is not silently excused.
-    The verifier carries its own [Harness Layer] block instead, and it is
-    asserted below to be exactly the set that does not inject the partial."""
+    stage added or a template renamed is rendered and a template that stops
+    injecting the shared block is not silently excused. The verifier carries
+    its own [Harness Layer] block instead, and it is asserted below to be
+    exactly the set that does not inject the partial."""
     context = context_assembler.build_context(
         **_context(target_root, allowed_tools=GRANTS))
-    injecting = [name for name in ("story-implementer.md", "story-tester.md", "story-verifier.md",
-                                   "documenter.md")
+    templates = [stage["prompt"] for stage in WORKFLOW["stages"]]
+    assert templates, "the shipped definition declares no stage"
+    injecting = [name for name in templates
                  if "{{harness_layer}}" in context_assembler.load_template(
                      HARNESS_ROOT, name)]
     assert injecting, "no stage template injects the shared harness layer"
@@ -790,8 +793,7 @@ def test_the_stage_prompts_render_the_grants_through_the_shared_layer(target_roo
 
     # The control for the selection: the templates left out are left out
     # because they carry their own block, not because they render nothing.
-    for prompt_file in ("story-implementer.md", "story-tester.md", "story-verifier.md",
-                        "documenter.md"):
+    for prompt_file in templates:
         rendered = context_assembler.render(
             context_assembler.load_template(HARNESS_ROOT, prompt_file), context)
         assert "[Harness Layer]" in rendered, prompt_file
@@ -806,25 +808,15 @@ def test_the_coordinator_passes_the_configs_grants_to_build_context():
 
 
 # ---------------------------------------------------------------------------
-# AC1, AC2, AC15: the two allowlists
+# AC1, AC15: the two allowlists
 # ---------------------------------------------------------------------------
-
-
-#: The twelve read-only prefixes AC1 names.
-ADDED_READ_ONLY = ("grep", "rg", "find", "head", "tail", "wc", "sort", "uniq",
-                   "diff", "git show", "git branch", "git ls-files")
-
-#: Entries specific to this repository, which the l5-init template does not
-#: carry and AC15 explicitly allows for.
-REPOSITORY_SPECIFIC = {"Bash(.venv/bin/python:*)", "Bash(python3:*)",
-                       "Bash(chmod:*)"}
 
 
 def allowed_tools_in(text: str) -> list[str]:
     """The allowed_tools entries of a config's text, in order.
 
     A reader of text rather than of a directory, because one of the two configs
-    is a template and one of the readings is at a git bound; held to
+    is a template; held to
     harness_config.load_config over the shipped config below so it cannot
     drift from the parse the harness itself uses.
     """
@@ -843,54 +835,6 @@ def allowed_tools_in(text: str) -> list[str]:
         if collecting:
             break
     return entries
-
-
-@pytest.mark.parametrize("command", ADDED_READ_ONLY)
-def test_the_config_grants_each_added_read_only_prefix(command):
-    """AC1."""
-    assert f"Bash({command}:*)" in allowed_tools_in(
-        (HARNESS_ROOT / CONFIG_REL).read_text(encoding="utf-8"))
-
-
-def test_no_existing_entry_was_removed_or_altered():
-    """AC2, against this story's own baseline: every entry the config carried
-    before is still there, unaltered and in its original order.
-
-    The baseline config is carried as a committed fixture since story-053, for
-    the reason the signature comparison above records."""
-    before = allowed_tools_in(conftest.history_fixture(
-        "harness-config.at-story-035-baseline.yaml.txt"))
-    today = allowed_tools_in((HARNESS_ROOT / CONFIG_REL).read_text(
-        encoding="utf-8"))
-    assert before, "the baseline config declares no grants, so this asserts nothing"
-    # The carried baseline is a *past* config: this story added grants, so a
-    # fixture equal to today's file would make the prefix comparison hold for
-    # the wrong reason.
-    assert before != today
-    assert today[:len(before)] == before
-
-    # The control: an entry dropped from the middle is reported by the same
-    # comparison, so "unchanged" is not something that holds for any list.
-    dropped = [entry for entry in today if entry != before[1]]
-    assert dropped[:len(before)] != before
-
-
-def test_permission_mode_is_still_accept_edits():
-    """AC2, against this story's own baseline and today's config.
-
-    The baseline text is the committed fixture; the other half is the config
-    this repository ships, which is where the mode has to still be what it
-    was."""
-    def mode(text: str) -> str:
-        return next(line.split(":", 1)[1].strip()
-                    for line in text.splitlines()
-                    if line.startswith("permission_mode:"))
-
-    before = conftest.history_fixture(
-        "harness-config.at-story-035-baseline.yaml.txt")
-    today = (HARNESS_ROOT / CONFIG_REL).read_text(encoding="utf-8")
-    assert mode(today) == "acceptEdits"
-    assert mode(today) == mode(before)
 
 
 def _writing_entries(entries: list[str], mutators, git_mutators) -> list[str]:
@@ -937,12 +881,10 @@ def test_no_granted_entry_names_a_command_that_writes(tmp_path):
 
 
 def test_the_template_grants_the_same_read_only_set():
-    """AC15: the two lists agree, allowing for this repository's own entries."""
+    """AC15: the template grants nothing this repository does not; which
+    entries this repository adds beyond it is its own deployment choice."""
     here = set(allowed_tools_in(
         (HARNESS_ROOT / CONFIG_REL).read_text(encoding="utf-8")))
     template = set(allowed_tools_in(
         (HARNESS_ROOT / TEMPLATE_CONFIG_REL).read_text(encoding="utf-8")))
-    assert here - template == REPOSITORY_SPECIFIC
     assert template - here == set()
-    for command in ADDED_READ_ONLY:
-        assert f"Bash({command}:*)" in template

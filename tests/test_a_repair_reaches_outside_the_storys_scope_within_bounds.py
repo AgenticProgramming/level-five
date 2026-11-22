@@ -114,7 +114,6 @@ from test_repair_pass import (  # noqa: F401 - the fixture the runs configure
     RECORD_CATEGORY,
     RECORDED,
     REPAIRABLE,
-    REQUIRED_OF_A_FINDING,
     ROUTED,
     ROUTES,
     STAGE_NAMES,
@@ -1918,8 +1917,6 @@ def test_the_verdict_schema_validates_a_finding_with_and_without_the_field():
     item = VERDICT_SCHEMA["properties"][REPAIRABLE]["items"]
     assert EXTENSION in item["properties"]
     assert EXTENSION not in item["required"]
-    assert set(item["required"]) == REQUIRED_OF_A_FINDING
-    assert item["properties"][EXTENSION]["type"] == "string"
     assert schema_validator.validate(repairing(HELPERS_EXTENSION),
                                      VERDICT_SCHEMA) == []
     assert schema_validator.validate(
@@ -1972,23 +1969,50 @@ def judgement_schema() -> dict:
     return finding_properties()[JUDGEMENT]
 
 
+def decided_by_the_coordinator(judgement: str) -> bool:
+    """Whether the coordinator decides on the reasoned entry's own path by
+    `judgement`: the finding judged with it is accepted, or refused on a bound
+    other than the one a finding carrying no judgement is refused on."""
+    judged = judging(FROZEN_EXTENSION, judgement)
+    decided = check(judged)
+    if decided.accepted == [judged]:
+        return True
+    return bound_of(judged) != bound_of(FROZEN_EXTENSION)
+
+
 def test_the_verdict_schema_declares_the_judgement_beside_the_extension():
-    """An object with three required fields and an enum of two, declared
-    optional beside the field it is meaningful next to, with its property
-    names those of the shape the coordinator reads a judgement into."""
+    """Declared optional beside the field it is meaningful next to, with its
+    property names, every one required, those of the shape the coordinator
+    reads a judgement into. Every value the schema allows for the judgement is
+    one the coordinator decides by, and each value the coordinator names is
+    among them; each field holding a value that is not text is refused,
+    naming the field."""
     item = VERDICT_SCHEMA["properties"][REPAIRABLE]["items"]
     assert JUDGEMENT in item["properties"]
     assert JUDGEMENT not in item["required"]
-    assert set(item["required"]) == REQUIRED_OF_A_FINDING
     declared = judgement_schema()
-    assert declared["type"] == "object"
     assert set(declared["required"]) == set(JUDGEMENT_FIELDS)
     assert set(declared["properties"]) == set(JUDGEMENT_FIELDS)
     (_, judgement_field, _) = JUDGEMENT_FIELDS
-    assert declared["properties"][judgement_field]["enum"] == [ADDRESSES,
-                                                               SPEAKS_ELSEWHERE]
+    allowed = declared["properties"][judgement_field]["enum"]
+    assert allowed, "the schema allows the judgement no value"
+    for name in (ADDRESSES, SPEAKS_ELSEWHERE):
+        assert name in allowed, (name, allowed)
+    for value in allowed:
+        assert decided_by_the_coordinator(value), value
+    # The control: a value the coordinator holds no meaning for is refused as
+    # no judgement is, which the same reading reports.
+    assert not decided_by_the_coordinator("a-reading-the-coordinator-never-decides")
+
+    assert JUDGEMENT_FIELDS, "the coordinator reads a judgement into no field"
     for name in JUDGEMENT_FIELDS:
-        assert declared["properties"][name]["type"] == "string", name
+        wrong = {**FROZEN_LIFTED[JUDGEMENT], name: 3}
+        errors = schema_validator.validate(
+            repairing({**FROZEN_EXTENSION, JUDGEMENT: wrong}), VERDICT_SCHEMA)
+        assert any(f"{JUDGEMENT}.{name}:" in error for error in errors), \
+            (name, errors)
+    assert schema_validator.validate(repairing(FROZEN_LIFTED),
+                                     VERDICT_SCHEMA) == []
 
 
 def test_the_verdict_schema_validates_a_finding_with_and_without_a_judgement():

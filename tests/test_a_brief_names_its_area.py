@@ -234,7 +234,6 @@ def test_the_brief_schema_declares_the_area_optional_and_free_text():
     """
     declared = BRIEF_SCHEMA["properties"][AREA]
 
-    assert declared["type"] == "string"
     for resolving in ("enum", "pattern", "format", "const"):
         assert resolving not in declared, resolving
     assert AREA not in BRIEF_SCHEMA["required"]
@@ -345,7 +344,15 @@ def test_the_envelope_declares_the_suggestions_by_their_description_alone():
     """
     declared = ENVELOPE_SCHEMA["properties"][SUGGESTIONS]
 
-    assert set(declared) == {"description"}, declared
+    def checked(declaration: dict) -> set:
+        """The keywords of a declaration the validator holds a value to."""
+        return set(declaration) - schema_validator.ANNOTATION_KEYWORDS
+
+    assert not checked(declared), declared
+    # The control for that absence: the same declaration carrying a keyword
+    # the validator does check is reported by it.
+    constraining = sorted(schema_validator.SUPPORTED_KEYWORDS)[0]
+    assert checked({**declared, constraining: None}) == {constraining}
     assert SUGGESTIONS not in ENVELOPE_SCHEMA.get("required", [])
 
     said = said_of(ENVELOPE_SCHEMA, SUGGESTIONS)

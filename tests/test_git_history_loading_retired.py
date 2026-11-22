@@ -405,8 +405,12 @@ RESTATED = [
     pytest.param(
         "tests/test_story_027_validation.py",
         "test_a_first_run_of_a_story_whose_branch_does_not_exist_is_unaffected",
-        'COMPLETION_COMMIT_MARKER = "Implemented by the l5 harness story workflow."',
-        'COMPLETION_COMMIT_MARKER = "Made by something else entirely."',
+        # The test reads the marker from the coordinator, so rewording the
+        # marker is no violation. What it holds is that the completion commit
+        # closes on the marker, so the edit composes the message to close on
+        # text of its own instead.
+        "    body = COMPLETION_COMMIT_MARKER",
+        '    body = "Made by something else entirely."',
         id="027-first-run-commit-message"),
     pytest.param(
         "tests/test_story_027_validation.py",

@@ -22,6 +22,18 @@ def parsed_story(story_text: str) -> dict:
     return story_parser.parse(story_text, schema_validator.load_schema("story"))
 
 
+def blocked_path_lines(rules: dict) -> list[str]:
+    """The line each blocked path the loaded rules declare should render as.
+
+    Read from the rules the test loaded rather than typed, so a deployment
+    blocking other paths moves nothing here; at least one is required, or a
+    check over them would pass by checking nothing.
+    """
+    lines = [f"- {path}" for path in rules["blocked_paths"]]
+    assert lines, "the loaded execution rules declare no blocked_paths"
+    return lines
+
+
 def test_render_replaces_placeholders_and_defaults_to_none():
     template = "Story:\n{{story}}\n\nRetry state:\n{{retry_state}}\n"
     rendered = context_assembler.render(template, {"story": "the story", "retry_state": None})
@@ -57,7 +69,8 @@ def test_real_templates_render_without_leftover_placeholders(target_root, harnes
     implementer = context_assembler.render(
         context_assembler.load_template(harness_root, "story-implementer.md"), context
     )
-    assert "- rules/" in implementer          # blocked paths injected
+    for line in blocked_path_lines(rules):    # every blocked path injected
+        assert line in implementer.splitlines(), line
     assert "echo tests-ok" in implementer     # test command injected
     assert "Retry state:\nNone" in implementer
 
@@ -68,10 +81,10 @@ def test_both_changed_files_records_injected_separately(target_root, harness_roo
     story_text = (target_root / ".harness" / "stories" / "story-001.yaml").read_text()
     run_dir = target_root / ".harness" / "runs" / "story-001"
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "changed-files.json").write_text(
+    (run_dir / conftest.CHANGED_FILES).write_text(
         json.dumps({"modified": ["src/app.py"], "created": [], "deleted": []})
     )
-    (run_dir / "tester-changed-files.json").write_text(
+    (run_dir / conftest.TESTER_CHANGED_FILES).write_text(
         json.dumps({"modified": [], "created": ["tests/test_app.py"], "deleted": []})
     )
 
@@ -142,9 +155,11 @@ def test_harness_layer_is_single_source_of_truth(target_root, harness_root, tmp_
             for name in stages
         }
 
+    blocked = blocked_path_lines(rules)
     before = render_stages()
     for name, text in before.items():
-        assert "- rules/" in text, name            # blocked paths resolved inside the injected block
+        for line in blocked:                       # blocked paths resolved inside the injected block
+            assert line in text.splitlines(), (name, line)
         assert "{{harness_layer}}" not in text, name
         assert "{{blocked_paths}}" not in text, name
 
@@ -157,7 +172,8 @@ def test_harness_layer_is_single_source_of_truth(target_root, harness_root, tmp_
     for name in stages:
         assert "SENTINEL shared rule change" in after[name], name
         assert after[name] != before[name], name
-        assert "- rules/" in after[name], name     # blocked paths still resolve after the edit
+        for line in blocked:                       # blocked paths still resolve after the edit
+            assert line in after[name].splitlines(), (name, line)
 
 
 def _context(target_root, harness_root):

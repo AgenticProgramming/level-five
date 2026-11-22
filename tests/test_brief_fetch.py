@@ -831,10 +831,8 @@ def envelope_schema() -> dict:
 
 
 def test_the_envelope_is_registered_and_loads_under_the_name_the_module_uses():
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    assert ENVELOPE_SCHEMA in manifest["schemas"]
-    assert envelope_schema()["properties"]["brief"]["type"] == "object"
+    assert ENVELOPE_SCHEMA in schema_validator.shipped_schemas()
+    assert "brief" in envelope_schema()["properties"]
 
 
 def test_an_answer_with_a_brief_and_an_answer_with_none_both_satisfy_it():

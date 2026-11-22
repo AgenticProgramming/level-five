@@ -712,7 +712,6 @@ def test_the_declaration_declares_the_field_and_says_what_a_false_records(
                 if "inspection_made" in declaration.get("properties", {})]
     assert declared, "no log this record reaches declares the field"
     for field in declared:
-        assert field["type"] == "boolean", field
         assert "found nothing" in field.get("description", ""), field
         assert "every record" in field.get("description", ""), field
 

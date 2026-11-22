@@ -530,16 +530,17 @@ DECLINED_ENTRY = {SLUG: OWN_FINDING["slug"],
 
 
 def test_the_schema_declares_declined_findings_optional_with_slug_and_reason():
-    """Presence is the signal, like its siblings: not required, an array of
-    objects each requiring exactly slug and reason, both strings."""
+    """Presence is the signal, like its siblings: not required, and a list of
+    entries — one entry given where the list belongs is refused, naming the
+    field, while the same entry inside a list is accepted. What each entry
+    requires is what the refusals below show."""
     assert DECLINED in VERDICT_SCHEMA["properties"]
     assert DECLINED not in VERDICT_SCHEMA.get("required", [])
-    field = VERDICT_SCHEMA["properties"][DECLINED]
-    assert field["type"] == "array"
-    item = field["items"]
-    assert set(item["required"]) == {SLUG, REASON}
-    assert item["properties"][SLUG]["type"] == "string"
-    assert item["properties"][REASON]["type"] == "string"
+    unlisted = schema_validator.validate({**PASS, DECLINED: DECLINED_ENTRY},
+                                         VERDICT_SCHEMA)
+    assert any(DECLINED in error for error in unlisted), unlisted
+    assert schema_validator.validate(declining(DECLINED_ENTRY),
+                                     VERDICT_SCHEMA) == []
 
 
 def test_the_schemas_description_says_what_the_field_is_and_is_not():

@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pytest
 
+import harness_config
 import story_coordinator
 from agent_runner import AgentResult
 from conftest import first_retry_route
@@ -458,14 +459,23 @@ def read_state(run_dir: Path) -> dict:
     return json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
 
 
+#: The retry ceiling this module's runs execute under. It is the module's own,
+#: written into the harness each run is materialized in, rather than the
+#: ceiling the shipped rules declare: the escalated shape below is sized by it,
+#: so a change to the shipped ceiling moves nothing here.
+MAX_RETRIES = 3
+RULES = {**harness_config.load_rules(conftest.HARNESS_ROOT),
+         "max_retries": MAX_RETRIES}
+
 #: The three shapes a run can end in, each as the verdicts that produce it
 #: and the exit code the coordinator returns for it. Keyed by the name of the
 #: fixture that hands a test the run, which is how the parametrized tests
-#: below already name a shape.
+#: below already name a shape. The escalated run fails every verification the
+#: ceiling allows: the first attempt and each of its retries.
 RUN_SHAPES: dict[str, tuple[list[dict], int]] = {
     "completed_run": ([PASS], 0),
     "retried_run": ([FAIL, PASS], 0),
-    "escalated_run": ([FAIL, FAIL, FAIL], 2),
+    "escalated_run": ([FAIL] * (MAX_RETRIES + 1), 2),
 }
 
 
@@ -503,7 +513,8 @@ def drive_shared_run(tmp_path_factory: pytest.TempPathFactory,
     root = tmp_path_factory.mktemp(f"contract-{shape.replace('_', '-')}")
     target_root = root / "sample-target"
     conftest.build_sample_target(target_root, WORKFLOW["name"])
-    harness = conftest.materialize_workflow(WORKFLOW, root / "contract-harness")
+    harness = conftest.materialize_workflow(WORKFLOW, root / "contract-harness",
+                                            rules=RULES)
     runner = FakeRunner(target_root, verdicts)
     assert story_coordinator.run_story(
         "story-001", harness, target_root, runner) == exit_code
@@ -708,7 +719,7 @@ def summary_expectations(run_dir: Path) -> dict:
     sections are asserted against the run that produced them: a failing
     verdict's blocking issues, and whatever retries were recorded.
     """
-    verdict_path = run_dir / "verification-result.json"
+    verdict_path = run_dir / conftest.VERIFICATION_RESULT
     verdict = (json.loads(verdict_path.read_text(encoding="utf-8"))
                if verdict_path.is_file() else {})
     history = run_dir / "retry-history.json"
@@ -751,8 +762,8 @@ def escalated_summary(escalated_run) -> tuple[str, dict, dict]:
     "## Status",
     "Escalated",
     "## Reason",
-    "Stage: verifier",
-    "retry count: 2",
+    f"Stage: {VERIFYING}",
+    f"retry count: {MAX_RETRIES}",
     "events.log",
     "verification/",
     # story-024's parts. Each is an absence assertion about a summary that

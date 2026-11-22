@@ -207,10 +207,19 @@ def test_exhausted_retries_escalate(target_root, harness_root):
     assert "retries are exhausted" in summary
 
 
+def a_blocked_path(harness_root: Path, name: str) -> str:
+    """A path under a prefix the loaded rules block, read from them the way
+    the retry tests above read the ceiling."""
+    blocked = harness_config.load_rules(harness_root)["blocked_paths"]
+    assert blocked, "the loaded rules block no path"
+    return f"{blocked[0]}{name}"
+
+
 def test_blocked_path_modification_escalates(target_root, harness_root):
     runner = FakeRunner(
         target_root, "story-001", [PASS],
-        changed_files={"modified": ["rules/execution-rules.json"], "created": [], "deleted": []},
+        changed_files={"modified": [a_blocked_path(harness_root, "settings.json")],
+                       "created": [], "deleted": []},
     )
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
@@ -222,7 +231,9 @@ def test_blocked_path_modification_escalates(target_root, harness_root):
 def test_tester_blocked_path_modification_escalates(target_root, harness_root):
     runner = FakeRunner(
         target_root, "story-001", [PASS],
-        tester_changed_files={"modified": [], "created": ["rules/new-rule.json"], "deleted": []},
+        tester_changed_files={"modified": [],
+                              "created": [a_blocked_path(harness_root, "new-rule.json")],
+                              "deleted": []},
     )
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
