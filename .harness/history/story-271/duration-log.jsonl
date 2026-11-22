@@ -1,0 +1,3 @@
+{"story_id": "story-271", "operation": "implementer", "duration_seconds": 2252.402, "timestamp": "2026-11-22 14:01:12"}
+{"story_id": "story-271", "operation": "suite-run", "duration_seconds": 4749.82, "timestamp": "2026-11-22 15:57:51"}
+{"story_id": "story-271", "operation": "tester", "duration_seconds": 6998.703, "timestamp": "2026-11-22 15:57:51"}
