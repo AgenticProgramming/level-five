@@ -45,7 +45,8 @@ The subjects are kept apart:
     refuse, and a target configuring no sync command;
   * **every way the filing fails**, each one line naming the story and the
     reason, with the plan still committed, pushed and offered;
-  * **the approval at `l5-run`** of a plan planning left unapproved;
+  * **the approval at `l5-run`** of a plan planning left unapproved, and
+    what its screen tells the developer approving will file;
   * **the plan-time check of the block**, at `plan_validation` and at both
     approval places, and the run's pre-flight, which refuses nothing for it;
   * **the completion attempt**: the same brief and the same key at approval
@@ -70,6 +71,10 @@ reports:
     sweep of the same queue afterwards, which attempts it;
   * "no line after the key names the bare number" beside the lines before
     it, which the same reading reports;
+  * "the run-time screen says nothing of filing a brief" for a plan already
+    carrying a key, for a plan carrying no block on a target that files, or
+    on a target configuring no sync command, beside the plan carrying the
+    block on a target that files, whose screen says it;
   * "the plan-time check reports nothing for a well-formed block" beside the
     malformed, replaced and undefined variants it does report, and "the run
     refuses no artifact for its block" beside the plan-time check refusing
@@ -563,6 +568,26 @@ def test_an_area_is_carried_where_the_block_gives_one_and_absent_where_not():
     assert own_brief.AREA not in left_out
 
 
+def test_every_field_the_story_schema_declares_for_the_block_reaches_the_brief():
+    """The block's fields as the story schema declares them — what the planner
+    is told to write — each reach the brief under their own name, so a field
+    the schema gains that the composition does not carry goes red here. And
+    every field the composition reads from the block is one the schema
+    declares, so none is one the planner is never told to write."""
+    declared = schema_validator.load_schema("story")["properties"][BLOCK]["properties"]
+    assert declared, "the schema declares no field on the block, so nothing is checked"
+    written = {name: BLOCK_VALUES.get(name, f"a-{name}-this-fixture-chose")
+               for name in declared}
+
+    brief, problem = own_brief.compose(parsed(planned_from_text(
+        "story-417", carrying=block(**written))), {})
+
+    assert problem == "" and brief is not None
+    for name in declared:
+        assert brief.get(name) == BRIEF_VALUES.get(name, written[name]), name
+    assert {*own_brief.FIELDS, own_brief.AREA} <= set(declared)
+
+
 def test_a_plan_carrying_no_block_composes_no_brief():
     brief, problem = own_brief.compose(
         parsed(planned_from_text("story-417", carrying="")), {})
@@ -921,7 +946,8 @@ def a_plan_on_disk(tmp_path: Path, story_id: str = "story-417") -> Path:
 
 def test_the_filing_is_announced_before_the_tracker_is_asked_anything(
         tmp_path, harness, monkeypatch):
-    """The first line the filing prints names the story and was written before
+    """The first line the filing prints names the story, says what the wait
+    is worth in the terms its bounds are configured in, and was written before
     any question reached either command; by the time the key is recorded the
     tracker has been asked, so a zero there is a moment and not a count that
     never moves."""
@@ -938,6 +964,7 @@ def test_the_filing_is_announced_before_the_tracker_is_asked_anything(
     assert said.lines, "the filing said nothing"
     first, asked_then = said.lines[0]
     assert plan.stem in first, said.lines
+    assert own_brief.FILING_COST in first, said.lines
     assert asked_then == 0, said.lines
     recorded = [asked for line, asked in said.lines if CANONICAL in line]
     assert recorded and all(asked > 0 for asked in recorded), said.lines
@@ -1044,6 +1071,64 @@ def test_a_plan_left_unapproved_is_filed_for_and_linked_when_l5_run_approves_it(
         approved.stdout, f"{KEY_FIELD}: {CANONICAL}")
     assert lines_naming_the_number(after, story_id, name, subjects) == []
     assert lines_naming_the_number(before, story_id, name, subjects) != []
+
+
+#: What the run-time approval screen says, in words a developer reads, of a
+#: plan that will file a brief for itself: that approving files a brief on the
+#: tracker and records on the plan the key it lands under. Searched for within
+#: one line, so words from the placement sentence beneath every plan and from a
+#: plan's own line are not taken together for it.
+SAYS_APPROVING_FILES_ITS_BRIEF = re.compile(
+    r"approving files a brief\b.*\btracker\b.*\brecords\b.*\bkey\b")
+
+
+def screen_l5_run_shows(target: Target, story_id: str, harness: Path) -> str:
+    """What `l5-run` prints before asking whether to approve the waiting plan.
+    The developer rejects, so nothing after the question runs."""
+    shown = run_l5_run(target.planning, story_id, REJECTS,
+                       script=harness / "scripts" / "l5-run")
+    assert shown.stdout.count(RUN_QUESTION) == 1, shown.stdout + shown.stderr
+    return shown.stdout[:shown.stdout.index(RUN_QUESTION)]
+
+
+#: The plans the run-time screen is shown for: the target each is planned on,
+#: what its session writes (None for the plan and the block), and whether
+#: approving it files a brief for itself. The first files; the others are its
+#: controls, planned by the same builder and read by the same reading.
+SCREENED = {
+    "carrying the block and no key, on a target that files": (
+        dict(), None, True),
+    "already carrying a key": (
+        dict(), lambda sid: f"{planned_from_text(sid)}\n{KEY_FIELD}: {OWN_KEY}\n",
+        False),
+    "on a target configuring no sync command": (dict(sync=None), None, False),
+    "carrying no block, on a target that files": (
+        dict(), lambda sid: planned_from_text(sid, carrying=""), False),
+}
+
+
+@pytest.mark.parametrize("case", list(SCREENED))
+def test_the_run_time_screen_says_approving_files_the_storys_brief_where_it_will(
+        case, tmp_path, planning_harness):
+    """A plan carrying the block and no key, on a target configuring a sync
+    command, is shown — before the question — that approving files a brief
+    for the story on the tracker and records its key on the plan. The same
+    drive over a plan already carrying a key, over a plan carrying no block on
+    a target that files, or on a target configuring no sync command, finds no
+    such line: the case that files is the control that the reading finds the
+    statement where it is made."""
+    settings, text_for, files = SCREENED[case]
+    target = a_target(tmp_path, "screens", **settings)
+    status, output, story_id = plan_from_text(
+        target, planning_harness, text_for=text_for, reply=REJECTS.encode())
+    assert status == 1, output
+    kept_worktree_in(output)
+
+    screen = screen_l5_run_shows(target, story_id, planning_harness)
+
+    stating = [line for line in screen.splitlines()
+               if SAYS_APPROVING_FILES_ITS_BRIEF.search(line)]
+    assert bool(stating) is files, screen
 
 
 def names_the_field(text: str, field: str) -> bool:

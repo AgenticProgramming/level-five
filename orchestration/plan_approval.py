@@ -155,7 +155,9 @@ class Plan:
     the titles the run offer names stories by and the brief key a publish uses
     are all answers about the same text. An artifact that does not parse
     answers with empty fields and is named by its id alone; the fault it
-    carries is the validation's to report.
+    carries is the validation's to report. `carries_own_brief` is whether the
+    artifact carries the own_brief block a plan planned from typed text files
+    a brief for itself from.
     """
 
     path: Path
@@ -166,6 +168,7 @@ class Plan:
     brief_key: str
     workflow: str
     brief_label: str = ""
+    carries_own_brief: bool = False
 
     @property
     def story_id(self) -> str:
@@ -196,6 +199,7 @@ def plan_of(path: Path, text: str, parsed: dict | None) -> Plan:
         brief_key_field.key_of(parsed),
         declared if isinstance(declared, str) else "",
         brief_key_field.label_of(parsed),
+        own_brief.block_of(parsed) is not None,
     )
 
 
@@ -1271,7 +1275,9 @@ def approve_waiting_plan(
     anything but the session's artifacts, when the planning record cannot be
     used, when the workflow cannot be loaded, when the base or the remote
     cannot be used, or when the story branch carries a commit the base does
-    not. Then it shows the plan and asks. A refusal for a plan carrying
+    not. Then it shows the plan — saying, for a plan that will file a brief
+    for itself, that approving files it and records its key — and asks. A
+    refusal for a plan carrying
     another id ends with the command that offers it: where its worktree also
     holds a plan under the held id, the held id's, which offers both together
     and needs no renaming; otherwise `RENAME_ADVICE`, naming the held id, and
@@ -1449,7 +1455,12 @@ def approve_waiting_plan(
             ))
 
         details = {
-            plan.path: [_key_line(plan, record)] for plan in as_read
+            plan.path: [
+                _key_line(
+                    plan, record, files_own_brief=own_brief.files_anything(config)
+                )
+            ]
+            for plan in as_read
         }
         placement = [
             f"approving commits the plan on {waiting.branch} at the tip of "
@@ -1573,12 +1584,22 @@ def with_brief(plan: Plan, key: str | None, label: str = "") -> Plan:
     return replace(plan, brief_key=key, brief_label=label or "")
 
 
-def _key_line(plan: Plan, record: PlanningRecord) -> str:
+def _key_line(plan: Plan, record: PlanningRecord, *, files_own_brief: bool) -> str:
     """The brief key an artifact will carry once approved, and why that one.
 
     `plan` is the artifact as read, before `with_brief` named it by the
     record's key, so a key it already carries is told apart from one the
-    planning record will give it.
+    planning record will give it. `files_own_brief` is whether the target
+    configures a sync command a story's own brief could be sent by.
+
+    Where the artifact carries no key, the planning record names none, the
+    artifact carries the own_brief block and the target configures a sync
+    command, the line also says what approving does about that: it files a
+    brief for the story on the tracker and records on the plan the key that
+    brief lands under, and where the tracker cannot be reached the plan is
+    committed without one and l5-run tries again when the story's run
+    completes — the acts `own_brief.link` performs after the answer. Every
+    other artifact is told only which key it carries or will carry.
     """
     named = record.brief_key if record.present else None
     if plan.brief_key and named and named != plan.brief_key:
@@ -1597,6 +1618,19 @@ def _key_line(plan: Plan, record: PlanningRecord) -> str:
         return (
             f"will carry the brief key {named}, which the planning record "
             f"names; the record holds no label, so none is recorded."
+        )
+    if plan.carries_own_brief and files_own_brief:
+        held = (
+            "the planning record names none" if record.present
+            else "there is no planning record to name one"
+        )
+        return (
+            f"carries no brief key, and {held}; approving files a brief for "
+            f"this story on the tracker, composed from the plan and its "
+            f"{own_brief.BLOCK} block, and records on the plan the key that "
+            f"brief lands under — or, where the tracker cannot be reached, "
+            f"commits the plan without one, and l5-run tries again when the "
+            f"story's run completes."
         )
     if record.present:
         return "carries no brief key, and the planning record names none."

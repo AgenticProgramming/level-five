@@ -78,6 +78,20 @@ AREA = "area"
 #: nothing for a story and is told nothing.
 SYNC_COMMAND_KEY = "sync_command"
 
+#: What the wait the filing announces is worth, said beside the line that
+#: announces it, so a developer watching the terminal can tell a bounded wait
+#: from a hang. It is stated in the terms the bounds are configured in rather
+#: than as a number of seconds, as story_coordinator's OUTBOX_SWEEP_COST states
+#: the sweep's: each bound is a target's to configure, and a filing offered once
+#: before waits out the sync command's a second time. The sync command always
+#: runs wherever a filing happens; the filed-query command is named only as
+#: running where one is configured, so the clause names no command that will
+#: not run.
+FILING_COST = (
+    "this runs the filed-query command where one is configured and then the "
+    "sync command, each under its own timeout"
+)
+
 #: The process the completion attempt speaks as.
 COMPLETION_PROCESS = "l5-run"
 
@@ -286,7 +300,8 @@ def _file_one(process: str, artifact: Path, config: dict, target_root: Path,
             return False
         print(
             f"{process}: filing a brief for {named}, which was planned from "
-            f"typed request text, and sending it to the tracker."
+            f"typed request text, and sending it to the tracker; "
+            f"{FILING_COST}."
         )
         sent = file_and_send(brief, config, target_root, harness_root)
         if not sent.landed:
