@@ -335,8 +335,17 @@ def logged_out(said: str = EXPIRED_SESSION, *,
 
 
 def out_of_capacity(offset: float | None) -> AgentResult:
+    """What `run_agent` returns for an invocation refused for capacity, its
+    reset `offset` seconds from the capacity module's `NOW`.
+
+    A run handed this is handed `capacity.fixed_clock`, so the reset is exactly
+    `offset` seconds from the moment its decision reads. Set from the real
+    clock, the reset is a moment that passes while the machine is busy: a
+    loaded machine that reached the decision after it would read the reset as
+    already past, which the coordinator reads as no reset at all, and stop
+    where the case asked for a wait."""
     return AgentResult(ok=False, result_text="capacity ran out",
-                       capacity=capacity.stop(offset))
+                       capacity=capacity.stop(offset, now=capacity.NOW))
 
 
 def failed(text: str = "the stage failed at its work") -> AgentResult:
@@ -505,9 +514,10 @@ def test_a_login_pause_never_waits_in_place_whatever_the_bound(environment,
     """
     target, harness = environment(bound=bound, name="login-and-capacity")
     runner = LoggedOut(target, {0: logged_out(
-        also=capacity.stop(capacity.INSIDE_THE_BOUND))})
+        also=capacity.stop(capacity.INSIDE_THE_BOUND, now=capacity.NOW))})
     slept: list[float] = []
-    assert capacity.run(target, harness, runner, slept=slept) == PAUSE_EXIT_CODE
+    assert capacity.run(target, harness, runner, slept=slept,
+                        clock=capacity.fixed_clock) == PAUSE_EXIT_CODE
     assert slept == []
     assert capacity.state_of(target)["status"] == "paused"
     assert capacity.PAUSE_EVENT_KIND not in kinds(target)
@@ -515,8 +525,13 @@ def test_a_login_pause_never_waits_in_place_whatever_the_bound(environment,
     control, harness = environment(bound=bound, name="capacity-alone")
     waited: list[float] = []
     alone = LoggedOut(control, {0: out_of_capacity(capacity.INSIDE_THE_BOUND)})
-    assert capacity.run(control, harness, alone, slept=waited) == 0
-    assert len(waited) == 1
+    assert capacity.run(control, harness, alone, slept=waited,
+                        clock=capacity.fixed_clock) == 0
+    # The capacity stop alone is waited for, in pieces, to its reset and the
+    # margin after it — set against the clock both runs are handed, so how
+    # long the machine took to reach the decision moves neither.
+    assert waited
+    assert sum(waited) == float(capacity.INSIDE_THE_BOUND + capacity.MARGIN)
     assert capacity.PAUSE_EVENT_KIND in kinds(control)
 
 

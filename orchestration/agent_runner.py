@@ -7,11 +7,12 @@ and never invoke a model.
 from __future__ import annotations
 
 import json
-import re
 import shlex
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,37 +37,42 @@ STOP_ARGUMENTS_PLACEHOLDER = "{stop_arguments}"
 #: The levels the invoked CLI accepts for how hard an agent thinks, in
 #: increasing order. Named here rather than in the coordinator because this is
 #: the one module that talks to the CLI and so the one module that may know the
-#: CLI's own vocabulary — the same reason `CAPACITY_SIGNALS` below is here. The
+#: CLI's own vocabulary — the same reason `CAPACITY_FLAGS` below is here. The
 #: coordinator's pre-flight check reads this set rather than restating it, so a
 #: level the CLI gains later is admitted in one place.
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 
-#: What the CLI says when an invocation stopped because capacity ran out
-#: rather than because anything about the work was wrong: a provider rate
-#: limit, or a plan quota that has been used up. One constant, in the one
-#: module that may know what the CLI says, so the coordinator routes on a
-#: field rather than on a string and no second reader of this vocabulary
-#: exists anywhere. Matched case-insensitively against the text of the result
-#: event, and against nothing else.
+#: The flags the CLI puts on the assistant message that ended an invocation
+#: the service refused for capacity rather than for anything about the work:
+#: `rate_limit` where the account has reached a usage limit, and `overloaded`
+#: where the service itself had no room. They are the CLI's public vocabulary
+#: for that `error` field, and its own schema tells a consumer to key on them
+#: and to treat the wording beside them as a fallback that may change — the
+#: wording did change, on 2026-11-20, to "You've hit your monthly spend limit",
+#: and runs that matched phrases spent their retry on a second refusal. Spelled
+#: here and nowhere else, in the one module that may know what the CLI says,
+#: so the coordinator routes on `AgentResult.capacity` and on no string.
 #:
-#: Anything unmatched is an ordinary failure and escalates exactly as it does
-#: today. That asymmetry is deliberate: a wrong classification either hangs a
-#: broken run or discards a recoverable one, so this answers no unless the
-#: signal is one it holds.
-CAPACITY_SIGNALS = (
-    "claude ai usage limit reached",
-    "usage limit reached",
-    "rate limit exceeded",
-    "rate_limit_error",
-    "overloaded_error",
-)
+#: Every other flag, `billing_error` among them, and a failure carrying no
+#: flag at all are ordinary failures and escalate exactly as before. That
+#: asymmetry is deliberate: a wrong classification either hangs a broken run
+#: or discards a recoverable one, so this answers no unless the flag is one it
+#: holds.
+RATE_LIMIT = "rate_limit"
+OVERLOADED = "overloaded"
+CAPACITY_FLAGS = (RATE_LIMIT, OVERLOADED)
 
-#: How a reset time is carried when one is carried at all: the epoch second
-#: capacity is expected back, written after a pipe. Seconds since the epoch
-#: rather than a duration, so nothing here has to know when the message was
-#: composed. Nine digits or more, which no plausible duration reaches and
-#: every epoch second since 1973 does.
-RESET_AT = re.compile(r"\|\s*(\d{9,})")
+#: Where the CLI carries the structured record of the limit a refusal met: on
+#: the refused message, under `api_error_params`, and in the `rate_limit_event`
+#: the stream reports just before it. `resetsAt` is the epoch second the limit
+#: resets. An event's record counts only where its status is `rejected`,
+#: because the same event is reported, `allowed`, throughout an ordinary
+#: invocation.
+ERROR_PARAMS = "api_error_params"
+RATE_LIMIT_INFO = "rate_limit_info"
+RATE_LIMIT_EVENT = "rate_limit_event"
+RESETS_AT = "resetsAt"
+REJECTED = "rejected"
 
 #: The flag the CLI puts on the assistant message that ended an invocation
 #: which stopped because it could not log in. The flag is read rather than the
@@ -78,9 +84,10 @@ RESET_AT = re.compile(r"\|\s*(\d{9,})")
 #: and the CLI's own strings hold further wordings under it. A refresh that
 #: failed only because another CLI process held the refresh lock is flagged
 #: differently, as a server error, and is not a login failure. Spelled here and
-#: nowhere else, for the reason `CAPACITY_SIGNALS` is: this is the one module
+#: nowhere else, for the reason `CAPACITY_FLAGS` is: this is the one module
 #: that may know what the CLI says, and the coordinator routes on the field
-#: below rather than on this string.
+#: below rather than on this string. It is read off the same message the
+#: capacity flags are read off.
 AUTHENTICATION_FAILED = "authentication_failed"
 
 
@@ -99,39 +106,117 @@ class LoginStop:
 
 @dataclass(frozen=True)
 class CapacityStop:
-    """Why an invocation stopped for capacity, and when capacity is back.
+    """Why an invocation was refused for capacity, and when capacity is back.
 
-    `signal` is the entry of `CAPACITY_SIGNALS` that matched, so a reader of
-    the run's record learns what was detected rather than only that something
-    was. `reset_at` is the epoch second capacity is expected back when the
-    signal carried one, and None when it did not — and None is the answer the
-    harness acts on most conservatively, because a wait whose length it does
-    not know is a wait it does not take.
+    `signal` is the flag on the refused message — one of `CAPACITY_FLAGS` —
+    so a reader of the run's record learns what was detected rather than only
+    that something was. `reset_at` is the epoch second the limit resets, taken
+    from the structured rate-limit record the CLI reports for the refusal, and
+    None where there is no such record, where it cannot be read, or where the
+    reset it names is at or before the moment of the refusal. None is the
+    answer the harness acts on most conservatively: a wait whose length it
+    does not know is a wait it does not take, and a stale reset would restart
+    the stage at once into the same refusal, again and again.
+
+    `message` is what the CLI said, carried so the run can repeat it rather
+    than paraphrase it; for a spend limit it says where the limit is raised.
+    `limit_record` says whether the refusal came with a record of the
+    account's limit at all, which is what tells a usage limit from a service
+    that refused for capacity. Both default, so `CapacityStop(signal,
+    reset_at)` is constructed exactly as it always was.
     """
 
     signal: str
     reset_at: float | None = None
+    message: str = ""
+    limit_record: bool = False
 
 
-def capacity_stop(event: dict) -> CapacityStop | None:
-    """Classify one result event as a capacity stop, or not at all.
+def _number(value: Any) -> float | None:
+    """`value` as a number, or None where it is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
 
-    Read off the fields of the event the streaming loop already has in hand —
-    the same event the final text and the reported cost come off — so nothing
-    reads the run log back. A second parser of the harness's own output is
-    precisely what carrying the cost on the result avoided.
+
+def _refused_at(ending: dict, now: float | None) -> float:
+    """The epoch second the refused message was written, or `now`.
+
+    Read off the message's own `timestamp`, which the CLI writes in ISO form;
+    where that is absent or unreadable, the moment the caller gives, and the
+    wall clock where it gives none.
     """
-    text = " ".join(
-        str(event.get(field) or "")
-        for field in ("result", "error", "subtype")
-    ).lower()
-    for signal in CAPACITY_SIGNALS:
-        if signal in text:
-            found = RESET_AT.search(text)
-            return CapacityStop(
-                signal=signal, reset_at=float(found.group(1)) if found else None
-            )
+    stamp = ending.get("timestamp")
+    if isinstance(stamp, str) and stamp.strip():
+        try:
+            return datetime.fromisoformat(
+                stamp.strip().replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            pass
+    return time.time() if now is None else now
+
+
+def _limit_record(ending: dict, rejection: dict | None) -> dict | None:
+    """The structured record of the limit this refusal met, if one was given.
+
+    The refused message's own `api_error_params.rate_limit_info` first, and
+    otherwise the `rate_limit_info` of the rate-limit event reporting
+    `rejected` just before it. A record that is not an object is no record.
+    """
+    params = ending.get(ERROR_PARAMS)
+    record = params.get(RATE_LIMIT_INFO) if isinstance(params, dict) else None
+    if isinstance(record, dict):
+        return record
+    if isinstance(rejection, dict):
+        record = rejection.get(RATE_LIMIT_INFO)
+        if isinstance(record, dict) and record.get("status") == REJECTED:
+            return record
     return None
+
+
+def capacity_stop(
+    result_event: dict | None,
+    ending: dict | None,
+    rejection: dict | None = None,
+    *,
+    now: float | None = None,
+) -> CapacityStop | None:
+    """Classify an invocation as a capacity stop, or not at all.
+
+    `ending` is the assistant event that ended the invocation, which is the
+    one the CLI flags, `result_event` the result event that followed it, and
+    `rejection` the most recent rate-limit event the stream reported. A
+    capacity stop is recognised by the `error` flag on `ending` alone — one of
+    `CAPACITY_FLAGS` — and never by the wording of anything: an invocation the
+    CLI did not flag is not a capacity stop, whatever its text says, and one it
+    flagged is, whatever its text says. It is the message `login_stop` reads
+    its own flag off.
+
+    The reset is the `resetsAt` of the structured record (see
+    `_limit_record`), and counts only where it is a number later than the
+    moment of the refusal: the message's own timestamp, or `now` where it
+    carries none. A record that is missing or unreadable, or a reset at or
+    before that moment, gives no reset time. What the CLI said is the result
+    event's text where it carries one, and the flagged message's own text
+    otherwise.
+    """
+    if not isinstance(ending, dict):
+        return None
+    signal = ending.get("error")
+    if signal not in CAPACITY_FLAGS:
+        return None
+    record = _limit_record(ending, rejection)
+    reset = _number(record.get(RESETS_AT)) if record is not None else None
+    if reset is not None and reset <= _refused_at(ending, now):
+        reset = None
+    said = (str((result_event or {}).get("result") or "").strip()
+            or _message_text(ending))
+    return CapacityStop(
+        signal=signal,
+        reset_at=reset,
+        message=said or signal,
+        limit_record=record is not None,
+    )
 
 
 def _message_text(event: dict) -> str:
@@ -342,12 +427,15 @@ def run_agent(
     Raw stream-json output is appended to log_path so every run remains
     inspectable after the fact. The agent's final result message is
     returned to the coordinator, along with what the invocation reported
-    spending, whether it stopped because capacity ran out, and whether it
-    stopped because its agent could not log in. The first three come off the
-    one result event the loop below already reads. The last comes off the
-    assistant event that ended the invocation — the one the CLI flags when a
-    login fails — read as the loop passes it and classified at the result event
-    that follows, so nothing here reads the log back either.
+    spending, whether the service refused it for capacity, and whether it
+    stopped because its agent could not log in. The text and the cost come off
+    the one result event the loop below already reads. The two stops come off
+    the assistant event that ended the invocation — the one the CLI flags when
+    it was refused for capacity and when its agent could not log in — read as
+    the loop passes it and classified at the result event that follows,
+    together with the most recent rate-limit event, whose structured record
+    carries the reset time. Nothing here reads the log back, and no wording is
+    matched.
 
     Nothing here sets an environment for the CLI: it is started with no `env`,
     so it inherits the environment the harness was started from unchanged.
@@ -428,8 +516,11 @@ def run_agent(
     capacity: CapacityStop | None = None
     login: LoginStop | None = None
     # The most recent assistant event, kept so the result event that follows
-    # can be classified against the message that ended the invocation.
+    # can be classified against the message that ended the invocation, and the
+    # most recent rate-limit event, whose record a refusal's reset is read
+    # from where the refused message carries none of its own.
     ending: dict | None = None
+    rejection: dict | None = None
     proc: subprocess.Popen | None = None
     try:
         _write_log(log, log_path, f"\n===== stage: {stage} =====\n")
@@ -466,6 +557,8 @@ def run_agent(
                 continue
             if event.get("type") == "assistant":
                 ending = event
+            if event.get("type") == RATE_LIMIT_EVENT:
+                rejection = event
             if event.get("type") == "result":
                 result_text = event.get("result") or ""
                 # The cost is carried, not computed. It is read off the same
@@ -477,10 +570,10 @@ def run_agent(
                     reported, bool
                 ):
                     cost_usd = float(reported)
-                # And whether the invocation stopped because capacity ran out,
-                # classified from the same event beside the cost rather than
-                # from a later read of anything.
-                capacity = capacity_stop(event)
+                # And whether the service refused it for capacity, from the
+                # flag on the assistant message that ended it and the
+                # structured record of the limit, rather than from any wording.
+                capacity = capacity_stop(event, ending, rejection)
                 # And whether its agent could not log in, from the flag on the
                 # assistant message that ended it rather than from any wording.
                 login = login_stop(event, ending)

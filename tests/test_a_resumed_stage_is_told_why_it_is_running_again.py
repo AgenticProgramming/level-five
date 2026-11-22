@@ -835,7 +835,7 @@ def test_a_pause_continued_by_a_later_process_gives_the_entered_stage_the_record
         {0: capacity_ran_out(capacity.INSIDE_THE_BOUND), 1: login.failed()},
         slept=slept)
     assert code == 0
-    assert slept == [float(capacity.INSIDE_THE_BOUND)]
+    assert sum(slept) == float(capacity.INSIDE_THE_BOUND + capacity.MARGIN)
 
     exited, entered, code = reentered(tmp_path, pause_harness, "exits",
                                       {0: capacity_ran_out(None)})
@@ -925,7 +925,7 @@ def test_once_another_stage_has_run_no_continuation_of_a_pause_gives_the_record(
         tmp_path, pause_harness, "past-then-waits",
         {1: capacity_ran_out(capacity.INSIDE_THE_BOUND)}, slept=slept)
     assert code == 0
-    assert slept == [float(capacity.INSIDE_THE_BOUND)]
+    assert sum(slept) == float(capacity.INSIDE_THE_BOUND + capacity.MARGIN)
     (first_stage, first), *after_it = in_place.prompts
     assert first_stage == PAUSE_WRITING
     assert rendered(first, RESUME_FIELD) == due_record(

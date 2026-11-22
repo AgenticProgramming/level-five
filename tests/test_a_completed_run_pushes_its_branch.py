@@ -1164,7 +1164,7 @@ def test_an_escalated_run_and_a_paused_run_leave_the_remote_where_it_was(
     paused = a_target(tmp_path, "paused")
     ran = a_completed_run(paused, harness, monkeypatch, capsys,
                           runner=Stopping(paused.root, capacity=CapacityStop(
-                              signal=agent_runner.CAPACITY_SIGNALS[0])))
+                              signal="a capacity stop")))
     assert ran.code != 0
     assert state_of(paused.root)["status"] == "paused"
     assert not ran.watch.pushed

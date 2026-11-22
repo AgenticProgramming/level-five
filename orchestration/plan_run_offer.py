@@ -43,15 +43,39 @@ def can_prompt(stream: TextIO) -> bool:
     same one-directional bias the rest of the harness takes: the cost of
     answering no is a command printed instead of a menu, and the cost of
     answering yes wrongly is a read that never returns.
+
+    A terminal whose foreground process group is positively another one is not
+    one to ask at either: this process is a background job there, and a read
+    would have the shell stop it, which is a read that never returns by another
+    route. Where the foreground group cannot be determined — a stream with no
+    file descriptor, or a terminal that is not this process's controlling
+    terminal, which is what a pseudo-terminal in a new session is — the answer
+    is the one above, as it was before this check existed.
     """
     isatty = getattr(stream, "isatty", None)
     if not callable(isatty):
         return False
     try:
-        return bool(isatty())
+        if not isatty():
+            return False
     except ValueError:
         # A closed stream raises rather than answering. It is not a terminal.
         return False
+    return not _in_the_background(stream)
+
+
+def _in_the_background(stream: TextIO) -> bool:
+    """Whether `stream`'s terminal positively has another foreground group.
+
+    Answers False wherever that cannot be determined, so a caller falls back on
+    the terminal answer alone.
+    """
+    try:
+        foreground = os.tcgetpgrp(stream.fileno())
+        own = os.getpgrp()
+    except (AttributeError, OSError, ValueError):
+        return False
+    return foreground != own
 
 
 def run_script(harness_root: Path) -> Path:
