@@ -69,7 +69,6 @@ from test_plan_from_a_brief import KEY
 from test_workflow_proposal import (  # noqa: F401 - the fixture, used by name
     ADDING,
     APPROVES,
-    DECLINES,
     PLANNED_ID,
     plan_on_a_terminal,
     planned,
@@ -139,7 +138,7 @@ def test_at_planning_a_request_text_artifact_carrying_a_key_is_published_onto_it
     keyed = a_publishing_target(tmp_path, "keyed-text")
     status, output = plan_session(
         keyed, planning_harness, "--workflow", ADDING["name"], "add a thing",
-        reply=APPROVES + DECLINES,
+        reply=APPROVES,
         artifacts=((relative_artifact(),
                     carrying(planned(ADDING["name"]), OWN_KEY)),))
     assert status == 0, output
@@ -152,7 +151,7 @@ def test_at_planning_a_request_text_artifact_carrying_a_key_is_published_onto_it
     unkeyed = a_publishing_target(tmp_path, "unkeyed-text")
     status, output = plan_session(
         unkeyed, planning_harness, "--workflow", ADDING["name"], "add a thing",
-        reply=APPROVES + DECLINES)
+        reply=APPROVES)
     assert status == 0, output
     assert committed_key(unkeyed, PLANNED_ID) == ""
     assert questions_asked(unkeyed.questions) == []
@@ -192,7 +191,7 @@ def test_at_a_run_a_plan_is_published_onto_the_key_it_carries_and_one_carrying_n
 
     keyed, keyed_id = left_unapproved_from_request_text(
         tmp_path, "keyed-run", planning_harness, OWN_KEY)
-    approved = run_l5_run(keyed.planning, keyed_id, conftest.APPROVES,
+    approved = run_l5_run(keyed.planning, keyed_id, conftest.APPROVES_AND_RUNS,
                           script=run_script)
     assert approved.stdout.count(RUN_QUESTION) == 1, approved.stdout + approved.stderr
     published = one_publish(keyed.questions)
@@ -202,7 +201,7 @@ def test_at_a_run_a_plan_is_published_onto_the_key_it_carries_and_one_carrying_n
 
     unkeyed, unkeyed_id = left_unapproved_from_request_text(
         tmp_path, "unkeyed-run", planning_harness, None)
-    approved = run_l5_run(unkeyed.planning, unkeyed_id, conftest.APPROVES,
+    approved = run_l5_run(unkeyed.planning, unkeyed_id, conftest.APPROVES_AND_RUNS,
                           script=run_script)
     assert approved.stdout.count(RUN_QUESTION) == 1, approved.stdout + approved.stderr
     assert unkeyed.planning.planned_paths(unkeyed_id) == [

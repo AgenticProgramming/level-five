@@ -34,9 +34,10 @@ key or not at all.
 `story_name` is how every line `l5-plan`, `l5-run` and `l5-status` print names
 a story — the brief's recorded label, else its recorded key, then the story
 number in parentheses, or the number alone for a story with no brief — and
-`run_arguments` is what every printed `l5-run` command names a story by: the
-recorded key, or `--story <id>` where there is none or the printing code knows
-of another story carrying the same key. Both are composed from the recorded
+`run_arguments` is what every printed `l5-run` command, and every printed
+`l5-plan --resume` command, names a story by: the recorded key, or
+`--story <id>` where there is none or the printing code knows of another story
+carrying the same key. Both are composed from the recorded
 fields wherever they are shown, and nothing stores either a second time.
 
 **Recording refuses rather than rewrites.** An artifact that already carries a
@@ -183,6 +184,9 @@ def run_arguments(story_id: str, key: str = "", *, shared: bool = False) -> list
     other story carrying it; `--story <id>` otherwise — where it has no key,
     where `shared` says the key is carried by another story too, or where the
     printing code cannot know (the coordinator, which reads no other story).
+    The same arguments name a story to `l5-plan --resume`, which goes back to a
+    planning session kept with no story and finds the story the way `l5-run`
+    does.
     """
     if key and not shared and not key.startswith("-"):
         return [key]

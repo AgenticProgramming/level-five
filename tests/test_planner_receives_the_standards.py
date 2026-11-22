@@ -2984,12 +2984,14 @@ GAP_ENTRY_STATES = {
     "l5-plan refuses an entry carrying none": (
         f"l5-plan refuses an artifact with a {GAPS_LEFT} entry carrying no "
         "reason",),
-    "each entry is printed beneath its story's line before approval": (
-        "before the developer approves the plan it prints each entry on a "
-        "line of its own",
-        "beneath that story's id and title"),
-    "so what the plan leaves is read before it is agreed to": (
-        "so what the plan leaves is read before it is agreed to",),
+    "before approval the short screen counts the entries and the full plan "
+    "shows each whole": (
+        "before the developer approves the plan the short screen above its "
+        "approval menu says how many entries the plan leaves",
+        "the full plan the menu opens shows each one whole"),
+    "so what the plan leaves is before the developer before it is agreed to": (
+        "so what the plan leaves is in front of the developer before it is "
+        "agreed to",),
 }
 
 #: How the paragraph introducing the blocked paths says what they are, which
@@ -3094,10 +3096,13 @@ GAPS_LEFT_REFUSAL_STATES = {
         "plan says"),
 }
 GAPS_LEFT_SHOWN_STATES = {
-    "l5-plan shows each entry before the developer approves": (
-        "Before the developer approves the plan, l5-plan shows each entry on "
-        "a line of its own",
-        "beneath its story's id and title"),
+    "before the developer approves, the short screen counts the entries and "
+    "the full plan shows each whole": (
+        "Before the developer approves the plan, the short screen above the "
+        "approval menu says how many entries the plan carries",
+        "the full plan the menu's first choice opens shows each entry whole",
+        "l5-run shows the same screen and the same full plan when it offers a "
+        "plan planning left unapproved"),
 }
 GAPS_LEFT_STATEMENTS = (GAPS_LEFT_FORM_STATES, GAPS_LEFT_FIXED_STATES,
                         GAPS_LEFT_GROUNDS_STATES, GAPS_LEFT_FILED_STATES,
@@ -3371,8 +3376,10 @@ def test_the_skeleton_shows_the_gaps_left_form_and_a_paragraph_says_what_an_entr
     followed by a reason naming its ground in a parenthetical, and in the
     reason rule's passage a paragraph says what an entry is, that its reason
     names the ground, the grounds a reason may name, that l5-plan refuses an
-    entry carrying none, and that each entry is printed beneath its story's
-    line before the developer approves. The do_not_modify item and the key's
+    entry carrying none, and that before the developer approves the short
+    screen counts the entries and the full plan shows each one whole (since
+    story-262, which replaced the gap lines on the screen). The do_not_modify
+    item and the key's
     single occurrence are story-177's assertions above.
 
     The control for the paragraph is the passage with it cut out, where the
@@ -3764,12 +3771,25 @@ def test_the_filing_instruction_names_the_skill_and_no_file(
     prompt = captured_prompt(plan_capture, build_target(tmp_path / "t", STANDARDS))
     step = step_of(prompt, DRAFT_STEP)
     assert filing.SKILL_NAME in one_line(step)
-    assert paths_named_by(step) == []
+    # Read in the filing instruction's own span: since story-268 the same step
+    # also tells the planner where its draft goes, through the path l5-plan
+    # renders, and that path is the draft's place rather than a file the
+    # filing instruction sends the planner to.
+    instruction = filing_instruction(step)
+    assert paths_named_by(instruction) == []
     assert brief_categories(), "the brief schema declares no categories"
-    assert categories_named_by(step) == []
+    assert categories_named_by(instruction) == []
 
-    assert paths_named_by(f"{step}\n   run {filing.ENTRY_POINT} to file it") \
+    assert paths_named_by(f"{instruction} run {filing.ENTRY_POINT} to file it") \
         == [filing.ENTRY_POINT]
+
+
+def filing_instruction(step: str) -> str:
+    """The filing instruction's span of the draft step, collapsed: from the
+    first words of the first thing it says to the end of the last."""
+    found = statement_span(FILING_STATES).search(one_line(step))
+    assert found is not None, "the filing instruction is no longer one span"
+    return found.group(0)
 
 
 def test_the_entry_paragraph_says_the_reason_names_the_brief_carrying_the_gap(
@@ -3819,10 +3839,13 @@ def test_neither_the_step_nor_the_description_says_a_gap_comes_back_as_a_brief(
 
 def test_the_template_carries_the_filing_instruction_and_interpolates_nothing_new():
     """The assertions above read a render; this reads the template, so a
-    regression in either is caught by name. Neither the step that presents the
-    draft nor the reason rule's passage carries a placeholder, so what this
-    story added interpolates nothing; the control that the search sees one is
-    the step that writes the artifact, which does."""
+    regression in either is caught by name. Neither the filing instruction in
+    the step that presents the draft nor the reason rule's passage carries a
+    placeholder, so what this story added interpolates nothing; the control
+    that the search sees one is the step that writes the artifact, which does.
+    The filing instruction is read in its own span because since story-268 the
+    same step names where the draft is written through a placeholder of its
+    own."""
     template = planner_template()
     places = (
         (step_of(template, DRAFT_STEP), (DRAFT_STEP_KEPT_STATES, FILING_STATES)),
@@ -3833,7 +3856,7 @@ def test_the_template_carries_the_filing_instruction_and_interpolates_nothing_ne
         for table in tables:
             for statement, phrases in table.items():
                 assert unsaid(text, phrases) == [], statement
-    assert PLACEHOLDER.findall(step_of(template, DRAFT_STEP)) == []
+    assert PLACEHOLDER.findall(filing_instruction(step_of(template, DRAFT_STEP))) == []
     assert PLACEHOLDER.findall(reason_rule_passage(template)) == []
     assert PLACEHOLDER.findall(step_of(template, ARTIFACT_STEP)) != []
 

@@ -29,6 +29,16 @@ writes nothing, so whether a resume inspected is read off the recorder rather
 than inferred, and the accounting of a verdict's findings is wrapped by one
 that counts each call before making it.
 
+A re-run keeps what a run that never stopped would keep (story-255). A
+replayed verdict's rejections of a decision a repair pass carried are worked
+out again without being recorded again, so where the repair allowance is
+spent the accounting written once the check passes gives the rejected finding
+the grounds a first-time run gives it; that case runs story-219's
+decided-repair fixture, whose inspection routes a finding, with the real
+inspection restored for it. And the stage the re-run's first iteration
+re-runs in place keeps its self-route counts, so a self-route it takes is
+numbered after those before the stop and spends what was left of its budget.
+
 Each absence asserted here carries a control beside it:
 
   * a resume that invoked no agent for the stage sits beside the stopped run
@@ -52,7 +62,17 @@ Each absence asserted here carries a control beside it:
     removals that answer for such a check taken out, under which that agent
     opens on the record;
   * "no record" after a re-run that stopped for another reason sits beside a
-    mutant whose `_escalate` keeps the record, which saves it.
+    mutant whose `_escalate` keeps the record, which saves it;
+  * "no rejection, decision record or roll-back written a second time" by a
+    re-run whose replayed verdict rejected a decision is equality of counts
+    with a control run whose check ran the first time, where each count is
+    one; and the accounting the re-run writes, equal to that control's, sits
+    beside a mutant that replays the verdict with no rejections, whose
+    accounting differs from it;
+  * "no self-route evidence overwritten" by a re-run that re-runs its stage
+    in place is the bytes of the evidence the stop left, read again after the
+    resume wrote evidence of its own, beside a first-time run that takes the
+    same number of self-routes in the same attempt.
 
 Nothing here invokes a model: every stage goes through the fake runner, and
 the real agent runner is replaced by one that fails the test if it is reached.
@@ -72,7 +92,17 @@ import story_coordinator
 import story_inspection
 from agent_runner import AgentResult
 
+import test_a_finding_a_source_settles_is_repaired_under_a_recorded_decision as decided
+import test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it as fixed
+import test_a_gap_in_the_storys_own_code_is_finished_under_a_recorded_decision as own_code
+import test_inspection_findings_reach_the_story as inspected
+
 COORDINATOR_PATH = Path(story_coordinator.__file__).resolve()
+
+#: The pre-stage inspection as the coordinator makes it, held before the
+#: autouse recorder below replaces it, for the one case here whose verdict
+#: has to name a finding an inspection routed.
+REAL_INSPECTION = story_inspection.inspect_before_stage
 STORY_ID = conftest.SAMPLE_STORY_ID
 
 #: The directory the first stage may not create files under. A modification
@@ -140,7 +170,6 @@ def judging_stage(*, clean_clone: bool = True,
 
 WORKFLOW = conftest.build_workflow(
     writing_stage(), judging_stage(),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="a-check-that-could-not-run-workflow")
 
 #: The same definition under the same name with the judging stage no longer
@@ -148,7 +177,6 @@ WORKFLOW = conftest.build_workflow(
 #: declaring a recorded check loads.
 WITHOUT_THE_CLEAN_CLONE = conftest.build_workflow(
     writing_stage(), judging_stage(clean_clone=False),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name=WORKFLOW["name"])
 
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]
@@ -1377,7 +1405,6 @@ def nothing_to_decide(**first_stage) -> dict:
     declaring the revert check, derived from it by the one change named."""
     return conftest.build_workflow(
         writing_stage(**first_stage), judging_stage(),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=WORKFLOW["name"])
 
 
@@ -1502,7 +1529,6 @@ PASS_WITH_A_CORRECTION = {**PASS, "correctable_findings": [{
 #: correction pass, and still declaring the clean-clone check.
 WITH_A_CORRECTION_PASS = conftest.build_workflow(
     writing_stage(), judging_stage(correction_pass=True),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name=WORKFLOW["name"])
 
 #: The removal `_escalate` makes for every stop that is not a check failing to
@@ -1561,3 +1587,400 @@ def test_a_rerun_that_stops_for_another_reason_saves_no_record(
     stale = stopped_for_another_reason("stale", module=kept)
     assert recorded(stale, story_coordinator.UNRUN_CHECK) \
         == CLEAN_CLONE_STOP.check                                    # control
+
+
+# --------------------------------------------------------------------------
+# A replayed verdict's rejections reach the accounting a re-run writes
+# --------------------------------------------------------------------------
+
+
+#: The repair allowance the decided-repair runs below are given: one pass, so
+#: the verification the first pass returns to meets it spent.
+REPAIR_ALLOWANCE = 1
+
+
+def materialize_decided(root: Path) -> Path:
+    """story-219's decided-repair workflow with `REPAIR_ALLOWANCE` passes and
+    a clean-clone check declared on the stage carrying its inspection, written
+    where a run finds it with the templates that render the repair pass
+    record — the story-code module's checking harness, with the allowance
+    this case spends."""
+    workflow = decided.deciding_workflow(REPAIR_ALLOWANCE)
+    for stage in workflow["stages"]:
+        if stage.get("inspection"):
+            stage["clean_clone"] = {"result": conftest.CLEAN_CLONE_RESULT,
+                                    "retry_stage": workflow["stages"][0]["name"]}
+    built = inspected.materialize(workflow, root, rules=decided.RULES)
+    for stage in workflow["stages"]:
+        (built / "prompts" / stage["prompt"]).write_text(
+            decided.PROMPTS[stage["name"]], encoding="utf-8")
+    return built
+
+
+#: The verdict the pass returns to: it rejects the decision the pass carried,
+#: which rests on the story's own code and so is rolled back, and repairs the
+#: finding again under a corrected decision citing a source. That answers the
+#: rejection on this verdict, so the finding is acted on when the verdict is
+#: first accounted; but the spent allowance abandons the repair, so where the
+#: allowance is met the accounting leaves the finding — and only the
+#: rejections it is handed say its decision stands rejected, since the pass
+#: that would have made the corrected change never runs.
+REJECTING_AT_THE_SPENT_ALLOWANCE = decided.rejecting(
+    decided.SLUG,
+    base=inspected.repairing(own_code.deciding(fixed.CORRECTED)))
+
+
+class DecidedRun:
+    """One target and harness of story-219's fixture, driven more than once:
+    the first drive to a stop or a completion, the next a resume."""
+
+    def __init__(self, tmp_path: Path, name: str):
+        self.name = name
+        self.tmp_path = tmp_path
+        self.target = inspected.build_target(
+            tmp_path / f"{name}-target", workflow=decided.WORKFLOW_NAME)
+        own_code.write(self.target, own_code.CHANGED, own_code.OLDER_TEXT)
+        conftest.commit_setup(self.target, own_code.OLDER_CODE_SUBJECT)
+        self.harness = materialize_decided(tmp_path / f"{name}-harness")
+        self.drives = 0
+
+    @property
+    def run_dir(self) -> Path:
+        return conftest.run_dir_for(self.target, STORY_ID)
+
+    def drive(self, verdicts, *, repairs=(), module=story_coordinator) -> inspected.Run:
+        self.drives += 1
+        journal = self.tmp_path / f"{self.name}-{self.drives}.txt"
+        inspector = inspected.Inspector(self.target, journal,
+                                        findings=[decided.ROUTED_FINDING])
+        agent_runner.run_agent = inspector
+        runner = own_code.StoryRunner(self.target, journal, list(verdicts),
+                                      repairs=list(repairs))
+        code = module.run_story(STORY_ID, self.harness, self.target, runner,
+                                sleep=lambda _seconds: None)
+        return inspected.Run(code, self.target, journal, inspector, runner)
+
+
+class Unrunnable:
+    """Which runs' clean-clone checks find no verification runner, and on
+    which of their calls: run directory, resolved, to the call number."""
+
+    def __init__(self):
+        self.on: dict[Path, int] = {}
+        self.asked: list[Path] = []
+
+    def calls_for(self, run: DecidedRun) -> int:
+        return self.asked.count(run.run_dir.resolve())
+
+
+@pytest.fixture
+def unrunnable(monkeypatch, tmp_path) -> Unrunnable:
+    """The clean-clone check made unable to run the way a machine missing its
+    verification runner makes it: the real check runs on every call, and on
+    the call a test names for a run it is handed a configuration naming a
+    runner that does not exist. Every other call, and every call of a run
+    not named, is the real check as configured."""
+    real = story_coordinator.clean_clone_check
+    missing = tmp_path / "a-verification-runner-this-machine-lacks"
+    seen = Unrunnable()
+
+    def substituting(run_dir, target_root, config, *args, **keywords):
+        key = Path(run_dir).resolve()
+        seen.asked.append(key)
+        if seen.on.get(key) == seen.asked.count(key):
+            config = {**config, "verification_runner": str(missing)}
+        return real(run_dir, target_root, config, *args, **keywords)
+
+    monkeypatch.setattr(story_coordinator, "clean_clone_check", substituting)
+    return seen
+
+
+def rejections_written(run) -> tuple[int, int, int]:
+    """How many rejection events, rejection records in the decision log and
+    roll-back events a run wrote, each read the way its own module reads it."""
+    return (
+        len(inspected.events_of_kind(run, decided.DECISION_REJECTED)),
+        len([one for one in decided.decision_records(run)
+             if decided.REJECTION in one]),
+        len(inspected.events_of_kind(run, own_code.ROLLED_BACK)),
+    )
+
+
+#: The coordinator before story-255 on the replay: a replayed verdict's
+#: rejections are not worked out at all, so the accounting the re-run writes
+#: where the allowance is met is given none. `load_mutant` fails if the anchor
+#: has moved.
+REPLAY_WITHOUT_REJECTIONS = (
+    "            rejected = judge_rejections(\n"
+    "                run_dir, name, stages, state, attempt, verdict, routed_named,\n"
+    "                recording=not replaying,\n"
+    "            )\n",
+    "            rejected = {} if replaying else judge_rejections(\n"
+    "                run_dir, name, stages, state, attempt, verdict, routed_named,\n"
+    "            )\n",
+)
+
+
+def test_a_rerun_of_the_clean_clone_check_gives_the_accounting_the_rejections_a_first_time_run_gives_it(
+    tmp_path, monkeypatch, unrunnable,
+):
+    """The first verdict repairs the routed finding under a decision resting
+    on the story's own code, and the pass spends the repair allowance. The
+    verdict it returns to rejects that decision — rolled back before the
+    clean-clone check — and repairs the finding again under a corrected
+    decision, which the spent allowance abandons. The clean-clone check on
+    that verdict could not run, so the run stops recording it; resumed once
+    the machine is fixed, with nothing else changed, the check runs again on
+    the replayed verdict and passes, and the accounting is amended where the
+    allowance is met.
+
+    That accounting is the one a run whose check ran the first time writes:
+    the finding is left abandoned with its decision still standing rejected,
+    because the corrected change was never made. And the re-run wrote no
+    rejection event, no rejection record and
+    no roll-back of its own: each count after the re-run is the count at the
+    stop, and both equal the control's, which is one of each — so the reading
+    finds the one the first pass through the verdict wrote.
+
+    The equality bites: a mutant that replays the verdict with no rejections
+    — the coordinator before this story — resumes the same stop to an
+    accounting that is not the control's, its finding no longer left on the
+    rejection.
+    """
+    monkeypatch.setattr(story_inspection, "inspect_before_stage",
+                        REAL_INSPECTION)
+    verdicts = [own_code.standing_verdict(), REJECTING_AT_THE_SPENT_ALLOWANCE]
+    # The clean-clone check on the verdict the pass returns to: the second
+    # the run asks for, the first being the one on the verdict that routed it.
+    returning_check = 2
+
+    def stopped_at_the_check(name: str) -> tuple[DecidedRun, inspected.Run]:
+        run = DecidedRun(tmp_path, name)
+        unrunnable.on[run.run_dir.resolve()] = returning_check
+        stop = run.drive(verdicts, repairs=[own_code.ON_A_STORY_LINE])
+        assert stop.code == 2, stop.messages
+        assert stop.state["unrun_check"][story_coordinator.UNRUN_CHECK] \
+            == CLEAN_CLONE_STOP.check
+        assert stop.state["repair_pass_count"] == REPAIR_ALLOWANCE
+        assert unrunnable.calls_for(run) == returning_check
+        return run, stop
+
+    subject, stop = stopped_at_the_check("rerun")
+    at_the_stop = rejections_written(stop)
+    rerun = subject.drive([])
+    assert rerun.code == 0, rerun.messages
+    assert rerun.state["status"] == "completed"
+    assert rerun.runner.calls == []
+    assert rerun.state["resume_count"] == 0
+    assert unrunnable.calls_for(subject) == returning_check + 1
+
+    control = DecidedRun(tmp_path, "first-time")
+    ran = control.drive(verdicts, repairs=[own_code.ON_A_STORY_LINE])
+    assert ran.code == 0, ran.messages
+    assert ran.state["status"] == "completed"
+    assert unrunnable.calls_for(control) == returning_check
+
+    assert rejections_written(ran) == (1, 1, 1)                      # control
+    assert rejections_written(rerun) == at_the_stop == rejections_written(ran)
+
+    theirs = decided.declined_entry(inspected.accounting(ran), decided.SLUG)
+    assert theirs["abandoned"] is True
+    assert theirs["decision_rejected"] is True
+    assert decided.declined_entry(inspected.accounting(rerun),
+                                  decided.SLUG) == theirs
+    assert inspected.accounting(rerun) == inspected.accounting(ran)
+
+    replayed_without = conftest.load_mutant(
+        COORDINATOR_PATH, [REPLAY_WITHOUT_REJECTIONS],
+        name="coordinator_replaying_no_rejections", tmp_path=tmp_path)
+    mutant, _ = stopped_at_the_check("replayed-without")
+    without = mutant.drive([], module=replayed_without)
+    assert without.code == 0, without.messages
+    mine = decided.declined_entry(inspected.accounting(without), decided.SLUG)
+    assert mine != theirs                                            # control
+    assert mine["decision_rejected"] is False
+
+
+# --------------------------------------------------------------------------
+# A re-run keeps the self-route counts of the stage it re-runs in place
+# --------------------------------------------------------------------------
+
+
+#: The self-route budget the judging stage is given for the case below,
+#: supplied here rather than read off anything this repository ships. It
+#: must be at least two, so a stage that took one self-route before the stop
+#: has one left to take after it.
+SELF_ROUTES = 2
+
+
+def with_a_self_route_budget(workflow: dict) -> dict:
+    """`workflow` under its own name with the judging stage given
+    `SELF_ROUTES` self-routes and nothing else changed."""
+    built = json.loads(json.dumps(workflow))
+    for stage in built["stages"]:
+        if stage["name"] == VERIFYING:
+            stage[story_coordinator.SELF_ROUTE_BUDGET_KEY] = SELF_ROUTES
+    return built
+
+
+SELF_ROUTING_WORKFLOW = with_a_self_route_budget(WORKFLOW)
+
+#: The budget as the definition the runs load declares it.
+BUDGET = next(stage for stage in SELF_ROUTING_WORKFLOW["stages"]
+              if stage["name"] == VERIFYING)[story_coordinator.SELF_ROUTE_BUDGET_KEY]
+
+#: How many self-routes the judging stage takes before the stop: fewer than
+#: the budget, so it has some left when the run is resumed.
+TAKEN_BEFORE_THE_STOP = 1
+assert 0 < TAKEN_BEFORE_THE_STOP < BUDGET, (TAKEN_BEFORE_THE_STOP, BUDGET)
+
+#: The attempt the judging stage self-routes in: the second, the first being
+#: the one whose failing verdict put guidance in force.
+SELF_ROUTING_ATTEMPT = 2
+
+
+class MeetingItsGuidance(Runner):
+    """The recording runner, its judging stage failing the work on every
+    invocation and, wherever guidance is in force, reporting every entry of
+    it met with its blocking issue placed under an entry of it — the
+    contradiction the judging stage runs again in place for. On its
+    `opens_on`-th invocation it opens the schema check's seam, so the check
+    after that turn could not run."""
+
+    def __init__(self, subject: Subject, seam: Seam, *, opens_on=None):
+        super().__init__(subject, [FAILED])
+        self.seam = seam
+        self.opens_on = opens_on
+
+    def __call__(self, prompt, *, stage, cwd, **declared):
+        result = super().__call__(prompt, stage=stage, cwd=cwd, **declared)
+        if stage == VERIFYING:
+            run_dir = self.subject.run_dir
+            write_json(run_dir / conftest.VERIFICATION_RESULT,
+                       conftest.placing_issues_under(
+                           conftest.answering_guidance(
+                               FAILED, run_dir, unmet=None),
+                           conftest.guidance_in_force(run_dir)))
+            if self.calls.count(VERIFYING) == self.opens_on:
+                self.seam.unloadable = True
+        return result
+
+
+def self_route_evidence(subject: Subject) -> dict[str, bytes]:
+    """Each self-route record the judging stage left for its self-routing
+    attempt, by name, with its bytes — named by the coordinator's own
+    function."""
+    pattern = story_coordinator.self_route_result_file(
+        VERIFYING, SELF_ROUTING_ATTEMPT, "*")
+    return {path.name: path.read_bytes()
+            for path in sorted(subject.run_dir.glob(pattern))}
+
+
+def self_routed_entries(subject: Subject) -> list[dict]:
+    return [entry for entry in subject.history()
+            if entry["event"] == kind("self-routed")]
+
+
+#: The coordinator zeroing the self-route counts on a re-run's first
+#: iteration, as it did before story-255. `load_mutant` fails if the anchor
+#: has moved.
+ZEROED_ON_THE_RERUN = ("    self_routed = continuing_in_place\n",
+                       "    self_routed = False\n")
+
+
+def stopped_after_a_self_route(make, seam, harness: Path, name: str) -> tuple[Subject, dict]:
+    """A run whose judging stage took `TAKEN_BEFORE_THE_STOP` self-routes and
+    then stopped because the schema check after its next turn could not run,
+    with the machine fixed again. Each record those self-routes left has a
+    marker added to its reason, so a record written again under the same
+    name — which would otherwise read exactly as the first did — shows.
+    Answers the subject and the marked records, by name."""
+    # The first attempt's turn, the second attempt's first turn, and one turn
+    # for each self-route taken before the stop; the next is the one the check
+    # after could not run on.
+    opens_on = 1 + 1 + TAKEN_BEFORE_THE_STOP
+    subject = make(name)
+    runner = MeetingItsGuidance(subject, seam, opens_on=opens_on)
+    assert drive(subject, runner, harness=harness) == 2
+    assert recorded(subject, story_coordinator.UNRUN_CHECK) == SCHEMA_STOP.check
+    at_the_stop = subject.state()
+    assert at_the_stop["self_route_count"] == TAKEN_BEFORE_THE_STOP
+    assert at_the_stop["retry_count"] == SELF_ROUTING_ATTEMPT - 1
+    left = self_route_evidence(subject)
+    assert list(left) == [
+        story_coordinator.self_route_result_file(
+            VERIFYING, SELF_ROUTING_ATTEMPT, number)
+        for number in range(1, TAKEN_BEFORE_THE_STOP + 1)]
+    for record_name in left:
+        path = subject.run_dir / record_name
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["reason"] += f" MARKER-LEFT-BY-THE-STOP {record_name}"
+        write_json(path, record)
+    seam.unloadable = False
+    return subject, self_route_evidence(subject)
+
+
+def test_a_rerun_whose_stage_runs_again_in_place_keeps_its_self_route_counts(
+    make, seam, tmp_path,
+):
+    """The judging stage fails the work against guidance it reports met in
+    full, so it runs again in place, and takes a self-route; on the turn
+    after it the schema check could not run, and the run stops recording it.
+    Resumed once the machine is fixed, the re-run's first iteration re-runs
+    that stage in place: the check runs, the same contradiction sends the
+    stage again, and that self-route is numbered after the ones before the
+    stop. The records those left are byte for byte what the stop left, and
+    the stage spends what was left of its budget — it escalates having taken
+    exactly the budget in that attempt, the resume invoking its agent once
+    for each self-route left, where a stage entered afresh would have taken
+    the whole budget again.
+
+    The controls: the same run whose check ran the first time takes the same
+    self-routes in the same attempt, leaves records under the same names,
+    ends with the same count and escalates with the same reason; and a mutant
+    zeroing the counts on the re-run's first iteration, resuming the same
+    stop, writes over a record the stop left — the reading that finds every
+    such record unchanged under today's coordinator finds the marked one gone
+    there — and invokes the agent for the whole budget again.
+    """
+    harness = materialize(SELF_ROUTING_WORKFLOW,
+                          tmp_path / "self-routing-harness")
+    subject, left_by_the_stop = stopped_after_a_self_route(
+        make, seam, harness, "self-routing-rerun")
+    resumed = MeetingItsGuidance(subject, seam)
+    assert drive(subject, resumed, harness=harness) == 2
+    assert resumed.calls == [VERIFYING] * (BUDGET - TAKEN_BEFORE_THE_STOP)
+    assert subject.state()["resume_count"] == 0
+    after = self_route_evidence(subject)
+    assert list(after) == [
+        story_coordinator.self_route_result_file(
+            VERIFYING, SELF_ROUTING_ATTEMPT, number)
+        for number in range(1, BUDGET + 1)]
+    for name, text in left_by_the_stop.items():
+        assert after[name] == text, name
+    assert subject.state()["self_route_count"] == BUDGET
+    assert len(self_routed_entries(subject)) == BUDGET
+
+    ran = make("self-routing-first-time")
+    first_time = MeetingItsGuidance(ran, seam)
+    assert drive(ran, first_time, harness=harness) == 2
+    assert first_time.calls.count(VERIFYING) == 1 + 1 + BUDGET      # control
+    assert list(self_route_evidence(ran)) == list(after)
+    assert ran.state()["self_route_count"] == subject.state()["self_route_count"]
+    assert len(self_routed_entries(ran)) == len(self_routed_entries(subject))
+    assert story_coordinator.escalation_reason(subject.run_dir) \
+        == story_coordinator.escalation_reason(ran.run_dir)
+
+    zeroing = conftest.load_mutant(COORDINATOR_PATH, [ZEROED_ON_THE_RERUN],
+                                   name="coordinator_zeroing_on_the_rerun",
+                                   tmp_path=tmp_path)
+    zeroed, marked = stopped_after_a_self_route(make, seam, harness,
+                                                "self-routing-zeroed")
+    again = MeetingItsGuidance(zeroed, seam)
+    assert drive(zeroed, again, harness=harness, module=zeroing) == 2
+    overwritten = self_route_evidence(zeroed)
+    assert [name for name, text in marked.items()
+            if overwritten.get(name) != text] != []                  # control
+    assert again.calls == [VERIFYING] * BUDGET                       # control
+
+

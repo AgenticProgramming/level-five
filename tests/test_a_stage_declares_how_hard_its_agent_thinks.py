@@ -205,7 +205,6 @@ def stages(*, levels: bool, inspection_level: str | None) -> tuple[dict, ...]:
 #: from and the inspection's cannot be mistaken for its stage's.
 DECLARED = build_workflow(
     *stages(levels=True, inspection_level=INSPECTION_LEVEL),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="declared-effort-workflow")
 
 #: The same three stages declaring no level anywhere, including on the
@@ -213,7 +212,6 @@ DECLARED = build_workflow(
 #: before this story.
 UNDECLARED = build_workflow(
     *stages(levels=False, inspection_level=None),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="undeclared-effort-workflow")
 
 STAGE_NAMES = [stage["name"] for stage in DECLARED["stages"]]

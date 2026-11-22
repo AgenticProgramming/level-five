@@ -19,7 +19,15 @@
     },
     "correction_pass_count": {
       "type": "integer",
-      "description": "The run's count of correction passes at the moment this record was written, the pass it records included. With repair_pass_count beside it, and the attempt above, it is what decides whether the record is still live: the grant a record makes, and the injection of the record into a stage's prompt, apply only while the attempt is the one now running and both recorded counts equal the state's, so a pass's permission ends when a pass of the other kind routes rather than lingering into that pass's re-entry of the same stage. Written on every correction record and every repair record since story-193; a record carrying neither count is not live."
+      "description": "The run's count of correction passes at the moment this record was written, the pass it records included. With repair_pass_count beside it, and the attempt above, it is what decides whether the record is still live: the grant a record makes, and the injection of the record into a stage's prompt, apply only while both recorded counts equal the state's and the record is in force for the attempt now running — the attempt it records, in the entry that wrote it, or the first attempt of an entry a resume carried it into — so a pass's permission ends when a pass of the other kind routes rather than lingering into that pass's re-entry of the same stage, and ends at a resume unless the resume carries it. Written on every correction record and every repair record since story-193; a record carrying neither count is not live."
+    },
+    "entry": {
+      "type": "integer",
+      "description": "Optional: which entry of the run wrote this record — zero for the first, one after the first resume, and so on. A record is live only in the entry that wrote it, or on the first attempt of an entry a resume carried it into; a record written before the field existed is read as the first entry's, and at a resume as judged, so it ends."
+    },
+    "routed_by": {
+      "type": "integer",
+      "description": "Optional: the verification iteration of the entry whose verdict routed this pass. A resume carries the pass into the next entry only where the work the pass was routed for has not been judged: in the entry that wrote the record, only where no verification came after this one; in an entry a resume carried the record into, only where no verification of that entry has run."
     },
     "repair_pass_count": {
       "type": "integer",

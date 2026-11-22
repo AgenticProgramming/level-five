@@ -57,7 +57,6 @@ WORKFLOW = conftest.build_workflow(
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
         retry_routing={"the-code": {"stage": StageRef(0),
                                     "when": "the behaviour is missing"}}),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="coordinator-mechanism-workflow",
 )
 

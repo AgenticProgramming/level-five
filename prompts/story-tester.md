@@ -219,9 +219,13 @@ Testing standards:
 Retry guidance:
 {{retry_guidance}}
 
-Self-route result — present only when this stage is running again in place
-after failing mechanically. The coordinator wrote it, not an agent: no
-verifier has judged this work, and it says what was missing or stale:
+Resume record:
+{{resume_record}}
+
+Self-route result — present only when this stage is running again in place.
+The coordinator wrote it, not an agent: it is computed from what this stage
+produced or the record it wrote rather than judged, and it says why the stage
+is running again:
 {{self_route_result}}
 
 Suite run result — the coordinator's record of the configured test command,

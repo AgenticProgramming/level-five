@@ -126,7 +126,7 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
     ADDING,
     APPROVES,
     CONFIRMS,
-    DECLINES,
+    REJECTS,
     PLANNED_ID,
     plan_on_a_terminal,
     planned,
@@ -1296,11 +1296,18 @@ NAMES_NONE = object()
 
 def a_publishing_target(tmp_path: Path, name: str, *,
                         command: str | object | None = None,
+                        answer: dict | None = None,
+                        asked: Path | None = None,
                         **settings) -> Session:
     """A target configured to fetch a brief and to publish what it planned.
 
     The questions directory is created whether or not anything is published, so
     "nothing was published" is an empty directory rather than a missing one.
+
+    `answer` is what the target's filed-query command answers, the brief alone
+    where it is not given; `asked`, where it is given, is the directory that
+    command records each question it is asked in, which `questions_put_to`
+    reads back.
     """
     questions = tmp_path / f"questions-{name}"
     questions.mkdir()
@@ -1314,7 +1321,9 @@ def a_publishing_target(tmp_path: Path, name: str, *,
         invoked = command
     planning = asking(
         tmp_path, name,
-        answering_command(tmp_path / f"query-{name}", {"brief": a_brief()}),
+        answering_command(tmp_path / f"query-{name}",
+                          {"brief": a_brief()} if answer is None else answer,
+                          recording_to=asked),
         **({} if invoked is None else {COMMAND_KEY: invoked}), **settings)
     if command is None:
         # Written after the target has its remote, and at the path already
@@ -1339,7 +1348,7 @@ def plan_session(session: Session, harness: Path, *args: str,
     written = artifacts or ((relative_artifact(), planned(ADDING["name"])),)
     return plan_on_a_terminal(
         session.planning, harness, *args,
-        reply=reply if reply is not None else CONFIRMS + APPROVES + DECLINES,
+        reply=reply if reply is not None else CONFIRMS + APPROVES,
         L5_STUB_WRITE=writes(*written))
 
 
@@ -1469,7 +1478,7 @@ def test_a_session_planned_from_request_text_publishes_nothing(
     from_text = a_publishing_target(tmp_path, "from-text")
     status, output = plan_session(
         from_text, planning_harness, "--workflow", ADDING["name"],
-        "add a thing", reply=APPROVES + DECLINES)
+        "add a thing", reply=APPROVES)
     assert status == 0, output
     assert questions_asked(from_text.questions) == []
 
@@ -1515,7 +1524,7 @@ def test_a_plan_that_was_rejected_publishes_nothing(publishing,
     """
     status, output = plan_session(publishing, planning_harness,
                                          "--brief", KEY,
-                                         reply=CONFIRMS + DECLINES)
+                                         reply=CONFIRMS + REJECTS)
 
     assert status != 0, output
     assert publishes_asked(publishing.questions) == []

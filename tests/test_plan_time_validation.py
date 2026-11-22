@@ -64,6 +64,8 @@ them.
 No model is invoked anywhere in this file.
 """
 import ast
+import contextlib
+import io
 import json
 import os
 import re
@@ -98,6 +100,8 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import harness_config  # noqa: E402
+import plan_approval  # noqa: E402
+import plan_mandate  # noqa: E402
 import plan_validation  # noqa: E402
 import story_coordinator  # noqa: E402
 
@@ -2170,9 +2174,9 @@ def test_a_valid_session_commits_and_pushes_exactly_as_it_did_before(
     old_remote = bare_remote(tmp_path / "old", old_repo, upstream=True)
     new_repo = make_planning(tmp_path / "new")
     new_remote = bare_remote(tmp_path / "new", new_repo, upstream=True)
-    # Where the plan of the new script lands: a declined offer removes the
-    # planning worktree and its local branch, so the commit is read off the
-    # remote the push put it on.
+    # Where the plan of the new script lands: approving and exiting removes
+    # the planning worktree and its local branch, so the commit is read off
+    # the remote the push put it on.
     new_repo.remote = new_remote
     written = writes((".harness/stories/story-900.yaml", artifact()))
 
@@ -2181,39 +2185,42 @@ def test_a_valid_session_commits_and_pushes_exactly_as_it_did_before(
     new = run_plan(new_repo, "add a thing", L5_STUB_WRITE=written)
 
     # Things the new script says and the old one had no notion of: story-059
-    # ends a successful push by offering to run what was committed, story-087
-    # says which mandate it conferred and that it committed the record of it,
-    # and story-097 gives the approval question its subject by naming each
-    # artifact's story id and title above it. Each is subtracted by what it
-    # says, each must appear on exactly one line, and everything else — the
-    # status, the stderr and every other byte of the commit-and-push report —
-    # is still compared exactly.
+    # ends a successful push by handing over the command that runs what was
+    # committed, story-087 says which mandate it conferred and that it
+    # committed the record of it, and story-097 names each artifact's story id
+    # and title above the approval. Each is subtracted by what it says, each
+    # must appear on exactly the number of lines it is mapped to, and
+    # everything else — the status, the stderr and every other byte of the
+    # commit-and-push report — is still compared exactly.
     #
     # Each is mapped to the number of lines it is expected on rather than
-    # assumed to be on one, because since story-117 "run story-900" is on two.
-    # The offer prompt ends without a newline of its own, so before this story
-    # the "run it with" line that follows a decline was printed onto the end of
-    # it and the two were one line; the decline now reports the worktree it
-    # removed between them, which ends that line. Both are still subtracted, so
-    # what is compared below is unchanged; what would go unnoticed if this said
-    # "at least one" is a third.
+    # assumed to be on one, so a marker said on a line more than expected is
+    # noticed rather than subtracted.
     #
-    # story-225 adds three more, each subtracted by a marker of its own. The
-    # screen the approval is asked beneath now shows the plan's opening
-    # paragraphs under its title, each on a line of its own and read here off
-    # the artifact the session writes by the reader the screen uses, and then
-    # the path the plan is at. And the conferring record is now written only
-    # once validation has passed, so where the stamp's line used to end by
-    # saying where the record went, the record is said on a line of its own.
-    openings = story_coordinator.opening_paragraphs(
-        story_coordinator.read_story(artifact()).parsed)
+    # story-225 wrote the conferring record only once validation has passed,
+    # so where the stamp's line used to end by saying where the record went,
+    # the record is said on a line of its own.
+    #
+    # story-262 replaced the approval question, the long screen above it and
+    # the run offer with a short screen and a numbered menu, answered here by
+    # approve and exit. The screen's lines are subtracted as the approval
+    # prints them for the artifact the session writes, and the menu's prompt
+    # by the approval's own composition of it; the prompt ends without a
+    # newline, so the stamp's line is printed onto its end. With the offer's
+    # prompt gone, "run story-900" is on one line: the one handing over the
+    # command.
+    screen = io.StringIO()
+    with contextlib.redirect_stdout(screen):
+        plan_approval.show(plan_mandate.RECORDED_BY, [plan_approval.plan_of(
+            Path(".harness/stories/story-900.yaml"), artifact(),
+            story_coordinator.read_story(artifact()).parsed)])
     SAID_SINCE = {
         "runs on a mandate conferred by": 1,
         "Record the mandate conferred for": 1,
-        "run story-900": 2,
+        "run story-900": 1,
         "l5-plan: story-900: ": 1,
-        **{paragraph: 1 for paragraph in openings},
-        "is at ": 1,
+        **{line: 1 for line in screen.getvalue().splitlines()},
+        plan_approval.question(plan_mandate.RECORDED_BY): 1,
         "recorded the mandate on story-900 under ": 1,
         # story-231: the session's plan carries story-900 and the session
         # reserved another id, so before anything is asked the carried id is

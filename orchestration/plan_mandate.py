@@ -3,9 +3,9 @@
 Every function here returns what happened rather than printing it, exactly as
 `plan_commit` and `plan_validation` do: the caller decides the wording, and
 this module decides nothing about it. The one thing printed here is the
-approval question, handed in by its caller word for word, because asking again
-on an empty answer means printing the question again from inside the loop that
-reads the answers.
+approval menu's prompt, handed in by its caller word for word, because asking
+again on an empty answer, or on one naming no choice on offer, means printing
+the prompt again from inside the loop that reads the answers.
 
 What a mandate is and what a run does with it is declared in
 schemas/story.schema.json and resolved by the coordinator. What this module
@@ -16,14 +16,18 @@ than trusted — the rule that a required output must be written by the attempt
 that ran, applied to an output no attempt is asked for. Nothing here lets a
 stage prompt, a stage output or a planning session supply the block.
 
-What the observing process observes is the developer answering, and two
-processes observe it: `l5-plan`, which asks when a planning session ends, and
-`l5-run`, which asks when it finds a plan that planning left unapproved. Both
-ask through `approval_given` below, and that answer is the whole of the
-evidence behind a block, so each block and each conferring record names which
-of the two saw it. Nothing else here reads a stream, and `confer` reads none at
-all, so a process holding a recorded approval of some other kind confers
-through the same seam without prompting.
+What the observing process observes is the developer choosing an approving
+number from the approval menu, and two processes observe it: `l5-plan`, which
+offers the menu when a planning session ends, and `l5-run`, which offers it
+when it finds a plan that planning left unapproved. Both read the answer
+through `menu_choice` below, and that choice is the whole of the evidence
+behind a block, so each block and each conferring record names which of the
+two saw it. `l5-plan` also reads, through the same reader, the question it asks
+when a planning session ends with a draft and no story; nothing chosen there
+keeps the draft, and nothing chosen there is an approval. Nothing else here
+reads a stream, and `confer` reads none at all,
+so a process holding a recorded approval of some other kind confers through
+the same seam without prompting.
 
 The conferring record goes into the declared harness-scoped log through the
 coordinator's own per-log append, with the history directory passed
@@ -38,7 +42,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Mapping, TextIO, TypeVar
 
 import harness_config
 import plan_run_offer
@@ -67,14 +71,8 @@ CONFERRED_EVENT = "mandate-conferred"
 #: the block and a timestamp in the log are one form rather than two.
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 
-#: The replies that answer the approval question yes, in any letter case. An
-#: empty or whitespace-only reply answers nothing and the question is asked
-#: again; every other reply, and the end of input, answers no. The run offer's
-#: Enter-runs-it default is the opposite bias, and approval is the one question
-#: a silence may not answer either way: not yes, because no mandate is conferred
-#: by default, and not no, because an Enter pressed out of habit once lost an
-#: approval the developer had meant to give.
-APPROVALS = ("y", "yes")
+#: Whatever a menu's caller has its answers name.
+T = TypeVar("T")
 
 #: What the developer is handed on a rejection, so the artifacts left in the
 #: tree can be removed with one command rather than by hand. Handed over rather
@@ -114,37 +112,38 @@ class Mandate:
     recorded_by: str = RECORDED_BY
 
 
-def approval_given(stream: TextIO, question: str) -> bool:
-    """Whether the developer on `stream` approves the plan, asking until answered.
+def menu_choice(stream: TextIO, prompt: str, answers: Mapping[str, T]) -> T | None:
+    """The choice the developer on `stream` names, asking until one is named.
 
-    `question` is printed, whole and word for word as the caller composed it,
-    before each read. An empty or whitespace-only reply prints it again and
-    reads again, so rejecting takes a deliberate answer; y or yes in any letter
-    case approves; any other non-empty reply rejects; and a read that reaches
-    the end of input rejects and is not asked again, because nothing more can
-    arrive.
+    `answers` maps each answer on offer — a choice's number — to the choice it
+    names; the menu itself is the caller's. `prompt` is printed, whole and word
+    for word as the caller composed it, before each read. An empty or
+    whitespace-only reply, and one naming no choice on offer, prints it again
+    and reads again, so nothing is chosen by a slip of the keyboard; and a read
+    that reaches the end of input chooses nothing and is not asked again,
+    because nothing more can arrive. Choosing nothing is never an approval and
+    never removes anything: the approval menu's caller reads it as a
+    rejection, and the caller of the question asked when a planning session
+    ends with a draft and no story reads it as keeping the draft.
 
-    The default is never yes, which is the opposite of the run offer's
-    Enter-runs-it, so this is its own function rather than a second caller of
-    `should_run`: the run offer risks a run nobody wanted, and this risks a
-    mandate nobody conferred. It replaced a function that read one reply once
-    under another name, so a caller written for that one fails at once rather
-    than waiting on a reply it will never send.
+    No answer is a default, so this replaced the yes-or-no reader that stood
+    here under another name, and a caller written for that one fails at once
+    rather than waiting on a reply it will never send.
 
-    A stream that is not a terminal answers no *without reading*, and without
-    asking — the same one-directional bias `can_prompt` already takes, reused
-    rather than spelled a second time here.
+    A stream that is not a terminal chooses nothing *without reading*, and
+    without prompting — the same one-directional bias `can_prompt` already
+    takes, reused rather than spelled a second time here.
     """
     if not plan_run_offer.can_prompt(stream):
-        return False
+        return None
     while True:
-        print(question, end="", flush=True)
+        print(prompt, end="", flush=True)
         reply = stream.readline()
         if reply == "":
-            return False
+            return None
         answer = reply.strip()
-        if answer:
-            return answer.lower() in APPROVALS
+        if answer in answers:
+            return answers[answer]
 
 
 def strip_mandate(text: str) -> str:
@@ -384,8 +383,9 @@ def commit_records(target_root: Path, directory: Path, conferred) -> Commit:
 
     The cross-run history is versioned, so a record left in the working tree is
     a file the next thing to stage everything would absorb — and, sooner than
-    that, a dirty tree the run this session is about to offer would be refused
-    for. So the record is committed here rather than left for someone to notice.
+    that, a dirty tree the run approve and run starts in the planning worktree,
+    or a later l5-run, would be refused for. So the record is committed here
+    rather than left for someone to notice.
 
     It is not `plan_commit`'s to commit and the division is not arbitrary: that
     module commits what the *session* produced, decided by what appeared under

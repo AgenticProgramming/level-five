@@ -217,6 +217,18 @@ CLASSIFICATION = {
     # copy carries it.
     "test_a_clone_gives_what_it_copies_a_current_access_time.py":
         "its subject is a copy's access time",
+    # It refuses chosen writes to simulate a full disk. Its stand-in for
+    # `shutil.move` refuses a move or hands the caller's own arguments,
+    # copy function included, to the real one, so it chooses no copy of its
+    # own and only passes on whatever the caller chose.
+    "disk_faults.py":
+        "it stands in for shutil.move and passes the caller's arguments on",
+    # Its control puts back `shutil.copy2`, the copy a run's records went
+    # through before they were written whole, to show the same fault leaves
+    # part of a file under it. The files it copies are ones the test has just
+    # written, so none of them has an access time that looks old.
+    "test_a_run_record_is_never_left_half_written.py":
+        "its control is shutil.copy2, the copy run records went through before",
 }
 
 

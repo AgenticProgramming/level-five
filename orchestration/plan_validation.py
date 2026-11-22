@@ -733,9 +733,9 @@ def gap_reason_problems(story: dict) -> list[str]:
     parenthetical are refused, and any reason at all passes whatever it says.
 
     The entries are read through story_coordinator.gaps_left, the reader the
-    approval display takes them from, so what is checked here is what the
-    developer is shown. A story with no gaps_left, and an empty list, yield
-    nothing.
+    approval's short screen counts them from, so what is checked here is what
+    the developer is told the plan leaves. A story with no gaps_left, and an
+    empty list, yield nothing.
     """
     problems: list[str] = []
     for index, entry in enumerate(story_coordinator.gaps_left(story)):

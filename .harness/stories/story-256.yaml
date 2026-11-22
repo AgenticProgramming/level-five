@@ -1,0 +1,313 @@
+story:
+  id: story-256
+  title: A run that cannot write stops with the reason and leaves no record half-written, a run whose process died resumes only over a committed tree and never beside one still going, and a run keeps the machine awake
+  description: |
+    When a harness run cannot write one of its files — most often because the
+    disk has filled — it does not stop, it dies with a Python traceback.
+    Nothing records why: the run's state file still says it is running, no
+    summary is written and nothing reaches its event log, so the developer
+    comes back to a stack trace and a story whose record says it is still in
+    progress. A file the run was rewriting when it died can be left
+    half-written, and the next run cannot read it. Running the story again
+    then carries on over whatever the dead run left uncommitted, which is the
+    one way into a run where the harness does not first ask whether the tree
+    holds anything it cannot account for. Nothing stops a second l5-run from
+    taking over a run still going in another terminal, and a laptop left alone
+    with a run can idle-sleep partway through.
+
+    This story makes a run that cannot write stop the way every other stop
+    does: recorded as escalated, with a reason naming what it was writing,
+    where, and what the operating system said, and with a summary. Where the
+    stop itself cannot be recorded — the full disk is the one the record goes
+    on — the run says so on the terminal, part by part, including any commit
+    git refused, and exits with the escalation's status instead of a
+    traceback. Every file the run rewrites whole is written so that a reader
+    finds the previous version or the new one and never part of either, and a
+    failed append to a log a later run reads leaves that log as it was.
+    Freeing the disk and running the story again resumes it, rather than being
+    refused for nothing having changed. A run whose process died is resumed
+    only once its uncommitted changes have been committed or discarded, as
+    every other resume already requires; a run holds a lock while its process
+    lives, so a second l5-run of a story still going is refused; and l5-run
+    and l5-inspect keep the machine from idle sleep until they exit.
+
+    It leaves alone what each file holds and how it is read: a record that
+    still cannot be parsed has been damaged from outside, and stopping on it
+    is right. A defect in the harness's own code that raises some other kind
+    of error still stops with its traceback, which is the account needed to
+    fix it, and the next run then resumes it as a run whose process died. A
+    closed lid or a nearly flat battery still sleeps the machine, and the
+    display is not kept on. The inspection's own records keep the failure
+    handling brief 481 gave them.
+
+    This story was planned from the brief filed under 320, which already
+    covered brief 405, and it folds in brief 491.
+
+    How it works today. orchestration/story_coordinator.py writes its run
+    files with Path.write_text, which empties a file before refilling it:
+    save_state (:1231), the history rewrite in append_event (:2635),
+    append_retry_record (:4649), append_cost_record (:4716),
+    _write_suite_output (:5066) and some twenty more. It appends to events.log
+    (:2510) and to the cross-run history logs (:2131), and copies and moves
+    files into the run directory when it archives an attempt or opens an
+    entry. Nothing catches an OSError from any of these, so one propagates out
+    of run_story and out of l5-run. A failed write() carries no file name, so
+    the traceback names no path. orchestration/agent_runner.py (:369-425)
+    appends the agent's stream to the run log, and a failed append raises out
+    of the loop with the agent's process still running. The stops that do
+    record themselves ignore a commit git refuses: commit_escalated_work
+    (:12030) answers "" both for nothing to commit and for a refused commit,
+    commit_escalated_tree (:12080) and the completion commit in _complete
+    (:14330-14351) do not read git's return code. The clean-tree pre-flight
+    (:15345-15377) is asked of a fresh run and of an escalated or paused
+    resume, and deliberately not of a run recorded as running, so a resume of
+    a run whose process died continues over whatever its tree holds; the
+    coordinator states this as the commit guarantee's one gap (:11538-11545),
+    and CONTINUED_RUN_STATUSES (:1428-1436) says nothing local tells a crashed
+    run from one still going. orchestration/atomic_write.py already holds the
+    harness's one write through a temporary file replaced into place, which
+    the outbox and the inspection's records use; orchestration/plan_approval.py
+    (:774-798) already takes an exclusive lock without waiting for the
+    planning session; orchestration/suite_pass.py (:75-97) already derives the
+    harness's record directories.
+
+    What changes. Every file the coordinator writes whole into the run
+    directory goes through atomic_write, extended with a text write, and the
+    cross-run history logs get an append that leaves a log as it was when it
+    fails. Every write the coordinator and the agent runner make during a run
+    names, when it fails, the operation, the path and the operating system's
+    error. An OSError raised from the run's first write onward ends the run
+    through the escalation path with that reason, and the stop is recorded on
+    the state so the unchanged-since-escalation guard's call site exempts it,
+    beside the cost-ceiling, retry-ceiling and unrun-check exemptions; the
+    resume then re-enters the recorded stage. The escalation, the pause and
+    the completion up to its commit attempt every part of their recording,
+    report each part that fails, and never raise; a commit git refuses is
+    reported in git's words, and a completion whose commit is refused ends
+    escalated at the stage it finished. The agent runner stops and waits for
+    the agent's process when handling its turn fails. The clean-tree
+    pre-flight is asked of a run recorded as running too, leaving out the
+    harness's record directories. A run lock, sharing one implementation with
+    the planning lock, is held by run_story for its story while it runs. A
+    new orchestration function holds the machine from idle sleep for the life
+    of l5-run's and l5-inspect's processes.
+
+    What the change would break, from the planning trace. A second
+    implementation would be easy to add in three places and the plan uses
+    what exists: the whole-file write is atomic_write's, extended rather than
+    written again; the run lock and the planning lock become one
+    implementation of taking an exclusive lock without waiting; and the
+    record directories come from suite_pass.record_directories, which the
+    coordinator already imports. In the machinery that validates the system,
+    the fault classes in
+    tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py
+    (a write cut off while its bytes are written, a replace refused) and
+    crashed_run in tests/test_foreign_work_refusal.py are reused rather than
+    copied; tests/ and tests/conftest.py were searched. Other paths doing the
+    same job: the escalation, the pause and the completion each record a stop
+    and each commit, so all three report a refused commit the same way; the
+    agent runner's streaming append is the one write made while a child
+    process is alive; l5-inspect is the second long-running entry point, and
+    the run l5-plan offers goes through l5-run; orchestration/, scripts/,
+    plugin/ and .harness/scripts/ were looked in. The second time through: a
+    stop on a full disk would be refused by the unchanged guard once the disk
+    is freed, so it is exempt; a completion whose commit was refused would
+    record "completed" and the next run would call the story finished, so it
+    ends escalated; a second l5-run while the first lives would resume over
+    it, so there is a lock; a stop that could not be recorded leaves the
+    state saying running, so the next entry meets the clean-tree question and
+    the terminal report says so; and a paused run's resume whose set-aside
+    move fails now stops recorded rather than raising, which
+    tests/test_a_paused_run_is_inspected_again_on_resume.py's expectation of a
+    raise changes with. The validation can fail when the change is wrong
+    only if it faults more than the suite's output, so the faults cover
+    several kinds of write at several points of a run; the half-written tests
+    keep the control of a write that empties the file first; the refusal has
+    a committed-tree control; the lock has a released-lock control including
+    a holder that was killed; and the keep-awake test checks the inhibitor is
+    tied to the harness's own process and exits after it. A value that is
+    absent, unwritable or unreadable is the story's subject for writes;
+    elsewhere a missing keep-awake mechanism, and a run lock that cannot be
+    taken for any reason other than another holder, are each said once on
+    stderr and the command proceeds, which is the pre-flight's existing bias
+    of refusing only for what it can establish. The written statements the
+    change makes untrue are the coordinator's comments named above and the
+    docstrings of save_state, append_event, append_history_records,
+    commit_escalated_work, _escalate, _pause and run_story, atomic_write's
+    list of its callers, story_picker's sentence that its statuses are the
+    declaration the clean-tree check reads, l5-run's and l5-inspect's help,
+    the README's paragraph on pausing and resuming, the architecture
+    document at :332-338, :367-377, :501, :521, :538, :874, :2386 and :4301,
+    and docstrings in the tests this story adapts; plugin/, templates/,
+    hooks/, prompts/ and .harness/scripts/ were searched beyond the declared
+    places and state none of these rules.
+
+    Decisions the developer made in planning. The crashed-run resume is
+    refused over any uncommitted change, as brief 320 filed it, rather than
+    over only the changes the run's records cannot account for. Defaults
+    applied and approved: the harness's record directories — its history,
+    run and log directories — are left out of what that refusal names,
+    because no stage may write the history and those files are the run's own
+    record; a stop that cannot be recorded exits with the escalation's
+    status; and a run lock that cannot be taken for a reason other than
+    another holder is said once and the run proceeds.
+  workflow: story-workflow
+
+tasks:
+  - Route every file the coordinator writes whole into the run directory through orchestration/atomic_write.py, extended with a text write sharing its temporary-and-replace, give the cross-run history logs an append that leaves a log as it was when it fails, and make every write the coordinator and the agent runner make during a run raise, on failure, an OSError naming the operation, the path and the operating system's error.
+  - Make an OSError raised from the run's first write onward end the run through the escalation path with a reason naming the operation, the path and the error, recorded on the state so the unchanged-since-escalation guard's call site exempts it and the resume re-enters the recorded stage; where the run has no state yet to record, report on the terminal and exit with the escalation's status.
+  - Make the escalation, the pause, and the completion up to and including its commit attempt every part of their recording, report each part that fails on stderr and in events.log where that is writable, with its cause, and never raise; tell a commit git refused from one that had nothing to commit and report the refusal in git's words; end a completion whose commit is refused, or whose writes before that commit fail, escalated at the stage it finished.
+  - Make the agent runner stop and wait for the agent's process when handling its turn fails, before the failure propagates, and name the run log when a write to it fails.
+  - Ask the clean-tree pre-flight of a run recorded as running, leaving out the harness's record directories as suite_pass.record_directories derives them, with a refusal that says the run's process died, names every path and says what clears it.
+  - Make one shared implementation of taking an exclusive lock without waiting, used by the planning lock and by a run lock that run_story takes for its story, in a place every working tree of the repository resolves alike, before any decision about a recorded state, releasing it when run_story returns; refuse a run whose lock another process holds.
+  - Add an orchestration function that holds the machine from idle sleep for the life of the process, through caffeinate -i tied to the process's id on macOS and through systemd-inhibit holding an idle inhibitor tied to the process on Linux where it exists, called by scripts/l5-run around the run and by scripts/l5-inspect around the inspection, and saying once on stderr where it cannot.
+  - Bring the coordinator's comments and docstrings, atomic_write's and story_picker's docstrings, l5-run's and l5-inspect's help, the README and the architecture document to what is now true, writing the README for a developer who installs the harness and has never seen this machine.
+  - Write the tests holding each criterion below, and adapt the existing tests whose behaviour this story deliberately changes.
+
+acceptance_criteria:
+  - A run in which a write fails with an OSError from its first write onward — writing a record whole, writing a text artifact, appending to a log, copying or moving a file into the run directory, making a directory, or restoring a file in the tree — ends with run_story returning the escalation's status without raising; state.json records it escalated, events.log carries the escalated line, escalation-summary.md is written, and the reason names the operation that failed, the path it was made on and the operating system's error. This holds for writes at more than one point of a run, among them setting up a stage's turn, a check after a stage and the bookkeeping between them, and not only for the suite's output; an OSError from anywhere else in the run ends it the same way, naming whatever the error carries.
+  - Where every write fails from the failure on, run_story still returns the escalation's status without raising; its stderr names the failure that stopped the run, each part of the stop that could not be recorded with its cause, and what the run's state file now records; and state.json is byte for byte what it was before the failure.
+  - Every file the coordinator writes whole into the run directory is, at every moment of a write that fails — cut off while its bytes are written, or refused at the final replace — either its previous version, or absent where there was none, and never part of either, and no temporary file is left behind; the same fault under a write that empties the file first leaves half a record.
+  - An append to a cross-run history log that fails leaves the log byte for byte as it was, and the next run's history read accepts it; an append cut off partway under a plain append leaves a line that read refuses.
+  - A commit git refuses while an escalation or a pause is being recorded is reported on stderr, and in events.log where that is writable, in git's own words, and is never ignored; a commit not made because nothing was uncommitted is still not an error.
+  - A completion whose commit git refuses, or whose state or report cannot be written before that commit, does not end completed; the run ends escalated at the stage it finished with a reason saying which, and running the story again re-enters that stage rather than reporting the story finished.
+  - A run stopped because something could not be written, resumed with the story, the tree and the harness unchanged, is not refused by the unchanged-since-escalation guard and re-enters the recorded stage; the exemption is read off a record on the state and never off the reason's text; an ordinary escalation resumed with nothing changed is still refused.
+  - When a write fails while a stage's agent process is running, that process has exited before the run records anything about the stop.
+  - A resume of a run recorded as running, over a tree holding an uncommitted change outside the harness's record directories, is refused before any act — no attempt archived, no entry opened, no counter reset, no state rewritten, no agent invoked — naming every such path, saying the run's process died and saying what clears it; the same resume over a committed tree resumes at the recorded stage exactly as it does today, uncommitted changes only inside the record directories do not refuse it, and fresh, escalated, paused and completed entries decide exactly as before.
+  - While another process holds a story's run lock, l5-run of that story, fresh or resumed and invoked from any working tree of the repository, is refused before any act, saying a run of it is still going; once that process has exited, however it exited and killed included, the same invocation proceeds; and the planning lock refuses, permits and reports exactly as before.
+  - While l5-run runs a story and while l5-inspect inspects, the platform's mechanism holds the machine from idle sleep, tied to the harness process's own id so that it lets go when that process exits however it exits; where no mechanism is available or starting one fails, the command proceeds and says so once on stderr; and l5-plan's interview holds nothing.
+  - The coordinator's comments and docstrings, atomic_write's module docstring, story_picker's docstring, l5-run's and l5-inspect's help, the README and the architecture document state the behaviour above, and none of them still says that a crashed run's resume is exempt from the clean-tree check, that the commit guarantee has an exclusion for one, or that nothing on the machine tells a crashed run from one still going.
+
+technical_plan:
+  implementation_steps:
+    - Extend orchestration/atomic_write.py with a text write that shares write_json's temporary, flush, fsync and replace, so the module stays the harness's one whole-file write, and with an append for the cross-run history logs that, on any failure, truncates the log back to the length it had before the append and raises; update its docstring's list of callers.
+    - In orchestration/story_coordinator.py, route every whole-file write into the run directory through it, and wrap the run's writes, appends, copies, moves and directory creation so that a failure raises an OSError naming the operation, the path and the operating system's error, in the shape story_inspection's decisions record already raises one.
+    - Add the stop at one boundary of run_story, below its pre-flight, so every OSError from the run's first write onward reaches it, and have it end the run through _escalate with the reason. Record the stop on a new RunState field, defaulted so older state files load, read by the guard's call site beside the existing exemptions and cleared where a resume re-enters the stage. How the boundary reaches the live state is the implementer's choice; registering the run's directory and state once both exist, as set_history_dir registers the history directory, and dropping the registration however run_story ends, is one way.
+    - Make _escalate, _pause and the part of _complete up to its commit attempt every recording step, print each failure to stderr naming what could not be recorded and why, append it to events.log where possible, and return rather than raise. Make commit_escalated_work tell a refused commit from a clean tree, read commit_escalated_tree's and the completion commit's return codes, and report a refusal with git's output; a refused completion commit, or a failed write before it, escalates at the final stage, so current_stage is not left empty.
+    - In orchestration/agent_runner.py, wrap the streaming loop so that any failure terminates the agent's process, kills it if it does not exit promptly, waits for it and re-raises, and name the log path when a write to it fails.
+    - Widen the clean-tree pre-flight's condition to every recorded state but completed, leaving out paths beneath suite_pass.record_directories for a run recorded as running, and give that refusal its own wording, saying the run's process died, that the named changes are its unfinished work and anything changed since, and that committing what the resumed run should start from and discarding the rest clears it.
+    - Move the exclusive, non-waiting lock out of plan_approval.take_planning_lock into one shared function, in orchestration/worktrees.py or a module of its own, with the planning lock's file, behaviour and messages unchanged, and have run_story take a per-story run lock in the repository's common git directory first thing and release it when it returns.
+    - Add orchestration/keep_awake.py with a context manager that starts the platform's inhibitor tied to os.getpid(), stops it on exit, and prints one line where none can be started; call it from scripts/l5-run around run_story and from scripts/l5-inspect around inspection.inspect, never from inside either.
+    - Update the comments, docstrings, help text and README the description lists; the documenter updates the architecture document's paragraphs and adds sections for the stop, the whole-file records, the run lock and keeping the machine awake.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The named writes, the stop at run_story's boundary and its record on the state, the guard exemption, the stop's recording and its commits, the completion's commit, the clean-tree pre-flight for a run recorded as running, the run lock, and the comments and docstrings the description lists.
+    - file: orchestration/atomic_write.py
+      stage: implementer
+      reason: The text write and the history append that leaves a log as it was, beside write_json, and the docstring's list of callers.
+    - file: orchestration/agent_runner.py
+      stage: implementer
+      reason: The agent's process stopped and waited for when handling its turn fails, and the run log named on a failed write.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: The planning lock taken through the shared lock, its file, behaviour and messages unchanged.
+    - file: orchestration/worktrees.py
+      stage: implementer
+      reason: The likely home of the shared lock, beside the git-directory helpers it needs.
+    - file: orchestration/keep_awake.py
+      stage: implementer
+      reason: New - the hold that keeps the machine from idle sleep for the life of the process.
+    - file: orchestration/story_picker.py
+      stage: implementer
+      reason: Its docstring's sentence that the statuses it offers are the declaration the clean-tree check reads.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Holds the machine awake around the run, and its help says what a crashed run's resume, a run still going and a run that cannot write now do.
+    - file: scripts/l5-inspect
+      stage: implementer
+      reason: Holds the machine awake around the inspection, and its help says so.
+    - file: README.md
+      stage: implementer
+      reason: The paragraph on pausing and resuming, and keeping the machine awake, for a developer who installs the harness.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The paragraphs the description lists, and sections for the stop, the whole-file records, the run lock and keeping the machine awake.
+    - file: tests/test_a_run_that_cannot_write_stops_with_the_reason.py
+      stage: tester
+      reason: New - the stop, the unrecordable stop, the refused commits, the completion, the guard exemption and the agent's process.
+    - file: tests/test_a_run_record_is_never_left_half_written.py
+      stage: tester
+      reason: New - whole-file records and the history append under a failing write, each beside its control.
+    - file: tests/test_a_run_whose_process_died_resumes_only_over_a_committed_tree.py
+      stage: tester
+      reason: New - the refusal for a run recorded as running and its controls.
+    - file: tests/test_a_story_is_not_run_twice_at_once.py
+      stage: tester
+      reason: New - the run lock refusing a second run, released by a holder that exits or is killed, and the planning lock unchanged.
+    - file: tests/test_a_long_command_keeps_the_machine_awake.py
+      stage: tester
+      reason: New - the hold tied to the harness process, its release, and the one line where no mechanism exists.
+    - file: tests/test_foreign_work_refusal.py
+      stage: tester
+      reason: The tests and docstring holding the crashed-run exclusion and the commit guarantee's one gap, adapted to the guarantee holding for every entry.
+    - file: tests/test_escalation_resume.py
+      stage: tester
+      reason: The module docstring stating the one case the guarantee does not cover, and any crashed-resume case left over uncommitted changes.
+    - file: tests/test_a_paused_run_is_inspected_again_on_resume.py
+      stage: tester
+      reason: The refused set-aside move expected to raise now ends the run as a recorded stop.
+    - file: tests/test_a_run_stands_on_its_branch_first.py
+      stage: tester
+      reason: The case that leans on the crashed-run exclusion to reach the checkout refusal.
+    - file: tests/test_l5_run_offers_a_list_when_naming_no_story.py
+      stage: tester
+      reason: The docstring saying nothing local tells a crashed run from one still going; what the list offers is unchanged.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/atomic_write.py
+    - orchestration/agent_runner.py
+    - orchestration/plan_approval.py
+    - orchestration/worktrees.py, or a new module under orchestration/ for the shared lock
+    - orchestration/keep_awake.py
+    - orchestration/story_picker.py
+    - scripts/l5-run
+    - scripts/l5-inspect
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - orchestration/story_inspection.py (the failure handling brief 481 gave the inspection's three records stays as decided, where a findings or held record that cannot be written costs only that record and a decisions record that cannot be written is reported with its cause, and brief 493 is being planned against those same records in another session)
+    - orchestration/outbox.py and orchestration/outbox_sweep.py (the queue writes each entry byte for byte as filed keys expect, and a sweep never raises into or refuses a run)
+    - orchestration/run_status.py (l5-status keeps printing the status a run recorded; telling a dead run from a live one is brief 502's work)
+    - schemas/ (the event kinds and the cross-run routing stay as declared, because the stop is recorded as an escalation and notes, and no record's shape changes)
+    - workflows/ (no stage, check or budget changes, because the stop and the resume are the coordinator's)
+    - prompts/ (no stage is told anything new, because a write failure is never a decision a stage makes)
+    - hooks/ (the Bash guard's denials are unaffected by anything this story changes)
+    - scripts/l5-plan and orchestration/plan_run_offer.py (planning's interview holds no keep-awake, and the run it offers goes through l5-run, which does)
+
+verification_requirements:
+  - Each new test fails against the coordinator as it stood before this story — the write-failure tests raise out of run_story there, the crashed-run refusal resumes there, and the lock test runs a second invocation there.
+  - The write-failure faults cover more than one kind of write at more than one point of a run, so a change that guarded only the suite's output would fail them.
+  - The crashed-run refusal's controls are present — a committed tree resumes, changes only in the record directories resume, and the other entry kinds decide as before.
+  - Each existing test that held the old behaviour — a crashed resume over uncommitted changes proceeding, the commit guarantee's one gap, a refused set-aside move raising — now asserts the new outcome, and no other assertion is removed, skipped or loosened.
+  - No test starts the real caffeinate or systemd-inhibit, or depends on the power management of the machine it runs on.
+  - The shipped texts the description lists no longer state the crashed-run exclusion, the commit guarantee's one gap, or that nothing local tells a crashed run from one still going.
+  - The whole suite passes and the clean-clone check passes.
+
+constraints:
+  - unchanged_since_escalation itself is unchanged; the new exemption sits at its call site beside the cost-ceiling, retry-ceiling and unrun-check exemptions and is read off a record on the state.
+  - The stop is recorded under event kinds the execution-history schema already declares, and no new kind is added.
+  - What every run file holds and how it is read are unchanged, apart from the state's new record of a stop on a failed write, and readers still raise on a file they cannot parse.
+  - The outbox's entry write keeps its temporary prefix, its suffix and its sorted key order.
+  - There is one implementation each of the whole-file write, which is atomic_write's, of the exclusive lock, and of the record directories, which are the ones suite_pass.record_directories derives; the fault classes the decisions-record tests built and crashed_run are reused rather than copied.
+  - The keep-awake hold is taken by the two entry scripts, or by orchestration they call, and never inside run_story or inspection.inspect, so tests and the in-run inspection never start a real inhibitor.
+  - The run lock is released when run_story returns, however it returns.
+  - No flag, environment variable or configuration key skips the crashed-run clean-tree check or the run lock.
+  - What the story list l5-run shows offers, and what l5-status prints, are unchanged.
+  - Tests follow the testing standard's timing rules, so a wait for a killed process or an inhibitor to exit is a floor under a hang or an unmet precondition reported through the inconclusive helper, never a bound on the machine.
+
+gaps_left:
+  - l5-status and the story list l5-run shows when named no story treat a run recorded as running alike whether its process lives or has died, although the run lock this story adds can tell them apart (left because it lies in a different part of the system, what l5-status and the list show, as the developer decided; carried by brief 502, filed during this planning under key aea692bce07b9732d1309fcf260ff9e932333f9b2e6bcad9ac8afcffb6758457 and marked as blocked by 320)
+
+brief_key: 320
+brief_label: #320
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-20 12:02:02
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan

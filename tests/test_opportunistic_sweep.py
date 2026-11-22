@@ -99,9 +99,10 @@ STORY_ID = "story-001"
 PASSED = {"status": "passed", "blocking_issues": [], "unverified": [],
           "retry_recommended": False}
 
-#: One capacity signal the agent runner holds, read off the constant so this
-#: module names no signal of its own.
-A_CAPACITY_SIGNAL = agent_runner.CAPACITY_SIGNALS[0]
+#: The signal a capacity stop carries here: this module's own, since the
+#: coordinator routes on the stop being present and never on what its signal
+#: says.
+A_CAPACITY_SIGNAL = "a capacity stop"
 
 
 # ==========================================================================

@@ -187,7 +187,6 @@ def verifying_stage() -> dict:
 
 WORKFLOW = conftest.build_workflow(
     declaring_stage(), verifying_stage(),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="suite-run-workflow")
 
 #: The same workflow with the revert check declared too, so one run makes all
@@ -198,7 +197,6 @@ ALL_THREE = conftest.build_workflow(
                     revert_check={"result": REVERT_ARTIFACT,
                                   "baseline": "stage-baseline"}),
     verifying_stage(),
-    escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
     name="all-three-suite-runs-workflow")
 
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]

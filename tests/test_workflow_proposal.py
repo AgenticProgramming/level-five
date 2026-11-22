@@ -119,7 +119,6 @@ PLACEHOLDER = re.compile(r"\{\{[a-z_]+\}\}")
 
 RULES = {
     "max_retries": 2,
-    "require_verifier_pass": True,
     "blocked_paths": [".git/", ".harness/runs/", "rules/"],
 }
 
@@ -173,7 +172,6 @@ def runnable_workflow(name: str, writing: str, validating: str, prefix: str,
             name=conftest.VERIFYING_STAGE,
             outputs=(conftest.VERIFICATION_RESULT,),
             schemas={conftest.VERIFICATION_RESULT: "verification-result"}),
-        escalation_rules={"max_retries_exceeded": {"action": "escalate"}},
         name=name,
         applies_when=applies_when,
     )
@@ -896,7 +894,10 @@ OUTSIDE_THE_WORKSPACE = ("I need your approval to create a file outside this "
 #: in, which is the only place the real turn's permission mode accepts edits;
 #: asked for anywhere else it writes nothing and says so, exactly as the real
 #: turn did. Every other invocation writes the artifacts the test told it to
-#: write, relative to the directory it inherited.
+#: write, relative to the directory it inherited — and, since story-268, an
+#: invocation resuming a conversation writes what the test told a resumed one
+#: to write, where it told it anything, so a planning session that ended with a
+#: draft can be gone back to and write its story there.
 STUB_BODY = '''\
 import json
 import os
@@ -927,7 +928,10 @@ if answer_path:
         if answer is not None:
             wanted.write_text(answer, encoding="utf-8")
 else:
-    for relative, body in json.loads(os.environ.get("L5_STUB_WRITE", "[]")):
+    written = os.environ.get("L5_STUB_WRITE", "[]")
+    if RESUMES in argv:
+        written = os.environ.get("L5_STUB_WRITE_ON_RESUME", written)
+    for relative, body in json.loads(written):
         path = pathlib.Path(relative)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding="utf-8")
@@ -937,6 +941,13 @@ sys.stderr.write(STUB_STDERR + "\\n")
 sys.stderr.flush()
 sys.exit(int(os.environ.get("L5_STUB_EXIT", "0")))
 '''
+
+
+#: The argument Claude Code is given to resume a conversation it recorded rather
+#: than start a new one. It is Claude Code's, not a value this repository
+#: declares, so it is written here once, and the stub reads it to tell a resumed
+#: session from a first one.
+RESUMES = "--resume"
 
 
 def stub_source() -> str:
@@ -953,6 +964,7 @@ def stub_source() -> str:
         for name, value in (("ANSWER_NAME", workflow_selection.SELECTION_ANSWER),
                             ("HARNESS_ROOT_VARIABLE",
                              harness_config.HARNESS_ROOT_VARIABLE),
+                            ("RESUMES", RESUMES),
                             ("OUTSIDE_THE_WORKSPACE", OUTSIDE_THE_WORKSPACE),
                             ("STUB_STDOUT", STUB_STDOUT),
                             ("STUB_STDERR", STUB_STDERR)))
@@ -1074,7 +1086,7 @@ CONFIRMS = b"\n"
 #: are decided rather than as second literals here, and a test that gets as far
 #: as either question writes them in the order the script asks.
 APPROVES = conftest.APPROVES.encode()
-DECLINES = conftest.DECLINES.encode()
+REJECTS = conftest.REJECTS.encode()
 
 
 def plan_on_a_terminal(planning: Planning, harness: Path, *args: str,
@@ -1296,7 +1308,7 @@ def test_a_confirmed_session_commits_the_artifact_naming_that_workflow(
     which is what follows a successful commit."""
     head = planning.head()
     status, output = plan_on_a_terminal(
-        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES + DECLINES,
+        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES,
         L5_STUB_SELECTION=answer(ADDING["name"]),
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 
@@ -1655,7 +1667,7 @@ def test_an_unnamed_plan_reaches_a_proposal_by_the_route_production_uses(
     """
     head = planning.head()
     status, output = plan_on_a_terminal(
-        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES + DECLINES,
+        planning, planning_harness, "a story request", reply=CONFIRMS + APPROVES,
         L5_STUB_SELECTION=answer(ADDING["name"]),
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 

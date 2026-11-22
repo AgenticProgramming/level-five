@@ -936,12 +936,17 @@ def test_the_fetch_is_imported_by_the_planning_entry_point_the_lookup_and_the_ow
     the story's own brief, which reaches it for the canonical key of the
     reference its brief landed under, are the only importers, so another
     importer fails here and any one that stopped importing fails here too. The
-    lookup in turn is imported by the two entry points that resolve a typed
-    key and by nothing else, and the story's own brief by the approval
-    places — the planning script and the run-time approval it shares with
-    `l5-run` — by the plan-time check that composes its brief, and by `l5-run`,
-    which makes the completion attempt after a run. Which of those a run can
-    reach is the import-graph test below.
+    lookup in turn is imported by the entry points that resolve a typed key
+    and by nothing else — the run and the status listing, and since story-268
+    the planning entry point, whose --resume reaches a kept session's story
+    through the lookup as l5-run does and which already imports the fetch —
+    and the story's own brief by the approval places — the planning script and
+    the run-time approval it shares with `l5-run` — by the plan-time check
+    that composes its brief, and by `l5-run`, which makes the completion
+    attempt after a run. That is what makes "no coordinator, run, resume or
+    sweep path reaches the fetch" a fact about the whole graph: a module a run
+    reaches cannot reach either without appearing here, and which of these a
+    run can reach is the import-graph test below.
 
     Its control is beside it, where the same scan over a throwaway root with an
     importer planted in it reports that importer.
@@ -951,6 +956,7 @@ def test_the_fetch_is_imported_by_the_planning_entry_point_the_lookup_and_the_ow
     assert sources_importing(FETCH_MODULE, REPO_ROOT) == {
         PLANNING_ENTRY_POINT, lookup, resolver}
     assert sources_importing(Path(lookup).stem, REPO_ROOT) == {
+        PLANNING_ENTRY_POINT,
         str(Path("scripts") / "l5-run"),
         str(Path("scripts") / "l5-status"),
     }
