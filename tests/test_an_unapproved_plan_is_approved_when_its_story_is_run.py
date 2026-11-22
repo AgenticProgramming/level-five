@@ -51,6 +51,7 @@ import re
 import signal
 import subprocess
 import sys
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -486,8 +487,12 @@ def test_planning_leaves_its_record_beside_the_worktree_and_out_of_every_tree(
     unapproved = leave_unapproved(tmp_path)
     record = planning_record(unapproved.worktree)
 
-    assert json.loads(record.read_text(encoding="utf-8")) == {
-        "workflow": PLANNED_WORKFLOW}
+    held = json.loads(record.read_text(encoding="utf-8"))
+    # The session id l5-plan generates afresh for every session, since
+    # story-268: read off the record and held to being a UUID, so every other
+    # field is still compared whole.
+    uuid.UUID(held.pop(plan_approval.SESSION_ID))
+    assert held == {"workflow": PLANNED_WORKFLOW}
     assert plan_approval.PLANNING_RECORD not in json.dumps(
         sorted(files_under(unapproved.worktree)))
     assert plan_approval.PLANNING_RECORD not in unapproved.worktree_git(
@@ -1144,8 +1149,9 @@ def test_the_key_the_planning_record_names_is_carried_and_published(
     session, story_id, worktree = brief_planned_and_unapproved(
         tmp_path, planning_harness)
     planning = session.planning
-    assert json.loads(planning_record(worktree).read_text(encoding="utf-8")) == {
-        "workflow": ADDING["name"], brief_key_field.FIELD: KEY}
+    held = json.loads(planning_record(worktree).read_text(encoding="utf-8"))
+    uuid.UUID(held.pop(plan_approval.SESSION_ID))
+    assert held == {"workflow": ADDING["name"], brief_key_field.FIELD: KEY}
 
     result = run_l5_run(planning, story_id, conftest.READS + APPROVES,
                         script=planning_harness / "scripts" / "l5-run")
@@ -1312,6 +1318,16 @@ ACTS = {
 }
 
 
+#: The functions beside a wrapper that may reach its act for something other
+#: than the approval, each named, so the scan below still reports every other
+#: caller. Since story-268 the question asked when a planning session ends with
+#: a draft and no story is read through the approval menu's reader, as its
+#: choices are declared beside the menu's; it approves nothing.
+OTHER_READERS = {
+    "approve": ("ask_about_draft",),
+}
+
+
 def imported_as(source: str) -> dict[str, str]:
     names = {}
     for node in ast.walk(ast.parse(source)):
@@ -1338,7 +1354,10 @@ def act_problems(approval: str, planning_script: str) -> list[str]:
         act = f"{aliases.get(module, module)}.{function}"
         if not calls(body, act):
             problems.append(f"{wrapper} does not call {act}")
-        if calls(approval.replace(body, ""), act):
+        elsewhere = approval.replace(body, "")
+        for reader in OTHER_READERS.get(wrapper, ()):
+            elsewhere = elsewhere.replace(conftest.function_source(approval, reader), "")
+        if calls(elsewhere, act):
             problems.append(f"{act} is called outside {wrapper}")
         if calls(planning_script, f"{script_aliases.get(module, module)}.{function}"):
             problems.append(f"l5-plan calls {module}.{function} itself")

@@ -11,7 +11,8 @@ stories must not turn the run the developer just chose into a refusal; the
 command printed names the story the way every printed `l5-run` command does,
 through `brief_key.run_arguments` — by its brief where the caller passes its
 recorded key and knows of no other story carrying it, and by `--story`
-otherwise.
+otherwise. Beside it is the command that goes back to a planning session that
+ended with a draft and no story, `l5-plan --resume`, named the same way.
 
 Every function returns what happened rather than printing it, the way
 `plan_commit` does, so `l5-plan`'s `report()` remains the one place the
@@ -133,6 +134,35 @@ def run_command(
     space, a `#` or a shell metacharacter must survive being pasted back.
     """
     argv = _arguments(harness_root, story_id, base, key, shared)
+    argv[0] = _typed_path(Path(argv[0]))
+    return shlex.join(argv)
+
+
+def plan_script(harness_root: Path) -> Path:
+    """The `l5-plan` a kept planning session is gone back to through."""
+    return harness_root / "scripts" / "l5-plan"
+
+
+def go_back_command(
+    harness_root: Path,
+    story_id: str,
+    base: str | None = None,
+    key: str = "",
+    shared: bool = False,
+) -> str:
+    """The command that goes back to a kept planning session, as it is typed.
+
+    Composed beside `run_command` and on its terms: the story is named by
+    `brief_key.run_arguments` — by `key` where one is given and `shared` does
+    not say another story carries it, by `--story` and its id otherwise — after
+    `--resume`, with `--base` ahead of it where the session was planned with
+    one, and the executable is written the way `run_command` writes its own, so
+    what is printed can be pasted back.
+    """
+    argv = [str(plan_script(harness_root))]
+    if base is not None:
+        argv += ["--base", base]
+    argv += ["--resume", *brief_key.run_arguments(story_id, key, shared=shared)]
     argv[0] = _typed_path(Path(argv[0]))
     return shlex.join(argv)
 
