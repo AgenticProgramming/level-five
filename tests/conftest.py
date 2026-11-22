@@ -881,14 +881,55 @@ def configured_workflow() -> str:
     return "story-workflow"
 
 
+#: Settings written into the sample target's own git configuration before its
+#: first `git add`, so that no git command run in it — or in a copy of its
+#: files, which carries `.git/config` with it — leaves work running after it
+#: returns. A git clone of the target carries none of them, because a clone
+#: never copies its source's own configuration: cloning from the quiet target
+#: is safe, but a git command run inside the clone can start maintenance
+#: there. `maintenance.auto` is the one switch every automatic maintenance task
+#: starts through; `gc.auto 0` covers a git older than automatic maintenance,
+#: which runs `git gc --auto` after a commit instead; `core.fsmonitor` stops a
+#: file-system monitor daemon a developer's global configuration would
+#: otherwise start. A repository's own configuration is read after the global
+#: one, so these hold whatever the global one says.
+QUIET_GIT_SETTINGS = (
+    ("maintenance.auto", "false"),
+    ("gc.auto", "0"),
+    ("core.fsmonitor", "false"),
+)
+
+
 def build_sample_target(root: Path, workflow: str) -> None:
     """Write the sample target repository at `root`, configured for `workflow`.
 
     This is what `target_root` used to do inline for every test, and it is
-    what the session template below does once per workflow name. Every command
-    is as it was — `git init -q` with no `-b`, so the branch the target stands
-    on is whatever it was before the template existed — because a test must
-    observe exactly the target it observed when the tree was built per test.
+    what the session template below does once per set of build inputs. Every
+    command it ran before is still run as it was — `git init -q` with no `-b`,
+    so the branch the target stands on is whatever git's own configuration
+    chooses; the identity; `git add -A`; `git commit -q -m initial` — and one
+    thing is added: before the first `git add`, the settings in
+    `QUIET_GIT_SETTINGS` are written into the new repository's configuration.
+
+    Why they are written. On git's default settings a commit starts a
+    maintenance process that detaches and goes on after the commit returns,
+    holding a lock file under `.git` until it ends, and a file-system monitor
+    a developer's configuration enables leaves a socket under `.git`. A copy
+    lists a directory and then copies what it listed, so a file git is still
+    writing in the background can vanish in between — `target_root`'s copy
+    then fails before the test starts, which is how CI met it — and a socket
+    cannot be copied at all. With the settings in the repository's own
+    configuration, nothing runs in the background here or in a copy of its
+    files, since such a copy carries `.git/config` with it.
+
+    Why here rather than in the copy. The copy stays strict: a copy that
+    skipped files which vanish could hand a test a half-copied repository
+    without saying so, and a git clone per test would spawn git on the
+    per-test path the template exists to keep free of processes and hand each
+    test a remote and refs the build never had. So git's background work is
+    turned off at its source. Each setting is written under `check=True`, so a
+    setting that cannot be written stops the build with git's own error rather
+    than handing out a repository that might still run maintenance.
     """
     for sub in (".harness/standards", ".harness/stories", ".harness/runs", ".harness/logs", ".harness/docs", "src"):
         (root / sub).mkdir(parents=True)
@@ -902,21 +943,28 @@ def build_sample_target(root: Path, workflow: str) -> None:
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
     subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+    for key, value in QUIET_GIT_SETTINGS:
+        subprocess.run(["git", "config", key, value], cwd=root, check=True)
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "initial"], cwd=root, check=True)
 
 
 @pytest.fixture(scope="session")
-def sample_target_templates(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """The session's sample-target templates, one per workflow name, built lazily.
+def sample_target_templates(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[str, ...], Path]:
+    """The session's sample-target templates, keyed by everything their build is given.
 
     Building the sample target spawns git several times, and most of the suite
-    asks for one; the tree is the same for every test that configures the same
-    workflow, so it is built once per name per session — under `-n auto`, once
-    per worker — and copied per test. The mapping starts empty and
-    `target_template` fills it the first time a workflow name is asked for, so
-    a module that overrides `configured_workflow` gets a template built for the
-    workflow it named and two names never share one.
+    asks for one; the tree is the same for every test that hands the build the
+    same inputs, so it is built once per set of inputs per session — under
+    `-n auto`, once per worker — and copied per test. The key is the tuple of
+    arguments `build_sample_target` is called with after the root, which
+    `target_template` states once and uses both to look the template up and to
+    build it; today that is the configured workflow name alone. So a module
+    that overrides `configured_workflow` gets a template built for the
+    workflow it named, two sets of inputs never share one, and an input added
+    to the build later joins the key with no second edit. The mapping starts
+    empty and `target_template` fills it the first time a set of inputs is
+    asked for.
 
     Nothing returns a template to a test: `target_root` copies it, and a test
     that mutates its copy leaves the template as it was built. `git init` runs
@@ -928,20 +976,27 @@ def sample_target_templates(tmp_path_factory: pytest.TempPathFactory) -> dict[st
 
 
 @pytest.fixture
-def target_template(sample_target_templates: dict[str, Path],
+def target_template(sample_target_templates: dict[tuple[str, ...], Path],
                     tmp_path_factory: pytest.TempPathFactory,
                     configured_workflow: str) -> Path:
-    """The template `target_root` copies for the current `configured_workflow`.
+    """The template `target_root` copies for the inputs this test gives the build.
 
-    Exposed so a test can assert the template is untouched after a test has
-    mutated its copy. The first test in a session asking for a workflow name
-    builds it; every later one finds it.
+    The build's inputs are stated once, as `inputs` — today the configured
+    workflow name alone — and that one value is both the key the template is
+    found under and, unpacked after the root, the arguments
+    `build_sample_target` is called with. A fixture that gives the build a
+    second setting adds it to `inputs` and the key follows by construction,
+    so a template built with one value is never handed to a test that asked
+    for another. Exposed so a test can assert the template is untouched after
+    a test has mutated its copy. The first test in a session asking for a set
+    of inputs builds it; every later one finds it.
     """
-    template = sample_target_templates.get(configured_workflow)
+    inputs = (configured_workflow,)
+    template = sample_target_templates.get(inputs)
     if template is None:
         template = tmp_path_factory.mktemp("sample-target-template") / "sample-target"
-        build_sample_target(template, configured_workflow)
-        sample_target_templates[configured_workflow] = template
+        build_sample_target(template, *inputs)
+        sample_target_templates[inputs] = template
     return template
 
 
@@ -951,7 +1006,14 @@ def target_root(tmp_path: Path, target_template: Path) -> Path:
 
     A copy of the session template rather than a fresh build, so the per-test
     path spawns no process; `symlinks=True` carries `.git` faithfully, and the
-    copy holds the same files and the same single commit the build wrote.
+    copy holds the same files and the same single commit the build wrote. It
+    carries the template's git configuration too, so the settings
+    `build_sample_target` writes hold in the copy as well: no git command a
+    test runs in its target, or in a copy of the target's files it makes the
+    same way in turn, starts maintenance, garbage collection or a file-system
+    monitor that outlives the command. The copy stays strict — a file that
+    cannot be copied fails it — because with that background work switched off
+    nothing under the template should change while it is read.
     Each file is copied by the coordinator's own copy, which keeps the
     template's content, permission bits and modification times, as the copy it
     replaced did, and gives each file the moment of copying as its access
