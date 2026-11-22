@@ -502,14 +502,21 @@ def main() -> None:
     reservation = story_ids.reserve(target_root, config, resolved_base, remote)
     if not reservation.reserved:
         sys.exit(refuse_reservation(reservation))
+    # The reserved story is named as every other line names a story: by the
+    # brief this session plans first, its number after, through the one
+    # composition, and by its number alone where the session has no brief. The
+    # branch keeps the number, because the branch is the internal name.
+    reserved_name = brief_key_field.story_name(
+        reservation.story_id, brief_key or "", brief_label
+    )
     if reservation.local:
         print(
-            f"l5-plan: planning {reservation.story_id}; no reservation was "
+            f"l5-plan: planning {reserved_name}; no reservation was "
             f"made, because this repository configures no remote to claim it on."
         )
     else:
         print(
-            f"l5-plan: reserved {reservation.story_id} on {reservation.remote} "
+            f"l5-plan: reserved {reserved_name} on {reservation.remote} "
             f"as {reservation.branch}."
         )
     # The worktree the whole of planning happens in: the session, the stamp, the
@@ -524,7 +531,10 @@ def main() -> None:
     worktree = worktrees.worktree_path(target_root, config, reservation.branch)
     made = worktrees.add_detached(target_root, worktree, resolved_base)
     if made.problems:
-        release_claim(target_root, remote, reservation, "no worktree was created")
+        release_claim(
+            target_root, remote, reservation, "no worktree was created",
+            brief_key=brief_key, brief_label=brief_label,
+        )
         sys.exit(refuse_worktree(worktree, made.problems))
     print(f"l5-plan: planning in {worktree}, cut from {resolved_base}.")
     # The record a later approval needs and the lock that keeps a run away from
@@ -1218,7 +1228,13 @@ def end_with_report(
 
 
 def release_claim(
-    invoked_root: Path, remote: str, reservation, why: str
+    invoked_root: Path,
+    remote: str,
+    reservation,
+    why: str,
+    *,
+    brief_key: str | None = None,
+    brief_label: str = "",
 ) -> None:
     """Give back a reservation no plan commit will consume, and say what happened.
 
@@ -1235,11 +1251,19 @@ def release_claim(
     `plan_approval.hold_carried_id`. The release and its wording are
     orchestration's `give_back`; a release that could not be made is reported
     rather than passed over, because an unreleased claim is a silently burnt id.
+
+    `brief_key` and `brief_label` are the brief the session was planned from,
+    which the release names the reserved story by through the one composition;
+    a session planned from request text hands none, and the story is named by
+    its number alone.
     """
     if reservation is None or reservation.local:
         return
     plan_approval.give_back(
-        PROCESS, invoked_root, remote, reservation.story_id, reservation.branch, why
+        PROCESS, invoked_root, remote, reservation.story_id, reservation.branch, why,
+        name=brief_key_field.story_name(
+            reservation.story_id, brief_key or "", brief_label
+        ),
     )
 
 
@@ -1654,6 +1678,8 @@ def report(
             remote,
             reservation,
             "the session wrote no artifact",
+            brief_key=brief_key,
+            brief_label=brief_label,
         )
         discard_worktree(invoked_root, target_root, "the session wrote nothing")
         return 0
@@ -1710,6 +1736,17 @@ def report(
         and reservation.story_id in {artifact.stem for artifact in artifacts}
         else carried
     )
+    # Each story the lines below name about a claim is named as the rest of the
+    # session names it: the plans as the approval screen names them, and the
+    # reserved story by the brief this session was planned from, both through
+    # the one composition. The advice naming the number the plan must be given
+    # keeps the number, because the number is what the developer types.
+    names = plan_approval.names_of(plans)
+    reserved_name = (
+        brief_key_field.story_name(reservation.story_id, brief_key or "", brief_label)
+        if reservation is not None
+        else ""
+    )
     # Where no artifact carries the id this invocation reserved, the worktree is
     # made to hold the id the plan carries, here, before anything is asked and
     # whatever the outcome below: the carried id is claimed on the remote and
@@ -1734,18 +1771,19 @@ def report(
             selected,
             brief_key,
             brief_label,
+            names=names,
         ):
             reserved = reservation.story_id
             story_coordinator.refuse(
-                f"l5-plan could not make the planning worktree hold {carried}, "
-                f"the id its plan carries:",
+                f"l5-plan could not make the planning worktree hold "
+                f"{names[carried]}, the id its plan carries:",
                 [
                     f"the session wrote "
-                    f"{', '.join(artifact.stem for artifact in artifacts)}, not "
-                    f"the reserved {reserved}, and the claim on {carried} or "
-                    f"its record could not be made"
+                    f"{', '.join(names[artifact.stem] for artifact in artifacts)}, "
+                    f"not the reserved {reserved_name}, and the claim on "
+                    f"{names[carried]} or its record could not be made"
                 ],
-                f"The claim on {reserved} is kept, and so is the worktree; "
+                f"The claim on {reserved_name} is kept, and so is the worktree; "
                 f"nothing was asked, stamped, committed or pushed.",
             )
             print(
@@ -1915,8 +1953,8 @@ def report(
     }:
         print(
             f"l5-plan: the session wrote "
-            f"{', '.join(artifact.stem for artifact in artifacts)}, not the "
-            f"reserved {reservation.story_id}; branching as {branch}, which is "
+            f"{', '.join(names[artifact.stem] for artifact in artifacts)}, not the "
+            f"reserved {reserved_name}; branching as {branch}, which is "
             f"the id the artifact carries and the id claimed for it."
         )
     named = worktrees.create_branch(target_root, branch)
