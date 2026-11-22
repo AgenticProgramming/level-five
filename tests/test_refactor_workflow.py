@@ -23,7 +23,7 @@ The story-workflow runs are the controls for the refactor one. Without them
 coordinator that had stopped enforcing anything at all.
 
 Every other absence carries a control too: "the refactor workflow declares no
-tester stage" is paired with the workflow that does; "no stage of it declares a
+stage that authors validation" is paired with the workflow that does; "no stage of it declares a
 key that governs where it writes" with the workflow whose stages do; and
 "the declaration lookup is identical across this story" with a mutated copy of
 the same text, which the same comparison reports.
@@ -50,6 +50,7 @@ import pytest
 
 import conftest
 import context_assembler
+import harness_config
 import story_coordinator
 from agent_runner import AgentResult
 from conftest import BASELINE, repository_file_at, story_diff
@@ -89,19 +90,19 @@ SHIPPED_CENSUS = REPO_ROOT / ".harness" / "census.py"
 # --------------------------------------------------------------------------
 
 
-def test_the_refactor_workflow_declares_three_stages_in_the_order_it_states():
-    assert REFACTOR_NAMES == ["implementer", "documenter", "verifier"]
-    assert REFACTOR_NAMES[-1] == conftest.VERIFYING_STAGE
-
-
 def test_it_declares_no_stage_that_authors_validation():
-    """The stage story-workflow uses to author tests is absent here, because a
-    refactor's implementer edits the validation itself. The control is the
-    definition that does declare one: a comparison that had stopped seeing
-    stage names would report both as tester-free."""
-    story_names = [stage["name"] for stage in STORY_WORKFLOW["stages"]]
-    assert "tester" in story_names
-    assert "tester" not in REFACTOR_NAMES
+    """The stage story-workflow uses to author tests — the one it confines to
+    the tests directory — is absent here, because a refactor's implementer
+    edits the validation itself. The control is the definition that does
+    declare one: a comparison that had stopped seeing stage names would report
+    both as free of it."""
+    authoring = [restriction.stage for restriction
+                 in story_coordinator.stage_restrictions(STORY_WORKFLOW["stages"])
+                 if restriction.sense == story_coordinator.CONFINEMENT
+                 and restriction.prefix == TESTS_DIR]
+    assert authoring, "story-workflow confines no stage to the tests directory"
+    for stage in authoring:
+        assert stage not in REFACTOR_NAMES, stage
 
 
 #: Every key that governs where a stage may write. Read off the coordinator's
@@ -174,7 +175,7 @@ def test_the_refactor_implementer_declares_the_census_and_the_suite_run():
     the stage left."""
     assert REFACTOR_WRITER["suite_census"]["result"]
     assert REFACTOR_WRITER["suite_census"]["baseline"]
-    assert REFACTOR_WRITER["suite_census"]["paths"] == [TESTS_DIR]
+    assert TESTS_DIR in REFACTOR_WRITER["suite_census"]["paths"]
     assert REFACTOR_WRITER["suite_run"]["result"]
 
 
@@ -400,42 +401,48 @@ class Runner:
     writing stage makes the working-tree change the case is about.
 
     It answers to the stages of whichever definition the target configured, so
-    one runner drives both workflows.
+    one runner drives both workflows: that definition's first stage makes the
+    change, and every stage writes the artifacts its declaration requires.
     """
 
-    def __init__(self, root: Path, change):
+    def __init__(self, root: Path, change, workflow: dict):
         # The tree a stage writes into is the one the run works in, which since
         # story-117 is a worktree of the run's own; an edit made in the invoked
         # checkout is one no census, no revert check and no clean clone sees.
         self.root = conftest.run_root_for(root, STORY_ID)
         self.run_dir = conftest.run_dir_for(root, STORY_ID)
         self.change = change
+        self.workflow = workflow
         self.calls: list[str] = []
 
     def __call__(self, prompt, *, stage, cwd=None, log_path=None,
                  permission_mode=None, model=None, allowed_tools=None,
                  max_budget_usd=None, suite_command=None, run_dir=None, effort=None):
         self.calls.append(stage)
-        if stage == "implementer":
-            write_json(self.run_dir / conftest.CHANGED_FILES,
-                       self.change(self.root))
-            write(self.run_dir / conftest.IMPLEMENTATION_SUMMARY, "Did it.\n")
-        elif stage == "tester":
-            write_json(self.run_dir / conftest.TEST_RESULTS, {"tests_written": 0})
-            write_json(self.run_dir / conftest.TESTER_CHANGED_FILES,
-                       {"modified": [], "created": [], "deleted": []})
-        elif stage == "documenter":
-            write(self.run_dir / conftest.DOCUMENTATION_REPORT,
-                  "No documentation changes were needed.\n")
-            write_json(self.run_dir / conftest.DOCUMENTER_CHANGED_FILES,
-                       {"modified": [], "created": [], "deleted": []})
-        elif stage == conftest.VERIFYING_STAGE:
+        if stage == conftest.VERIFYING_STAGE:
             write_json(self.run_dir / conftest.VERIFICATION_RESULT, PASS_VERDICT)
+            return AgentResult(ok=True, result_text=f"{stage} done")
+        declaration = next(one for one in self.workflow["stages"]
+                           if one["name"] == stage)
+        writes_the_change = stage == self.workflow["stages"][0]["name"]
+        for artifact in story_coordinator.required_artifacts(declaration):
+            if artifact == declaration.get("changed_files"):
+                write_json(self.run_dir / artifact,
+                           self.change(self.root) if writes_the_change else
+                           {"modified": [], "created": [], "deleted": []})
+            elif artifact == conftest.TEST_RESULTS:
+                write_json(self.run_dir / artifact, {"tests_written": 0})
+            else:
+                write(self.run_dir / artifact, f"{stage} wrote this.\n")
         return AgentResult(ok=True, result_text=f"{stage} done")
 
 
 def run(root: Path, harness: Path, change) -> tuple[int, Runner]:
-    runner = Runner(root, change)
+    """One run of the target at `root`, its runner answering to the definition
+    the target configures, loaded from `harness` the way the run loads it."""
+    config = harness_config.load_config(root)
+    runner = Runner(root, change, harness_config.load_workflow(
+        harness, harness_config.configured_workflow(config), config))
     code = story_coordinator.run_story(STORY_ID, harness, root, runner)
     return code, runner
 
@@ -535,7 +542,7 @@ def test_a_refactor_run_that_weakens_the_suite_is_refused_by_the_census(
     code, runner = run(target, deployed_harness, weakening_edit)
 
     assert code == 2
-    assert runner.calls == ["implementer"]
+    assert runner.calls == [REFACTOR_WRITER["name"]]
     record = json.loads(
         (run_dir_of(target) / REFACTOR_WRITER["suite_census"]["result"]).read_text(
             encoding="utf-8"))
@@ -555,7 +562,7 @@ def test_the_same_creation_under_story_workflow_is_refused(
     code, runner = run(target, deployed_harness, refactor_edit)
 
     assert code == 2
-    assert runner.calls == ["implementer"]
+    assert runner.calls == [STORY_WRITER["name"]]
     summary = summary_of(target)
     assert TESTS_DIR in summary
     assert f"{TESTS_DIR}test_new.py" in summary
@@ -666,30 +673,34 @@ def test_each_check_yields_nothing_when_the_declaration_is_absent():
     accessor rather than off a declaration key, because that is what the
     enforcement site reads since story-106 — and it answers for every sense the
     vocabulary has rather than for the one this module's story knew about.
+
+    Both stages are built here, one declaring nothing and one declaring every
+    sense and a revert check, so the answer is the readers' and not which
+    shipped stage happens to declare what.
     """
-    assert story_coordinator.restrictions_on(REFACTOR_WRITER) == []
-    assert (REFACTOR_WRITER.get("revert_check") or {}) == {}
-    # The control: story-workflow's implementer answers both with something.
-    assert story_coordinator.restrictions_on(STORY_WRITER) != []
-    assert (STORY_WRITER.get("revert_check") or {}) != {}
+    bare, declaring = conftest.build_workflow(
+        conftest.workflow_stage(),
+        conftest.workflow_stage(revert_check={"result": "zzz-revert-record.json"},
+                                **{key: ["zzz-governed/"] for key in GOVERNING_KEYS}),
+    )["stages"]
+    assert story_coordinator.restrictions_on(bare) == []
+    assert (bare.get("revert_check") or {}) == {}
+    # The control: the stage declaring them answers both with something.
+    assert story_coordinator.restrictions_on(declaring) != []
+    assert (declaring.get("revert_check") or {}) != {}
 
 
 # --------------------------------------------------------------------------
 # The two prompts this story adds
 # --------------------------------------------------------------------------
 
-REFACTOR_IMPLEMENTER = "refactor-implementer.md"
-REFACTOR_VERIFIER = "refactor-verifier.md"
+#: The prompts the refactor workflow's writing and judging stages name, taken
+#: from the definition so the checks below read the files it names.
+REFACTOR_IMPLEMENTER = REFACTOR_WRITER["prompt"]
+REFACTOR_VERIFIER = REFACTOR_STAGES[-1]["prompt"]
 
 def prompt_text(name: str) -> str:
     return (PROMPTS / name).read_text(encoding="utf-8")
-
-
-def test_the_two_new_prompts_are_the_ones_the_workflows_stages_name():
-    assert REFACTOR_WRITER["prompt"] == REFACTOR_IMPLEMENTER
-    assert REFACTOR_STAGES[-1]["prompt"] == REFACTOR_VERIFIER
-    for name in (REFACTOR_IMPLEMENTER, REFACTOR_VERIFIER):
-        assert (PROMPTS / name).is_file()
 
 
 def test_the_implementer_prompt_says_test_edits_are_its_work_and_the_census_governs():
@@ -703,7 +714,7 @@ def test_the_implementer_prompt_names_no_tester_stage_and_no_revert_check():
 
     The control is that prompt, which says both: a scan that had stopped
     matching would report the pair absent from it too."""
-    shipped = prompt_text("story-implementer.md").lower()
+    shipped = prompt_text(STORY_WRITER["prompt"]).lower()
     assert "tester stage" in shipped
     assert "revert check" in shipped
 

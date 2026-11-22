@@ -83,6 +83,7 @@ import pytest
 
 import agent_runner
 import conftest
+import harness_config
 import schema_validator
 import story_coordinator
 from agent_runner import AgentResult
@@ -335,7 +336,7 @@ class Runner:
                 continue
             self._write(artifact, stage, call, verdict, changed)
         if stage == VERIFYING and verdict.get("retry_recommended"):
-            write_json(self.run_dir / "retry-guidance.json", GUIDANCE)
+            write_json(self.run_dir / conftest.RETRY_GUIDANCE, GUIDANCE)
         return AgentResult(ok=True, result_text=f"{stage} done")
 
     def _write(self, artifact: str, stage: str, call: int, verdict: dict,
@@ -343,7 +344,7 @@ class Runner:
         path = self.run_dir / artifact
         if artifact == conftest.VERIFICATION_RESULT:
             write_json(path, verdict)
-        elif artifact.endswith("changed-files.json"):
+        elif artifact == self._declaration(stage).get("changed_files"):
             write_json(path, {"modified": list(changed), "created": [],
                               "deleted": []})
         elif artifact == conftest.TEST_RESULTS:
@@ -360,12 +361,25 @@ def make_target(tmp_path: Path):
     return make
 
 
+#: The retry ceiling of the harness every run here goes through, owned here
+#: rather than taken from what this repository deploys. The stale sequence
+#: reaches its stale invocation only through a failed verdict routing a retry
+#: back to the declaring stage, so the ceiling allows that one retry whatever
+#: the deployment allows.
+MAX_RETRIES = 1
+
+
 @pytest.fixture
 def harness_root(tmp_path: Path) -> Path:
     """A harness root carrying both definitions, so a subject and its control
-    load a real file out of the same root and differ only in what they name."""
-    root = conftest.materialize_workflow(SPLIT, tmp_path / "split-harness")
-    return conftest.materialize_workflow(UNSPLIT, root)
+    load a real file out of the same root and differ only in what they name.
+
+    Its rules are the harness's with the module's own retry ceiling."""
+    rules = {**harness_config.load_rules(conftest.HARNESS_ROOT),
+             "max_retries": MAX_RETRIES}
+    root = conftest.materialize_workflow(SPLIT, tmp_path / "split-harness",
+                                         rules=rules)
+    return conftest.materialize_workflow(UNSPLIT, root, rules=rules)
 
 
 def drive(target_root: Path, harness: Path, plan: dict | None = None,

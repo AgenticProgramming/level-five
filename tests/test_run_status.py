@@ -133,7 +133,7 @@ def test_detail_view_shows_full_state_and_events(status_root, capsys):
         retry_count=2,
         verification_iterations=3,
     )
-    events = [f"[stamp] event {n}" for n in range(15)]
+    events = [f"[stamp] event {n}" for n in range(run_status.TAIL_LINES + 5)]
     (run_dir / "events.log").write_text("\n".join(events) + "\n", encoding="utf-8")
 
     assert run_status.main(status_root, "story-001") == 0
@@ -144,8 +144,10 @@ def test_detail_view_shows_full_state_and_events(status_root, capsys):
     assert "story/story-001" in out
     assert "retry count" in out and "2" in out
     assert "verification iterations" in out and "3" in out
-    assert "event 5" in out and "event 14" in out
-    assert "event 4" not in out
+    shown = out.splitlines()
+    first_shown = len(events) - run_status.TAIL_LINES
+    assert events[first_shown] in shown and events[-1] in shown
+    assert events[first_shown - 1] not in shown
 
 
 def test_detail_view_without_events_log(status_root, capsys):
@@ -194,14 +196,13 @@ def test_detail_with_unreadable_state_errors(status_root, capsys):
     assert "unreadable" in capsys.readouterr().err
 
 
-def test_tail_events_returns_last_ten_lines(status_root):
+def test_tail_events_returns_the_last_lines_up_to_the_tail_length(status_root):
     run_dir = make_run(status_root, "story-001")
-    (run_dir / "events.log").write_text(
-        "\n".join(f"line {n}" for n in range(12)) + "\n", encoding="utf-8"
-    )
+    lines = [f"line {n}" for n in range(run_status.TAIL_LINES + 2)]
+    (run_dir / "events.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     tail = run_status.tail_events(run_dir)
-    assert tail == [f"line {n}" for n in range(2, 12)]
+    assert tail == lines[2:]
 
 
 def test_tail_events_missing_log_is_empty(status_root):

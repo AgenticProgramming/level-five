@@ -22,8 +22,9 @@ lists, so what is validated here is the scan's *reach* and the lists'
     rather than by reading the empty list, with each historical tie replanted
     in a throwaway copy and reported there — a scan that cannot see the ties
     that motivated it has not been shown to work.
-  * **the matcher.** The four boundary cases the story names are
-    constructed and run through the real `scan`, not reasoned about.
+  * **the matcher.** The boundary cases the story names are constructed
+    around a declared token and run through the real `scan`, not reasoned
+    about.
   * **the stated limits.** Read out of `orchestration/harness_source.py`'s
     own docstring, and then *exercised* — a language absent from
     `STACK_TOKENS` really is invisible, and the layout half really cannot
@@ -72,6 +73,14 @@ import harness_source
 
 REPO_ROOT = Path(harness_source.__file__).resolve().parents[1]
 DECLARING_MODULE = "orchestration/harness_source.py"
+
+#: A token and a layout path the declarations carry, for the plants below to
+#: be built from: the first of each, so a plant is a tie whatever the lists
+#: declare and no token or path is spelled here.
+assert harness_source.STACK_TOKENS, "the declared stack-token list is empty"
+assert harness_source.TARGET_LAYOUT_PATHS, "the declared layout list is empty"
+A_TOKEN = harness_source.STACK_TOKENS[0]
+A_LAYOUT_PATH = harness_source.TARGET_LAYOUT_PATHS[0]
 
 #: The files the burn-down repaired last, and which the scan must now report
 #: nothing at all in. `orchestration/story_coordinator.py` was repaired ahead
@@ -471,7 +480,7 @@ def test_an_entry_on_neither_list_is_reported_by_the_same_check(throwaway):
     assert not [f for f in harness_source.scan(throwaway) if f.path == clean], \
         f"{clean} is no longer clean, so it cannot serve as the plant site"
 
-    append(throwaway, clean, "\nThe target is built with gradle.\n")
+    append(throwaway, clean, f"\nThe target is built with {A_TOKEN}.\n")
 
     problems = classification_problems(harness_source.scan(throwaway))
     assert len(problems) == 1, problems
@@ -501,10 +510,10 @@ def test_a_planted_tie_in_a_clean_file_is_reported_and_turns_the_lists_red(
     assert not [f for f in harness_source.scan(throwaway) if f.path == clean], \
         f"{clean} is no longer clean, so it cannot serve as the plant site"
 
-    append(throwaway, clean, "\nRun pytest before you finish.\n")
+    append(throwaway, clean, f"\nRun {A_TOKEN} before you finish.\n")
 
     planted = [f for f in harness_source.scan(throwaway) if f.path == clean]
-    assert [f.token.lower() for f in planted] == ["pytest"]
+    assert [f.token.lower() for f in planted] == [A_TOKEN.lower()]
     problems = list_problems(harness_source.scan(throwaway))
     assert len(problems) == 1, problems
     assert problems[0].startswith("unexpected: prompts/story-implementer.md:")
@@ -528,15 +537,18 @@ def test_a_list_entry_left_behind_after_its_tie_is_removed_turns_the_lists_red(
 
 
 # ==========================================================================
-# The matcher, on the four cases the story constructs
+# The matcher, on the cases the story constructs
 # ==========================================================================
 
 
+#: The story's boundary cases, built around a declared token: joined to an
+#: identifier by `_` or `.` it is reported; run on into a longer word by a
+#: letter it is not.
 BOUNDARY_CASES = (
-    ("clean_clone_python = config.get('clean_clone_python')", True),
-    ("version = platform.python_version()", True),
-    ("results = pipeline(stages)", False),
-    ("stream = pipe(left, right)", False),
+    (f"value = clean_clone_{A_TOKEN}", True),
+    (f"version = platform.{A_TOKEN}_version()", True),
+    (f"results = {A_TOKEN}line(stages)", False),
+    (f"stream = {A_TOKEN}e(left, right)", False),
 )
 
 
@@ -545,8 +557,8 @@ BOUNDARY_CASES = (
 def test_a_stack_token_is_bounded_by_a_non_alphanumeric(throwaway, line,
                                                         expected):
     """Constructed and run, not reasoned about. `_` and `.` are not letters
-    or digits, so an identifier-embedded token is seen; `e` is, so `pipeline`
-    and `pipe` are not."""
+    or digits, so an identifier-embedded token is seen; a letter is, so the
+    token run on into a longer word is not."""
     plant(throwaway, "orchestration/boundary_case.py", line + "\n")
     reported = [f for f in harness_source.scan(throwaway)
                 if f.path == "orchestration/boundary_case.py"]
@@ -567,7 +579,7 @@ def test_a_tie_under_harness_or_tests_is_not_reported(throwaway, relative):
     """A target's ties belong in `.harness/`, and this repository's own suite
     is legitimately full of Python. The positive control is beside it: the
     identical text in a scanned directory *is* reported."""
-    tie = "run pytest in tests/ with the configured python3\n"
+    tie = f"run {A_TOKEN} in {A_LAYOUT_PATH} with the configured toolchain\n"
     plant(throwaway, relative, tie)
     assert not [f for f in harness_source.scan(throwaway)
                 if f.path == relative]
@@ -581,17 +593,27 @@ def test_a_tie_under_harness_or_tests_is_not_reported(throwaway, relative):
 def test_the_layout_rule_does_not_read_orchestration(throwaway):
     """The deliberate limit: this harness's own suite is called `tests/`, so
     in Python source a `tests/` literal cannot be told from an honest
-    reference to it. The same literal in a target-facing file is reported."""
-    literal = 'MAY_NOT_CREATE = ["tests/"]\n'
-    plant(throwaway, "orchestration/layout_case.py", literal)
-    plant(throwaway, "prompts/layout_case.md", literal)
+    reference to it. The same literal in a target-facing file is reported.
+    Both sites are taken from the declarations, so the limit is held where
+    they draw it: a scanned directory that is not target-facing, and one that
+    is."""
+    unread = [name for name in harness_source.HARNESS_SOURCE_DIRS
+              if name not in harness_source.TARGET_FACING_DIRS]
+    assert unread, "every scanned directory is target-facing"
+    assert harness_source.TARGET_FACING_DIRS, "no directory is target-facing"
+    unread_site = f"{unread[0]}/layout_case.py"
+    read_site = f"{harness_source.TARGET_FACING_DIRS[0]}/layout_case.md"
+
+    literal = f'MAY_NOT_CREATE = ["{A_LAYOUT_PATH}"]\n'
+    plant(throwaway, unread_site, literal)
+    plant(throwaway, read_site, literal)
 
     found = harness_source.scan(throwaway)
     assert not [f for f in found
-                if f.path == "orchestration/layout_case.py"
+                if f.path == unread_site
                 and f.rule == harness_source.LAYOUT_RULE]
     assert [f for f in found
-            if f.path == "prompts/layout_case.md"
+            if f.path == read_site
             and f.rule == harness_source.LAYOUT_RULE]
 
 
@@ -599,9 +621,9 @@ def test_the_layout_rule_does_not_read_orchestration(throwaway):
 def test_every_declared_source_directory_is_actually_read(throwaway,
                                                           directory):
     """The declaration is only worth what the walk honours: a tie planted in
-    each of the eight named directories is reported."""
+    each of the named directories is reported."""
     relative = f"{directory}/planted_tie.md"
-    plant(throwaway, relative, "the target is built with gradle\n")
+    plant(throwaway, relative, f"the target is built with {A_TOKEN}\n")
     assert [f for f in harness_source.scan(throwaway) if f.path == relative]
 
 
@@ -669,17 +691,22 @@ def test_a_missing_limit_is_reported_by_the_same_check(label):
 
 def test_the_stated_incompleteness_is_true_rather_than_modest(throwaway):
     """The docstring says the token list is a guess that will miss languages
-    nobody has tried. Exercised rather than believed: a Ruby and an Elixir
-    tie, planted in a scanned directory, really are invisible."""
-    for token in ("python", "pytest"):
-        assert token in harness_source.STACK_TOKENS
-    for token in ("gemfile", "mix.exs", "composer.json"):
-        assert token not in harness_source.STACK_TOKENS
+    nobody has tried. Exercised rather than believed: markers of real stacks
+    the declared list does not carry, planted in a scanned directory, really
+    are invisible. The control is the same site with a declared token planted
+    in it, which the same scan reports."""
+    candidates = ("Gemfile", "mix.exs", "composer.json")
+    declared = {token.lower() for token in harness_source.STACK_TOKENS}
+    missed = [marker for marker in candidates if marker.lower() not in declared]
+    assert missed, "the declared list carries every candidate marker"
 
-    plant(throwaway, "prompts/other_stacks.md",
-          "run the target's suite with Gemfile and mix.exs\n")
-    assert not [f for f in harness_source.scan(throwaway)
-                if f.path == "prompts/other_stacks.md"]
+    site = "prompts/other_stacks.md"
+    plant(throwaway, site,
+          f"run the target's suite with {' and '.join(missed)}\n")
+    assert not [f for f in harness_source.scan(throwaway) if f.path == site]
+
+    plant(throwaway, site, f"run the target's suite with {A_TOKEN}\n")
+    assert [f for f in harness_source.scan(throwaway) if f.path == site]
 
 
 # ==========================================================================

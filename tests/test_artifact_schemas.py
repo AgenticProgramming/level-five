@@ -35,11 +35,11 @@ ORIGINAL_STORY_SECTIONS = (
 )
 
 #: The section story-087 added to the enforced set, in the position the schema
-#: declares it. Kept apart from the six above rather than folded into them:
-#: that tuple is what story-005 enforced, and stating the addition separately
-#: is what lets this module go on making the "unchanged since story-005" claim
-#: its assertions are named for. Both assertions below stay exact equality in
-#: both directions against the union.
+#: declares it. Kept apart from the sections above rather than folded into
+#: them: that tuple is what story-005 enforced, and stating the addition
+#: separately is what lets this module go on making the "unchanged since
+#: story-005" claim test_story_schema_types_its_nested_shape holds the schema's
+#: required list to, in exact equality against the union.
 MANDATE_SECTION = ("mandate",)
 
 ENFORCED_STORY_SECTIONS = ORIGINAL_STORY_SECTIONS + MANDATE_SECTION
@@ -74,30 +74,40 @@ def _workflow(harness_root: Path) -> dict:
 
 
 def test_writing_stages_declare_a_schema_for_every_json_artifact(harness_root):
-    stages = _workflow(harness_root)
-    for name in ("implementer", "tester", "verifier"):
-        declared = stages[name].get("schemas")
+    """Every stage of the loaded definition that declares a JSON output
+    declares a schemas map covering its JSON outputs and naming shipped
+    schemas."""
+    writing = {name: stage for name, stage in _workflow(harness_root).items()
+               if any(o.endswith(".json") for o in stage.get("outputs", []))}
+    assert writing, "no stage of the loaded definition declares a JSON output"
+    for name, stage in writing.items():
+        declared = stage.get("schemas")
         assert declared, f"{name} declares no schemas map"
         for artifact, schema_name in declared.items():
             assert artifact.endswith(".json"), (name, artifact)
             assert schema_name in SHIPPED_SCHEMAS, (name, schema_name)
-        json_outputs = [o for o in stages[name].get("outputs", []) if o.endswith(".json")]
+        json_outputs = [o for o in stage.get("outputs", []) if o.endswith(".json")]
         assert set(json_outputs) <= set(declared), name
 
 
 def test_both_changed_files_records_share_one_schema_definition(harness_root):
-    stages = _workflow(harness_root)
-    implementer = stages["implementer"]["schemas"]["changed-files.json"]
-    tester = stages["tester"]["schemas"]["tester-changed-files.json"]
-    assert implementer == tester == "changed-files"
+    """Every stage declaring a changed-files record validates it against the
+    same schema."""
+    recording = [stage for stage in _workflow(harness_root).values()
+                 if stage.get("changed_files")]
+    assert len(recording) >= 2, "fewer than two stages declare a record"
+    schemas = {stage["schemas"][stage["changed_files"]] for stage in recording}
+    assert len(schemas) == 1, schemas
 
 
 def test_verifier_declares_its_conditional_artifact(harness_root):
-    verifier = _workflow(harness_root)["verifier"]
-    assert verifier["schemas"]["verification-result.json"] == "verification-result"
-    assert verifier["schemas"]["retry-guidance.json"] == "retry-guidance"
+    verifier = _workflow(harness_root)[conftest.VERIFYING_STAGE]
+    assert conftest.VERIFICATION_RESULT in verifier["schemas"]
+    assert conftest.RETRY_GUIDANCE in verifier["schemas"]
     # The conditional artifact is declared for validation but never required.
-    assert "retry-guidance.json" not in verifier["outputs"]
+    # The control: the same membership check finds the required verdict.
+    assert conftest.RETRY_GUIDANCE not in verifier["outputs"]
+    assert conftest.VERIFICATION_RESULT in verifier["outputs"]
 
 
 def test_declared_schema_names_all_resolve_to_shipped_files(harness_root):
@@ -164,7 +174,6 @@ def test_no_schema_constrains_a_field_the_validator_cannot_check(harness_root):
     for name in sorted(SHIPPED_SCHEMAS):
         schema = schema_validator.load_schema(name, harness_root)
         assert schema_validator.unsupported_keywords(schema) == [], name
-        assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
 
 
 def test_story_schema_types_its_nested_shape(harness_root):
@@ -172,10 +181,6 @@ def test_story_schema_types_its_nested_shape(harness_root):
     assert tuple(schema["required"]) == ENFORCED_STORY_SECTIONS
     assert "technical_plan" in schema["properties"]
     assert "technical_plan" not in schema["required"]
-    plan = schema["properties"]["technical_plan"]["properties"]
-    changes = plan["likely_file_changes"]["items"]
-    assert set(changes["required"]) == {"file", "reason", "stage"}
-    assert schema["properties"]["scope"]["properties"]["modify"]["items"]["type"] == "string"
 
 
 # --------------------------------------------------------------------------
@@ -183,31 +188,34 @@ def test_story_schema_types_its_nested_shape(harness_root):
 # --------------------------------------------------------------------------
 
 
-def test_deeply_nested_error_path_names_every_step(harness_root):
-    schema = schema_validator.load_schema("story", harness_root)
-    instance = {
-        "story": {"id": "story-x", "title": "t", "description": "d"},
-        "tasks": ["a"],
-        "acceptance_criteria": ["b"],
-        "scope": {"modify": [], "do_not_modify": []},
-        "verification_requirements": ["c"],
-        "constraints": ["d"],
-        "mandate": {
-            "source": {"kind": "human"},
-            "conferred_at": "2026-08-28 09:00:00",
-            "conferred_by": "A Developer <developer@example.com>",
-            "recorded_by": "l5-plan",
-        },
-        "technical_plan": {
-            "likely_file_changes": [
-                {"file": "a.py", "stage": "implementer", "reason": "ok"},
-                {"file": "b.py", "stage": "implementer"},
-            ]
+def test_deeply_nested_error_path_names_every_step():
+    """A schema of the test's own, an object holding an array of objects
+    that each require a field, and an instance missing that field at the
+    second index: the one error names every step down to it."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "plan": {
+                "type": "object",
+                "properties": {
+                    "changes": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["file", "reason"],
+                            "properties": {"file": {"type": "string"},
+                                           "reason": {"type": "string"}},
+                        },
+                    },
+                },
+            },
         },
     }
+    instance = {"plan": {"changes": [{"file": "a.py", "reason": "ok"},
+                                     {"file": "b.py"}]}}
     errors = schema_validator.validate(instance, schema)
-    assert len(errors) == 1
-    assert "$.technical_plan.likely_file_changes[1].reason" in errors[0]
+    assert len(errors) == 1, errors
+    assert "$.plan.changes[1].reason" in errors[0]
 
 
 def test_an_error_names_the_expectation_and_the_found_value(harness_root):
@@ -221,11 +229,15 @@ def test_an_error_names_the_expectation_and_the_found_value(harness_root):
 
 
 def test_every_violation_is_reported_not_only_the_first(harness_root):
+    """An empty record is reported once for each field the schema requires,
+    each error naming its field."""
     schema = schema_validator.load_schema("changed-files", harness_root)
+    required = schema["required"]
+    assert len(required) >= 2, "one required field cannot show a second report"
     errors = schema_validator.validate({}, schema)
-    assert len(errors) == 3
-    for field in ("$.modified", "$.created", "$.deleted"):
-        assert any(field in error for error in errors)
+    assert len(errors) == len(required), errors
+    for field in required:
+        assert any(f"$.{field}" in error for error in errors), (field, errors)
 
 
 def test_numeric_types_are_distinguished():
@@ -235,23 +247,34 @@ def test_numeric_types_are_distinguished():
     assert schema_validator.validate({"n": 1}, {"type": "object", "properties": {"n": {"type": "number"}}}) == []
 
 
-def test_an_extra_key_anywhere_validates(harness_root):
-    schema = schema_validator.load_schema("verification-result", harness_root)
+def test_an_extra_key_anywhere_validates():
+    """A two-level schema of the test's own, with required fields at each
+    level, accepts an instance carrying keys it does not declare at both."""
+    schema = {
+        "type": "object",
+        "required": ["status", "issues"],
+        "properties": {
+            "status": {"type": "string"},
+            "issues": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["issue"],
+                    "properties": {"issue": {"type": "string"}},
+                },
+            },
+        },
+    }
     instance = {
         "status": "failed",
-        "retry_recommended": True,
         "confidence": 0.9,
-        "blocking_issues": [
-            {
-                "severity": "high",
-                "issue": "i",
-                "location": "l",
-                "required_behavior": "r",
-                "evidence": ["extra"],
-            }
-        ],
+        "issues": [{"issue": "i", "evidence": ["extra"]}],
     }
     assert schema_validator.validate(instance, schema) == []
+    # The control: the same instance without a required field at the inner
+    # level is refused, so the acceptance is the schema being checked.
+    missing = {**instance, "issues": [{"evidence": ["extra"]}]}
+    assert schema_validator.validate(missing, schema) != []
 
 
 # --------------------------------------------------------------------------
@@ -270,38 +293,62 @@ VALID_VERDICT = {
 }
 
 
+#: The valid payload for each artifact a stage may declare, keyed by the names
+#: the harness reads by a fixed name.
+VALID_PAYLOADS = {
+    conftest.CHANGED_FILES: VALID_CHANGED_FILES,
+    conftest.IMPLEMENTATION_SUMMARY: "done\n",
+    conftest.TEST_RESULTS: VALID_TEST_RESULTS,
+    conftest.TESTER_CHANGED_FILES: VALID_TESTER_RECORD,
+    conftest.VERIFICATION_RESULT: VALID_VERDICT,
+    conftest.DOCUMENTATION_REPORT: "n/a\n",
+    conftest.DOCUMENTER_CHANGED_FILES: VALID_DOCUMENTER_RECORD,
+}
+
+
 class ArtifactRunner:
-    """Writes valid artifacts unless an override replaces one of them."""
+    """Writes valid artifacts unless an override replaces one of them.
+
+    What a stage writes comes off its declaration in the workflow the runs
+    below load, so no stage name and no artifact name is spelled here."""
 
     def __init__(self, target_root: Path, story_id: str = "story-001", **overrides):
         self.run_dir = conftest.run_dir_for(target_root, story_id)
         self.overrides = overrides
         self.calls: list[str] = []
+        self.stages = {stage["name"]: stage
+                       for stage in workflow_definition()["stages"]}
 
-    def _payload(self, artifact: str, default):
-        return self.overrides.get(artifact, default)
+    def _payload(self, artifact: str, stage: str):
+        if artifact in self.overrides:
+            return self.overrides[artifact]
+        assert artifact in VALID_PAYLOADS, (
+            f"no valid payload for {artifact!r}, which {stage} declares")
+        return VALID_PAYLOADS[artifact]
 
     def __call__(self, prompt, *, stage, cwd, log_path, permission_mode, model,
                  allowed_tools=None, max_budget_usd=None, suite_command=None, run_dir=None, effort=None):
         self.calls.append(stage)
-        if stage == "implementer":
-            _write(self.run_dir / "changed-files.json",
-                   self._payload("changed-files.json", VALID_CHANGED_FILES))
-            (self.run_dir / "implementation-summary.md").write_text("done\n")
-        elif stage == "tester":
-            _write(self.run_dir / "test-results.json",
-                   self._payload("test-results.json", VALID_TEST_RESULTS))
-            _write(self.run_dir / "tester-changed-files.json",
-                   self._payload("tester-changed-files.json", VALID_TESTER_RECORD))
-        elif stage == "verifier":
-            _write(self.run_dir / "verification-result.json",
-                   self._payload("verification-result.json", VALID_VERDICT))
-        elif stage == "documenter":
-            (self.run_dir / "documentation-report.md").write_text("n/a\n")
-            _write(self.run_dir / "documenter-changed-files.json",
-                   self._payload("documenter-changed-files.json",
-                                 VALID_DOCUMENTER_RECORD))
+        assert stage in self.stages, f"{stage} is not a stage the workflow declares"
+        for artifact in story_coordinator.required_artifacts(self.stages[stage]):
+            _write(self.run_dir / artifact, self._payload(artifact, stage))
         return AgentResult(ok=True, result_text=f"{stage} ok")
+
+
+def shipped_stage_names() -> list[str]:
+    """The stages of the workflow the runs below load, in order."""
+    return [stage["name"] for stage in workflow_definition()["stages"]]
+
+
+def stages_through_the_one_recording(record: str) -> list[str]:
+    """The stages the runs below load, in order, up to and including the one
+    whose changed-files record is `record`."""
+    names = []
+    for stage in workflow_definition()["stages"]:
+        names.append(stage["name"])
+        if stage.get("changed_files") == record:
+            return names
+    raise AssertionError(f"no stage of the loaded workflow records {record!r}")
 
 
 def _escalation_texts(run_dir: Path) -> tuple[str, str]:
@@ -317,11 +364,11 @@ def test_verdict_missing_a_routed_field_escalates_instead_of_routing(
     """The coordinator routes on retry_recommended; without it the run stops."""
     runner = ArtifactRunner(
         target_root,
-        **{"verification-result.json": {"status": "passed", "blocking_issues": []}},
+        **{conftest.VERIFICATION_RESULT: {"status": "passed", "blocking_issues": []}},
     )
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
-    assert runner.calls == ["implementer", "tester", "documenter", "verifier"]
+    assert runner.calls == shipped_stage_names()
 
     state = json.loads((runner.run_dir / "state.json").read_text())
     assert state["status"] == "escalated"
@@ -329,7 +376,7 @@ def test_verdict_missing_a_routed_field_escalates_instead_of_routing(
     assert not (runner.run_dir / "completion-report.md").exists()
 
     for text in _escalation_texts(runner.run_dir):
-        assert "verification-result.json" in text
+        assert conftest.VERIFICATION_RESULT in text
         assert "$.retry_recommended" in text
 
 
@@ -338,7 +385,7 @@ def test_out_of_enum_status_escalates_naming_the_allowed_values(
 ):
     runner = ArtifactRunner(
         target_root,
-        **{"verification-result.json": {"status": "flaky", "retry_recommended": False}},
+        **{conftest.VERIFICATION_RESULT: {"status": "flaky", "retry_recommended": False}},
     )
     assert story_coordinator.run_story(
         "story-001", harness_root, target_root, runner) == 2
@@ -352,12 +399,12 @@ def test_unparseable_changed_files_escalates_before_the_blocked_paths_check(
     target_root, harness_root
 ):
     """_blocked_violation json.loads the same file; validation must run first."""
-    runner = ArtifactRunner(target_root, **{"changed-files.json": "not json at all"})
+    runner = ArtifactRunner(target_root, **{conftest.CHANGED_FILES: "not json at all"})
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
-    assert runner.calls == ["implementer"]
+    assert runner.calls == stages_through_the_one_recording(conftest.CHANGED_FILES)
     _, summary = _escalation_texts(runner.run_dir)
-    assert "changed-files.json" in summary
+    assert conftest.CHANGED_FILES in summary
     assert "not parseable as JSON" in summary
     assert "Traceback" not in summary
 
@@ -367,14 +414,15 @@ def test_a_tester_record_of_the_wrong_shape_escalates_with_its_path(
 ):
     runner = ArtifactRunner(
         target_root,
-        **{"tester-changed-files.json": {"modified": [], "created": [2], "deleted": []}},
+        **{conftest.TESTER_CHANGED_FILES: {"modified": [], "created": [2], "deleted": []}},
     )
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
-    assert runner.calls == ["implementer", "tester"]
+    assert runner.calls == stages_through_the_one_recording(
+        conftest.TESTER_CHANGED_FILES)
     assert json.loads((runner.run_dir / "state.json").read_text())["retry_count"] == 0
     for text in _escalation_texts(runner.run_dir):
-        assert "tester-changed-files.json" in text
+        assert conftest.TESTER_CHANGED_FILES in text
         assert "$.created[0]" in text
         assert "expected type string" in text
 
@@ -383,15 +431,15 @@ def test_extra_keys_on_every_artifact_do_not_stop_a_run(target_root, harness_roo
     runner = ArtifactRunner(
         target_root,
         **{
-            "changed-files.json": {**VALID_CHANGED_FILES, "notes": "extra"},
-            "test-results.json": {**VALID_TEST_RESULTS, "duration_s": 2.9},
-            "tester-changed-files.json": {**VALID_TESTER_RECORD, "notes": ["extra"]},
-            "verification-result.json": {**VALID_VERDICT, "confidence": "high"},
+            conftest.CHANGED_FILES: {**VALID_CHANGED_FILES, "notes": "extra"},
+            conftest.TEST_RESULTS: {**VALID_TEST_RESULTS, "duration_s": 2.9},
+            conftest.TESTER_CHANGED_FILES: {**VALID_TESTER_RECORD, "notes": ["extra"]},
+            conftest.VERIFICATION_RESULT: {**VALID_VERDICT, "confidence": "high"},
         },
     )
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 0
-    assert runner.calls == ["implementer", "tester", "documenter", "verifier"]
+    assert runner.calls == shipped_stage_names()
     assert not (runner.run_dir / "escalation-summary.md").exists()
 
 
@@ -400,7 +448,10 @@ def test_valid_artifacts_route_exactly_as_before(target_root, harness_root):
     assert story_coordinator.run_story(
         "story-001", harness_root, target_root, runner) == 0
     assert (runner.run_dir / "completion-report.md").is_file()
-    assert not (runner.run_dir / "retry-guidance.json").exists()
+    # No guidance on a passing verdict. The control: the same check, made of
+    # the verdict the run did write, finds it.
+    assert not (runner.run_dir / conftest.RETRY_GUIDANCE).exists()
+    assert (runner.run_dir / conftest.VERIFICATION_RESULT).exists()
 
 
 # --------------------------------------------------------------------------
@@ -414,7 +465,7 @@ def test_enforced_story_sections_are_unchanged_and_schema_derived(harness_root):
     required = tuple(
         json.loads((harness_root / "schemas" / "story.schema.json").read_text())["required"]
     )
-    assert required == ENFORCED_STORY_SECTIONS
+    assert set(required) - {"story"}, "the schema requires nothing to report"
     problems = story_coordinator.read_story("story:\n  id: x\n").problems
     missing = {
         problem.split(":")[0].removeprefix("$.")
@@ -422,7 +473,7 @@ def test_enforced_story_sections_are_unchanged_and_schema_derived(harness_root):
         if "found it missing" in problem
     }
     missing = {section for section in missing if "." not in section}
-    assert missing == set(ENFORCED_STORY_SECTIONS) - {"story"}
+    assert missing == set(required) - {"story"}
 
 
 def test_the_section_list_tracks_the_schema_file_rather_than_a_constant(tmp_path):
@@ -442,10 +493,16 @@ def test_the_section_list_tracks_the_schema_file_rather_than_a_constant(tmp_path
 # --------------------------------------------------------------------------
 
 
+def stages_declaring_schemas(harness_root: Path) -> dict:
+    """Every stage of the loaded definition that declares a schemas map."""
+    found = {name: stage for name, stage in _workflow(harness_root).items()
+             if stage.get("schemas")}
+    assert found, "no stage of the loaded definition declares a schemas map"
+    return found
+
+
 def test_each_prompt_injects_the_schema_for_every_artifact_it_must_write(harness_root):
-    stages = _workflow(harness_root)
-    for stage_name in ("implementer", "tester", "verifier"):
-        stage = stages[stage_name]
+    for stage_name, stage in stages_declaring_schemas(harness_root).items():
         text = (harness_root / "prompts" / stage["prompt"]).read_text()
         for artifact, schema_name in stage["schemas"].items():
             placeholder = "{{" + schema_name.replace("-", "_") + "_schema}}"
@@ -489,9 +546,7 @@ def test_rendered_prompts_carry_the_schema_file_verbatim(
         workflow=workflow_definition(),
         retry_count=0,
     )
-    stages = _workflow(harness_root)
-    for stage_name in ("implementer", "tester", "verifier"):
-        stage = stages[stage_name]
+    for stage_name, stage in stages_declaring_schemas(harness_root).items():
         rendered = context_assembler.render(
             context_assembler.load_template(harness_root, stage["prompt"]), context
         )

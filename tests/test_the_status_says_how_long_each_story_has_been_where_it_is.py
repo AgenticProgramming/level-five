@@ -320,10 +320,13 @@ DAYS = "story-014"
 
 
 def a_repository_with_rows_of_every_age(repository: Path) -> Path:
-    """A minute short of a day, exactly a day, days, and a run with no
-    figure at all."""
-    for story_id, age in ((UNDER_A_DAY, DAY - MINUTE), (AT_A_DAY, DAY),
-                          (DAYS, 3 * DAY)):
+    """A minute short of the threshold the listing highlights from, exactly
+    at it, several times it, and a run with no figure at all. The threshold
+    is the one the module declares, so the rows sit around it whatever it
+    is."""
+    threshold = run_status.A_DAY
+    for story_id, age in ((UNDER_A_DAY, threshold - MINUTE),
+                          (AT_A_DAY, threshold), (DAYS, 3 * threshold)):
         aged(git_path(a_planning_tree(repository, story_id),
                       plan_approval.PLANNING_RECORD), NOW - age)
     a_run(repository, STORY)
@@ -332,8 +335,9 @@ def a_repository_with_rows_of_every_age(repository: Path) -> Path:
 
 def test_only_rows_a_day_or_more_in_their_state_are_highlighted_and_only_when_asked(
         repository):
-    """A day count above zero is a day or more: the row a minute short of a day
-    is plain, the row at exactly a day and the row days old are wrapped, and
+    """A row as old as the declared threshold or older is wrapped: the row a
+    minute short of it is plain, the row exactly at it and the row several
+    times past it are wrapped, and
     neither the header nor a row with no figure is. Not asked for, nothing is
     wrapped at all."""
     a_repository_with_rows_of_every_age(repository)

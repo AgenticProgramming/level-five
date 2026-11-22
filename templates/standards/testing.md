@@ -21,8 +21,12 @@ Replace these starter standards with your repository's real expectations.
   are not copies. That last is about what a text says in words: a number,
   name, key or command a declaration holds stays a declared value even where
   the file declaring it is the test's subject, and a test holding it to a
-  typed copy holds a copy. A copy a change breaks is rewritten to accept any
-  value, never retyped to the new one.
+  typed copy holds a copy. The word the code under test writes to report what
+  happened, such as a status or the kind of an event, is a result worked out
+  by hand when the test names the one its own input produces, even where a
+  declaration lists the words that field may hold; a test holding that list
+  itself to a typed copy holds a copy. A copy a change breaks is rewritten to
+  accept any value, never retyped to the new one.
 - The account of weakening, which reconciles the two rules above. Removing,
   skipping or loosening a test of behaviour the change keeps, to get a run
   through, is weakening, whoever does it and however small the test. Removing

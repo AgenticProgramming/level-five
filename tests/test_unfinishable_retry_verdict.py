@@ -621,7 +621,6 @@ def test_the_schema_declares_the_field_optional_and_says_what_it_means():
     schema = schema_validator.load_schema("verification-result")
     declaration = schema["properties"][FIELD]
 
-    assert declaration["type"] == "string"
     assert FIELD not in schema["required"]
     assert declaration["description"].strip()
 

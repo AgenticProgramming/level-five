@@ -31,8 +31,8 @@ around it:
     unchanged line without one;
   * runs driven with the fake runner over a seeded duration log and over
     none: a figure derived from the history, today's wording where the
-    history is absent or too thin, the window bounded at ten by timestamp
-    rather than by file order, and the same routing either way;
+    history is absent or too thin, the window bounded by timestamp rather
+    than by file order, and the same routing either way;
   * every timed operation leaving exactly one record per occurrence, the
     inspection in whichever position the workflow runs it, the untimed ones
     leaving none, and the nomination selector's permission reaching the log
@@ -56,6 +56,7 @@ import json
 import re
 import shlex
 import shutil
+import statistics
 import sys
 from pathlib import Path
 
@@ -201,11 +202,37 @@ def stamp(index: int, year: int = 2026) -> str:
 
 def observation(operation: str, seconds, when: str,
                 story_id: str = "story-000") -> dict:
-    """One record of the declared shape, keyed by the declaration's fields."""
+    """One record of the declared shape, keyed by the declaration's fields.
+
+    Held to carrying every field the declared log requires and none it does
+    not declare, whatever its required list holds. The values are the
+    caller's: a caller building a line that is not an observation hands in
+    one of the wrong type on purpose, so the shape and not the values is what
+    is held here."""
     record = {"story_id": story_id, "operation": operation,
               "duration_seconds": seconds, "timestamp": when}
-    assert set(record) == REQUIRED, "the declared shape is not what this seeds"
+    assert REQUIRED <= set(record) <= set(DECLARATION["properties"]), (
+        "the declared shape is not what this seeds")
     return record
+
+
+def padded_around(median: float, values: list) -> list:
+    """`values`, whose median is `median`, made up to at least the minimum an
+    operation needs before it has a figure: one more at the median where the
+    shortfall is odd, then pairs placed either side of it. Each addition
+    leaves the median where it was, so the median of the list built is still
+    `median`, worked out by hand."""
+    assert statistics.median(values) == median, values
+    built = list(values)
+    shortfall = max(0, MINIMUM - len(built))
+    if shortfall % 2:
+        built.append(median)
+    pairs = shortfall // 2
+    for index in range(1, pairs + 1):
+        offset = median * index / (pairs + 1)
+        built += [median - offset, median + offset]
+    assert len(built) >= MINIMUM, built
+    return built
 
 
 def story_of(index: int, year: int = 2026) -> str:
@@ -252,13 +279,15 @@ def passes_of(stage: str, firsts: list, laters: list, *, first: int = 0,
 
 
 def test_the_estimate_is_the_median_of_the_operations_observations():
-    records = observations(AN_OPERATION, [600, 900, 720])
+    records = observations(AN_OPERATION, padded_around(720, [600, 900, 720]))
     assert story_coordinator.duration_estimates(records) == {AN_OPERATION: 720.0}
 
 
 def test_each_operation_is_estimated_from_its_own_observations_alone():
-    records = (observations(AN_OPERATION, [100, 100, 100])
-               + observations(ANOTHER, [700, 700, 700], first=3))
+    one = padded_around(100, [100, 100, 100])
+    other = padded_around(700, [700, 700, 700])
+    records = (observations(AN_OPERATION, one)
+               + observations(ANOTHER, other, first=len(one)))
     assert story_coordinator.duration_estimates(records) == {
         AN_OPERATION: 100.0, ANOTHER: 700.0}
 
@@ -272,19 +301,22 @@ def test_an_operation_needs_the_minimum_before_it_has_a_figure(count: int):
     assert (AN_OPERATION in estimates) == (count >= MINIMUM)
 
 
-#: Ten values whose median moves the moment an eleventh joins them: half at
-#: one figure and half at another, so the median of the ten is their midpoint
-#: and the median of eleven is whichever half the eleventh lands beside.
-TEN = [300] * (WINDOW // 2) + [900] * (WINDOW - WINDOW // 2)
-MIDPOINT = 600.0
+#: A window's worth of values whose median moves the moment a newer one joins
+#: them and the oldest leaves: the older half at one figure and the newer at
+#: another, the older half holding the odd one where the window is odd, so
+#: dropping the oldest and adding a far outlier always moves the median.
+#: Named for the window it was first written against; other modules import it
+#: by this name.
+TEN = [300] * (WINDOW - WINDOW // 2) + [900] * (WINDOW // 2)
+MIDPOINT = statistics.median(TEN)
 FAR_OUTLIER = 100_000
 
 
 def test_the_window_is_bounded_and_an_older_observation_beyond_it_moves_nothing():
-    """The eleventh observation is the oldest, so it falls outside the window
-    and the figure is the median of the ten.
+    """An observation older than a full window of others falls outside the
+    window, and the figure is the median of the window.
 
-    The control is the same eleven observations with the outlier the *newest*
+    The control is the same observations with the outlier the *newest*
     instead: it is then inside the window and the figure moves, so the bound
     is doing the excluding rather than the outlier being ignored for some
     other reason.
@@ -335,8 +367,10 @@ def test_a_record_that_is_not_an_observation_contributes_nothing_and_stops_nothi
     lines to clear the minimum, and yield no figure, so they are being skipped
     rather than counted. A line that is not an object at all is skipped the
     same way."""
-    skipped = non_observations(AN_OPERATION) + ["not even an object"]
-    valid = observations(AN_OPERATION, [600, 900, 720])
+    kinds = non_observations(AN_OPERATION) + ["not even an object"]
+    skipped = [kinds[index % len(kinds)]
+               for index in range(max(MINIMUM, len(kinds)))]
+    valid = observations(AN_OPERATION, padded_around(720, [600, 900, 720]))
     assert story_coordinator.duration_estimates(
         skipped + valid) == {AN_OPERATION: 720.0}
     assert len(skipped) >= MINIMUM
@@ -568,12 +602,12 @@ def test_a_run_over_no_history_announces_every_stage_bare(
     assert [line for line in messages_in(run_dir) if clause_of(line)] == []
 
 
-#: Three observations of the writing stage whose median is twelve minutes,
-#: each the first completion in a story of its own — the kind the run's first
-#: entry to the stage is estimated from. Seeded under a segment of the history
-#: named for an earlier story.
-SEEDED = [600, 900, 720]
-SEEDED_CLAUSE = "(Estimated run time: 12 minutes)"
+#: Enough observations of the writing stage for a figure, whose median is
+#: twelve minutes, each the first completion in a story of its own — the kind
+#: the run's first entry to the stage is estimated from. Seeded under a
+#: segment of the history named for an earlier story.
+SEEDED = padded_around(720, [600, 900, 720])
+SEEDED_CLAUSE = story_coordinator.estimated_run_time(statistics.median(SEEDED))
 
 
 def test_a_run_over_enough_history_announces_the_median_on_that_stage_alone(
@@ -607,23 +641,25 @@ def test_a_run_announces_a_figure_at_the_minimum_and_not_one_below_it(
         assert line == f"{WRITING} stage started"
 
 
-def test_an_eleventh_older_observation_does_not_move_the_figure_a_run_announces(
+def test_an_observation_older_than_the_window_does_not_move_the_figure_a_run_announces(
         target_root, harness_root, no_model):
-    """The window at run level: ten recent observations and one far outlier
-    older than all of them, and the run announces the median of the ten."""
+    """The window at run level: a window of recent observations and one far
+    outlier older than all of them, and the run announces the median of the
+    window."""
     seed(target_root, {"story-000": (
         observations(WRITING, [FAR_OUTLIER], first=0)
         + observations(WRITING, TEN, first=1))})
     code, _, run_dir = run(target_root, harness_root)
     assert code == 0
-    assert stage_started_lines(run_dir)[WRITING] == \
-        f"{WRITING} stage started (Estimated run time: 10 minutes)"
+    assert stage_started_lines(run_dir)[WRITING] == (
+        f"{WRITING} stage started "
+        f"{story_coordinator.estimated_run_time(MIDPOINT)}")
 
 
 #: Two segments whose names sort the other way round from their records'
 #: timestamps: the segment sorting first holds the newer observations. So the
-#: last ten in file order and the most recent ten by timestamp are different
-#: sets, and the figure says which one the run took.
+#: last window's worth in file order and the most recent window by timestamp
+#: are different sets, and the figure says which one the run took.
 NEWER_SEGMENT = "story-000-a"
 OLDER_SEGMENT = "story-000-z"
 NEWER_VALUES = [600] * WINDOW
@@ -685,7 +721,7 @@ def test_a_seeded_log_changes_the_announcement_text_and_nothing_else(
     seeded = tmp_path / "seeded-target"
     shutil.copytree(target_root, seeded, symlinks=True)
     seed(seeded, {"story-000": observations(WRITING, SEEDED)
-                  + observations(VERIFYING, SEEDED, first=3)})
+                  + observations(VERIFYING, SEEDED, first=len(SEEDED))})
 
     plain_code, plain_runner, plain_dir = run(target_root, harness_root)
     seeded_code, seeded_runner, seeded_dir = run(seeded, harness_root)
@@ -789,6 +825,11 @@ def every_timed_harness(tmp_path: Path) -> Path:
 SEEDED_CHECK = story_coordinator.CLEAN_CLONE_OPERATION
 SEEDED_INSPECTION = story_coordinator.INSPECTION_OPERATION
 
+#: What each is seeded with: enough observations for a figure, whose medians
+#: are four minutes and forty seconds.
+CHECK_OBSERVATIONS = padded_around(240, [240, 240, 240])
+INSPECTION_OBSERVATIONS = padded_around(40, [30, 45, 40])
+
 
 @pytest.fixture
 def every_timed(tmp_path, monkeypatch):
@@ -799,8 +840,9 @@ def every_timed(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_runner, "run_agent", inspector)
     target = every_timed_target(tmp_path)
     seed(target, {"story-000": (
-        observations(SEEDED_CHECK, [240, 240, 240])
-        + observations(SEEDED_INSPECTION, [30, 45, 40], first=3))})
+        observations(SEEDED_CHECK, CHECK_OBSERVATIONS)
+        + observations(SEEDED_INSPECTION, INSPECTION_OBSERVATIONS,
+                       first=len(CHECK_OBSERVATIONS)))})
     harness = every_timed_harness(tmp_path)
     runner = suite.Runner(target, workflow=EVERY_TIMED)
     code = story_coordinator.run_story(STORY_ID, harness, target, runner)
@@ -858,7 +900,12 @@ def test_no_entry_of_any_other_kind_reaches_the_log(every_timed):
     of them is a record. The control is the projection itself: an entry of an
     unrouted kind carrying the duration fields still writes nothing, and an
     entry of a routed kind missing them writes nothing, while the same entry
-    carrying both writes a record."""
+    carrying both writes a record.
+
+    That record is the entry's own values and the story the projection
+    derives, taken for the fields the log declares, the event that selected
+    it aside, so a field the entry carries and the log does not declare is
+    left out of it."""
     target, run_dir = every_timed
     entries = story_coordinator.load_history(run_dir)
     assert {e["event"] for e in entries} - TIMED_KINDS, \
@@ -874,9 +921,20 @@ def test_no_entry_of_any_other_kind_reaches_the_log(every_timed):
     ) is None
     assert story_coordinator.history_record(
         {**base, cross.EVENT: routed}, [], STORY_ID, DECLARATION) is None
-    record = story_coordinator.history_record(
-        {**base, cross.EVENT: routed, **fields}, [], STORY_ID, DECLARATION)
-    assert record == {"story_id": STORY_ID, "timestamp": stamp(0), **fields}
+    entry = {**base, cross.EVENT: routed, **fields}
+    record = story_coordinator.history_record(entry, [], STORY_ID, DECLARATION)
+    declared = set(DECLARATION["properties"])
+    assert set(fields) <= declared, declared
+    assert record == {
+        **{key: value for key, value in entry.items()
+           if key in declared and key != cross.EVENT},
+        "story_id": STORY_ID}
+    # The entry's undeclared fields are not carried into the record. The
+    # control: the entry itself carries them, so the same reading reports
+    # them where they are present.
+    undeclared = set(entry) - declared
+    assert not undeclared.isdisjoint(entry), entry
+    assert undeclared.isdisjoint(record), record
 
 
 def test_a_check_with_enough_history_announces_the_figure_and_the_others_do_not(
@@ -918,7 +976,7 @@ def test_the_run_wrote_its_own_records_beneath_the_seeded_ones(every_timed):
     target, _ = every_timed
     records = duration_records(target)
     seeded = [r for r in records if r["story_id"] != STORY_ID]
-    assert len(seeded) == 6
+    assert len(seeded) == len(CHECK_OBSERVATIONS) + len(INSPECTION_OBSERVATIONS)
     assert records[:len(seeded)] == seeded
 
 
@@ -939,10 +997,18 @@ def pre_stage_target(tmp_path) -> Path:
     return pre_stage.build_target(tmp_path / "pre-stage-target")
 
 
+#: The retry ceiling the pre-stage harness declares: the one backward retry
+#: the per-attempt test below drives, set here rather than read from the
+#: shipped allowance.
+PRE_STAGE_MAX_RETRIES = 1
+
+
 @pytest.fixture
 def pre_stage_harness(tmp_path) -> Path:
-    return pre_stage.materialize(pre_stage.WORKFLOW,
-                                 tmp_path / "pre-stage-harness")
+    return pre_stage.materialize(
+        pre_stage.WORKFLOW, tmp_path / "pre-stage-harness",
+        rules={**harness_config.load_rules(conftest.HARNESS_ROOT),
+               "max_retries": PRE_STAGE_MAX_RETRIES})
 
 
 def inspection_records(target: Path) -> list[dict]:
@@ -996,7 +1062,8 @@ def test_the_pre_stage_inspection_announces_with_the_figure_its_history_holds(
     inspection runs before its stage's start line, so the figure says its
     time comes on top of the stages."""
     seed(pre_stage_target, {"story-000": observations(
-        story_coordinator.INSPECTION_OPERATION, [30, 45, 40])})
+        story_coordinator.INSPECTION_OPERATION,
+        padded_around(40, [30, 45, 40]))})
     run = pre_stage.drive(pre_stage_target, pre_stage_harness, tmp_path)
     assert run.code == 0, run.messages
 
@@ -1219,11 +1286,9 @@ def functions_naming(name: str, source: str) -> set[str | None]:
 
 
 def test_the_window_and_the_minimum_are_the_storys_constants_and_not_configuration():
-    """The two figures the story states, and the absence of a key for either
-    in the target's own configuration schema — with a copy of that schema
-    carrying such a key as the control for the absence."""
-    assert WINDOW == 10
-    assert MINIMUM == 3
+    """The window and the minimum are the coordinator's own: the target's
+    configuration schema declares no key for either — with a copy of that
+    schema carrying such a key as the control for the absence."""
     schema = schema_validator.load_schema("harness-config")
     assert estimate_keys_in(schema) == []
     planted = json.loads(json.dumps(schema))
@@ -1236,13 +1301,34 @@ def estimate_keys_in(schema: dict) -> list[str]:
                   if "estimate" in key)
 
 
-def test_the_operation_field_and_the_new_kinds_are_declared_for_the_runs_own_history():
+def test_the_operation_field_and_the_new_kinds_are_declared_for_the_runs_own_history(
+        target_root, harness_root, no_model):
     """What the run's own history declares: the field a completion entry
     carries beside its duration, and the enum naming every kind the duration
-    log routes — so a kind the duration log names is one the run can emit."""
+    log routes — so a kind the duration log names is one the run can emit.
+
+    Held on a history the coordinator wrote: a timed completion carrying the
+    field and a stage's entry into the loop without it both validate, so the
+    field is declared and not required, and the completion with the field
+    carrying a value of another type than the coordinator wrote is refused
+    naming it, so the declaration types it."""
+    code, _, run_dir = run(target_root, harness_root)
+    assert code == 0
+    entries = story_coordinator.load_history(run_dir)
+    timed = next((entry for entry in entries
+                  if entry.get(cross.EVENT) in TIMED_KINDS
+                  and "operation" in entry), None)
+    started = next((entry for entry in entries
+                    if entry.get(cross.EVENT) == STAGE_STARTED
+                    and "operation" not in entry), None)
+    assert timed is not None, "the run wrote no timed completion carrying it"
+    assert started is not None, "the run wrote no stage entry without it"
+
     run_schema = schema_validator.load_schema("execution-history")
+    assert schema_validator.validate([timed, started], run_schema) == []
+    retyped = {**timed, "operation": [timed["operation"]]}
+    refused = schema_validator.validate([retyped], run_schema)
+    assert any("operation" in problem for problem in refused), refused
+
     properties = run_schema["items"]["properties"]
-    assert "operation" in properties
-    assert properties["operation"]["type"] == "string"
-    assert "operation" not in run_schema["items"].get("required", [])
     assert TIMED_KINDS <= set(properties[cross.EVENT]["enum"])

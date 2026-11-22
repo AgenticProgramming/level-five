@@ -592,9 +592,9 @@ def test_the_signals_are_written_in_the_agent_runner_and_nowhere_else():
     """
     assert signals_in(COORDINATOR_SOURCE) == []
 
+    anchor = f"PAUSE_EXIT_CODE = {story_coordinator.PAUSE_EXIT_CODE}"
     planted = COORDINATOR_SOURCE.replace(
-        "PAUSE_EXIT_CODE = 3",
-        f'CAPACITY = "{A_SIGNAL}"\nPAUSE_EXIT_CODE = 3', 1)
+        anchor, f'CAPACITY = "{A_SIGNAL}"\n{anchor}', 1)
     assert planted != COORDINATOR_SOURCE
     # One signal planted reports at least that signal; the entries of the
     # constant overlap as substrings, so what is asserted is that the scan
@@ -1121,8 +1121,8 @@ def test_the_bound_is_read_as_the_string_the_config_parser_produces(environment)
     config = harness_config.load_config(target)
     assert config["max_pause_wait_seconds"] == str(PAUSE_BOUND)
     assert story_coordinator.pause_wait_bound(config) == float(PAUSE_BOUND)
-    assert story_coordinator.pause_wait_bound({}) == 0.0
-    assert float(story_coordinator.NO_PAUSE_WAIT) == 0.0
+    assert story_coordinator.pause_wait_bound({}) == float(
+        story_coordinator.NO_PAUSE_WAIT)
 
 
 def test_an_absent_bound_waits_for_nothing_at_all(environment):
@@ -1234,7 +1234,7 @@ def durations_in(source: str) -> list[str]:
 
 def test_the_configured_bound_appears_as_a_duration_in_no_harness_source():
     """Every wait the harness takes is read from configuration, so the only
-    duration written in its own source is the zero that means do not wait.
+    duration written in its own source is the one that means do not wait.
 
     The control is the same scan over a copy of the coordinator with the
     duration planted into it, which reports it — so the empty answer is the
@@ -1245,7 +1245,8 @@ def test_the_configured_bound_appears_as_a_duration_in_no_harness_source():
         assert durations_in(path.read_text(encoding="utf-8")) == [], path
 
     planted = COORDINATOR_SOURCE.replace(
-        'NO_PAUSE_WAIT = "0"', f'NO_PAUSE_WAIT = "{CONFIGURED_BOUND}"', 1)
+        f'NO_PAUSE_WAIT = "{story_coordinator.NO_PAUSE_WAIT}"',
+        f'NO_PAUSE_WAIT = "{CONFIGURED_BOUND}"', 1)
     assert planted != COORDINATOR_SOURCE
     assert durations_in(planted) == [repr(str(CONFIGURED_BOUND))]
 
@@ -1548,8 +1549,9 @@ def test_the_status_reader_renders_the_recorded_status_rather_than_a_list(
     assert "paused" in run_status.format_listing(worked_in)
 
     assert statuses_named_in(RUN_STATUS_SOURCE) == []
+    anchor = f"TAIL_LINES = {run_status.TAIL_LINES}"
     planted = RUN_STATUS_SOURCE.replace(
-        'TAIL_LINES = 10', 'TAIL_LINES = 10\nENDED = ("completed",)', 1)
+        anchor, f'{anchor}\nENDED = ("completed",)', 1)
     assert planted != RUN_STATUS_SOURCE
     assert statuses_named_in(planted) == ["completed"]
 

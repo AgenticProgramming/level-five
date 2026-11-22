@@ -32,6 +32,7 @@ from conftest import first_retry_route, load_mutant
 import conftest
 
 import context_assembler
+import harness_config
 import run_status
 import schema_validator
 import story_coordinator
@@ -86,11 +87,30 @@ def configured_workflow() -> str:
     return WORKFLOW["name"]
 
 
+#: The retry ceiling these runs execute under. It is this module's own, written
+#: into the rules of the harness it builds, because the subject is what a retry
+#: records and the ceiling is only an input to that: every count, attempt list
+#: and verdict plan below is derived from it, so the ceiling this repository
+#: deploys can change without moving any of them.
+MAX_RETRIES = 3
+
+
+def ceiling_rules() -> dict:
+    """The harness's rules with the module's own retry ceiling written in.
+
+    A module re-running the assertions below builds its harness with these,
+    so it runs under the ceiling they are derived from.
+    """
+    return {**harness_config.load_rules(conftest.HARNESS_ROOT),
+            "max_retries": MAX_RETRIES}
+
+
 @pytest.fixture
 def harness_root(tmp_path: Path) -> Path:
-    """A harness root carrying that definition."""
+    """A harness root carrying that definition, under the module's own
+    retry ceiling."""
     return conftest.materialize_workflow(
-        WORKFLOW, tmp_path / "retry-history-harness")
+        WORKFLOW, tmp_path / "retry-history-harness", rules=ceiling_rules())
 
 
 #: Read off the loaded workflow rather than written here, so this file names
@@ -100,12 +120,10 @@ VERIFIER_STAGE = next(s for s in WORKFLOW["stages"] if "on_failure" in s)
 #: so the category a failing verdict names and the stage it routes to are read
 #: off that table through the shared helper.
 RETRY_CATEGORY, RETRY_STAGE = first_retry_route(WORKFLOW)
-MAX_RETRIES = json.loads(
-    (REPO_ROOT / "rules" / "execution-rules.json").read_text(encoding="utf-8")
-)["max_retries"]
 
 ARTIFACT = "retry-history.json"
-GUIDANCE_ARTIFACT = "retry-guidance.json"
+#: The name the assembler reads the guidance by, which the harness fixes.
+GUIDANCE_ARTIFACT = conftest.RETRY_GUIDANCE
 HISTORY_SCHEMA = schema_validator.load_schema("retry-history")
 GUIDANCE_SCHEMA = schema_validator.load_schema("retry-guidance")
 
@@ -140,6 +158,17 @@ def failing_verdict(attempt: int) -> dict:
         "retry_recommended": True,
         "retry_target": RETRY_CATEGORY,
     }
+
+
+def exhausting_verdicts() -> list[dict]:
+    """A failing verdict for every attempt a run under the module's ceiling
+    takes: one per retry, and one for the attempt the ceiling escalates."""
+    return [failing_verdict(attempt) for attempt in range(1, MAX_RETRIES + 2)]
+
+
+#: The attempts a run that exhausts the module's ceiling takes a retry after,
+#: which are the attempts its history has an entry for.
+RETRIED_ATTEMPTS = list(range(1, MAX_RETRIES + 1))
 
 
 def guidance_for(attempt: int) -> dict:
@@ -264,9 +293,9 @@ def retry_then_pass(target_root, harness_root):
 
 @pytest.fixture
 def retries_exhausted(target_root, harness_root):
-    """Two retries taken, then the ceiling escalates the third attempt."""
-    runner = RetryRunner(
-        target_root, [failing_verdict(1), failing_verdict(2), failing_verdict(3)])
+    """Every retry the ceiling allows taken, then the ceiling escalates the
+    attempt after the last of them."""
+    runner = RetryRunner(target_root, exhausting_verdicts())
     assert story_coordinator.run_story(
         "story-001", harness_root, target_root, runner) == 2
     return runner, run_dir_of(target_root)
@@ -285,13 +314,13 @@ def never_retried(target_root, harness_root):
 # --------------------------------------------------------------------------
 
 
-def test_two_retries_then_an_escalation_produce_exactly_two_entries(
+def test_retries_up_to_the_ceiling_then_an_escalation_produce_one_entry_per_retry(
     retries_exhausted,
 ):
     _, run_dir = retries_exhausted
     records = records_of(run_dir)
-    assert [entry["attempt"] for entry in records] == [1, 2]
-    assert [entry["retry_stage"] for entry in records] == [RETRY_STAGE, RETRY_STAGE]
+    assert [entry["attempt"] for entry in records] == RETRIED_ATTEMPTS
+    assert [entry["retry_stage"] for entry in records] == [RETRY_STAGE] * MAX_RETRIES
     for attempt, entry in enumerate(records, start=1):
         assert entry["blocking_issues"] == failing_verdict(attempt)["blocking_issues"]
 
@@ -313,18 +342,20 @@ def test_the_entry_count_is_the_number_of_retries_the_run_took(shape, request):
     assert len(records_of(run_dir)) == read_state(run_dir)["retry_count"]
 
 
-def test_the_ceiling_escalation_adds_no_third_entry(retries_exhausted):
-    """A third attempt ran and failed; it took no retry, so it has no entry.
+def test_the_ceiling_escalation_adds_no_entry_of_its_own(retries_exhausted):
+    """The attempt after the last retry ran and failed; it took no retry, so
+    it has no entry.
 
-    The three verifications and the third rendered prompt are asserted
-    alongside, so this is not passing because the run stopped early.
+    Its verification and its rendered prompt are asserted alongside, so this
+    is not passing because the run stopped early.
     """
     _, run_dir = retries_exhausted
     state = read_state(run_dir)
-    assert state["verification_iterations"] == 3
-    assert (run_dir / "verification" / "iteration-3.json").is_file()
-    assert (run_dir / f"prompt-{RETRY_STAGE}-attempt-3.md").is_file()
-    assert [entry["attempt"] for entry in records_of(run_dir)] == [1, 2]
+    escalated = MAX_RETRIES + 1
+    assert state["verification_iterations"] == escalated
+    assert (run_dir / "verification" / f"iteration-{escalated}.json").is_file()
+    assert (run_dir / story_coordinator.prompt_file(RETRY_STAGE, escalated)).is_file()
+    assert [entry["attempt"] for entry in records_of(run_dir)] == RETRIED_ATTEMPTS
 
 
 def _second_run(target_root: Path, harness_root: Path, tmp_path: Path,
@@ -437,10 +468,10 @@ def test_the_archive_an_entry_names_holds_that_attempts_own_artifacts(
     for entry in records_of(run_dir):
         attempt = entry["attempt"]
         archive = run_dir / entry["archive_directory"]
-        assert (archive / "implementation-summary.md").read_text(
+        assert (archive / conftest.IMPLEMENTATION_SUMMARY).read_text(
             encoding="utf-8") == f"Implemented on attempt {attempt}.\n"
         archived_verdict = json.loads(
-            (archive / "verification-result.json").read_text(encoding="utf-8"))
+            (archive / conftest.VERIFICATION_RESULT).read_text(encoding="utf-8"))
         assert archived_verdict["blocking_issues"] == entry["blocking_issues"]
 
 
@@ -475,14 +506,16 @@ def test_each_entry_carries_the_guidance_written_for_the_following_attempt(
 
 
 def test_the_entries_carry_different_attempts_findings(retries_exhausted):
-    """The pair, compared against each other rather than each against a
-    constant: an implementation that recorded the latest verdict twice would
-    satisfy every per-entry check above and fail this one."""
+    """Consecutive entries, compared against each other rather than each
+    against a constant: an implementation that recorded the latest verdict
+    twice would satisfy every per-entry check above and fail this one."""
     _, run_dir = retries_exhausted
-    first, second = records_of(run_dir)
-    assert first["blocking_issues"] != second["blocking_issues"]
-    assert first["guidance"] != second["guidance"]
-    assert first["archive_directory"] != second["archive_directory"]
+    records = records_of(run_dir)
+    assert len(records) >= 2, records
+    for first, second in zip(records, records[1:]):
+        assert first["blocking_issues"] != second["blocking_issues"]
+        assert first["guidance"] != second["guidance"]
+        assert first["archive_directory"] != second["archive_directory"]
 
 
 # --------------------------------------------------------------------------
@@ -500,13 +533,6 @@ def test_the_schema_is_declared_in_the_shipped_inventory():
     assert (REPO_ROOT / "schemas" / "retry-history.schema.json").is_file()
 
 
-def test_the_guidance_is_optional_and_the_rest_of_an_entry_is_not():
-    item = HISTORY_SCHEMA["items"]
-    assert set(item["required"]) == {
-        "attempt", "blocking_issues", "retry_stage", "archive_directory"}
-    assert set(item["properties"]) - set(item["required"]) == {"guidance"}
-
-
 @pytest.mark.parametrize("shape", ["retry_then_pass", "retries_exhausted"])
 def test_the_history_a_retrying_run_produced_validates_against_the_schema(
     shape, request,
@@ -515,14 +541,24 @@ def test_the_history_a_retrying_run_produced_validates_against_the_schema(
     assert schema_validator.validate(records_of(run_dir), HISTORY_SCHEMA) == []
 
 
-def test_the_schema_catches_an_entry_missing_a_required_field():
-    """The schema constrains something: it is not vacuously satisfied."""
-    errors = schema_validator.validate(
-        [{"attempt": 1, "blocking_issues": [], "retry_stage": RETRY_STAGE}],
-        HISTORY_SCHEMA,
-    )
-    assert errors == [
-        "$[0].archive_directory: expected a required property, found it missing"]
+def test_the_schema_catches_an_entry_missing_a_required_field(retry_then_pass):
+    """The schema constrains something: it is not vacuously satisfied.
+
+    The complete entry is the one a retrying run wrote, and the fields dropped
+    from it are the ones the schema requires, so this follows the schema's
+    required list wherever it moves and still shows an incomplete entry
+    refused, naming the field it lacks.
+    """
+    _, run_dir = retry_then_pass
+    (entry,) = records_of(run_dir)
+    assert schema_validator.validate([entry], HISTORY_SCHEMA) == []
+    required = HISTORY_SCHEMA["items"]["required"]
+    assert required, "the schema requires no field of an entry"
+    for name in required:
+        incomplete = {key: value for key, value in entry.items() if key != name}
+        errors = schema_validator.validate([incomplete], HISTORY_SCHEMA)
+        assert len(errors) == 1, (name, errors)
+        assert f"$[0].{name}" in errors[0] and "missing" in errors[0], errors
 
 
 def test_the_schema_catches_a_severity_it_does_not_define():
@@ -669,13 +705,11 @@ def test_a_run_whose_retry_history_keeps_disappearing_routes_identically(
     state, and writes the same log as a run that kept it."""
     control_root = tmp_path / "control-target"
     shutil.copytree(target_root, control_root)
-    control = RetryRunner(control_root, [failing_verdict(1), failing_verdict(2),
-                                         failing_verdict(3)])
+    control = RetryRunner(control_root, exhausting_verdicts())
     assert story_coordinator.run_story(
         "story-001", harness_root, control_root, control) == 2
 
-    runner = RetryRunner(target_root, [failing_verdict(1), failing_verdict(2),
-                                       failing_verdict(3)],
+    runner = RetryRunner(target_root, exhausting_verdicts(),
                          delete_history_each_stage=True)
     assert story_coordinator.run_story(
         "story-001", harness_root, target_root, runner) == 2
@@ -694,7 +728,8 @@ def test_a_run_whose_retry_history_keeps_disappearing_routes_identically(
     assert _log_messages(run_dir) == _log_messages(control_dir)
     # And the control run did keep a full history, so the comparison above is
     # between a run missing the artifact and one that had it.
-    assert [entry["attempt"] for entry in records_of(control_dir)] == [1, 2]
+    assert [entry["attempt"] for entry in records_of(control_dir)] \
+        == RETRIED_ATTEMPTS
 
 
 def _log_messages(run_dir: Path) -> list[str]:
@@ -707,7 +742,7 @@ def test_the_retry_ceiling_and_its_counters_are_unchanged(retries_exhausted):
     runner, run_dir = retries_exhausted
     state = read_state(run_dir)
     assert state["status"] == "escalated"
-    assert state["retry_count"] == MAX_RETRIES == 2
+    assert state["retry_count"] == MAX_RETRIES
     assert state["verification_iterations"] == MAX_RETRIES + 1
     assert runner.calls.count(RETRY_STAGE) == MAX_RETRIES + 1
     # The run did not finish. Stated as the completion report's
@@ -725,7 +760,7 @@ def test_execution_history_still_records_each_retry_decision(retries_exhausted):
         (run_dir / "execution-history.json").read_text(encoding="utf-8"))
     decisions = [entry["retry_decision"] for entry in history
                  if "retry_decision" in entry]
-    assert decisions == ["retry", "retry", "escalate"]
+    assert decisions == ["retry"] * MAX_RETRIES + ["escalate"]
     assert schema_validator.validate(
         history, schema_validator.load_schema("execution-history")) == []
     assert len(history) == len(_log_messages(run_dir))
@@ -825,15 +860,15 @@ def test_an_artifact_created_in_advance_is_caught(tmp_path, target_root,
 
 def test_an_entry_written_at_the_retry_ceiling_is_caught(tmp_path, target_root,
                                                          harness_root):
-    """The control for `test_the_ceiling_escalation_adds_no_third_entry` and
-    for the two-entry count."""
+    """The control for `test_the_ceiling_escalation_adds_no_entry_of_its_own` and
+    for the entry count of an exhausted run."""
     module = mutant("an entry written at the retry ceiling", tmp_path)
-    runner = RetryRunner(
-        target_root, [failing_verdict(1), failing_verdict(2), failing_verdict(3)])
+    runner = RetryRunner(target_root, exhausting_verdicts())
     assert module.run_story("story-001", harness_root, target_root, runner) == 2
 
     run_dir = run_dir_of(target_root)
-    assert [entry["attempt"] for entry in records_of(run_dir)] == [1, 2, 3]
+    assert [entry["attempt"] for entry in records_of(run_dir)] \
+        == list(range(1, MAX_RETRIES + 2))
     assert len(records_of(run_dir)) != read_state(run_dir)["retry_count"]
 
 
@@ -888,7 +923,7 @@ def _make_the_test_command_fail(target_root: Path) -> None:
 def clean_clone_failing(target_root, harness_root):
     """A run whose verifications all pass and whose clean-clone check fails."""
     _make_the_test_command_fail(target_root)
-    runner = RetryRunner(target_root, [PASS, PASS, PASS])
+    runner = RetryRunner(target_root, [PASS] * (MAX_RETRIES + 1))
     assert story_coordinator.run_story(
         "story-001", harness_root, target_root, runner) == 2
     return runner, run_dir_of(target_root)
@@ -901,10 +936,10 @@ def guidance_then_clean_clone_failure(target_root, harness_root):
     The shape where the two reroute paths meet: guidance exists at the run
     root, written by the verifier after attempt 1 and addressed to attempt 2,
     and attempt 2's retry is routed by a check that follows a *passing*
-    verdict, so no guidance was written for attempt 3.
+    verdict, so no guidance was written for the attempt after it.
     """
     _make_the_test_command_fail(target_root)
-    runner = RetryRunner(target_root, [failing_verdict(1), PASS, PASS])
+    runner = RetryRunner(target_root, [failing_verdict(1)] + [PASS] * MAX_RETRIES)
     assert story_coordinator.run_story(
         "story-001", harness_root, target_root, runner) == 2
     return runner, run_dir_of(target_root)
@@ -918,7 +953,7 @@ def test_a_clean_clone_reroute_is_recorded_like_any_other_retry(
     assert state["status"] == "escalated"
     assert state["retry_count"] == MAX_RETRIES
     records = records_of(run_dir)
-    assert [entry["attempt"] for entry in records] == [1, 2]
+    assert [entry["attempt"] for entry in records] == RETRIED_ATTEMPTS
     assert len(records) == state["retry_count"]
     for entry in records:
         assert (run_dir / entry["archive_directory"]).is_dir()
@@ -958,7 +993,7 @@ def test_no_entry_carries_guidance_addressed_to_a_different_attempt(
     """
     _, run_dir = guidance_then_clean_clone_failure
     records = records_of(run_dir)
-    assert [entry["attempt"] for entry in records] == [1, 2]
+    assert [entry["attempt"] for entry in records] == RETRIED_ATTEMPTS
     # Attempt 1's entry is the control: guidance was written for the attempt
     # that followed it, and the entry carries exactly that.
     assert records[0]["guidance"] == guidance_for(1)
@@ -985,11 +1020,11 @@ def test_a_coordinator_that_reads_the_root_guidance_carries_the_stale_one(
     module = mutant("the guidance read off the run root unconditionally",
                     tmp_path)
     _make_the_test_command_fail(target_root)
-    runner = RetryRunner(target_root, [failing_verdict(1), PASS, PASS])
+    runner = RetryRunner(target_root, [failing_verdict(1)] + [PASS] * MAX_RETRIES)
     assert module.run_story("story-001", harness_root, target_root, runner) == 2
 
     records = records_of(run_dir_of(target_root))
-    assert [entry["attempt"] for entry in records] == [1, 2]
+    assert [entry["attempt"] for entry in records] == RETRIED_ATTEMPTS
     assert records[1]["guidance"] == guidance_for(1)
 
 

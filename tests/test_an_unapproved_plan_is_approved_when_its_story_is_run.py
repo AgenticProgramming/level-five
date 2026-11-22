@@ -375,14 +375,12 @@ def line_holding(printed: str, text: str) -> str:
 # --------------------------------------------------------------------------
 
 
-#: An opening longer than the screen shows, and gaps the plan leaves, so what
-#: the screen leaves out is as observable as what it shows.
-PARAGRAPHS = (
-    "The first paragraph says in plain English what the plan changes.",
-    "The second paragraph says why a developer would want the change.",
-    "The third paragraph says what the plan deliberately leaves alone.",
-    "The fourth paragraph names paths and checks, past the plain opening.",
-)
+#: An opening one paragraph longer than the screen shows, whatever bound the
+#: coordinator declares, and gaps the plan leaves, so what the screen leaves
+#: out is as observable as what it shows.
+PARAGRAPHS = tuple(
+    f"Opening paragraph {number} says in plain English one thing about the plan."
+    for number in range(1, story_coordinator.OPENING_PARAGRAPHS_MAX + 2))
 SHOWN = PARAGRAPHS[:story_coordinator.OPENING_PARAGRAPHS_MAX]
 UNSHOWN = PARAGRAPHS[story_coordinator.OPENING_PARAGRAPHS_MAX:]
 GAPS = (

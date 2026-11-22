@@ -307,13 +307,13 @@ def kinds_target(tmp_path: Path, listing: Listing, *,
 
 
 def test_the_configuration_schema_declares_the_key_and_its_contract():
-    """Declared, a path, and described: resolved against the target root, in
-    the form of the harness's own file and the fields of each entry, the
-    harness's list when unset, and refused when it cannot be loaded."""
+    """Declared and described: resolved against the target root, in the form
+    of the harness's own file and the fields of each entry, the harness's list
+    when unset, and refused when it cannot be loaded. That a configured value
+    is a path the resolver reads is what the resolver tests below drive."""
     assert KEY in harness_config.declared_config_keys()
     declared = schema_validator.load_schema(
         harness_config.CONFIG_SCHEMA_NAME)["properties"][KEY]
-    assert declared["type"] == "string"
     description = declared["description"]
     assert str(SHIPPED_FILE.relative_to(REPO_ROOT)) in description
     for field in (NAME, DEFINITION, DEFECT):

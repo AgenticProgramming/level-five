@@ -301,19 +301,19 @@ class Runner:
 
     def _fresh(self, artifact: str, attempt: int, verdict: dict) -> str:
         path = self.run_dir / artifact
-        if artifact == "verification-result.json":
+        if artifact == conftest.VERIFICATION_RESULT:
             return write_json(path, verdict)
-        if artifact == "changed-files.json":
+        if artifact == conftest.CHANGED_FILES:
             return write_json(path, {"modified": ["src/app.py"],
                                      "created": [f"src/attempt_{attempt}.py"],
                                      "deleted": []})
-        if artifact == "tester-changed-files.json":
+        if artifact == conftest.TESTER_CHANGED_FILES:
             return write_json(path, {"modified": [],
                                      "created": [f"tests/test_attempt_{attempt}.py"],
                                      "deleted": []})
-        if artifact == "documenter-changed-files.json":
+        if artifact == conftest.DOCUMENTER_CHANGED_FILES:
             return write_json(path, {"modified": [], "created": [], "deleted": []})
-        if artifact == "test-results.json":
+        if artifact == conftest.TEST_RESULTS:
             return write_json(path, {"status": "passed", "tests_written": attempt,
                                      "tests_run": 5, "tests_passed": 5,
                                      "tests_failed": 0, "failures": []})
@@ -344,7 +344,7 @@ class Runner:
         # The conditional artifact, written exactly where story-012 has the
         # verifier write it. Nothing in this story touches it.
         if stage == VERIFIER and verdict["status"] == "failed":
-            write_json(self.run_dir / "retry-guidance.json",
+            write_json(self.run_dir / conftest.RETRY_GUIDANCE,
                        story012.guidance_for(attempt))
         return AgentResult(ok=True, result_text=f"{stage} done")
 
@@ -894,9 +894,10 @@ def test_the_name_scan_reports_a_name_that_was_planted():
     written into it, which it does report."""
     planted = check_source().replace(
         'names = set(stage.get("outputs", []))',
-        'names = set(stage.get("outputs", [])) | {"test-results.json"}', 1)
+        f'names = set(stage.get("outputs", [])) | {{{conftest.TEST_RESULTS!r}}}',
+        1)
     assert planted != check_source()
-    assert declared_names_in(planted) == ["test-results.json"]
+    assert declared_names_in(planted) == [conftest.TEST_RESULTS]
 
 
 def test_the_name_scan_looks_at_the_block_and_not_only_the_functions():
@@ -904,10 +905,11 @@ def test_the_name_scan_looks_at_the_block_and_not_only_the_functions():
     to be short. The plant goes into the lifted block."""
     planted = check_source().replace(
         "stale = stale_artifacts(run_dir, required, artifacts_before)",
-        'stale = stale_artifacts(run_dir, ["test-results.json"], artifacts_before)',
+        f"stale = stale_artifacts(run_dir, [{conftest.TEST_RESULTS!r}], "
+        "artifacts_before)",
         1)
     assert planted != check_source()
-    assert declared_names_in(planted) == ["test-results.json"]
+    assert declared_names_in(planted) == [conftest.TEST_RESULTS]
 
 
 def test_a_run_takes_one_snapshot_per_stage_invocation(make_target, harness_root):
@@ -942,21 +944,26 @@ def test_a_run_takes_one_snapshot_per_stage_invocation(make_target, harness_root
 
 
 @pytest.fixture
-def story_012_retries_exhausted(make_target, harness_root):
-    """story-012's own fixture value, rebuilt with story-012's own runner."""
+def story_012_retries_exhausted(make_target, tmp_path):
+    """story-012's own fixture value, rebuilt with story-012's own runner.
+
+    The harness carries story-012's retry ceiling rather than the one this
+    repository deploys, because every count the assertions below hold is
+    derived from that ceiling, and the verdicts are the ones story-012 sizes
+    to exhaust it.
+    """
     target_root = make_target("story-012-target")
-    runner = story012.RetryRunner(
-        target_root,
-        [story012.failing_verdict(1), story012.failing_verdict(2),
-         story012.failing_verdict(3)],
-    )
+    harness = conftest.materialize_workflow(
+        WORKFLOW, tmp_path / "story-012-harness",
+        rules=story012.ceiling_rules())
+    runner = story012.RetryRunner(target_root, story012.exhausting_verdicts())
     assert story_coordinator.run_story(
-        STORY_ID, harness_root, target_root, runner) == 2
+        STORY_ID, harness, target_root, runner) == 2
     return runner, story012.run_dir_of(target_root)
 
 
 @pytest.mark.parametrize("assertion", [
-    story012.test_two_retries_then_an_escalation_produce_exactly_two_entries,
+    story012.test_retries_up_to_the_ceiling_then_an_escalation_produce_one_entry_per_retry,
     story012.test_each_entry_carries_the_guidance_written_for_the_following_attempt,
     story012.test_the_entries_carry_different_attempts_findings,
     story012.test_the_archive_an_entry_names_holds_that_attempts_own_artifacts,
@@ -979,8 +986,8 @@ def test_the_guidance_is_still_outside_the_set_this_check_governs():
         required = set(story_coordinator.required_artifacts(stage))
         assert not conditional & required
     assert story_coordinator.conditional_artifacts(VERIFIER_STAGE) == [
-        "retry-guidance.json"]
-    assert "retry-guidance.json" not in story_coordinator.required_artifacts(
+        conftest.RETRY_GUIDANCE]
+    assert conftest.RETRY_GUIDANCE not in story_coordinator.required_artifacts(
         VERIFIER_STAGE)
 
 
@@ -994,7 +1001,7 @@ def test_a_verifier_that_leaves_its_guidance_alone_is_not_flagged(
     target_root = make_target("guidance-target")
     runner = story012.RetryRunner(
         target_root, [story012.failing_verdict(1), story012.PASS])
-    guidance = story012.run_dir_of(target_root) / "retry-guidance.json"
+    guidance = story012.run_dir_of(target_root) / conftest.RETRY_GUIDANCE
 
     assert story_coordinator.run_story(
         STORY_ID, harness_root, target_root, runner) == 0

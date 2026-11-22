@@ -25,7 +25,7 @@ from conftest import commit_setup
 import conftest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CORPUS = REPO_ROOT.joinpath(".harness", "stories")
+CORPUS = REPO_ROOT.joinpath(conftest.repository_config()["stories_dir"])
 
 # Every way the two readers could disagree, in one artifact: a criterion
 # carrying a colon, a criterion the author hand-wrapped across source lines,
@@ -178,22 +178,22 @@ class StageRunner:
         self.stages.append(stage)
         empty = {"modified": [], "created": [], "deleted": []}
         if stage == WRITING:
-            self._write("implementation-summary.md", "Did the work.\n")
-            self._write("changed-files.json", empty)
+            self._write(conftest.IMPLEMENTATION_SUMMARY, "Did the work.\n")
+            self._write(conftest.CHANGED_FILES, empty)
         elif stage == VALIDATING:
-            self._write("test-results.json", {
+            self._write(conftest.TEST_RESULTS, {
                 "status": "passed", "tests_written": 1, "tests_run": 1,
                 "tests_passed": 1, "tests_failed": 0, "failures": [],
             })
-            self._write("tester-changed-files.json", empty)
+            self._write(conftest.TESTER_CHANGED_FILES, empty)
         elif stage == VERIFYING:
-            self._write("verification-result.json", {
+            self._write(conftest.VERIFICATION_RESULT, {
                 "status": "passed", "blocking_issues": [], "unverified": [],
                 "retry_recommended": False,
             })
         elif stage == DOCUMENTING:
-            self._write("documentation-report.md", "Nothing to document.\n")
-            self._write("documenter-changed-files.json",
+            self._write(conftest.DOCUMENTATION_REPORT, "Nothing to document.\n")
+            self._write(conftest.DOCUMENTER_CHANGED_FILES,
                         {"modified": [], "created": [], "deleted": []})
         return AgentResult(ok=True, result_text=f"{stage} done")
 
@@ -480,14 +480,14 @@ def test_the_prompt_a_run_writes_carries_every_criterion_and_nothing_else(
 ):
     install(target_root, AWKWARD_STORY)
     run_dir = complete_run(target_root, harness_root)
-    prompt = (run_dir / "prompt-verifier-attempt-1.md").read_text(encoding="utf-8")
+    prompt = (run_dir / story_coordinator.prompt_file(VERIFYING, 1)).read_text(encoding="utf-8")
     assert criteria_block(prompt) == [f"- {c}" for c in EXPECTED_CRITERIA]
 
 
 def test_a_colon_criterion_reaches_the_verifier_prompt_whole(target_root, harness_root):
     install(target_root, AWKWARD_STORY)
     run_dir = complete_run(target_root, harness_root)
-    prompt = (run_dir / "prompt-verifier-attempt-1.md").read_text(encoding="utf-8")
+    prompt = (run_dir / story_coordinator.prompt_file(VERIFYING, 1)).read_text(encoding="utf-8")
     assert f"- {EXPECTED_CRITERIA[0]}" in criteria_block(prompt)
 
 
@@ -497,7 +497,7 @@ def test_a_hand_wrapped_criterion_reaches_the_prompt_on_one_line(
     install(target_root, AWKWARD_STORY)
     run_dir = complete_run(target_root, harness_root)
     block = criteria_block(
-        (run_dir / "prompt-verifier-attempt-1.md").read_text(encoding="utf-8")
+        (run_dir / story_coordinator.prompt_file(VERIFYING, 1)).read_text(encoding="utf-8")
     )
     assert f"- {EXPECTED_CRITERIA[1]}" in block
     assert not any(line.startswith("margin of the file") for line in block)
@@ -508,7 +508,7 @@ def test_an_in_block_comment_does_not_reach_the_criteria_the_verifier_evaluates(
 ):
     install(target_root, AWKWARD_STORY)
     run_dir = complete_run(target_root, harness_root)
-    prompt = (run_dir / "prompt-verifier-attempt-1.md").read_text(encoding="utf-8")
+    prompt = (run_dir / story_coordinator.prompt_file(VERIFYING, 1)).read_text(encoding="utf-8")
     block = criteria_block(prompt)
     assert not any("not the verifier's business" in line.lower() for line in block)
     assert not any(line.lstrip("- ").startswith("#") for line in block)
@@ -557,7 +557,7 @@ def test_the_completion_report_and_commit_take_the_parsed_title(
     report = (run_dir / "completion-report.md").read_text(encoding="utf-8")
     assert report.startswith("# story-001 Completion Report\n\n## Story\n" + title)
     assert "## Outcome\nCompleted on branch story/story-001 after 0 retries." in report
-    assert "- test-results.json" in report
+    assert f"- {conftest.TEST_RESULTS}" in report
     assert "verification/iteration-1.json (passed)" in report
 
     # Read in the tree the run worked in, which since story-117 is a worktree

@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 
 import context_assembler
+import harness_config
 import run_status
 import schema_validator
 import story_coordinator
@@ -83,10 +84,22 @@ def configured_workflow() -> str:
     return WORKFLOW["name"]
 
 
+#: The rules the harness below carries: the harness's own, with a retry
+#: ceiling this module supplies. The ceiling is an input to what a run
+#: records, not its subject, so the counters a run at the ceiling leaves, the
+#: retry message and the reason an exhausted run escalates are all worked out
+#: from this value, and a change to the ceiling this repository deploys moves
+#: none of them. It allows a retry, which a run that fails once and then
+#: passes needs.
+RULES = {**harness_config.load_rules(conftest.HARNESS_ROOT), "max_retries": 3}
+MAX_RETRIES = RULES["max_retries"]
+
+
 @pytest.fixture
 def harness_root(tmp_path: Path) -> Path:
-    """A harness root carrying that definition."""
-    return conftest.materialize_workflow(WORKFLOW, tmp_path / "history-harness")
+    """A harness root carrying that definition, under the rules above."""
+    return conftest.materialize_workflow(WORKFLOW, tmp_path / "history-harness",
+                                         rules=RULES)
 
 
 #: Since story-028 a recommended retry must name a category the workflow's
@@ -230,7 +243,7 @@ def retry_then_pass(target_root, harness_root):
 
 @pytest.fixture
 def escalated(target_root, harness_root):
-    runner = HistoryRunner(target_root, [FAIL, FAIL, FAIL])
+    runner = HistoryRunner(target_root, [FAIL] * (MAX_RETRIES + 1))
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
     return runner, run_dir_of(target_root)
@@ -371,7 +384,7 @@ def test_a_rerouted_retry_entry_carries_the_decision_and_its_reason(retry_then_p
     assert entry["retry_decision"] == "retry"
     assert entry["retry_reason"]
     assert "retry" in entry["retry_reason"]
-    assert "1 of 2" in entry["message"]
+    assert f"1 of {MAX_RETRIES}" in entry["message"]
 
 
 def test_a_passing_verification_entry_carries_the_passing_outcome(happy_path):
@@ -388,7 +401,7 @@ def test_the_exhausted_escalation_records_the_decision_that_routed_there(escalat
     assert entry["event"] == "escalated"
     assert entry["verifier_outcome"] == "failed"
     assert entry["retry_decision"] == "escalate"
-    assert "2" in entry["retry_reason"]
+    assert str(MAX_RETRIES) in entry["retry_reason"]
 
 
 def test_an_escalation_without_a_recommended_retry_records_its_own_reason(
@@ -592,7 +605,7 @@ def test_the_log_line_and_the_entry_are_written_by_the_same_call(tmp_path: Path)
     story_coordinator.append_event(tmp_path, "a bare note")
     story_coordinator.append_event(
         tmp_path, "a structured note", kind="stage-completed", stage=VALIDATING,
-        artifacts=["test-results.json"], duration_seconds=1.5,
+        artifacts=[conftest.TEST_RESULTS], duration_seconds=1.5,
     )
     lines = log_lines(tmp_path)
     history = history_of(tmp_path)
@@ -663,9 +676,14 @@ def optional_fields_disagreeing(schema: dict, parameters: set[str]
     return optional - keywords, keywords - optional
 
 
-def test_optional_fields_are_expressed_by_absence_from_required():
+def test_optional_fields_are_expressed_by_absence_from_required(tmp_path: Path):
+    """What the schema requires is exactly what the writer puts in an entry
+    it was given nothing extra for, so the schema is held to the writer rather
+    than to a list typed here."""
+    story_coordinator.append_event(tmp_path, "just a message")
+    bare_entry = history_of(tmp_path)[0]
     item = HISTORY_SCHEMA["items"]
-    assert set(item["required"]) == {"sequence", "timestamp", "event", "message"}
+    assert set(item["required"]) == set(bare_entry), (item["required"], bare_entry)
     optional = optional_properties(HISTORY_SCHEMA)
     assert optional
     assert optional == append_event_parameters() - NOT_AN_OPTIONAL_FIELD
@@ -958,15 +976,16 @@ def test_the_retry_ceiling_and_its_counters_are_untouched(escalated):
     runner, run_dir = escalated
     state = read_state(run_dir)
     assert state["status"] == "escalated"
-    assert state["retry_count"] == 2
-    assert state["verification_iterations"] == 3
-    assert runner.calls.count(WRITING) == 3
+    assert state["retry_count"] == MAX_RETRIES
+    assert state["verification_iterations"] == MAX_RETRIES + 1
+    assert runner.calls.count(WRITING) == MAX_RETRIES + 1
     # The run did not finish. Stated as the completion report's
     # absence rather than as the documenter never running: since
     # story-045 the documenter runs before the verifier, so an
     # escalating run has invoked it.
     assert not (run_dir / "completion-report.md").is_file()
-    assert (run_dir / "verification" / "iteration-3.json").is_file()
+    assert (run_dir / "verification"
+            / f"iteration-{MAX_RETRIES + 1}.json").is_file()
 
 
 # --------------------------------------------------------------------------

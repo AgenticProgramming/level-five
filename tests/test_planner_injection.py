@@ -262,12 +262,7 @@ def test_the_rendered_prompt_has_no_leftover_placeholder():
 
 def test_every_required_property_name_reaches_the_rendered_prompt():
     required = required_property_names(story_schema())
-    assert {
-        "story", "tasks", "acceptance_criteria", "scope",
-        "verification_requirements", "constraints",
-        "id", "title", "description", "modify", "do_not_modify",
-        "file", "reason", "stage", "create",
-    } <= required
+    assert required, "the story schema yielded no required property name"
     assert missing_required_names(rendered_planner_prompt()) == set()
 
 

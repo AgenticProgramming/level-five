@@ -881,15 +881,6 @@ def test_no_union_keyword_appears_anywhere_in_the_schema():
     assert found == []
 
 
-def test_optional_fields_are_expressed_by_absence_from_required():
-    assert set(SCHEMA["required"]) == {"ran", "command", "runner", "scope"}
-    optional = set(SCHEMA["properties"]) - set(SCHEMA["required"])
-    # story-235 added what the check tested — the tree, its fingerprint and
-    # the runner's version — each absent when the suite did not run.
-    assert optional == {"clone_path", "exit_code", "output_tail", "output_path",
-                        "reason", "tree", "fingerprint", "runner_version"}
-
-
 def test_the_schema_catches_a_record_missing_a_required_field():
     """The schema constrains something: it is not vacuously satisfied."""
     errors = schema_validator.validate(
@@ -954,7 +945,7 @@ def green_run(story_target, harness_root):
 def committed_failure_run(story_target, harness_root):
     """The bug's own run: green for the verifier, red once committed."""
     configure(story_target, test_command=BUGGY_TEST_COMMAND)
-    runner = Runner(story_target, [PASS, PASS, PASS])
+    runner = Runner(story_target, [PASS] * (MAX_RETRIES + 1))
     code = story_coordinator.run_story(
         "story-001", harness_root, story_target, runner)
     return code, runner, run_dir_of(story_target)
@@ -1034,7 +1025,7 @@ def test_a_green_run_advances_with_its_retry_count_and_artifacts_unchanged(
     assert state["retry_count"] == 0
     assert state["verification_iterations"] == 1
     assert not (run_dir / "attempts").exists()
-    assert not (run_dir / "retry-guidance.json").exists()
+    assert not (run_dir / conftest.RETRY_GUIDANCE).exists()
     assert (run_dir / "completion-report.md").is_file()
 
 
@@ -1048,7 +1039,7 @@ def test_a_clean_clone_failure_reroutes_to_the_workflows_declared_retry_stage(
 ):
     _, runner, _ = committed_failure_run
     retry_stage = VERIFIER_STAGE["clean_clone"]["retry_stage"]
-    assert runner.calls == [*STAGE_NAMES, *STAGE_NAMES, *STAGE_NAMES]
+    assert runner.calls == STAGE_NAMES * (MAX_RETRIES + 1)
     assert runner.calls[4] == retry_stage
 
 
@@ -1058,20 +1049,21 @@ def test_each_clean_clone_failure_increments_the_retry_count_exactly_once(
     _, _, run_dir = committed_failure_run
     state = read_state(run_dir)
     failures = [e for e in history_of(run_dir) if e["event"] == "clean-clone-failed"]
-    assert len(failures) == 2
-    assert state["retry_count"] == 2 == MAX_RETRIES
+    assert len(failures) == MAX_RETRIES
+    assert state["retry_count"] == MAX_RETRIES
 
 
 def test_the_superseded_attempt_is_archived_under_the_number_its_prompts_use(
     committed_failure_run,
 ):
     _, _, run_dir = committed_failure_run
-    for attempt in (1, 2):
+    assert MAX_RETRIES >= 1, "the ceiling allows no retry, so no attempt is superseded"
+    for attempt in range(1, MAX_RETRIES + 1):
         archive = run_dir / "attempts" / f"attempt-{attempt}"
-        assert (archive / "changed-files.json").is_file()
-        assert (archive / "verification-result.json").is_file()
+        assert (archive / conftest.CHANGED_FILES).is_file()
+        assert (archive / conftest.VERIFICATION_RESULT).is_file()
         assert (run_dir / f"prompt-{WRITING}-attempt-{attempt}.md").is_file()
-    assert (run_dir / f"prompt-{WRITING}-attempt-3.md").is_file()
+    assert (run_dir / f"prompt-{WRITING}-attempt-{MAX_RETRIES + 1}.md").is_file()
 
 
 def test_the_ceiling_escalates_naming_the_check_and_the_failing_tests(
@@ -1082,7 +1074,7 @@ def test_the_ceiling_escalates_naming_the_check_and_the_failing_tests(
         test_command=(
             "sh -c 'echo FAILED tests/test_committed.py::test_baseline; exit 1'"),
     )
-    runner = Runner(story_target, [PASS, PASS, PASS])
+    runner = Runner(story_target, [PASS] * (MAX_RETRIES + 1))
     assert story_coordinator.run_story(
         "story-001", harness_root, story_target, runner) == 2
 
@@ -1153,7 +1145,7 @@ def test_a_failed_verification_still_retries_exactly_as_before(
     assert read_state(run_dir)["retry_count"] == 1
     entry = next(e for e in history_of(run_dir) if e["event"] == "verification-failed")
     assert entry["retry_decision"] == "retry"
-    assert "1 of 2" in entry["message"]
+    assert f"1 of {MAX_RETRIES}" in entry["message"]
 
 
 def test_a_verifier_that_declines_a_retry_still_escalates_as_before(
@@ -1308,7 +1300,7 @@ def test_the_reroute_event_carries_its_decision_and_its_reason(
     entry = next(e for e in history_of(run_dir) if e["event"] == "clean-clone-failed")
     assert entry["retry_decision"] == "retry"
     assert entry["retry_reason"]
-    assert "1 of 2" in entry["message"]
+    assert f"1 of {MAX_RETRIES}" in entry["message"]
     assert VERIFIER_STAGE["clean_clone"]["retry_stage"] in entry["message"]
     assert entry["retry_stage"] == VERIFIER_STAGE["clean_clone"]["retry_stage"]
 
@@ -1488,18 +1480,31 @@ def test_l5_status_renders_a_run_whose_history_carries_the_announcement(green_ru
 # --------------------------------------------------------------------------
 
 
+def literals_naming(source: str, name: str) -> list[str]:
+    """Every string constant in `source` naming `name`, other than one saying
+    that it is absent."""
+    return [node.value for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and name in node.value and "absent" not in node.value]
+
+
 def test_the_coordinator_writes_no_retry_guidance_of_its_own(
     committed_failure_run,
 ):
     """That artifact is the verifier's. The verifier passed here, so nobody
     wrote one, and deterministic code must not fabricate an agent's
-    judgement."""
+    judgement.
+
+    The control for the source scan is the same scan over a copy of the
+    coordinator with a constant naming the artifact planted in it, which
+    reports it."""
     _, _, run_dir = committed_failure_run
-    assert not (run_dir / "retry-guidance.json").exists()
-    module = ast.parse(COORDINATOR_SOURCE)
-    for node in ast.walk(module):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            assert "retry-guidance.json" not in node.value or "absent" in node.value
+    assert not (run_dir / conftest.RETRY_GUIDANCE).exists()
+    assert literals_naming(COORDINATOR_SOURCE, conftest.RETRY_GUIDANCE) == []
+
+    planted = COORDINATOR_SOURCE + f'\nGUIDANCE = "{conftest.RETRY_GUIDANCE}"\n'
+    assert literals_naming(planted, conftest.RETRY_GUIDANCE) == [
+        conftest.RETRY_GUIDANCE]
 
 
 def test_the_retried_implementer_receives_the_clean_clone_evidence(

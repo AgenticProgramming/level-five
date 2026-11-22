@@ -72,6 +72,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import harness_config
 import schema_validator
 import story_coordinator
 from agent_runner import AgentResult
@@ -146,7 +147,6 @@ from test_repair_pass import (  # noqa: F401 - the fixtures the runs configure
     failing_into,
     governed_target,
     grants_per_invocation,
-    harness_root,
     history_of,
     read_json,
     read_state,
@@ -189,6 +189,24 @@ SLOT_OPENING = "Repair pass — present only"
 #: say when none did.
 CHECK_PASSED = "clean-clone check on that verdict passed"
 CHECK_AGAIN = "runs the clean-clone check again"
+
+#: The retry allowance the runs below are driven under. The module's own: the
+#: runs that route a retry route exactly one, so what they need is an
+#: allowance of at least one, whatever ceiling the shipped rules declare.
+RETRIES_ALLOWED = 1
+
+
+@pytest.fixture
+def harness_root(tmp_path: Path) -> Path:
+    """test_repair_pass's definition and prompts, materialized under rules
+    this module supplies: the rules that harness would link, with the retry
+    allowance above in place of the shipped one, so a run routing a retry is
+    within its allowance by this module's choice rather than by the shipped
+    ceiling's."""
+    return conftest.materialize_workflow(
+        WORKFLOW, tmp_path / "repair-pass-harness", prompts=PROMPTS,
+        rules={**harness_config.load_rules(conftest.HARNESS_ROOT),
+               "max_retries": RETRIES_ALLOWED})
 
 
 def both_kinds(*correctable: dict, repairable: tuple[dict, ...]) -> dict:

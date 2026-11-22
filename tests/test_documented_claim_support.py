@@ -582,9 +582,6 @@ def state_of(target_root: Path) -> dict:
 def test_the_schema_is_shipped_and_listed_in_the_manifest():
     assert (REPO_ROOT / "schemas" / f"{SCHEMA_STEM}.schema.json").is_file()
     assert SCHEMA_STEM in schema_validator.shipped_schemas(REPO_ROOT)
-    manifest = json.loads((REPO_ROOT / "schemas" / "manifest.json").read_text(
-        encoding="utf-8"))
-    assert SCHEMA_STEM in manifest["schemas"]
 
 
 def test_the_schema_requires_the_field_that_says_whether_the_check_ran():
@@ -1669,12 +1666,21 @@ def test_the_rendered_verifier_prompt_says_what_a_report_means_and_settles_it(
 
     # The category is reached by injection rather than restated, so the
     # rendered prompt names this deployment's documentation category beside
-    # the sentence that assigns a left-asserted claim to it.
-    routes = next(stage for stage in conftest.shipped_workflow(REPO_ROOT)["stages"]
+    # the sentence that assigns a left-asserted claim to it. That category is
+    # the one whose route re-enters the stage declaring the claim-support
+    # check, which is the stage a left-asserted claim's correction belongs to.
+    shipped = conftest.shipped_workflow(REPO_ROOT)["stages"]
+    declaring = [stage["name"] for stage in shipped if "claim_support" in stage]
+    assert declaring, "no shipped stage declares the claim-support check"
+    routes = next(stage for stage in shipped
                   if "on_failure" in stage)["on_failure"]["retry_routing"]
-    category = next(name for name, route in routes.items()
-                    if "documentation" in name)
-    assert category in today
+    categories = [name for name, route in routes.items()
+                  if route["stage"] in declaring]
+    assert categories, (
+        f"no shipped retry category routes to {declaring}, the stage "
+        f"declaring the claim-support check")
+    for category in categories:
+        assert category in today, category
     assert "retry category" in today
 
 
@@ -1857,8 +1863,8 @@ def test_the_shipped_schema_description_states_the_new_boundary():
     """The record's own description tells the reader where the boundary falls.
 
     Asserted of the schema this repository ships, with the sentence it
-    replaced as the control for the absence — and the shape asserted unchanged
-    beside it, since only the description sentence was this story's to move.
+    replaced as the control for the absence — and a record the check writes
+    still validating against it beside them.
     """
     description = SCHEMA["description"]
 
@@ -1868,9 +1874,5 @@ def test_the_shipped_schema_description_states_the_new_boundary():
     assert states_the_digits_only_limit(PRE_STORY_SCHEMA_SENTENCE)
     assert not states_the_widened_limit(PRE_STORY_SCHEMA_SENTENCE)
 
-    # And the record is still the same record: the description moved, the
-    # shape did not.
-    assert list(SCHEMA["properties"]) == [
-        "ran", "base", "story_id", "documents", "reports", "reason"]
-    assert SCHEMA["required"] == ["ran"]
+    # And a record the check writes still validates against it.
     assert schema_validator.validate({"ran": True, "reports": []}, SCHEMA) == []

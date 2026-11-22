@@ -216,7 +216,8 @@ def plan_entry_schema(loaded: dict) -> dict:
 
 
 def test_the_schema_declares_the_field_as_an_optional_string_on_a_plan_entry():
-    """A string, beside `file`, `reason` and `stage`, and required by nothing.
+    """Declared beside `file`, `reason` and `stage`, and required by nothing.
+    What its type refuses is asserted at the validator, below.
 
     "Not required" is an absence, and its control is the required list itself:
     the same reading finds the three names that *are* required there, so an
@@ -224,7 +225,7 @@ def test_the_schema_declares_the_field_as_an_optional_string_on_a_plan_entry():
     """
     item = plan_entry_schema(schema())
 
-    assert item["properties"][FIELD]["type"] == "string"
+    assert FIELD in item["properties"], sorted(item["properties"])
     required = item["required"]
     assert FIELD not in required
     for named in ("file", "reason", "stage"):

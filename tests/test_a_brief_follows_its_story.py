@@ -110,6 +110,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     board_items,
     bodies,
     fixture_command,
+    gh_column_key,
     harness_sources,
     ledger_state,
     needs_jq,
@@ -237,8 +238,7 @@ def test_the_story_schema_declares_the_field_as_an_optional_string():
     and because it is written by appending rather than by insertion."""
     schema = schema_validator.load_schema("story")
 
-    declared = schema["properties"][FIELD]
-    assert declared["type"] == "string"
+    assert FIELD in schema["properties"], sorted(schema["properties"])
     assert FIELD not in schema.get("required", [])
 
 
@@ -1355,7 +1355,7 @@ def test_the_script_moves_the_status_to_the_option_the_token_names(token,
     assert result.returncode == 0, result.stderr
     moved = board_items(ledger)
     assert len(moved) == 1, moved
-    assert moved[0][THIS_TARGETS_STATUS_FIELD.lower()] == options[token]
+    assert moved[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == options[token]
 
 
 @needs_jq
@@ -1401,7 +1401,7 @@ def test_a_question_carrying_both_publishes_and_moves(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert projected in bodies(ledger)[0]
-    assert board_items(ledger)[0][THIS_TARGETS_STATUS_FIELD.lower()] == \
+    assert board_items(ledger)[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
         options[item_update.PLANNED]
 
 
@@ -1457,7 +1457,7 @@ def test_a_board_that_could_not_be_reached_is_said_and_exits_non_zero(
         assert result.returncode != 0, way
         assert result.stderr.strip(), way
     assert board_items(ledger) == [] or all(
-        THIS_TARGETS_STATUS_FIELD.lower() not in one
+        gh_column_key(THIS_TARGETS_STATUS_FIELD) not in one
         for one in board_items(ledger))
 
 

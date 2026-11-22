@@ -1085,19 +1085,29 @@ def branches(root: Path) -> set[str]:
     return set(listing.split())
 
 
+def fixture_definition(harness: Path) -> dict:
+    """The workflow `build_harness` wrote into `harness`, as it was written."""
+    return json.loads(
+        (harness / "workflows" / f"{FIXTURE_WORKFLOW}.json").read_text(
+            encoding="utf-8"))
+
+
 class RecordingRunner:
     """Stands in for `agent_runner.run_agent`, recording every invocation.
 
     It writes each stage's declared artifacts so the run reaches completion,
     and it writes to whatever `log_path` it is handed — exactly as the real
     runner does — so `logs_dir` is observable as a file on disk rather than
-    only as an argument.
+    only as an argument. What each stage writes is keyed on that stage's
+    declaration in the fixture definition the run executes.
     """
 
-    def __init__(self, run_dir: Path, changed: list[str] | None = None):
+    def __init__(self, run_dir: Path, harness: Path,
+                 changed: list[str] | None = None):
         self.run_dir = run_dir
         self.changed = list(changed or ["src/app.py"])
         self.calls: list[dict] = []
+        self.stages = fixture_definition(harness)["stages"]
 
     def __call__(self, prompt, *, stage, cwd, log_path, permission_mode, model,
                  allowed_tools=None, max_budget_usd=None, suite_command=None, run_dir=None, effort=None):
@@ -1109,38 +1119,37 @@ class RecordingRunner:
         Path(log_path).parent.mkdir(parents=True, exist_ok=True)
         with open(log_path, "a", encoding="utf-8") as handle:
             handle.write(f"===== stage: {stage} =====\n")
-        if stage == "implementer":
-            _write_json(self.run_dir / "changed-files.json",
-                        {"modified": self.changed, "created": [],
-                         "deleted": []})
-            (self.run_dir / "implementation-summary.md").write_text(
-                "Did the work.\n", encoding="utf-8")
-        elif stage == "tester":
-            _write_json(self.run_dir / "test-results.json", {
-                "status": "passed", "tests_written": 1, "tests_run": 1,
-                "tests_passed": 1, "tests_failed": 0, "failures": [],
-            })
-            # Written at the location the *target* configures rather than at a
-            # literal, because that is where this stage may write: the workflow
-            # confines it to the configured test location, and a record naming
-            # somewhere else is governed. A fixture whose subject is some other
-            # configuration key would otherwise have its run stopped by a
-            # check it has nothing to say about.
-            location = harness_config.load_config(Path(cwd)).get(
-                "tests_dir", "tests/")
-            _write_json(self.run_dir / "tester-changed-files.json",
-                        {"modified": [], "created": [f"{location}test_app.py"],
-                         "deleted": []})
-        elif stage == "verifier":
-            _write_json(self.run_dir / "verification-result.json", PASS_VERDICT)
-        elif stage == "documenter":
-            (self.run_dir / "documentation-report.md").write_text(
-                "No changes needed.\n", encoding="utf-8")
-            _write_json(self.run_dir / "documenter-changed-files.json",
-                        {"modified": [], "created": [], "deleted": []})
-        elif stage == AUDIT_STAGE:
-            (self.run_dir / AUDIT_ARTIFACT).write_text(
-                "Audited.\n", encoding="utf-8")
+        declaration = next(s for s in self.stages if s["name"] == stage)
+        for artifact in story_coordinator.required_artifacts(declaration):
+            path = self.run_dir / artifact
+            if artifact == conftest.VERIFICATION_RESULT:
+                _write_json(path, PASS_VERDICT)
+            elif artifact == conftest.CHANGED_FILES:
+                _write_json(path, {"modified": self.changed, "created": [],
+                                   "deleted": []})
+            elif artifact == conftest.TEST_RESULTS:
+                _write_json(path, {
+                    "status": "passed", "tests_written": 1, "tests_run": 1,
+                    "tests_passed": 1, "tests_failed": 0, "failures": [],
+                })
+            elif artifact == conftest.TESTER_CHANGED_FILES:
+                # Written at the location the *target* configures rather than
+                # at a literal, because that is where this stage may write: the
+                # workflow confines it to the configured test location, and a
+                # record naming somewhere else is governed. A fixture whose
+                # subject is some other configuration key would otherwise have
+                # its run stopped by a check it has nothing to say about.
+                location = harness_config.load_config(Path(cwd))["tests_dir"]
+                _write_json(path, {"modified": [],
+                                   "created": [f"{location}test_app.py"],
+                                   "deleted": []})
+            elif artifact == conftest.DOCUMENTER_CHANGED_FILES:
+                _write_json(path, {"modified": [], "created": [], "deleted": []})
+            else:
+                # The implementation summary, the documentation report and the
+                # audit stage's report: prose the coordinator requires to exist.
+                path.write_text(f"{artifact} written by {stage}.\n",
+                                encoding="utf-8")
         return AgentResult(ok=True, result_text=f"{stage} done")
 
 
@@ -1164,6 +1173,20 @@ class Run:
     @property
     def stages(self) -> list[str]:
         return [call["stage"] for call in self.runner.calls]
+
+    @property
+    def definition(self) -> dict:
+        """The fixture definition this run executed, resolved against the
+        run's configuration exactly as the coordinator loads it."""
+        return harness_config.load_workflow(self.harness, FIXTURE_WORKFLOW,
+                                            self.config)
+
+    @property
+    def first_stage(self) -> str:
+        """The name of the first stage that definition declares."""
+        stages = self.definition["stages"]
+        assert stages, f"{FIXTURE_WORKFLOW} declares no stage"
+        return stages[0]["name"]
 
     def prompt_for(self, stage: str) -> str:
         for call in self.runner.calls:
@@ -1212,7 +1235,7 @@ def start_run(tmp_path: Path, **overrides: object) -> Run:
     # it rather than assumed to be under the invoked tree.
     run_root = run_root_of(target)
     run_dir = run_root / str(values["runs_dir"]) / STORY_ID
-    runner = RecordingRunner(run_dir)
+    runner = RecordingRunner(run_dir, harness)
     code = story_coordinator.run_story(STORY_ID, harness, target, runner)
     return Run(target=target, harness=harness, config=config, run_dir=run_dir,
                runner=runner, code=code, values=values, run_root=run_root)
@@ -1564,7 +1587,7 @@ def test_stories_dir_is_where_the_story_artifact_is_read_from(tmp_path):
     # The story text the run actually read reached the stage prompts, so this
     # is the artifact at the configured path governing rather than merely
     # sitting there.
-    assert "Sample story for coordinator tests" in run.prompt_for("implementer")
+    assert "Sample story for coordinator tests" in run.prompt_for(run.first_stage)
 
 
 #: What the fixture enqueues so there is something for a sync command to file.
@@ -2413,7 +2436,7 @@ def test_inspect_after_story_max_files_bounds_what_a_completed_run_inspects(
     # one under the invoked tree.
     run_root = run_root_of(target)
     run_dir = run_root / str(values["runs_dir"]) / STORY_ID
-    runner = RecordingRunner(run_dir, changed=[CHANGED_SOURCE_FILE])
+    runner = RecordingRunner(run_dir, harness, changed=[CHANGED_SOURCE_FILE])
     code = story_coordinator.run_story(STORY_ID, harness, target, runner)
 
     assert code == 0, runner.calls
@@ -2515,7 +2538,7 @@ def refused_for_its_mandate(tmp_path: Path, **overrides: object) -> None:
     # one under the invoked tree.
     run_root = run_root_of(target)
     run_dir = run_root / str(values["runs_dir"]) / STORY_ID
-    runner = RecordingRunner(run_dir)
+    runner = RecordingRunner(run_dir, harness)
     code = story_coordinator.run_story(STORY_ID, harness, target, runner)
     assert code == 1
     assert runner.calls == []
@@ -2637,7 +2660,7 @@ def test_history_retention_days_is_the_bound_the_prune_applies(tmp_path):
     # one under the invoked tree.
     run_root = run_root_of(target)
     run_dir = run_root / str(values["runs_dir"]) / STORY_ID
-    runner = RecordingRunner(run_dir)
+    runner = RecordingRunner(run_dir, harness)
     code = story_coordinator.run_story(STORY_ID, harness, target, runner)
 
     assert code == 0, runner.calls
@@ -2659,14 +2682,21 @@ def test_history_retention_days_is_the_bound_the_prune_applies(tmp_path):
 
 def test_standards_dir_is_where_the_injected_standards_are_read_from(tmp_path):
     run = complete_run(tmp_path)
-    assert STANDARDS_MARKER in run.prompt_for("implementer")
+    assert STANDARDS_MARKER in run.prompt_for(run.first_stage)
     assert not (run.target / ".harness" / "standards").exists()
 
 
 def test_architecture_docs_names_the_documents_injected_into_a_stage(tmp_path):
     run = complete_run(tmp_path)
-    assert ARCHITECTURE_MARKER in run.prompt_for("implementer")
-    assert "docs/xyzzy-architecture.md" in run.prompt_for("documenter")
+    assert ARCHITECTURE_MARKER in run.prompt_for(run.first_stage)
+    # The stage confined to a configured architecture document, found by the
+    # restriction the coordinator resolves rather than by a name written here.
+    documenting = {restriction.stage for restriction
+                   in story_coordinator.stage_restrictions(run.definition["stages"])
+                   if restriction.prefix in run.config["architecture_docs"]}
+    assert documenting, "no stage is confined to a configured architecture document"
+    for stage in documenting:
+        assert "docs/xyzzy-architecture.md" in run.prompt_for(stage), stage
     assert not (run.target / ".harness" / "docs").exists()
 
 
@@ -2682,7 +2712,7 @@ def test_brief_categories_file_is_the_list_a_stage_is_told_the_kinds_from(
         for kind in FIXTURE_KINDS_DOCUMENT[schema_validator.VOCABULARY_ENTRIES]]
 
     run = complete_run(tmp_path)
-    told = run.prompt_for("verifier")
+    told = run.prompt_for(conftest.VERIFYING_STAGE)
     assert KIND_ADDED[schema_validator.ENTRY_NAME] in told
     assert KIND_ADDED[schema_validator.ENTRY_DEFINITION] in told
     assert KIND_LEFT_OUT[schema_validator.ENTRY_DEFINITION] not in told
@@ -2701,8 +2731,9 @@ def test_workflow_names_the_definition_the_run_actually_executes(tmp_path):
     # distinguishes "the named definition was loaded" from "a definition with
     # the same stages as the shipped one was loaded".
     assert AUDIT_STAGE in run.stages
-    assert run.stages == ["implementer", "tester", "documenter", "verifier",
-                          AUDIT_STAGE]
+    assert run.stages == [stage["name"] for stage
+                          in fixture_definition(run.harness)["stages"]]
+    assert run.stages[-1] == AUDIT_STAGE
     assert (run.run_dir / AUDIT_ARTIFACT).is_file()
     assert AUDIT_STAGE not in [
         stage["name"] for stage in conftest.shipped_workflow(
@@ -2725,14 +2756,22 @@ def test_tests_dir_is_the_location_the_workflow_and_the_prompt_are_governed_at(
                                             run.config)
     restrictions = story_coordinator.stage_restrictions(workflow["stages"])
     assert restrictions
-    # Every prefix the run enforces is a configured value: the test location
-    # under the stages that declare it, and — since story-154 — the configured
-    # architecture documents under the stage confined to them. Nothing here
-    # is the directory the harness used to assume.
-    assert {restriction.prefix for restriction in restrictions} == {
-        "xyzzy-checks/", *run.config["architecture_docs"]}
+    # Every prefix the run enforces is one of the run's configured values, and
+    # the test location is among them. Which keys the stages reference is the
+    # workflow's to say; nothing here is the directory the harness used to
+    # assume.
+    configured = {run.config["tests_dir"], *run.config["architecture_docs"]}
+    prefixes = {restriction.prefix for restriction in restrictions}
+    assert run.config["tests_dir"] in prefixes
+    assert prefixes <= configured, prefixes - configured
     assert "tests/" not in {restriction.prefix for restriction in restrictions}
-    assert "xyzzy-checks/" in run.prompt_for("tester")
+    # The stage confined to the test location, which is the stage that writes
+    # the tests, is told that location.
+    writing_tests = [restriction.stage for restriction in restrictions
+                     if restriction.sense == story_coordinator.CONFINEMENT
+                     and restriction.prefix == run.config["tests_dir"]]
+    assert writing_tests, "no stage is confined to the test location"
+    assert run.config["tests_dir"] in run.prompt_for(writing_tests[0])
     # The definition itself names no directory: what the restriction resolves
     # to is the configuration's answer and nothing else.
     definition = (run.harness / "workflows" / f"{FIXTURE_WORKFLOW}.json"
@@ -2743,7 +2782,7 @@ def test_tests_dir_is_the_location_the_workflow_and_the_prompt_are_governed_at(
 
 def test_test_command_is_the_command_the_clean_clone_path_builds(tmp_path):
     run = complete_run(tmp_path)
-    assert "xyzzy-runner --all" in run.prompt_for("implementer")
+    assert "xyzzy-runner --all" in run.prompt_for(run.first_stage)
     record = clean_clone_record(run)
     # The configured command's own arguments, under the configured
     # runner: `--all` is the half that comes from `test_command`.
@@ -2849,8 +2888,8 @@ class PausingRunner(RecordingRunner):
     the invocation, which no longer moves the reset.
     """
 
-    def __init__(self, run_dir: Path, offset: int):
-        super().__init__(run_dir)
+    def __init__(self, run_dir: Path, harness: Path, offset: int):
+        super().__init__(run_dir, harness)
         self.offset = offset
 
     def __call__(self, prompt, **keywords):
@@ -2893,7 +2932,7 @@ def paused_run(tmp_path: Path, offset: int) -> tuple[Run, list[float]]:
     # one under the invoked tree.
     run_root = run_root_of(target)
     run_dir = run_root / str(values["runs_dir"]) / STORY_ID
-    runner = PausingRunner(run_dir, offset)
+    runner = PausingRunner(run_dir, harness, offset)
     slept: list[float] = []
     code = story_coordinator.run_story(
         STORY_ID, harness, target, runner, sleep=slept.append,
@@ -2923,8 +2962,9 @@ def test_max_pause_wait_seconds_is_the_only_bound_on_an_in_place_wait(tmp_path):
     assert slept and slept[0] == float(WITHIN_THE_BOUND)
     assert inside.code == 0
     assert inside.state["status"] == "completed"
-    # Re-entered at the same stage, and the run went on from there.
-    assert inside.stages[0] == inside.stages[1] == "implementer"
+    # Re-entered at the same stage — the first the definition declares, which
+    # is the one the pausing runner stops on — and the run went on from there.
+    assert inside.stages[0] == inside.stages[1] == inside.first_stage
 
     outside, not_slept = paused_run(tmp_path / "outside", BEYOND_THE_BOUND)
     assert not_slept == []
@@ -2976,7 +3016,7 @@ def test_allowed_tools_reaches_both_the_runner_and_the_rendered_prompt(tmp_path)
     # reading the key still fails this equality.
     granted = ["Bash(xyzzy:*)", output_check.grant(run.harness)]
     assert run.argument("allowed_tools") == [granted] * len(run.stages)
-    assert "- Bash(xyzzy:*)" in run.prompt_for("implementer")
+    assert "- Bash(xyzzy:*)" in run.prompt_for(run.first_stage)
 
 
 #: What the terminal-session proof asks `l5-plan` to plan. Any request would

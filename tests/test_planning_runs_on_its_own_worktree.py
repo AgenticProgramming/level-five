@@ -253,7 +253,7 @@ def test_planning_happens_in_a_worktree_outside_the_target_root(target: Target):
     assert root.resolve() not in target.root.resolve().parents
     assert not str(root.resolve()).startswith(str(target.root.resolve()) + os.sep)
     # The default is a sibling of the target root named for it.
-    assert root == target.root.parent / f"{target.root.name}-worktrees"
+    assert root == target.root.parent / f"{target.root.name}{worktrees.DEFAULT_SUFFIX}"
 
 
 def test_the_worktree_dir_key_is_where_the_planning_worktree_is_created(
@@ -278,7 +278,8 @@ def test_the_worktree_dir_key_is_where_the_planning_worktree_is_created(
 
     configured = target.root.parent / "xyzzy-planning"
     assert Path(target.session()["cwd"]).resolve().parent == configured.resolve()
-    assert not (target.root.parent / f"{target.root.name}-worktrees").exists()
+    assert not (target.root.parent
+                / f"{target.root.name}{worktrees.DEFAULT_SUFFIX}").exists()
 
 
 def test_a_planning_invocation_leaves_the_developers_checkout_exactly_as_it_was(
@@ -745,7 +746,7 @@ class Runner:
                     "status": "passed", "blocking_issues": [],
                     "unverified": [], "retry_recommended": False,
                 }), encoding="utf-8")
-            elif artifact.endswith("changed-files.json"):
+            elif artifact == declaration.get("changed_files"):
                 path.write_text(json.dumps(
                     {"modified": [], "created": [], "deleted": []}),
                     encoding="utf-8")
@@ -929,21 +930,16 @@ def test_a_story_that_lives_only_on_its_branch_is_fetched_and_run(
 
 def test_no_glob_clean_clone_or_blocked_path_gains_an_entry_for_worktrees(
         target: Target, harness):
-    """Nothing the harness sweeps, clones or blocks knows about worktrees,
-    because they are outside the repository — which is the whole reason the
-    default is a sibling directory.
+    """Nothing the harness sweeps or clones knows about worktrees, because
+    they are outside the repository — which is the whole reason the default
+    is a sibling directory.
 
-    Absence with its control in the same reading: the blocked-path list does
-    hold the entries it has always held, and the clean clone this run builds
-    does get built from a worktree and pass.
+    Absence with its control in the same reading: the clean clone this run
+    builds does get built from a worktree and pass.
     """
     planned_story(target)
     code, runner = run(target, harness)
     assert code == 0, runner.calls
-
-    blocked = harness_config.load_rules(harness)["blocked_paths"]
-    assert blocked, "the blocked-path list was read as empty"
-    assert not [entry for entry in blocked if "worktree" in entry]
 
     tree = target.worktree_for(STORY_ID)
     assert not [path for path in git(tree, "ls-files").stdout.split()

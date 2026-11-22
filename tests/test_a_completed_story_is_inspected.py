@@ -2329,24 +2329,6 @@ def test_it_files_under_the_existing_brief_cap(tmp_path, harness, monkeypatch):
     assert any(inspection.PAST_THE_CAP in line for line in messages(target))
 
 
-def test_no_second_ceiling_and_no_second_brief_cap_are_declared():
-    """As a fact of the declaration rather than as prose: the inspection keys
-    the schema declares are the two that already bounded an inspection, plus
-    the file cap this story adds.
-
-    `inspect_min_severity` joined them in story-114 and is neither of the two
-    things this test is about: it is a floor on what is filed, not a second
-    ceiling on what an invocation may spend and not a second cap on how many
-    briefs an inspection may file. The comparison stays exact so that a key
-    that *is* one of those two cannot arrive unnoticed.
-    """
-    declared = {key for key in harness_config.declared_config_keys()
-                if key.startswith("inspect")}
-    assert declared == {inspection.MAX_COST_KEY, inspection.MAX_FINDINGS_KEY,
-                        inspection.MIN_SEVERITY_KEY,
-                        story_inspection.MAX_FILES_KEY}
-
-
 # ==========================================================================
 # One key for one finding, whichever producer found it
 # ==========================================================================

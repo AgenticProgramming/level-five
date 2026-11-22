@@ -214,16 +214,19 @@ class Runner:
         for artifact in story_coordinator.required_artifacts(declaration):
             if self.withhold.get((stage, call)) == artifact:
                 continue
-            self._write(artifact, stage, call, verdict, changed)
+            self._write(artifact, declaration, call, verdict, changed)
         if stage == JUDGING and verdict.get("retry_recommended"):
             write_json(self.run_dir / conftest.RETRY_GUIDANCE, GUIDANCE)
         return AgentResult(ok=True, result_text=f"{stage} done")
 
-    def _write(self, artifact, stage, call, verdict, changed):
+    def _write(self, artifact, declaration, call, verdict, changed):
+        """One artifact of the stage `declaration` declares; its changed-files
+        record is the one that declaration names as such."""
         path = self.run_dir / artifact
+        stage = declaration["name"]
         if artifact == conftest.VERIFICATION_RESULT:
             write_json(path, verdict)
-        elif artifact.endswith("changed-files.json"):
+        elif artifact == declaration.get("changed_files"):
             write_json(path, {"modified": list(changed), "created": [],
                               "deleted": []})
         elif artifact == conftest.TEST_RESULTS:

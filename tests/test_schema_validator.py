@@ -6,6 +6,7 @@ and absent in CI.
 import pytest
 
 import schema_validator
+import story_coordinator
 
 # story-013: the inventory is declared in schemas/manifest.json, beside the
 # schemas it names. This file is where it is *checked*, not where it lives.
@@ -143,7 +144,6 @@ def test_shipped_schemas_are_exactly_the_named_ones():
 @pytest.mark.parametrize("name", SHIPPED)
 def test_shipped_schema_is_valid_json_draft_2020_12_and_supported(name):
     schema = schema_validator.load_schema(name)
-    assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     assert schema_validator.unsupported_keywords(schema) == []
 
 
@@ -154,38 +154,19 @@ def test_no_shipped_schema_forbids_additional_properties(name):
 
 
 def test_shipped_schemas_require_the_fields_the_coordinator_routes_on():
-    assert set(schema_validator.load_schema("verification-result")["required"]) == {
-        "status",
-        "retry_recommended",
-    }
+    # The verdict's status and its retry recommendation are what the
+    # coordinator routes on, so every verdict must carry them, whatever else
+    # the schema comes to require.
+    assert {"status", "retry_recommended"} <= set(
+        schema_validator.load_schema("verification-result")["required"])
     # The authoring stage records what it wrote; the whole-suite verdict is an
     # exit code the coordinator records in suite-run-result.json, which no
     # stage is asked to satisfy. So what this artifact must carry is the count
     # of tests authored, not a status the stage would have had to run a suite
     # to know.
     assert "tests_written" in schema_validator.load_schema("test-results")["required"]
-    assert set(schema_validator.load_schema("changed-files")["required"]) == {
-        "modified",
-        "created",
-        "deleted",
-    }
-
-
-def test_story_schema_describes_the_full_shape():
-    schema = schema_validator.load_schema("story")
-    assert schema["required"] == [
-        "story",
-        "tasks",
-        "acceptance_criteria",
-        "scope",
-        "verification_requirements",
-        "constraints",
-        # story-087: what conferred the right to run the work is required of
-        # the artifact, and resolved before a run creates anything.
-        "mandate",
-    ]
-    assert "technical_plan" in schema["properties"]
-    assert "technical_plan" not in schema["required"]
-    story_props = schema["properties"]["story"]["properties"]
-    assert {"id", "title", "description"} <= set(story_props)
-    assert schema["properties"]["tasks"]["items"]["type"] == "string"
+    # The groups the coordinator reads a changed-files record by are required
+    # of every record.
+    assert story_coordinator.CHANGED_FILE_GROUPS
+    assert set(story_coordinator.CHANGED_FILE_GROUPS) <= set(
+        schema_validator.load_schema("changed-files")["required"])

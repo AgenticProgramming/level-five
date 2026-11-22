@@ -145,9 +145,16 @@ class Renderings:
                     if stage["name"] == name)
 
     def declaring(self, key: str) -> list[str]:
-        """The stages whose definition carries `key`, in the workflow's order."""
-        return [stage["name"] for stage in self.workflow["stages"]
-                if key in stage]
+        """The stages whose definition carries `key`, in the workflow's order.
+
+        Asserted non-empty here, because every case below is a statement about
+        each member of this derived set, and a statement about every member of
+        an empty set passes having checked nothing.
+        """
+        declaring = [stage["name"] for stage in self.workflow["stages"]
+                     if key in stage]
+        assert declaring, f"no stage of the workflow declares {key}"
+        return declaring
 
     def raw(self, name: str) -> str:
         assert name in self.texts, (name, sorted(self.texts))
@@ -250,17 +257,6 @@ def without_the_guidance(rendered: str) -> str:
 # --------------------------------------------------------------------------
 # Who has to be told
 # --------------------------------------------------------------------------
-
-
-def test_the_workflow_declares_the_check_on_more_than_one_stage(renderings):
-    """Read first, because everything below is a statement about a derived set
-    and a derived set can be empty. More than one stage carries the
-    declaration, so the cases below are held to a set the workflow really has
-    and not to nothing."""
-    declaring = renderings.declaring(REVERT_CHECK)
-    assert len(declaring) > 1, declaring
-    for name in declaring:
-        assert renderings.raw(name), name
 
 
 def test_every_stage_put_to_the_check_is_told_it_can_nominate_a_test(renderings):

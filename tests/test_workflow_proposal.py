@@ -622,7 +622,6 @@ def test_the_selection_schema_is_declared_in_the_manifest_and_loads():
         (HARNESS_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
     assert workflow_selection.SELECTION_SCHEMA in manifest["schemas"]
     schema = schema_validator.load_schema(workflow_selection.SELECTION_SCHEMA)
-    assert schema["required"] == ["reasoning"]
     assert "workflow" in schema["properties"]
 
 

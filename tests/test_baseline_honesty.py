@@ -45,10 +45,12 @@ from pathlib import Path
 import pytest
 
 import context_assembler
-from conftest import BASELINE, repository_file_at
+from conftest import BASELINE, repository_config, repository_file_at
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-TESTS_DIR = REPO_ROOT / "tests"
+#: The suite every scan here reads, where this repository's configuration
+#: says its tests live.
+TESTS_DIR = REPO_ROOT / repository_config()["tests_dir"]
 
 #: The exemption, stated here rather than inferred from anything. Exactly one
 #: module is exempt: the one holding the shared baseline resolution, which is
@@ -2033,13 +2035,14 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "comparison beside the same comparison against an enum with a value "
         "added to it, the record's validation beside the same validation of "
         "that record with each required field dropped",
-    "test_brief_fetch.py":
-        "the workflow set a brief may name is an input to it and is built, "
-        "under a harness root the module materializes for itself. What it "
-        "resolves live is the schema inventory this repository ships: that "
-        "schemas/fetched-brief.schema.json is registered in "
-        "schemas/manifest.json under the name the fetch loads it by, which is "
-        "a claim about what this repository ships and about nothing else",
+    "test_branch_base.py":
+        "every run it drives executes this repository's story workflow out of "
+        "this repository's harness, and one claim is about that run of it: "
+        "that a stale branch base leaves the run invoking the stages that "
+        "definition declares, in its order, exactly as a run whose base is not "
+        "stale does. The stage names are read off the shipped definition "
+        "through conftest.shipped_workflow rather than typed, so the "
+        "definition can gain, lose or rename a stage without moving the claim",
     "test_capacity_pause.py":
         "the workflow its runs execute is built and the pause bound those "
         "targets configure is its own, because what a capacity classification "
@@ -2053,6 +2056,16 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "scripts/l5-run's docstring names both statuses that resume — every "
         "one of which is a claim about what this repository ships and about "
         "nothing else",
+    "test_changed_files_records.py":
+        "its subject is the shipped workflow's per-stage changed-files "
+        "records: which stages of the story workflow declare the records the "
+        "assembler reads by fixed names, and that the coordinator's "
+        "blocked-path, missing-record and schema enforcement acts on exactly "
+        "those declarations in a run of the shipped definition. The fake "
+        "runner writes what each shipped stage declares, so the stage names "
+        "and call lists it compares are read off that definition through "
+        "conftest.shipped_workflow rather than named; a built workflow would "
+        "only say back the names the module had just given it",
     "test_clean_clone_check.py":
         "its workflow reads were converted by story-048; what remains is the "
         "schema this repository ships for the clean-clone record and the retry "
@@ -2088,7 +2101,7 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "declaration, the categories and the artifact name are inputs. What "
         "remains has what is shipped as its subject: the schemas this "
         "repository ships for the correction-pass record and the verification "
-        "result, the inventory the first is registered in, the retry ceiling "
+        "result, the retry ceiling "
         "in rules/execution-rules.json, and prompts/story-verifier.md, which is "
         "where a verifier reads what may go in the field and so is the only "
         "place the words-and-never-behaviour constraint can be asserted",
@@ -2117,13 +2130,12 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "same reason story-045's module reads its routing table",
     "test_documenter_before_verification.py":
         "its runs were converted by story-048 to a workflow it builds; what "
-        "remains are four assertions whose subject is what is deployed. "
-        "test_the_verifier_declares_exactly_the_three_categories, "
+        "remains are assertions whose subject is what is deployed. "
         "test_the_documentation_when_tells_the_document_from_the_code_it_"
-        "describes and test_the_two_existing_routes_are_preserved read this "
-        "deployment's own routing table, which is story-045's acceptance "
-        "criterion and which a built table would assert the builder's "
-        "arguments back to itself. test_the_template_restates_no_category_"
+        "describes reads the when clause of the route this deployment's "
+        "routing table sends back to its documenting stage, whose wording is "
+        "story-045's acceptance criterion and which a built table would only "
+        "assert back to the builder's arguments. test_the_template_restates_no_category_"
         "destination_or_when, test_the_template_declares_both_placeholders "
         "and test_the_role_layer_says_the_documenters_output_is_part_of_the_"
         "subject read prompts/story-verifier.md, the template this repository ships",
@@ -2180,6 +2192,15 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "different story; and the scan over workflows/, rules/, schemas/ and "
         "prompts/, whose subject is which of the files this repository ships "
         "name the field at all",
+    "test_foreign_work_refusal.py":
+        "it runs the shipped story workflow end to end against a target it "
+        "builds, because its claim that a clean fresh run is what it was "
+        "before the clean-tree check existed is a claim about the run this "
+        "repository deploys. Its fake runner, the clean run's stages, "
+        "artifacts and event stream, and the stage records a commit is held "
+        "to are all read from that definition through "
+        "conftest.shipped_workflow rather than named, so a change to the "
+        "shipped stages moves the expectation with it",
     "test_harness_layer_extraction.py":
         "its subject is which prompts this repository ships carry a shared "
         "partial and which do not, so the templates, the two partials and the "
@@ -2305,11 +2326,21 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "place its bound can be asserted; the schemas this repository ships "
         "for the verification result and the execution history; and the retry "
         "ceiling in rules/execution-rules.json",
+    "test_rerun_refusal.py":
+        "every run it drives executes this repository's story workflow out of "
+        "this repository's harness, and its claim that a first run of a story "
+        "is unaffected by the refusal is a claim about that run: the stages it "
+        "invokes, the artifacts it leaves and the events it logs are those the "
+        "shipped definition declares, read off it through "
+        "conftest.shipped_workflow and composed rather than listed, so the "
+        "definition can change without moving them. Its fake runner writes "
+        "what each stage of the loaded definition declares, and the control "
+        "for each first-run expectation is the same repository refused",
     "test_retry_history.py":
-        "its workflow reads were converted by story-048; what remains is the "
-        "retry ceiling this repository declares in rules/execution-rules.json "
-        "and the schema it ships for the artifact under test, both of which "
-        "are shipped declarations rather than inputs",
+        "its workflow reads were converted by story-048, and its retry "
+        "ceiling is its own; what remains is the schema this repository ships "
+        "for the artifact under test, a shipped declaration rather than an "
+        "input",
     "test_retry_routing.py":
         "three of its assertions have the shipped definition as their subject: "
         "the retry-ceiling search over this repository, the check that no "
@@ -2324,16 +2355,15 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "directory carries no schema of its own",
     "test_revert_check.py":
         "its workflow reads were converted by story-048; what remains is the "
-        "schema this repository ships for the record the check writes, the "
-        "schema inventory it is listed in, and this repository's own stories",
+        "schema this repository ships for the record the check writes, and "
+        "this repository's own stories",
     "test_schema_inventory_location.py":
         "its subject is the schema inventory this repository ships, against "
         "schemas/manifest.json",
     "test_self_routing_retry.py":
         "its workflow reads were converted by story-048; what remains is the "
-        "schema this repository ships for the self-route record, the schema "
-        "inventory it is listed in, and the retry ceiling declared in "
-        "rules/execution-rules.json",
+        "schema this repository ships for the self-route record and the "
+        "retry ceiling declared in rules/execution-rules.json",
     "test_shipped_workflow_is_valid.py":
         "the shipped workflow is the whole of its subject: whether this "
         "deployment's definition is well-formed and says what this project "
@@ -2350,8 +2380,9 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "the artifact is told the count does not mean",
     "test_suite_parallelism.py":
         "what this deployment ships is the whole of its subject: that the "
-        "command .harness/config.yaml configures runs the suite in parallel "
-        "without pinning a core count, and that the CI workflow this "
+        "command .harness/config.yaml configures pins no worker count and, "
+        "where it names one, that the plugin it needs is declared; and that "
+        "the CI workflow this "
         "repository ships installs the tracked dependency declaration that "
         "command needs rather than a hand-listed set. The scan reaches it "
         "through .github/workflows/tests.yml, whose path carries a 'workflows' "
@@ -2363,9 +2394,10 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "target it constructs, where the may_not_run_suite declaration, the "
         "stage names and the configured test command are inputs. What it "
         "resolves live has what is shipped as its subject: both shipped "
-        "workflow definitions, because 'this deployment restricts the tester, "
-        "the documenter and the verifier and deliberately not the implementer' "
-        "is a claim about what it deploys and about nothing else; and "
+        "workflow definitions, because the criterion is that whatever stage "
+        "restriction this deployment declares is a boolean the coordinator "
+        "reads correctly and passes the pre-flight validators, which only the "
+        "shipped definitions can answer; and "
         "prompts/story-tester.md, because the criterion is that this "
         "repository's own tester prompt shortened and names the guard, which "
         "only the shipped template can answer",
@@ -2427,9 +2459,16 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "violation over a copy of the schema declaring one more key and over "
         "the template with lines taken out",
     "test_undeclared_config_keys.py":
-        "its subject is this repository's own configuration keys",
+        "its subject is this repository's own configuration keys, and the "
+        "runs that show a target carrying none of them reaching its stages "
+        "execute this repository's story workflow, so the stages they are "
+        "held to are the ones that shipped definition declares, read off it "
+        "rather than typed",
     "test_validation_module_naming.py":
-        "its subject is this repository's own module names",
+        "its subject is this repository's own module names, and the prose "
+        "about them this repository ships: the prompt of the stage its "
+        "workflow confines to the tests directory, and its configured "
+        "architecture documents",
     "test_what_the_inspector_files_is_not_noise.py":
         "every inspection it drives runs against a harness root it mirrors and "
         "a target repository it builds, where the configured floor, the "

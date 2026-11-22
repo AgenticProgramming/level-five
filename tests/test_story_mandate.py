@@ -81,7 +81,7 @@ from test_plan_commit import (
 from test_story_parser import FIRST_SCHEMA_ERA_STORY
 
 REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
-STORIES_DIR = REPO_ROOT / ".harness" / "stories"
+STORIES_DIR = REPO_ROOT / conftest.repository_config()["stories_dir"]
 L5_PLAN = REPO_ROOT / "scripts" / "l5-plan"
 
 STORY_ID = "story-001"

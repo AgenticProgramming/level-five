@@ -1052,8 +1052,8 @@ def test_the_status_module_names_no_story_of_its_own():
     source = RUN_STATUS_PATH.read_text(encoding="utf-8")
     assert story_ids_named_in(source) == []
 
-    planted = source.replace("TAIL_LINES = 10",
-                             'TAIL_LINES = 10\nPINNED = "story-061"', 1)
+    anchor = f"TAIL_LINES = {run_status.TAIL_LINES}"
+    planted = source.replace(anchor, f'{anchor}\nPINNED = "story-061"', 1)
     assert planted != source
     assert story_ids_named_in(planted) == ["story-061"]
 

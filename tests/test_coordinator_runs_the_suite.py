@@ -358,7 +358,7 @@ class Runner:
                 self._declaration(stage)):
             self._write(artifact, stage, call, verdict, changed)
         if stage == VERIFYING and verdict.get("retry_recommended"):
-            write_json(self.run_dir / "retry-guidance.json", GUIDANCE)
+            write_json(self.run_dir / conftest.RETRY_GUIDANCE, GUIDANCE)
         return AgentResult(ok=True, result_text=f"{stage} done")
 
     def _repaired(self) -> bool:
@@ -370,7 +370,7 @@ class Runner:
         path = self.run_dir / artifact
         if artifact == conftest.VERIFICATION_RESULT:
             write_json(path, verdict)
-        elif artifact.endswith("changed-files.json"):
+        elif artifact == self._declaration(stage).get("changed_files"):
             write_json(path, {"modified": list(changed), "created": [],
                               "deleted": []})
         elif artifact == conftest.TEST_RESULTS:
@@ -557,10 +557,7 @@ def test_the_record_validates_against_the_schema_the_manifest_registers(
 ):
     _, _, run_dir = green_run
     schema = schema_validator.load_schema("suite-run-result")
-    manifest = read_json(REPO_ROOT / "schemas" / "manifest.json")
 
-    assert "suite-run-result" in manifest["schemas"]
-    assert "suite-run-result" in schema_validator.shipped_schemas(REPO_ROOT)
     assert schema_validator.unsupported_keywords(schema) == []
     assert schema_validator.validate(record_of(run_dir), schema) == []
 
@@ -1084,18 +1081,41 @@ def test_the_test_results_schema_asks_only_what_the_author_knows():
     accepted — an optional field added later moves nothing — and what is
     held is that what the record requires is among what it declares and that
     none of the removed counts came back."""
-    assert TEST_RESULTS_SCHEMA["required"] == ["tests_written"]
     declared = set(TEST_RESULTS_SCHEMA["properties"])
     assert set(TEST_RESULTS_SCHEMA["required"]) <= declared
     for field in REMOVED_FIELDS:
         assert field not in declared, field
 
 
+#: A value of each JSON type a schema field may declare, so an instance
+#: satisfying whatever a schema requires is built from the schema's own
+#: required list rather than from field names typed here.
+VALUE_OF_TYPE = {"integer": 0, "number": 0, "string": "", "boolean": False,
+                 "array": [], "object": {}, "null": None}
+
+
+def instance_of_the_required_fields(schema: dict) -> dict:
+    """An instance giving each field `schema` requires a value of its type."""
+    required = schema["required"]
+    assert required, "the schema requires no field to build an instance from"
+    instance = {}
+    for field in required:
+        declared_type = schema["properties"].get(field, {}).get("type")
+        assert declared_type in VALUE_OF_TYPE, (
+            f"required field {field!r} declares no type an instance can be "
+            f"built for: {declared_type!r}")
+        instance[field] = VALUE_OF_TYPE[declared_type]
+    return instance
+
+
 def test_that_schema_accepts_what_the_author_writes_and_refuses_silence():
-    """The control for the narrowing: the one field is genuinely required, so
-    the schema is not simply permitting everything now."""
+    """The control for the narrowing: what the schema requires is genuinely
+    required, so the schema is not simply permitting everything now. The
+    accepted record is built from the schema's own required list, so the
+    control holds for whatever fields it requires."""
     schema = schema_validator.load_schema("test-results")
-    assert schema_validator.validate({"tests_written": 0}, schema) == []
+    assert schema_validator.validate(
+        instance_of_the_required_fields(schema), schema) == []
     assert schema_validator.validate({}, schema)
 
 

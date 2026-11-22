@@ -210,7 +210,7 @@ The Story Coordinator is deterministic and fully unit-tested without any model c
 
     .venv/bin/python -m pytest tests/ -q -n auto
 
-That is `test_command` in `.harness/config.yaml` verbatim, and running it verbatim is the point: the harness's own gates — the revert check, the coordinator's suite run in the tree, and the clean-clone check — execute the configured command, so what a developer runs and what the gates run cannot drift apart. `-n auto` reads the core count of whatever machine it lands on, so no core count is written down anywhere.
+The harness's own gates — the revert check, the coordinator's suite run in the tree, and the clean-clone check — run the command `test_command` in `.harness/config.yaml` names, so running that command is running what a gate runs. The command above runs the same suite and is not a copy of the configured one, which can carry options of its own. `-n auto` reads the core count of whatever machine it lands on, so no core count is written down anywhere.
 
 The dependencies that command needs are declared in `requirements-dev.txt`, and it has to be installed into **both** interpreters this repository configures — the one you run the suite in and the one `verification_runner` names:
 

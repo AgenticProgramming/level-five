@@ -47,8 +47,8 @@ The subjects, in the order the criteria state them:
 
   * **the one call and the one event.** Everything filed at completion reaches
     the queue through `inspection.file_findings`, and the event that says so
-    is of kind `inspection-filed`, carries `filed` and `dropped`, and names each
-    drop reason with its count.
+    is of the filing kind story_inspection declares, carries `filed` and
+    `dropped`, and names each drop reason with its count.
 
   * **what is said before completion** is true when written: the accounting
     events carry `filed` and `dropped` at zero and say how many were held, and
@@ -621,9 +621,9 @@ def enqueue_calls(source: str) -> list[tuple[str, str]]:
 
 def test_the_filing_event_carries_the_counts_and_names_each_drop_reason(
         tmp_path, harness):
-    """Two held findings against a cap of one: the event is of kind
-    `inspection-filed`, carries filed and dropped, and its message names the
-    reason the second went with its count."""
+    """Two held findings against a cap of one: the event is of the filing
+    kind story_inspection declares, carries filed and dropped, and its message
+    names the reason the second went with its count."""
     run = drive(build_target(tmp_path / "capped",
                              **{inspection.MAX_FINDINGS_KEY: 1}),
                 harness, tmp_path,
@@ -634,7 +634,7 @@ def test_the_filing_event_carries_the_counts_and_names_each_drop_reason(
     assert len(run.queue) == 1
     events = filed_events(run)
     assert len(events) == 1
-    assert events[0]["event"] == story_inspection.FILED_EVENT == "inspection-filed"
+    assert events[0]["event"] == story_inspection.FILED_EVENT
     assert events[0]["filed"] == 1
     assert events[0]["dropped"] == 1
     assert f"{inspection.PAST_THE_CAP}: 1" in events[0]["message"]

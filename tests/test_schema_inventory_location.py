@@ -41,7 +41,7 @@ from conftest import NothingToCompareAgainst
 REPO_ROOT = Path(schema_validator.__file__).resolve().parents[1]
 TESTS_DIR = REPO_ROOT / "tests"
 SCHEMAS_DIR = REPO_ROOT / "schemas"
-MANIFEST = SCHEMAS_DIR / "manifest.json"
+MANIFEST = SCHEMAS_DIR / schema_validator.MANIFEST_NAME
 
 SHIPPED = schema_validator.shipped_schemas()
 
@@ -177,7 +177,8 @@ def run_checks(root: Path, *nodes: str) -> subprocess.CompletedProcess:
 
 
 def manifest_of(root: Path) -> dict:
-    return json.loads((root / "schemas" / "manifest.json").read_text(encoding="utf-8"))
+    return json.loads((root / "schemas" / schema_validator.MANIFEST_NAME).read_text(
+        encoding="utf-8"))
 
 
 def write_manifest(root: Path, names) -> None:
@@ -186,7 +187,7 @@ def write_manifest(root: Path, names) -> None:
     inventory leaves the rest of the declaration as it was."""
     manifest = {**json.loads(MANIFEST.read_text(encoding="utf-8")),
                 schema_validator.MANIFEST_KEY: sorted(names)}
-    (root / "schemas" / "manifest.json").write_text(
+    (root / "schemas" / schema_validator.MANIFEST_NAME).write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
@@ -361,7 +362,8 @@ def test_a_missing_or_malformed_manifest_raises_rather_than_degrading(case, tmp_
     (root / "schemas").mkdir(parents=True)
     payload = MALFORMED[case]
     if payload is not None:
-        (root / "schemas" / "manifest.json").write_text(payload, encoding="utf-8")
+        (root / "schemas" / schema_validator.MANIFEST_NAME).write_text(
+            payload, encoding="utf-8")
 
     with pytest.raises(ValueError):
         schema_validator.shipped_schemas(root)
@@ -375,7 +377,8 @@ def test_a_missing_or_malformed_manifest_raises_rather_than_degrading(case, tmp_
 def test_a_malformed_manifest_turns_the_parametrized_checks_red_not_vacuous(tmp_path):
     """Run for real: the per-schema checks must not silently shrink to zero."""
     root = harness_copy(tmp_path)
-    (root / "schemas" / "manifest.json").write_text("{ broken", encoding="utf-8")
+    (root / "schemas" / schema_validator.MANIFEST_NAME).write_text(
+        "{ broken", encoding="utf-8")
     result = run_checks(root, *PARAMETRIZED_NODES)
     assert result.returncode != 0
     output = result.stdout + result.stderr
@@ -487,7 +490,7 @@ def test_the_manifest_is_no_placeholder_because_of_its_name_not_by_luck(tmp_path
     """
     root = tmp_path / "renamed"
     shutil.copytree(SCHEMAS_DIR, root / "schemas")
-    (root / "schemas" / "manifest.json").rename(
+    (root / "schemas" / schema_validator.MANIFEST_NAME).rename(
         root / "schemas" / "manifest.schema.json")
     assert "manifest_schema" in context_assembler.schema_context(root)
 

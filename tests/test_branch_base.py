@@ -2228,16 +2228,20 @@ def test_a_branch_that_is_not_behind_gets_no_note(based):
 
 def test_the_note_does_not_change_where_execution_goes(stale, make_based):
     """The stale branch runs the same stages, in the same order, as a run whose
-    branch is not stale."""
+    branch is not stale — the stages the workflow both runs execute declares,
+    in its order."""
     code, stale_runner = run(stale)
     assert code == 0
 
     fresh = make_based("not-stale")
     git(fresh, "branch", STORY_BRANCH)
-    assert run(fresh)[0] == 0
+    fresh_code, fresh_runner = run(fresh)
+    assert fresh_code == 0
 
-    assert stale_runner.calls == ["implementer", "tester", "documenter",
-                                  "verifier"]
+    assert fresh_runner.calls, "the run whose branch is not stale ran no stage"
+    assert stale_runner.calls == fresh_runner.calls
+    assert stale_runner.calls == [
+        stage["name"] for stage in conftest.shipped_workflow()["stages"]]
     assert notes(fresh) == []
 
 

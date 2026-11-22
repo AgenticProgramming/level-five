@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import harness_config
 import schema_validator
 import story_coordinator
 import story_parser
@@ -29,7 +30,7 @@ from conftest import (
 )
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
-STORIES_DIR = HARNESS_ROOT.joinpath(".harness", "stories")
+STORIES_DIR = HARNESS_ROOT.joinpath(conftest.repository_config()["stories_dir"])
 
 ERROR_SHAPE = re.compile(r"^line (\d+): expected .+, found .+$")
 
@@ -188,20 +189,6 @@ def committed_stories() -> list[Path]:
     found = [p for p in all_committed_stories() if p.stem >= FIRST_SCHEMA_ERA_STORY]
     assert found, f"no story artifacts discovered under {STORIES_DIR}"
     return found
-
-
-def test_the_schema_is_not_weakened_to_accommodate_pre_schema_artifacts():
-    """The reason the corpus is scoped: technical_plan stays typed.
-
-    story-001 and story-002 wrote technical_plan as a free-form block
-    scalar. If they were held to this schema, the only way to pass would be
-    to drop the type constraint, permanently costing every future story its
-    structural checking on that field.
-    """
-    technical_plan = story_schema()["properties"]["technical_plan"]
-    assert technical_plan["type"] == "object"
-    entry = technical_plan["properties"]["likely_file_changes"]["items"]
-    assert set(entry["required"]) == {"file", "reason", "stage"}
 
 
 def contract_for(path: Path, schema: dict) -> dict:
@@ -407,8 +394,12 @@ def test_a_valid_story_reports_no_problems_and_still_runs(target_root, harness_r
     # fails, so this always-failing runner is called once per try rather than
     # once — the run still never leaves the first stage, which is what the
     # second assertion holds.
+    config = harness_config.load_config(target_root)
+    workflow = harness_config.load_workflow(
+        harness_root, harness_config.configured_workflow(config), config)
+    first_stage = workflow["stages"][0]["name"]
     assert calls, "pre-flight must not refuse a valid story"
-    assert set(calls) == {"implementer"}, "the run must not advance past the first stage"
+    assert set(calls) == {first_stage}, "the run must not advance past the first stage"
     assert code == 2
 
 

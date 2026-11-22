@@ -322,7 +322,7 @@ class Runner:
             write(Path(cwd) / TOKEN_FILE, f"{token}\n")
         declaration = next(s for s in self.stages if s["name"] == stage)
         for artifact in story_coordinator.required_artifacts(declaration):
-            self._write(artifact, stage)
+            self._write(artifact, declaration)
         for name in self.extra_outputs.get(stage, ()):
             write(self.run_dir / name,
                   f"{name} written on attempt {self.attempt}\n")
@@ -333,7 +333,7 @@ class Runner:
         return conftest.answering_guidance(
             self.verdicts[min(seen, len(self.verdicts) - 1)], self.run_dir)
 
-    def _write(self, artifact: str, stage: str) -> None:
+    def _write(self, artifact: str, declaration: dict) -> None:
         path = self.run_dir / artifact
         if artifact == conftest.VERIFICATION_RESULT:
             verdict = self._verdict()
@@ -353,7 +353,9 @@ class Runner:
             # gives the revert check something to decide.
             write_json(path, {"modified": [GOVERNED_FILE, TOKEN_FILE],
                               "created": [], "deleted": []})
-        elif artifact.endswith("changed-files.json"):
+        elif artifact == declaration.get("changed_files"):
+            # Every other stage's record, recognised by the name its own
+            # declaration gives it: those stages edited nothing here.
             write_json(path, {"modified": [], "created": [], "deleted": []})
         elif artifact == conftest.TEST_RESULTS:
             write_json(path, {"tests_written": self.attempt})

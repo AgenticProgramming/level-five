@@ -1588,14 +1588,20 @@ def test_both_rules_report_a_violation_planted_in_a_copy_of_that_skill(
     and a target-layout path appended to the shipped skill, put through the
     same scan: both rules must report it at that path. Silence over the shipped
     skill then means the skill is clean rather than that the scan cannot reach
-    it.
+    it. The token and the path are read off the lists the scan declares, so
+    the control fires whatever those lists hold.
     """
     root = scan_module.build_throwaway(tmp_path / "throwaway")
     assert (root / SKILL_REL).is_file(), SKILL_REL
+    assert harness_source.STACK_TOKENS, "harness_source.STACK_TOKENS is empty"
+    assert harness_source.TARGET_LAYOUT_PATHS, \
+        "harness_source.TARGET_LAYOUT_PATHS is empty"
+    token = harness_source.STACK_TOKENS[0]
+    layout = harness_source.TARGET_LAYOUT_PATHS[0]
 
     scan_module.append(root, SKILL_REL,
-                       "\nthe target is built with gradle and its tests live "
-                       "in tests/\n")
+                       f"\nthe target is built with {token} and its tests live "
+                       f"in {layout}\n")
 
     reported = [finding for finding in harness_source.scan(root)
                 if finding.path == SKILL_REL]

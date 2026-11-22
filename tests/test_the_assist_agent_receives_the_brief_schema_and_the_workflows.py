@@ -45,6 +45,7 @@ from conftest import load_mutant, load_script
 import brief_filing
 import context_assembler
 import harness_config
+import inspection
 import workflow_selection
 
 import test_inspection as producer
@@ -359,8 +360,10 @@ def test_the_template_carries_the_injected_placeholders_and_not_the_harness_one(
 def test_the_placeholders_are_spelled_as_the_inspector_prompt_spells_them():
     """The story brings the assist prompt up to the Inspector's shape, so the
     two names are the Inspector's own rather than two spellings of one
-    thing that a renamed helper would then have to fix twice."""
-    inspector = context_assembler.load_template(REPO_ROOT, "inspector.md")
+    thing that a renamed helper would then have to fix twice. The Inspector's
+    template is loaded by the name the inspection renders it by."""
+    inspector = context_assembler.load_template(
+        REPO_ROOT, inspection.INSPECTOR_PROMPT)
 
     assert BRIEF_SCHEMA_PLACEHOLDER in inspector
     assert CANDIDATES_PLACEHOLDER in inspector

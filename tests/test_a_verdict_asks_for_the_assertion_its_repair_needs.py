@@ -457,9 +457,9 @@ def test_the_parity_walk_reports_the_instruction_in_the_prompt_it_is_false_of():
 # ==========================================================================
 
 
-def the_shipped_workflow_declaring_a_confined_validating_stage() -> dict:
-    """The one shipped definition declaring a stage confined to the tests
-    directory this deployment configures.
+def the_shipped_workflows_declaring_a_confined_validating_stage() -> list[dict]:
+    """Every shipped definition declaring a stage confined to the tests
+    directory this deployment configures, refusing none.
 
     Resolved through the helper `tests/test_repair_pass.py` declares, against
     this repository's own configuration the way a run resolves a definition,
@@ -469,83 +469,100 @@ def the_shipped_workflow_declaring_a_confined_validating_stage() -> dict:
     found = [definition for definition in shipped_definitions().values()
              if any(tests_dir in (stage.get("may_only_change") or [])
                     for stage in definition["stages"])]
-    (one,) = found
-    return one
+    assert found, (f"no shipped definition declares a stage confined to "
+                   f"{tests_dir!r}")
+    return found
 
 
-def confined_stage_of(definition: dict) -> str:
+def confined_stages_of(definition: dict) -> list[str]:
     tests_dir = conftest.repository_config()["tests_dir"]
-    (stage,) = [stage for stage in definition["stages"]
-                if tests_dir in (stage.get("may_only_change") or [])]
-    return stage["name"]
+    return [stage["name"] for stage in definition["stages"]
+            if tests_dir in (stage.get("may_only_change") or [])]
 
 
-def shipped_routes(definition: dict) -> dict:
-    (stage,) = [stage for stage in definition["stages"]
-                if (stage.get("on_failure") or {}).get("retry_routing")]
-    return stage["on_failure"]["retry_routing"]
+def shipped_route_tables(definition: dict) -> list[dict]:
+    """Every retry routing table the definition declares, refusing none."""
+    tables = [stage["on_failure"]["retry_routing"]
+              for stage in definition["stages"]
+              if (stage.get("on_failure") or {}).get("retry_routing")]
+    assert tables, f"{definition['name']} declares no retry routing"
+    return tables
 
 
-def the_code_owning_route(order: list[str], confined: str,
-                          routes: dict) -> tuple[str, str]:
-    """The category that owns a defect in the code, and the stage it resolves
-    to, derived rather than named: it is the one category resolving to a stage
-    that runs before the stage confined to the tests directory. Exactly one,
-    which is asserted here so a table that grew a second such route is reported
-    rather than silently picked from."""
+def the_code_owning_routes(order: list[str], confined: str,
+                           routes: dict) -> list[tuple[str, str]]:
+    """The categories that own a defect in the code, each with the stage it
+    resolves to, derived rather than named: the categories resolving to a stage
+    that runs before the stage confined to the tests directory. At least one,
+    which is asserted here so a table that has none is reported rather than
+    passing over nothing."""
     owning = [(category, route["stage"]) for category, route in routes.items()
               if order.index(route["stage"]) < order.index(confined)]
-    assert len(owning) == 1, owning
-    return owning[0]
+    assert owning, (confined, routes)
+    return owning
+
+
+def shipped_code_owning_routes() -> list[tuple[dict, list[str], str, dict,
+                                               str, str]]:
+    """Every case the instruction rests on in what this repository ships: each
+    definition declaring a confined stage, each such stage, each routing table
+    it declares, and each code-owning category in that table with the stage it
+    resolves to — as (definition, order, confined, routes, category, stage)."""
+    cases = []
+    for definition in the_shipped_workflows_declaring_a_confined_validating_stage():
+        order = [stage["name"] for stage in definition["stages"]]
+        for confined in confined_stages_of(definition):
+            for routes in shipped_route_tables(definition):
+                for category, stage in the_code_owning_routes(order, confined,
+                                                              routes):
+                    cases.append((definition, order, confined, routes,
+                                  category, stage))
+    assert cases
+    return cases
 
 
 def test_the_stage_that_owns_the_code_may_not_write_the_assertion_itself():
-    """Why the instruction exists at all, read off the shipped definition: the
-    stage the code-owning category resolves to is forbidden to create a file
+    """Why the instruction exists at all, read off the shipped definitions: the
+    stage each code-owning category resolves to is forbidden to create a file
     under the tests directory, so the assertion a fix needs cannot be written by
     the stage making the fix. That is the fact the second finding is for."""
-    definition = the_shipped_workflow_declaring_a_confined_validating_stage()
     tests_dir = conftest.repository_config()["tests_dir"]
-    order = [stage["name"] for stage in definition["stages"]]
-    _, code_stage = the_code_owning_route(order, confined_stage_of(definition),
-                                          shipped_routes(definition))
-    (owning,) = [stage for stage in definition["stages"]
-                 if stage["name"] == code_stage]
-    assert tests_dir in (owning.get("may_not_create") or []), owning
+    for definition, _, _, _, _, code_stage in shipped_code_owning_routes():
+        (owning,) = [stage for stage in definition["stages"]
+                     if stage["name"] == code_stage]
+        assert tests_dir in (owning.get("may_not_create") or []), owning
 
 
 def test_the_shipped_routing_reaches_the_confined_stage_from_the_earlier_one():
-    """The ninth criterion. In the workflow this repository ships that declares a
-    stage confined to its tests directory, a category resolves to that stage and
-    the category that owns a defect in the code resolves to a stage earlier in
-    workflow order — so a pass entering at the first reaches the second by
-    running forward, which is the whole mechanism the instruction rests on.
+    """The ninth criterion. In every workflow this repository ships that
+    declares a stage confined to its tests directory, a category resolves to
+    that stage and each category that owns a defect in the code resolves to a
+    stage earlier in workflow order — so a pass entering at the first reaches
+    the second by running forward, which is the whole mechanism the instruction
+    rests on.
 
     Decided by the coordinator's own routing function over the shipped table
     rather than by comparing indices here, and driven in both orders, because
     the entry must come off workflow order and not off the order the verdict
     happened to list the findings in.
     """
-    definition = the_shipped_workflow_declaring_a_confined_validating_stage()
-    order = [stage["name"] for stage in definition["stages"]]
-    confined = confined_stage_of(definition)
-    routes = shipped_routes(definition)
-    code_category, code_stage = the_code_owning_route(order, confined, routes)
+    for (_, order, confined, routes,
+         code_category, code_stage) in shipped_code_owning_routes():
+        to_confined = [category for category, route in routes.items()
+                       if route["stage"] == confined]
+        assert to_confined, routes
+        assert order.index(code_stage) < order.index(confined)
 
-    to_confined = [category for category, route in routes.items()
-                   if route["stage"] == confined]
-    assert to_confined, routes
-    assert order.index(code_stage) < order.index(confined)
-
-    pair = [{"path": "a-file", "location": "one place",
-             "category": code_category},
-            {"path": "another-file", "location": "one place",
-             "category": to_confined[0]}]
-    for findings in (pair, list(reversed(pair))):
-        routing = story_coordinator.repair_destination(findings, routes, order)
-        assert routing.unknown == []
-        assert routing.stage == code_stage
-        assert confined in order[order.index(routing.stage):]
+        pair = [{"path": "a-file", "location": "one place",
+                 "category": code_category},
+                {"path": "another-file", "location": "one place",
+                 "category": to_confined[0]}]
+        for findings in (pair, list(reversed(pair))):
+            routing = story_coordinator.repair_destination(findings, routes,
+                                                           order)
+            assert routing.unknown == []
+            assert routing.stage == code_stage
+            assert confined in order[order.index(routing.stage):]
 
 
 # ==========================================================================

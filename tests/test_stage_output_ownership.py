@@ -22,6 +22,7 @@ import conftest
 
 import context_assembler
 import harness_config
+import harness_source
 import schema_validator
 import story_coordinator
 import story_parser
@@ -128,20 +129,22 @@ class Runner:
                  permission_mode=None, model=None, allowed_tools=None, max_budget_usd=None, run_dir=None):
         self.calls.append(stage)
         if stage == WRITING:
-            write_json(self.run_dir / "changed-files.json", self._record(stage))
-            if "implementation-summary.md" not in self.skip_outputs:
-                (self.run_dir / "implementation-summary.md").write_text("Did it.\n")
+            write_json(self.run_dir / conftest.CHANGED_FILES, self._record(stage))
+            if conftest.IMPLEMENTATION_SUMMARY not in self.skip_outputs:
+                (self.run_dir / conftest.IMPLEMENTATION_SUMMARY).write_text("Did it.\n")
         elif stage == VALIDATING:
-            write_json(self.run_dir / "test-results.json", {
+            write_json(self.run_dir / conftest.TEST_RESULTS, {
                 "status": "passed", "tests_written": 1, "tests_run": 1,
                 "tests_passed": 1, "tests_failed": 0, "failures": [],
             })
-            write_json(self.run_dir / "tester-changed-files.json", self._record(stage))
+            write_json(self.run_dir / conftest.TESTER_CHANGED_FILES,
+                       self._record(stage))
         elif stage == VERIFYING:
-            write_json(self.run_dir / "verification-result.json", self.verdicts.pop(0))
+            write_json(self.run_dir / conftest.VERIFICATION_RESULT,
+                       self.verdicts.pop(0))
         elif stage == DOCUMENTING:
-            (self.run_dir / "documentation-report.md").write_text("Nothing.\n")
-            write_json(self.run_dir / "documenter-changed-files.json",
+            (self.run_dir / conftest.DOCUMENTATION_REPORT).write_text("Nothing.\n")
+            write_json(self.run_dir / conftest.DOCUMENTER_CHANGED_FILES,
                        {"modified": [], "created": [], "deleted": []})
         return AgentResult(ok=True, result_text=f"{stage} done")
 
@@ -332,11 +335,11 @@ def test_a_missing_required_artifact_is_reported_before_ownership(target_root,
         target_root,
         records={WRITING: {"modified": [], "created": ["tests/t.py"],
                                  "deleted": []}},
-        skip_outputs=("implementation-summary.md",),
+        skip_outputs=(conftest.IMPLEMENTATION_SUMMARY,),
     )
     assert story_coordinator.run_story("story-001", harness_root, target_root, runner) == 2
     _, summary = evidence(target_root)
-    assert "implementation-summary.md" in summary
+    assert conftest.IMPLEMENTATION_SUMMARY in summary
     assert "must not create" not in summary
 
 
@@ -346,7 +349,7 @@ def test_an_invalid_record_is_reported_before_ownership(target_root, harness_roo
         def __call__(self, prompt, *, stage, **kwargs):
             result = super().__call__(prompt, stage=stage, **kwargs)
             if stage == WRITING:
-                write_json(self.run_dir / "changed-files.json",
+                write_json(self.run_dir / conftest.CHANGED_FILES,
                            {"modified": [], "created": ["tests/t.py"]})  # no deleted
             return result
 
@@ -358,13 +361,21 @@ def test_an_invalid_record_is_reported_before_ownership(target_root, harness_roo
 
 
 def test_the_blocked_paths_check_runs_before_the_ownership_check(target_root,
-                                                                 harness_root):
-    """A record that violates both escalates as the blocked-path violation."""
+                                                                 tmp_path):
+    """A record that violates both escalates as the blocked-path violation.
+
+    The harness carries rules of its own whose blocked prefix this test
+    chooses, so the order shown rests on no prefix the shipped rules block."""
+    blocked = "guarded/"
+    rules = {**harness_config.load_rules(conftest.HARNESS_ROOT),
+             "blocked_paths": [blocked]}
+    root = conftest.materialize_workflow(
+        WORKFLOW, tmp_path / "blocked-harness", rules=rules)
     runner = Runner(target_root, records={
-        WRITING: {"modified": ["rules/execution-rules.json"],
-                        "created": ["tests/test_new.py"], "deleted": []},
+        WRITING: {"modified": [f"{blocked}settings.json"],
+                  "created": [f"{GOVERNED_PREFIX}test_new.py"], "deleted": []},
     })
-    assert story_coordinator.run_story("story-001", harness_root, target_root, runner) == 2
+    assert story_coordinator.run_story("story-001", root, target_root, runner) == 2
     _, summary = evidence(target_root)
     assert "blocked path" in summary
     assert "must not create" not in summary
@@ -431,22 +442,28 @@ def test_no_path_prefix_is_named_in_orchestration_code():
 
     story-040 adds the one module whose deliverable *is* to name it:
     harness_source.py declares the target-layout shapes its scan looks for,
-    and cannot declare them without spelling them. It is exempt by name,
-    and the exemption is held shut from both sides — that module must exist
-    and must actually name the prefix, or the exemption is stale, and every
-    other module is held to the assertion unchanged. It gains no latitude
-    on the mechanism key, which it still may not name."""
+    and cannot declare them without spelling them. It is exempt by name only
+    while the prefix is one of the layout paths its constant declares, so
+    the exemption lapses with the declaration; while it holds, that module's
+    source must actually name the prefix, which also shows the scan reports
+    a module that does. Every other module is held to the assertion
+    unchanged. It gains no latitude on the mechanism key, which it still may
+    not name."""
     allowed_to_read_the_key = ("story_coordinator.py", "context_assembler.py")
     declares_the_prefix = "harness_source.py"
+    scanned = "tests/"
 
     declaring = ORCHESTRATION / declares_the_prefix
     assert declaring.is_file(), declares_the_prefix
-    assert "tests/" in executable_source(declaring.read_text(encoding="utf-8"))
+    exempt = scanned in harness_source.TARGET_LAYOUT_PATHS
+    if exempt:
+        assert scanned in executable_source(
+            declaring.read_text(encoding="utf-8")), declares_the_prefix
 
     for module in sorted(ORCHESTRATION.glob("*.py")):
         body = executable_source(module.read_text(encoding="utf-8"))
-        if module.name != declares_the_prefix:
-            assert "tests/" not in body, module.name
+        if not (exempt and module.name == declares_the_prefix):
+            assert scanned not in body, module.name
         assert ("may_not_create" not in body
                 or module.name in allowed_to_read_the_key), module.name
 
@@ -649,18 +666,26 @@ def test_stage_exceptions_is_an_optional_top_level_property():
     schema = story_schema()
     assert "stage_exceptions" in schema["properties"]
     assert "stage_exceptions" not in schema["required"]
-    section = schema["properties"]["stage_exceptions"]
-    assert section["type"] == "array"
-    item = section["items"]
-    assert item["type"] == "object"
-    assert set(item["required"]) == {"stage", "create", "reason"}
-    for name in ("stage", "create", "reason"):
-        assert item["properties"][name]["type"] == "string"
 
 
-@pytest.mark.parametrize("missing", ["stage", "create", "reason"])
+#: The fields the story schema requires of a stage exception, read from it, so
+#: a field it starts or stops requiring changes the parameters below rather
+#: than reddening them.
+EXCEPTION_ITEM = story_schema()["properties"]["stage_exceptions"]["items"]
+EXCEPTION_REQUIRED = list(EXCEPTION_ITEM["required"])
+assert EXCEPTION_REQUIRED, \
+    "the story schema's stage_exceptions items declare no required field"
+
+#: A value of each JSON Schema type, so the entry below gives every field a
+#: value of the type the schema declares for it.
+A_VALUE_OF_TYPE = {"string": "x", "integer": 1, "number": 1, "boolean": True,
+                   "array": [], "object": {}}
+
+
+@pytest.mark.parametrize("missing", EXCEPTION_REQUIRED)
 def test_an_exception_missing_any_required_field_fails_validation(missing):
-    entry = {"stage": WRITING, "create": GOVERNED_PREFIX, "reason": "why"}
+    entry = {name: A_VALUE_OF_TYPE[EXCEPTION_ITEM["properties"][name]["type"]]
+             for name in EXCEPTION_REQUIRED}
     del entry[missing]
     story = {
         "story": {"id": "story-x", "title": "t", "description": "d"},
@@ -674,30 +699,28 @@ def test_an_exception_missing_any_required_field_fails_validation(missing):
                for p in problems), problems
 
 
-def test_likely_file_changes_items_require_a_stage():
-    schema = story_schema()
-    item = (schema["properties"]["technical_plan"]["properties"]
-            ["likely_file_changes"]["items"])
-    assert set(item["required"]) == {"file", "reason", "stage"}
-    assert item["properties"]["stage"]["type"] == "string"
-
-
 def test_a_plan_entry_without_a_stage_fails_validation():
-    story = {
-        "story": {"id": "story-x", "title": "t", "description": "d"},
-        "tasks": ["t"], "acceptance_criteria": ["a"],
-        "technical_plan": {"likely_file_changes": [
-            {"file": "src/app.py", "reason": "because"}]},
-        "scope": {"modify": ["src/"], "do_not_modify": ["rules/"]},
-        "verification_requirements": ["v"], "constraints": ["c"],
-        # story-087 requires a mandate of every story. It is here so the one
-        # problem below is the missing stage, which is this test's subject.
-        "mandate": conftest.MANDATE_VALUE,
-    }
-    problems = schema_validator.validate(story, story_schema())
-    assert len(problems) == 1
-    assert "stage" in problems[0]
-    assert "likely_file_changes" in problems[0]
+    """The same story is validated with the entry's stage and without it, so
+    the one problem removing the stage adds is this test's subject whatever
+    else the schema comes to require of a story."""
+    def story_with(entry: dict) -> dict:
+        return {
+            "story": {"id": "story-x", "title": "t", "description": "d"},
+            "tasks": ["t"], "acceptance_criteria": ["a"],
+            "technical_plan": {"likely_file_changes": [entry]},
+            "scope": {"modify": ["src/"], "do_not_modify": ["rules/"]},
+            "verification_requirements": ["v"], "constraints": ["c"],
+            "mandate": conftest.MANDATE_VALUE,
+        }
+
+    staged = {"file": "src/app.py", "reason": "because", "stage": WRITING}
+    unstaged = {key: value for key, value in staged.items() if key != "stage"}
+    before = schema_validator.validate(story_with(staged), story_schema())
+    after = schema_validator.validate(story_with(unstaged), story_schema())
+    added = [problem for problem in after if problem not in before]
+    assert len(added) == 1, (before, after)
+    assert "stage" in added[0]
+    assert "likely_file_changes" in added[0]
 
 
 # --------------------------------------------------------------------------

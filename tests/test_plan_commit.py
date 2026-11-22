@@ -65,6 +65,7 @@ import conftest
 
 import harness_config
 import machine_load
+import plan_approval
 import plan_mandate
 import story_coordinator
 import worktrees
@@ -1153,9 +1154,10 @@ def test_the_developers_terminal_is_the_sessions_terminal(planning: Planning):
     assert planning.session()["tty"] == [True, True, True]
 
 
-def test_an_interrupt_still_commits_what_was_written_and_exits_130(
+def test_an_interrupt_still_commits_what_was_written_and_exits_as_interrupted(
         planning: Planning):
-    """An interrupted session commits what it wrote, and the script exits 130.
+    """An interrupted session commits what it wrote, and the script exits with
+    the status plan_approval declares for an interrupt.
 
     Both answers are in the terminal before the child is started, and nothing
     is written into it after the signal. What story-150 observed of this case,
@@ -1181,15 +1183,15 @@ def test_an_interrupt_still_commits_what_was_written_and_exits_130(
         to `drain`'s deadline over a script that was simply waiting.
       * The answers never decide the status. `l5-plan` ends with
         `sys.exit(status or committing)`, and an interrupt sets that status to
-        130 whatever the answers did. What they decide is whether there is a
+        the interrupted exit code whatever the answers did. What they decide is whether there is a
         commit to assert about and whether the process finishes at all: with
         nothing in the terminal this invocation blocks at the approval question
         and never ends, which is a hang rather than a failure.
       * The status this asserts was once the script's alone to get wrong, and
         story-150 found it doing so: an interrupt arriving after the session
         had ended left `main` uncaught and the process died *by* the signal,
-        which a shell also shows as 130 but which anything reading the return
-        code sees as -SIGINT. That is repaired in the script, and the case
+        which a shell shows as the same number as the interrupted exit code but
+        which anything reading the return code sees as -SIGINT. That is repaired in the script, and the case
         below this one drives the repaired point.
     """
     process, master = run_plan_on_a_pty(
@@ -1207,8 +1209,8 @@ def test_an_interrupt_still_commits_what_was_written_and_exits_130(
         # Longer than `drain`'s own deadline on purpose. The sleep is the
         # window the signal has to land in, and a window shorter than the
         # deadline lets a signal that never arrived look like a session that
-        # finished its work: the script exits 0 and the case reports `0 == 130`
-        # against a complete, untroubled log. Longer, a signal that does not
+        # finished its work: the script exits 0 and the case reports 0 against
+        # the interrupted exit code beside a complete, untroubled log. Longer, a signal that does not
         # arrive is drained to its deadline and reported as the hang it is.
         L5_STUB_SLEEP=600,
     )
@@ -1224,11 +1226,11 @@ def test_an_interrupt_still_commits_what_was_written_and_exits_130(
 
     status, output = drain(process, master)
 
-    assert status == 130, heard + output
+    assert status == plan_approval.INTERRUPTED_EXIT_CODE, heard + output
     assert planning.planned_paths() == [".harness/stories/story-900.yaml"]
 
 
-def test_an_interrupt_after_the_session_ends_exits_130_rather_than_dying_of_it(
+def test_an_interrupt_after_the_session_ends_exits_as_interrupted_rather_than_dying_of_it(
         planning: Planning):
     """The same end reached at a different moment, and the same status.
 
@@ -1238,8 +1240,9 @@ def test_an_interrupt_after_the_session_ends_exits_130_rather_than_dying_of_it(
     an interrupt arriving while `l5-plan` was committing, stamping, validating,
     publishing or waiting at one of its own questions left `main` through an
     uncaught `KeyboardInterrupt`, and the process died by the signal instead of
-    exiting. `Popen.wait` reports that as -SIGINT, not as 130. A shell shows
-    130 for both ends, which is why it stood so long.
+    exiting. `Popen.wait` reports that as -SIGINT, not as the interrupted exit
+    code. A shell shows the same number for both ends, which is why it stood so
+    long.
 
     The point is reached by what the script says rather than by waiting a
     chosen number of seconds: the stub writes and exits at once, nothing is
@@ -1257,7 +1260,7 @@ def test_an_interrupt_after_the_session_ends_exits_130_rather_than_dying_of_it(
 
     status, output = drain(process, master)
 
-    assert status == 130, heard + output
+    assert status == plan_approval.INTERRUPTED_EXIT_CODE, heard + output
     # The script exited rather than died, and said so: the line is what tells
     # a developer that what had already been committed and pushed stands and
     # that nothing below the interrupt was done.
@@ -1492,11 +1495,11 @@ def test_no_other_prompt_or_script_asks_an_agent_to_commit_the_artifact():
     }
     assert offenders == {}
     # Control: the same sweep over the same files with the pre-story planner
-    # instruction planted into one of them.
+    # instruction planted into one of the prompts it swept.
     planted = "5. Commit that file, and only that file, on the branch you are on."
     assert commit_instructions(planted) != []
-    assert commit_instructions(instructive_text(HARNESS_ROOT / "prompts" /
-                                                "story-implementer.md") + planted) != []
+    host = next(path for path in candidates if path.suffix == ".md")
+    assert commit_instructions(instructive_text(host) + planted) != []
 
 
 # --------------------------------------------------------------------------

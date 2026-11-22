@@ -132,7 +132,11 @@ BLAST_RADIUS = decided.BLAST_RADIUS
 CONFIDENCE = decided.CONFIDENCE
 LEVEL_FIELDS = (BLAST_RADIUS, CONFIDENCE)
 LEVELS = list(decided.LEVELS)
-LOW, MEDIUM, HIGH = LEVELS
+#: The lowest level, the highest and one strictly between, taken off the
+#: scale wherever it stands, so a scale that gains a level still runs.
+assert len(LEVELS) >= 3, (
+    f"the decision scale needs a level between its ends to order by: {LEVELS}")
+LOW, MEDIUM, HIGH = LEVELS[0], LEVELS[len(LEVELS) // 2], LEVELS[-1]
 
 #: The field a decision record names its finding under — the location of the
 #: repairable finding it was made for — and the decision's own text fields. The

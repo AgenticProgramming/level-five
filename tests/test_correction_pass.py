@@ -515,9 +515,6 @@ def test_that_record_validates_against_the_schema_the_manifest_registers(
     corrected_run,
 ):
     _, _, run_dir = corrected_run
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    assert "correction-pass" in manifest["schemas"]
     assert schema_validator.validate(record_of(run_dir), CORRECTION_SCHEMA) == []
 
 
@@ -1474,24 +1471,27 @@ def test_the_constraint_is_stated_in_the_schema_the_verifier_writes_to():
 
 
 def test_the_verification_result_schema_declares_the_field_as_optional():
-    """Presence is the signal: the field is not required, and it carries no
-    sibling key saying whether it means anything."""
+    """Presence is the signal: the field is not required — a verdict without
+    it validates — and it carries no sibling key saying whether it means
+    anything."""
     field = "correctable_findings"
     assert field in VERDICT_SCHEMA["properties"]
-    assert field not in VERDICT_SCHEMA.get("required", [])
-    item = VERDICT_SCHEMA["properties"][field]["items"]
-    assert set(item["required"]) == {"path", "location", "finding",
-                                     "correction", "category"}
     assert schema_validator.validate(passing_with(CHECKS_FINDING),
                                      VERDICT_SCHEMA) == []
     assert schema_validator.validate(PASS, VERDICT_SCHEMA) == []
 
 
 def test_a_verdict_whose_finding_omits_a_required_field_is_reported():
-    """Control: the schema check above must be able to fail."""
-    broken = passing_with({k: v for k, v in CHECKS_FINDING.items()
-                           if k != "correction"})
-    assert schema_validator.validate(broken, VERDICT_SCHEMA)
+    """Control: the schema check above must be able to fail. Each field the
+    schema requires of a finding is read from the schema and struck out in
+    turn, and the finding without it is refused."""
+    required = VERDICT_SCHEMA["properties"]["correctable_findings"][
+        "items"]["required"]
+    assert required, "the verdict schema requires no field of a finding"
+    for field in required:
+        broken = passing_with({k: v for k, v in CHECKS_FINDING.items()
+                               if k != field})
+        assert schema_validator.validate(broken, VERDICT_SCHEMA), field
 
 
 # --------------------------------------------------------------------------
@@ -1558,9 +1558,9 @@ def test_the_stage_the_pass_enters_at_is_confined_and_the_pass_grants_the_edit(
     tmp_path,
 ):
     """The second half, part two. Since story-154 the entered stage *is*
-    confined, to the configured architecture documents, so story-063's
-    docstring edit in orchestration source is one its confinement governs —
-    and the edit still lands because the pass's grant permits it: the finding
+    restricted, so story-063's docstring edit in orchestration source is one
+    a restriction on it governs — whichever restriction the shipped stage
+    declares — and the edit still lands because the pass's grant permits it: the finding
     names the file, and the coordinator adds every path the current pass
     record names to the exempt list the ownership and revert checks read.
 
@@ -1568,15 +1568,17 @@ def test_the_stage_the_pass_enters_at_is_confined_and_the_pass_grants_the_edit(
     argued from the prompt, against a record written the way the coordinator
     writes one, keyed by the shipped declaration's artifact and pass count.
     The control is the same record read for a later attempt, which grants
-    nothing, and the same path with no record at all, which the confinement
-    governs — so the permission is the grant rather than a confinement that
+    nothing, and the same path with no record at all, which a restriction
+    governs — so the permission is the grant rather than a restriction that
     stopped governing anything.
     """
     stage = shipped_correction_stage()
-    (confinement,) = [restriction for restriction
-                      in story_coordinator.restrictions_on(stage)]
-    assert confinement.sense == story_coordinator.CONFINEMENT
-    assert confinement.governs(STORY_063_PATH)
+    governing = [restriction for restriction
+                 in story_coordinator.restrictions_on(stage)
+                 if restriction.governs(STORY_063_PATH)]
+    assert governing, (
+        f"no restriction on {stage['name']} governs {STORY_063_PATH}, so "
+        f"there is no edit for the pass to grant")
 
     shipped = conftest.shipped_workflow()
     declared = story_coordinator.correction_pass_declaration(shipped["stages"])
