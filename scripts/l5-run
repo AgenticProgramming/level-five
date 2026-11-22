@@ -171,10 +171,25 @@ whether that session is open or ended, naming its draft where one is kept,
 and giving the l5-plan --resume command that goes back to it. Every other
 story with no such plan runs exactly as it did before.
 
+An offered plan planned from typed request text, carrying no brief key,
+files a brief for itself on y, once it has passed every plan-time check and
+before it is committed, as planning does.
+
+A story planned from typed text whose own brief could not reach the tracker
+when its plan was approved is linked once a run this command drove ends
+completed: the same brief is composed from the committed plan, filed or found
+already filed and sent, its key recorded on the artifact in the tree the run
+worked in and committed alone under a subject of its own, the story branch
+pushed, and the plan published onto the item as ready to merge — or, where that
+push did not land, nothing published, no status sent, and that said. Nothing
+is written into the run directory and the exit status the run returned is
+unchanged. Nothing is attempted before a resume, at an escalation or at a pause.
+
 All of that lives in orchestration: this script parses its arguments, hands a
 brief key to story_lookup and a bare invocation to story_picker, and then makes
 one call into the run-time approval, passing --base through, before the run,
-which it hands the terminal question a usage limit asks.
+which it hands the terminal question a usage limit asks, and one call into
+the completion attempt after a run that returned completed.
 """
 import sys
 from pathlib import Path
@@ -185,6 +200,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 import brief_key  # noqa: E402
 import harness_config  # noqa: E402
 import keep_awake  # noqa: E402
+import own_brief  # noqa: E402
 import plan_approval  # noqa: E402
 import plan_run_offer  # noqa: E402
 import story_coordinator  # noqa: E402
@@ -263,7 +279,7 @@ def main() -> int:
     if not approval.go_on:
         return approval.status
     with keep_awake.held_awake(PROCESS):
-        return story_coordinator.run_story(
+        status = story_coordinator.run_story(
             story_id,
             HARNESS_ROOT,
             target_root,
@@ -271,6 +287,14 @@ def main() -> int:
             base=options["--base"],
             question=usage_limit_question.TerminalQuestion(sys.stdin, sys.stdout),
         )
+        # Outside run_story, after the run it drove has ended: where that run's
+        # recorded status is completed and the story was planned from typed text
+        # whose own brief could not reach the tracker at approval, the brief is
+        # filed or found and its key recorded now. It changes nothing about the
+        # status the run returned.
+        if status == 0:
+            own_brief.complete(story_id, HARNESS_ROOT, target_root)
+    return status
 
 
 if __name__ == "__main__":

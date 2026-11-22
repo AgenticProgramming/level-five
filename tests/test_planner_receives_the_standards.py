@@ -199,6 +199,8 @@ from conftest import (
 
 import test_the_assist_agent_files_a_brief as filing
 
+import brief_filing
+import brief_key
 import context_assembler
 import filed_query
 import harness_config
@@ -272,6 +274,29 @@ STANDARDS = {
     ),
 }
 
+#: A kind coined here, which no list the harness ships declares, and the list
+#: a target below names for itself: the harness's own kinds and this one. A
+#: prompt shown this kind was shown the target's list rather than the
+#: harness's. Where the target keeps it is a path of this module's own.
+A_KIND_ONLY_THE_TARGET_FILES = {
+    schema_validator.ENTRY_NAME: "zzz-a-kind-only-this-target-files",
+    schema_validator.ENTRY_DEFINITION: (
+        "work this fixture target sorts its briefs by, which no list the "
+        "harness ships declares."),
+    schema_validator.ENTRY_DEFECT: False,
+}
+KINDS_REL = ".harness/zzz-the-kinds-this-target-files-under.json"
+
+
+def kinds_text() -> str:
+    shipped = json.loads(schema_validator.vocabulary_file(
+        schema_validator.BRIEF_CATEGORIES_VOCABULARY, REPO_ROOT)
+        .read_text(encoding="utf-8"))
+    entries = schema_validator.VOCABULARY_ENTRIES
+    return json.dumps({**shipped, entries: [
+        *shipped[entries], A_KIND_ONLY_THE_TARGET_FILES]}, indent=2) + "\n"
+
+
 #: The instruction the process list used to carry, and no longer does.
 STANDARDS_DIRECTORY_INSTRUCTION = ".harness/standards/"
 
@@ -331,10 +356,13 @@ def missing_standards(rendered: str, standards: dict[str, str]) -> set[str]:
 
 
 def build_target(root: Path, standards: dict[str, str] | None,
-                 source_dirs: tuple[str, ...] = ()) -> Path:
+                 source_dirs: tuple[str, ...] = (), *,
+                 kinds: str | None = None) -> Path:
     """A target repository l5-plan can plan in, declaring the given standards
-    or — with None — no standards directory at all, and declaring the given
-    source directories or — left empty — no `source_dirs` key at all.
+    or — with None — no standards directory at all, declaring the given
+    source directories or — left empty — no `source_dirs` key at all, and
+    naming `kinds` as its own list of the kinds a brief is filed under or —
+    with None — naming none.
 
     A repository, because since story-117 planning happens in a worktree cut
     from the base. tests_dir is what the create restriction resolves to, so
@@ -344,6 +372,9 @@ def build_target(root: Path, standards: dict[str, str] | None,
     config = f"workflow: {PLANNED_WORKFLOW}\ntests_dir: tests/\n"
     if source_dirs:
         config += "source_dirs:\n" + "".join(f"  - {d}\n" for d in source_dirs)
+    if kinds is not None:
+        (root / KINDS_REL).write_text(kinds, encoding="utf-8")
+        config += f"{harness_config.BRIEF_CATEGORIES_FILE_KEY}: {KINDS_REL}\n"
     (root / ".harness" / "config.yaml").write_text(config, encoding="utf-8")
     if standards is not None:
         directory = root / ".harness" / "standards"
@@ -443,6 +474,86 @@ def test_the_verbatim_check_reports_a_render_with_the_placeholder_removed(
     assert stripped != planner_template()
     rendered = context_assembler.render(stripped, context)
     assert missing_standards(rendered, STANDARDS) == set(STANDARDS)
+
+
+# --------------------------------------------------------------------------
+# The planner is shown the brief shape and the target's own kinds
+# --------------------------------------------------------------------------
+
+
+def schema_context_for(root: Path) -> dict:
+    """The schema context l5-plan builds for `root`: the harness's schemas and
+    the kinds read from the list the target's configuration names."""
+    return context_assembler.schema_context(
+        REPO_ROOT, harness_config.brief_categories_file(
+            root, harness_config.load_config(root), REPO_ROOT))
+
+
+def _is_a_schema_titled(text: str | None, title: str) -> bool:
+    try:
+        document = json.loads(text or "")
+    except ValueError:
+        return False
+    return isinstance(document, dict) and document.get("title") == title
+
+
+def the_brief_shape_in(context: dict) -> tuple[str, str]:
+    """The placeholder a schema context carries the brief shape under, and the
+    shape's text: the one entry whose document is the schema brief filing
+    holds a brief to, found by that schema's own title, so neither is typed
+    here."""
+    title = schema_validator.load_schema(brief_filing.BRIEF_SCHEMA, REPO_ROOT)["title"]
+    found = [(key, text) for key, text in context.items()
+             if _is_a_schema_titled(text, title)]
+    assert len(found) == 1, sorted(context)
+    return found[0]
+
+
+def test_the_planner_l5_plan_renders_carries_the_brief_shape_and_the_targets_kinds(
+    plan_capture, tmp_path
+):
+    """A session given request text writes the story's own_brief block by the
+    shape a brief must satisfy and the kinds this target files briefs under,
+    so the prompt l5-plan hands the planner carries both exactly as the
+    schema context supplies them — the target naming its own list, the kind
+    only that list declares is among those it is shown."""
+    root = build_target(tmp_path / "t", STANDARDS, kinds=kinds_text())
+    context = schema_context_for(root)
+    _, shape = the_brief_shape_in(context)
+    kinds = context[context_assembler.BRIEF_CATEGORIES_KEY]
+
+    prompt = captured_prompt(plan_capture, root)
+
+    assert shape in prompt
+    assert kinds in prompt
+    assert A_KIND_ONLY_THE_TARGET_FILES[schema_validator.ENTRY_DEFINITION] in kinds
+
+
+def test_the_brief_shape_and_the_kinds_reach_the_planner_only_through_their_placeholders(
+    tmp_path
+):
+    """Control for the test above: the same context rendered into a copy of
+    the template with either placeholder removed carries none of what that
+    placeholder brings, so the prompt carrying it is the placeholder having
+    carried it, rather than the template's prose or another placeholder."""
+    root = build_target(tmp_path / "t", STANDARDS, kinds=kinds_text())
+    context = schema_context_for(root)
+    context.update(context_assembler.workflow_context(
+        conftest.build_workflow(conftest.workflow_stage()),
+        harness_config.load_rules(REPO_ROOT)))
+    context.update(context_assembler.standards_context(
+        root, harness_config.load_config(root)))
+    shape_key, shape = the_brief_shape_in(context)
+    kinds_key = context_assembler.BRIEF_CATEGORIES_KEY
+    carried = {shape_key: shape, kinds_key: context[kinds_key]}
+
+    intact = context_assembler.render(planner_template(), context)
+    assert all(text in intact for text in carried.values())
+
+    for key, text in carried.items():
+        stripped = planner_template().replace("{{" + key + "}}", "")
+        assert stripped != planner_template(), key
+        assert text not in context_assembler.render(stripped, context), key
 
 
 # --------------------------------------------------------------------------
@@ -2733,6 +2844,10 @@ def test_the_session_receives_the_schemas_statement_whole(
 #: coordinator spells it once rather than written here.
 GAPS_LEFT = story_coordinator.GAPS_LEFT
 
+#: The block a plan classifies its own brief in, read from where the module
+#: spelling the brief key spells it once rather than written here.
+OWN_BRIEF = brief_key.OWN_BRIEF_FIELD
+
 #: The role layer's bound as this story words it.
 ROLE_BOUND_STATES = {
     "a story is bounded by the mechanism it changes": (
@@ -2834,6 +2949,8 @@ REFUSALS_THE_STEP_NAMES = {
         "the gap rule", f"{GAPS_LEFT} entry carrying no reason"),
     "blocked_work_problems": (
         "the blocked-path rule", "at or beneath a path blocked for every stage"),
+    "block_problems": (
+        "the own-brief rule", f"{OWN_BRIEF} block whose brief would be refused"),
 }
 
 #: The classes this story added to that list, and the ones it named there for

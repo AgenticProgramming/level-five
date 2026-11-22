@@ -941,8 +941,10 @@ def test_the_sweep_takes_no_parameter_a_caller_could_refuse_through():
     """Its whole signature, so a parameter added later that a call site could
     set to make a sweep refuse is reported rather than absorbed."""
     parameters = inspect.signature(outbox_sweep.sweep).parameters
+    # `key` narrows the sweep to one entry and is not a way to refuse: the
+    # sweep returns a Summary on every path whatever it is given.
     assert list(parameters) == [
-        "target_root", "config", "harness_root", "run_dir"]
+        "target_root", "config", "harness_root", "run_dir", "key"]
 
 
 def sweep_calls_in(source: str) -> list[ast.AST]:

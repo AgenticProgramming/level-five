@@ -22,8 +22,13 @@ hands to `claude --append-system-prompt` (captured by putting a fake
 Three properties need a control rather than an assertion:
 
 - the required-field coverage of the rendered planner prompt must come from
-  the injection. The control renders a copy of the template with
-  `{{story_schema}}` removed and asserts the same coverage check fails.
+  the injection. The control renders a copy of the template with both the
+  story schema's and the brief schema's placeholders removed, each found from
+  the schema context by its schema's title, and asserts every required name
+  is missing. It renders it again with the story schema's placeholder alone
+  removed and asserts the required names still found are exactly those the
+  brief schema quotes, read off that schema, and that they are a proper
+  subset of the required names.
 - the stage, restriction and blocked-path coverage needs the same control,
   with the three workflow placeholders removed.
 - the "no normative prose in planner.md" check must be able to fail. The
@@ -42,8 +47,10 @@ import pytest
 from conftest import story_diff
 import conftest
 
+import brief_filing
 import context_assembler
 import harness_config
+import schema_validator
 import story_coordinator
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -271,13 +278,61 @@ def test_every_required_property_name_reaches_the_rendered_prompt():
     assert missing_required_names(rendered_planner_prompt()) == set()
 
 
+def _is_a_schema_titled(text: str, title: str) -> bool:
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(document, dict) and document.get("title") == title
+
+
+def context_key_of(context: dict, schema: dict) -> str:
+    """The key a schema context injects `schema` under: the one entry whose
+    document carries that schema's title, found rather than typed, so neither
+    the key nor the placeholder built from it is spelled here."""
+    found = [key for key, text in context.items()
+             if _is_a_schema_titled(text, schema["title"])]
+    assert len(found) == 1, sorted(context)
+    return found[0]
+
+
+def placeholder_of(key: str) -> str:
+    return "{{" + key + "}}"
+
+
 def test_the_coverage_comes_from_the_injection_and_not_from_leftover_prose():
-    """Negative control: strip the placeholder and the coverage collapses."""
-    stripped = planner_template().replace("{{story_schema}}", "")
-    rendered = context_assembler.render(
-        stripped, context_assembler.schema_context(REPO_ROOT)
-    )
-    assert missing_required_names(rendered) == required_property_names(story_schema())
+    """Negative control: strip the placeholder and the coverage collapses.
+
+    Since story-261 the template also injects the story-brief schema, for the
+    own_brief block a session given request text writes, and that file quotes
+    a few of the same property names. So the collapse is asserted twice. With
+    both schema placeholders stripped, every required name goes missing, so no
+    coverage comes from the template's own prose. With the story schema alone
+    stripped, the names still found are exactly the ones the brief schema
+    quotes, read off that schema rather than listed, and they are a proper
+    subset of the required names, so the story schema's own collapse is real.
+    Both placeholders are found from the schema context by the schemas' own
+    titles, so this control spells neither.
+    """
+    required = required_property_names(story_schema())
+    context = context_assembler.schema_context(REPO_ROOT)
+    story_placeholder = placeholder_of(context_key_of(context, story_schema()))
+    brief_schema_key = context_key_of(context, schema_validator.load_schema(
+        brief_filing.BRIEF_SCHEMA, REPO_ROOT))
+    brief_placeholder = placeholder_of(brief_schema_key)
+    for placeholder in (story_placeholder, brief_placeholder):
+        assert placeholder in planner_template(), placeholder
+    neither = (planner_template().replace(story_placeholder, "")
+               .replace(brief_placeholder, ""))
+    assert missing_required_names(context_assembler.render(neither, context)) \
+        == required
+    quoted_by_the_brief_schema = {
+        name for name in required if f'"{name}"' in context[brief_schema_key]
+    }
+    assert quoted_by_the_brief_schema < required
+    stripped = planner_template().replace(story_placeholder, "")
+    rendered = context_assembler.render(stripped, context)
+    assert missing_required_names(rendered) == required - quoted_by_the_brief_schema
 
 
 # --------------------------------------------------------------------------

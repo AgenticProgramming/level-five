@@ -1,10 +1,12 @@
-"""What a brief is filed under, defined once because there are two producers.
+"""What a brief is filed under, defined once because there are several producers.
 
 The Inspector reads a scope of a target's code deliberately and files what it
-finds; an assist session files a brief a developer asked for. Both file the
-same artifact, and both must file it under the same name — so this module holds
-the kind, the bare-path rule, the identity and the payload, and neither
-producer derives any of them for itself.
+finds; an assist session files a brief a developer asked for; a planning
+session files a brief for each gap its plan leaves; and the harness files a
+brief for a story planned from typed request text, composed from the plan
+itself. All of them file the same artifact, and all must file it under the
+same name — so this module holds the kind, the bare-path rule, the identity
+and the payload, and no producer derives any of them for itself.
 
 **That is the whole reason this module exists.** An identity derived twice is
 two derivations that agree today, and the first time they stop agreeing the

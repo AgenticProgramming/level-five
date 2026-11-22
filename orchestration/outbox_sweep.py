@@ -166,7 +166,8 @@ def reclaim_bound(transport) -> float:
 
 def drain(queue: Path, transport, harness_root: Path | None = None,
           *, limit: int | None = None,
-          reclaim_after: float | None = None) -> outbox.Summary:
+          reclaim_after: float | None = None,
+          key: str | None = None) -> outbox.Summary:
     """The one call into the queue's drain that this repository makes.
 
     Both entry points go through here — `sweep` below with whatever the total
@@ -177,11 +178,15 @@ def drain(queue: Path, transport, harness_root: Path | None = None,
     apply. The one thing it derives is the reclaim bound, from the transport
     it was handed, so the explicit drain and both coordinator sweeps agree on
     how long a claim may stand before it is held by nobody.
+
+    `key` asks the drain about one entry alone and is passed through
+    unchanged: the queue reads that entry and no other, which is how a story's
+    own brief is offered to the tracker at the moment it is filed.
     """
     if reclaim_after is None:
         reclaim_after = reclaim_bound(transport)
     return outbox.sync(queue, transport, harness_root=harness_root,
-                       limit=limit, reclaim_after=reclaim_after)
+                       limit=limit, reclaim_after=reclaim_after, key=key)
 
 
 def counts(summary: outbox.Summary) -> str:
@@ -228,7 +233,8 @@ def render(summary: outbox.Summary) -> str:
 # with a network that may be down; a sweep that could say no would make an
 # undrainable queue the thing that blocks the run that was going to drain it.
 def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
-          *, run_dir: Path | None = None) -> outbox.Summary:
+          *, run_dir: Path | None = None,
+          key: str | None = None) -> outbox.Summary:
     """Drain the queue opportunistically, and tell no caller to stop.
 
     Every way this can go wrong comes back as a note on the returned summary:
@@ -246,6 +252,11 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
     The sweep given no run directory does neither. Nothing about the count, the
     announcement or the result is read by either coordinator call site: no
     branch, no early return, no status.
+
+    `key` narrows the sweep to the one entry filed under it, leaving every
+    other entry unread and unattempted; it is how filing a story's own brief
+    sends that brief at once. A one-key sweep announces nothing, because the
+    announcement counts what a whole sweep would attempt.
     """
     try:
         queue = outbox.queue_dir(target_root)
@@ -265,13 +276,14 @@ def sweep(target_root: Path, config: dict, harness_root: Path | None = None,
         # completion sweep, which is given no run directory, announces nothing
         # whatever the queue holds — its silence is an existing decision with
         # reasons of its own and this does not reopen it.
-        if run_dir is not None:
+        if run_dir is not None and key is None:
             _announce(run_dir, queue, transport, limit, harness_root)
         summary = drain(
             queue,
             transport,
             harness_root=harness_root,
             limit=limit,
+            key=key,
         )
         # A run holds the configuration it loaded before anything happened, so
         # a story whose own work moves the sync command spends the rest of its

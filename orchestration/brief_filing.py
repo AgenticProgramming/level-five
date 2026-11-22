@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Filing one brief a developer asked for, and the entry point that invokes it.
 
-The harness has had two things a brief can be written by and one thing that
-files them. The Inspector reads a scope of code deliberately and enqueues what
-survives; an assist session, which the developer talks to, could write a brief
-and then had nowhere to put it, so the brief existed as text in a terminal and
-reached nothing. This is the other half of that: the deterministic filing of
-one brief, so that an assist session's brief and an inspection's are the same
-artifact filed the same way.
+Briefs are written by several things and filed by few. The Inspector reads a
+scope of code deliberately and enqueues what survives, through the inspection
+module's own filing; everything else files through here. An assist session,
+which the developer talks to, writes a brief and files it with this entry
+point, and so does a planning session filing a gap its plan leaves; and when a
+plan planned from typed request text is approved, the harness composes a brief
+for the story itself from the plan and files it through `file_brief` here,
+after which `own_brief` offers that one entry to the tracker at once — the
+sending lives there rather than here, so this module still reaches no
+transport of its own. This is the deterministic filing of one brief, so that
+each of those briefs and an inspection's are the same artifact filed the same
+way.
 
 **It is the outbox rather than a directory of files, and that is the design.**
 A second producer path writing files would have to rebuild everything the queue
@@ -160,6 +165,11 @@ class Outcome:
     #: it was before.
     unaccounted: tuple[str, ...] = ()
     refiled_over_failure: bool = False
+    #: The key whose entry decided an already-filed-by-this-harness or an
+    #: already-queued outcome — the brief's own or one of its other keys — so
+    #: a caller that goes on to send or read that entry names the one this
+    #: harness holds. Empty on every other outcome.
+    held_under: str = ""
 
     @property
     def filed(self) -> bool:
@@ -199,18 +209,18 @@ def read_brief(path: Path):
 local_state = outbox.local_state
 
 
-def file_brief(brief: dict, config: dict, target_root: Path,
-               harness_root: Path | None = None) -> Outcome:
-    """File one brief, or say which check decided not to.
+def brief_refusal(brief: dict, config: dict, target_root: Path,
+                  harness_root: Path | None = None) -> Outcome | None:
+    """The checks a brief is held to before dedupe, or None where it passes.
 
-    The order is the order the checks cost something in. The schema and the
-    workflow are decided from the brief alone and cost nothing; the identity is
-    derived once and is what both dedupe sources are asked about; the tracker
-    is asked, then the local queue; and the enqueue is made once, for a brief
-    that survived all of them.
-
-    Raises on nothing. Every failure comes back as an outcome carrying its
-    reason, so a failure to file is a status rather than a traceback.
+    Its shape, held to the target's list of kinds; a kind the list records as
+    replaced; and a workflow the harness defines. Each is decided from the
+    brief alone and costs nothing, which is why they come first in
+    `file_brief`, and they are exposed here so the plan-time check of a
+    story's own brief holds it to exactly these rules rather than to a second
+    statement of them. Raises on nothing: a refusal is an outcome naming the
+    field that failed, and a shape or list that cannot be loaded is reported as
+    that rather than as the brief being malformed.
     """
     # The brief's kind is held to the target's own list where it names one,
     # and to the harness's where it names none. A shape that cannot be loaded,
@@ -267,6 +277,29 @@ def file_brief(brief: dict, config: dict, target_root: Path,
             f"the brief names the workflow '{brief.get('workflow')}', which "
             f"the harness does not define; it defines: {listed}",
         )
+    return None
+
+
+def file_brief(brief: dict, config: dict, target_root: Path,
+               harness_root: Path | None = None) -> Outcome:
+    """File one brief, or say which check decided not to.
+
+    The order is the order the checks cost something in. The schema and the
+    workflow are decided from the brief alone and cost nothing — they are
+    `brief_refusal`'s; the identity is derived once and is what both dedupe
+    sources are asked about; the tracker is asked, then the local queue; and
+    the enqueue is made once, for a brief that survived all of them.
+
+    Raises on nothing. Every failure comes back as an outcome carrying its
+    reason, so a failure to file is a status rather than a traceback.
+    """
+    refused = brief_refusal(brief, config, target_root, harness_root)
+    if refused is not None:
+        return refused
+    kinds = story_brief.kind_list(
+        harness_root,
+        harness_config.brief_categories_file(
+            target_root, config, harness_root))
 
     # The identity is `story_brief`'s and the key is the outbox's: this path
     # hashes nothing and derives no digest of its own, which is what makes a
@@ -301,13 +334,16 @@ def file_brief(brief: dict, config: dict, target_root: Path,
         # that is really pending, so this refuses and names the shape's file.
         return Outcome(QUEUE_UNJUDGED, outbox.entry_shape_problem(harness_root),
                        **asked)
+    every = (key, *aliases)
     if outbox.LANDED in states:
         return Outcome(ALREADY_FILED_LOCALLY,
-                       outbox.ALREADY_FILED_LOCALLY_WORDING, **asked)
+                       outbox.ALREADY_FILED_LOCALLY_WORDING,
+                       held_under=every[states.index(outbox.LANDED)], **asked)
     if outbox.PENDING in states:
         return Outcome(ALREADY_QUEUED,
                        "the local queue holds it pending, so it is written "
-                       "down here and no tracker has seen it yet", **asked)
+                       "down here and no tracker has seen it yet",
+                       held_under=every[states.index(outbox.PENDING)], **asked)
     # A key the queue holds *failed* reaches here deliberately and is filed: a
     # failed entry is terminal, no later sync will file it, and suppressing on
     # it would lose the brief permanently with no signal. It is replaced at the
