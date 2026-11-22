@@ -70,6 +70,11 @@ from test_a_planned_story_is_published_onto_its_item import (
     plan_session,
     questions_asked,
     recording,
+    # The reading of the reserved id, which since story-269 reads it off a
+    # line naming the story by its brief first; imported here by name, so
+    # `tests/test_a_one_word_request_plans_the_brief_it_names.py` imports it
+    # from this module as it always has.
+    reserved_in,
 )
 from test_filed_query import (
     REPO_ROOT,
@@ -134,10 +139,6 @@ def noted(session, side: Path) -> list[dict]:
             "cwd": Path((side / f"{path.name}.cwd").read_text(encoding="utf-8").strip()),
         })
     return found
-
-
-def reserved_in(output: str) -> str:
-    return output.split("l5-plan: reserved ")[1].split()[0]
 
 
 def planning_worktree_of(session, story_id: str) -> Path:

@@ -1,0 +1,230 @@
+story:
+  id: story-269
+  title: Every line about a planning session's claim names the story by its brief first, with its number in parentheses
+  description: |
+    Most of what the harness prints names a story by the brief it came from,
+    with the story number in parentheses, such as "#510 (story-265)", because
+    that is how a developer tracks the work. The lines l5-plan prints about a
+    planning session's claim on a story number are the exception: the line
+    saying the number was reserved, the line saying the claim was given back
+    or could not be, and the lines saying a plan was written under a different
+    number from the one reserved and that number was claimed in its place.
+    When #510's session ended without a plan, l5-plan printed "released the
+    claim on story-265 ...", and the developer had to work out which brief
+    that was.
+
+    This story makes those lines name the story the way every other line
+    does, through the one naming the harness already has. It covers the
+    reservation, the release and a release that fails, and every line on the
+    path where a plan carries another number: the claim, the record of it,
+    the release of the reserved number, a claim that cannot be made, the
+    refusal that follows, and the line saying which branch the plan is
+    committed on. It extends the existing check that every line names a story
+    by its brief first so that it drives each of those paths with a brief,
+    and goes red if any of these lines names a story by its number alone.
+
+    It leaves alone the places where the number is the internal name or is
+    what the developer types: branches, folders and file paths, commit
+    subjects, the --story argument of a printed l5-run command, and the advice
+    telling the developer which number to give a plan whose own number could
+    not be claimed. A session planned from request text, which has no brief,
+    still names every story by its number alone, and its lines read exactly
+    as they do today.
+
+    This story was planned from the brief filed under 519. The brief's title
+    covers the lines that give back or move the claim; the developer approved
+    including the reservation line too, because l5-plan's own description
+    already says every line it prints names a story brief first, the move to
+    planning printed just after the reservation already does, and including
+    it lets the check read a session from its first line rather than from its
+    approval screen. The story reverses the choice story-248 recorded in the
+    architecture document, that lines about reserving, claiming and releasing
+    a number keep the number alone, which is the reversal the brief asks for.
+
+    How it works today. give_back in orchestration/plan_approval.py
+    (:914-937) prints "released the claim on {story_id}" and "could not
+    release the claim on {story_id}" from the bare id and takes no brief to
+    name it by. hold_carried_id (:940-1015) prints that the plan carries the
+    carried id and not the reserved one, that the carried id was claimed or
+    could not be (its start commit unknown, or the claim refused), the
+    no-remote form, and that the planning record names it, and it gives back
+    the reserved claim (or the carried one, when the record cannot be
+    written) through give_back. Every id there is bare, although it is handed
+    the session's brief key and label to write into the planning record.
+    scripts/l5-plan prints the reservation by the bare id (:430-439, the
+    remote and the local form), releases the claim through release_claim
+    (:651-670) when no worktree could be created (:452) and when the session
+    wrote nothing (:1077), and on the carried-id path prints the refusal when
+    the carried id cannot be held (:1150-1182) and the line saying which
+    branch the plan goes on (:1338-1346), all by bare ids. Everything else it
+    prints about a story already goes through brief_key.story_name
+    (orchestration/brief_key.py:151), the approval acts through the names the
+    approval screen shows (plan_approval.names_of, :475), which report()
+    builds at :1109 before it calls hold_carried_id.
+    tests/test_every_line_names_a_story_by_its_brief_first.py reads an
+    approved session from its approval screen on (from_the_screen_on, :265;
+    its docstring at :25-26), so it reaches none of these lines and nothing
+    goes red on them.
+
+    What changes. give_back and hold_carried_id print every story they name
+    through the one composition: the plan's story as the approval screen
+    names it, the reserved story by the brief the session was planned from,
+    and the number alone where there is no brief. l5-plan names the
+    reservation brief first, hands release_claim the session's brief, hands
+    hold_carried_id the names the screen shows, and names both stories on the
+    refusal and on the branching line. The advice naming the number a plan
+    must be given (:1177-1181) keeps the number, as l5-run's advice for the
+    same case does (plan_approval.py:1416-1421, RENAME_ADVICE). The naming
+    test drives, each with a brief, a session that writes no plan; a session
+    whose plan carries another number, approved, including one whose plan
+    carries a brief key of its own; the claim refused because another
+    planning session holds the number; the no-remote form; a worktree that
+    cannot be created; a release that fails; a claim that cannot be recorded;
+    and a worktree git cannot say the commit of. It reads the approved
+    session from its first line and adds give_back and hold_carried_id to its
+    one-composition check. reserved_in in
+    tests/test_a_brief_moves_to_planning_when_planning_starts.py, the inline
+    reading at tests/test_a_planned_story_is_published_onto_its_item.py:1645
+    and the naming module's search for the approval screen (:320) read the
+    reserved number, or find the screen, some other way, because the
+    reservation line now carries the story's name first. The architecture
+    document's list of lines that go through the composition gains these, and
+    its sentence keeping the number on reserving, claiming and releasing
+    lines is replaced.
+
+    What the change would break, from the planning trace. A second
+    implementation is the risk to avoid in the code: give_back,
+    hold_carried_id and l5-plan take each name from brief_key.story_name, the
+    plan's through the names the approval screen shows, and compose none of
+    their own. In the machinery that validates the system, the extended
+    module keeps its own hand-worked named and its one reading,
+    lines_naming_the_number, and drives sessions through the planning
+    fixtures other modules already own (plan_from_the_brief,
+    a_planning_target, plan_on_a_terminal, next_reserved_id,
+    leave_unapproved, a_planning_tree_reserved_on_a_remote, make_planning)
+    rather than through a second planning harness; orchestration/ and the
+    planning fixtures under tests/ were searched. Other paths doing the same
+    job: l5-run's run-time approval approves a plan planning left behind but
+    claims and releases nothing, so it has no claim line to change; its
+    refusal of a plan whose number its worktree does not hold gives the same
+    rename advice the planning refusal gives, naming the number as what the
+    developer types, and the two stay in step because neither changes;
+    move_to_planning already names the reserved story brief first, and the
+    reservation line beside it now matches; story_ids.release is reached only
+    through give_back. orchestration/, scripts/ (l5-plan, l5-run, l5-status),
+    the coordinator and run_status were looked in. The validation as it
+    stands cannot fail on these lines: the module reads an approved session
+    from its approval screen on, so it reaches neither the ending with no
+    plan nor the carried-number path. The extension drives each path with a
+    brief, asserts beside every absence that the claim line is printed
+    carrying the name, and adds give_back and hold_carried_id to the
+    one-composition check, so a line naming the number alone, a line no
+    longer printed and a site composing its own name each go red. The written
+    statements the change makes untrue are the architecture document's
+    sentence that lines whose subject is the number itself (reserving,
+    claiming and releasing) keep naming the number, with the list of lines
+    before it (.harness/docs/ARCHITECTURE.md:2409), and the test module's
+    docstring saying a session is read from its approval screen on because
+    what comes before is the reservation of the number itself. l5-plan's
+    docstring (:84-85), which says every line it prints names a story brief
+    first, becomes true where today it is not, and brief_key.py's docstring
+    becomes truer. story-248's artifact states the same exemption and is that
+    story's record, which no stage may change. The source directories,
+    tests/, the architecture document, README.md, plugin/ and
+    .harness/stories/ were looked in. Whether it is still right the second
+    time through, and what it does when a value it depends on is absent or
+    unreadable, found nothing: a plan rejected or approved later is named the
+    same way each time, because the name is composed at each line from the
+    session's brief and stored nowhere, and a second session whose plan
+    carries a number the first already holds meets the refusal path the
+    extension drives; no brief, a brief with no label and a plan that does
+    not parse each fall back to the key or the number alone, as the one
+    composition already does.
+  workflow: story-workflow
+
+tasks:
+  - In orchestration/plan_approval.py, have give_back name the story whose claim it releases, on the line saying it was released and the line saying it could not be, through the one composition; a caller that knows the story's brief, or the name the approval screen shows for it, hands it over, and a caller that knows neither gets the number alone.
+  - Have hold_carried_id name both stories on every line it prints (the claim, a claim that cannot be made, the no-remote form, the record, and each release it makes through give_back together with the reason it gives), the plan's story as the approval screen names it and the reserved story by the brief the session was planned from.
+  - In scripts/l5-plan, name the story brief first on the reservation line in its remote and its local form, hand the session's brief to the release made when the session wrote nothing and when no worktree could be created, hand hold_carried_id the names the approval screen shows, and name both stories brief first on the refusal printed when the plan's number cannot be held and on the line saying the branch is named for the plan's number, leaving the advice naming the number the plan must be given as it is.
+  - Extend tests/test_every_line_names_a_story_by_its_brief_first.py to read the approved session from its first line, drive each path the description lists with a brief and read every line it prints, add give_back and hold_carried_id to the one-composition check, find the approval screen some way other than as the first line naming the story, and rewrite the docstring to match.
+  - Adapt reserved_in in tests/test_a_brief_moves_to_planning_when_planning_starts.py, and the reading of the reserved number in tests/test_a_planned_story_is_published_onto_its_item.py, so each still reads the reserved number once the reservation line names the brief first, keeping every assertion they make about it and keeping reserved_in callable as its importer calls it.
+  - Record in .harness/docs/ARCHITECTURE.md that these lines name the story brief first, in the list under "One composition names a story", in the carried-number paragraph and in plan_approval.py's entry, and replace the sentence that reserving, claiming and releasing keep the number with what still keeps it.
+
+acceptance_criteria:
+  - A session planned from a brief that ends without writing a plan names the story by its brief first, with its number in parentheses, on every line that carries the number, the reservation and the release of the claim included, except where the number sits inside a branch, a path or the option a printed l5-run command names a story by; and the line saying the claim was given back is printed.
+  - A session planned from a brief whose plan carries a number other than the reserved one names both stories that way on every line it prints, with the same exceptions and the subjects of the commits on the plan's branch; the lines reporting the claim on the plan's number, the record of it, the release of the reserved claim with its reason, and the branch the plan is committed on are among them.
+  - On those lines each story is named as the rest of the session names it, the plan's story as the approval screen shows it (by a brief key of the plan's own where it carries one) and the reserved story by the brief the session was planned from.
+  - Where the plan's number cannot be claimed because another planning session holds it, every line the session prints names both stories that way, except the advice naming the number the plan must be given and the command that then offers it, where the number is what the developer types; the line saying the claim could not be made, the refusal's lines and the line saying the reserved claim is kept are among them.
+  - In a session planned from a brief, the story is named that way on the line saying a release could not be made, on the release made when no worktree could be created, on the release of a claim on the plan's number that could not be recorded, on the line saying the plan's number could not be claimed because git could not say which commit the worktree stands at, and on the line printed with no remote saying the plan carries another number and nothing was claimed.
+  - give_back and hold_carried_id compose no name of their own; every name they print is the harness's one composition's, so replacing that composition changes each of their lines.
+  - A session planned from request text names every story on these lines by its number alone, and each line reads exactly as it does today.
+  - The architecture document says these lines name the story by its brief first, and in place of its sentence that lines about reserving, claiming and releasing a number keep naming it, says what still keeps the number, which is branches, paths, commit subjects, the --story argument and the advice naming the number a plan must be given.
+  - The whole suite passes, and the tests that read the reserved number off the reservation line still read it and keep every assertion they make about it.
+
+technical_plan:
+  implementation_steps:
+    - Give give_back a way to be handed the name of the story whose claim it releases, defaulting to the composition of the number alone, and print that name in place of the bare id on both of its lines.
+    - Hand hold_carried_id the names the approval screen shows, plan_approval.names_of over the plans report() already builds before calling it, and compose the reserved story's name from the session's key and label through brief_key.story_name; print both on every line, hand each give_back call the name of the story it releases, and name the plan's story in the reason the reserved release gives.
+    - In scripts/l5-plan, compose the reserved story's name from the session's key and label once the reservation is made, print it on the reservation line, hand it to release_claim at both of its call sites, and use it with names_of(plans) on the refusal when the plan's number cannot be held and on the branching line.
+    - Keep each new parameter optional with a default that names the number alone, so every existing call and every session with no brief prints as it does today.
+  likely_file_changes:
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: give_back and hold_carried_id name each story they print through the one composition, the plan's by the names the approval screen shows.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The reservation line, the session's brief handed to release_claim at both of its call sites, the names handed to hold_carried_id, the refusal when the plan's number cannot be held, and the branching line.
+    - file: tests/test_every_line_names_a_story_by_its_brief_first.py
+      stage: tester
+      reason: Drives each path the description lists with a brief and reads every line, reads the approved session from its first line, adds give_back and hold_carried_id to the one-composition check, finds the approval screen another way, and rewrites the docstring.
+    - file: tests/test_a_brief_moves_to_planning_when_planning_starts.py
+      stage: tester
+      reason: reserved_in reads the reserved number off the reservation line, which now names the brief first in a session planned from a brief.
+    - file: tests/test_a_planned_story_is_published_onto_its_item.py
+      stage: tester
+      reason: Reads the reserved number off the reservation line inline, as reserved_in does.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: Records these lines as named brief first and replaces the sentence that kept the number on reserving, claiming and releasing lines.
+
+scope:
+  modify:
+    - orchestration/plan_approval.py
+    - scripts/l5-plan
+    - tests/test_every_line_names_a_story_by_its_brief_first.py
+    - tests/test_a_brief_moves_to_planning_when_planning_starts.py
+    - tests/test_a_planned_story_is_published_onto_its_item.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/brief_key.py (the one composition's form, the label else the key then the number in parentheses or the number alone, which every other line and the existing checks rely on; this story uses it as it stands)
+    - orchestration/story_ids.py (how a number is reserved, claimed and released, and the detail a failed release reports; the story changes how those acts are reported, not the acts)
+    - The run-time approval in orchestration/plan_approval.py, approve_waiting_plan, find_waiting_plan and the rename advice a refused plan is given (l5-run claims and releases nothing, and its rename advice names the number as what the developer types, in step with the planning refusal's advice, which also stays)
+    - offer_sentence and offer_lines in orchestration/plan_approval.py, and orchestration/plan_run_offer.py (a printed l5-run command names the plan by --story and its number, so it reaches exactly that plan whatever else records the brief)
+    - scripts/l5-run, scripts/l5-status, orchestration/story_coordinator.py and orchestration/run_status.py (they name a story through the one composition already, and none of them gives back or moves a planning claim)
+    - tests/test_plan_run_offer.py, tests/test_plan_time_validation.py, tests/test_planning_runs_on_its_own_worktree.py, tests/test_a_waiting_plan_is_found_by_the_id_it_carries.py, tests/test_every_planning_outcome_that_leaves_a_plan_names_the_run_that_offers_it.py and tests/test_one_rule_resolves_the_remote.py (they read these lines for sessions planned from request text and hold that such a session prints them as before, which the change keeps; their direct call to hold_carried_id keeps working with the arguments it passes)
+    - tests/test_a_one_word_request_plans_the_brief_it_names.py (it reads the reserved number through reserved_in, which keeps answering once it is adapted where it is defined)
+
+verification_requirements:
+  - Each criterion about these lines is held by an assertion that reaches no model, with the story carrying a brief, driving the real scripts/l5-plan against a throwaway target through the planning fixtures the description names or calling give_back and hold_carried_id directly.
+  - Each assertion that no line names the number alone sits beside one that the claim line it is about is printed carrying the name, so it cannot pass on output that leaves the line out; and the module's reading keeps its control showing it reports a line naming the number and passes each form it keeps, extended to any form the extension keeps.
+  - The approved session planned from a brief is read from its first line, the reservation included.
+  - Confirm from the diff that no changed line composes a story's name other than through the one composition, and that the advice naming the number a plan must be given and l5-run's rename advice are unchanged.
+  - Confirm that the existing tests reading these lines for sessions planned from request text pass unchanged.
+  - Confirm from the diff that the architecture document's sentence and the test module's docstring about reading from the approval screen are rewritten; neither is given a standing test.
+
+constraints:
+  - Every existing call of give_back and hold_carried_id keeps working with the arguments it passes today, and a call naming no brief gets the number alone.
+  - The name is composed by brief_key.story_name, used as it stands, and stored nowhere, whether in the planning record, an artifact, a branch, a commit subject or a ref.
+  - What each line says about the claim, and when each claim is made and given back, are unchanged; only how the story is named changes.
+  - The number stays the name in branches, worktree folders, file paths, commit subjects, the --story argument of a printed command and the advice naming the number a plan must be given.
+  - Standard library only.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-21 13:06:45
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 519
+brief_label: #519

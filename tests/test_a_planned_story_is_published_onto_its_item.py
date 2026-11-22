@@ -78,6 +78,7 @@ import item_update
 import machine_load
 import plan_mandate
 import story_coordinator
+import story_ids
 
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     INTERPRETER,
@@ -1352,6 +1353,22 @@ def plan_session(session: Session, harness: Path, *args: str,
         L5_STUB_WRITE=writes(*written))
 
 
+def reserved_in(output: str) -> str:
+    """The id a session reserved, read off the line saying it was reserved.
+
+    Since story-269 that line names the story the way every other line does —
+    by its brief first, its number in parentheses, and by the number alone in
+    a session with no brief — so the id is not the word after "reserved". It is
+    the one word on the line that, its parentheses aside, is a story id as
+    `story_ids` spells one; the branch it was reserved as holds the id too, but
+    inside a word carrying a `/`, which spells no id.
+    """
+    line = output.split("l5-plan: reserved ", 1)[1].splitlines()[0]
+    words = [word.strip("()") for word in line.split()]
+    [reserved] = [word for word in words if story_ids.story_id_of(word) == word]
+    return reserved
+
+
 def artifact_relative(story_id: str) -> str:
     return f".harness/stories/{story_id}.yaml"
 
@@ -1642,7 +1659,7 @@ def test_a_failed_publish_prints_one_line_naming_the_story_and_the_reason(
     # the reason that line carries is the seam's own, which says the command
     # did not publish. The session writes an id other than the one reserved,
     # so the two lines name different stories.
-    reserved = output.split("l5-plan: reserved ")[1].split()[0]
+    reserved = reserved_in(output)
     assert reserved != PLANNED_ID, output
     lines = [line for line in output.splitlines()
              if "did not publish" in line and PLANNED_ID in line]

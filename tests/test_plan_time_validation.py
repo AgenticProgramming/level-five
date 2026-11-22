@@ -596,9 +596,13 @@ def test_plan_validation_introduces_no_second_parser_or_validator():
 #: shape; `brief_filing` checks the brief document an assist session wrote
 #: before it is enqueued, against that same brief schema, which is how a brief
 #: that does not satisfy it is refused naming the field that failed rather than
-#: being filed. The rule these tests hold is about the *story* artifact having one
-#: reader, and each exemption is held shut from both sides below so it cannot
-#: quietly become a second one.
+#: being filed; `story_inspection` checks each finding of an attempt's findings
+#: and held records, as it reads them back, against that same brief schema on
+#: its own, which is how one damaged finding is left out and named rather than
+#: making the whole record unreadable and costing the findings beside it. The
+#: rule these tests hold is about the *story* artifact having one reader, and
+#: each exemption is held shut from both sides below so it cannot quietly
+#: become a second one.
 VALIDATES_ANOTHER_ARTIFACT = (
     "orchestration/workflow_selection.py",
     "orchestration/outbox.py",
@@ -606,6 +610,7 @@ VALIDATES_ANOTHER_ARTIFACT = (
     "orchestration/inspection.py",
     "orchestration/brief_fetch.py",
     "orchestration/brief_filing.py",
+    "orchestration/story_inspection.py",
 )
 
 #: A module that validates another artifact in one function and reads story

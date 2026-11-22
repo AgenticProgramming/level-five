@@ -998,25 +998,39 @@ def take_planning_lock(worktree: Path) -> PlanningLock:
 
 
 def give_back(
-    process: str, invoked_root: Path, remote: str, story_id: str, branch: str, why: str
+    process: str,
+    invoked_root: Path,
+    remote: str,
+    story_id: str,
+    branch: str,
+    why: str,
+    *,
+    name: str = "",
 ) -> bool:
     """Release a claim nothing will consume, and say what happened.
 
     With no remote there was no claim to give back, and nothing is said. A
     release that could not be made is reported rather than passed over: an
     unreleased claim is a silently burnt id. Returns whether the claim is gone.
+
+    `name` is how both lines name the story whose claim this is: the name a
+    caller that knows the story's brief, or the name the approval screen shows
+    for it, composed through `brief_key.story_name`. A caller that knows
+    neither hands none, and the story is named by that same composition of its
+    number alone, so every name these lines print is the one composition's.
     """
     if not remote:
         return True
+    shown = name or brief_key_field.story_name(story_id)
     released = story_ids.release(invoked_root, remote, branch)
     if released.released:
         print(
-            f"{process}: released the claim on {story_id} "
+            f"{process}: released the claim on {shown} "
             f"({released.branch} on {released.remote}); {why}."
         )
         return True
     print(
-        f"{process}: could not release the claim on {story_id} "
+        f"{process}: could not release the claim on {shown} "
         f"({released.branch} on {released.remote}): {released.detail}. "
         f"That id is reserved and unused until the ref is deleted."
     )
@@ -1036,6 +1050,8 @@ def hold_carried_id(
     brief_label: str = "",
     session_id: str = "",
     base: str | None = None,
+    *,
+    names: dict[str, str] | None = None,
 ) -> bool:
     """Make the planning worktree hold the id its plan carries, not the reserved one.
 
@@ -1053,6 +1069,15 @@ def hold_carried_id(
     reserved claim is kept, and it returns False for the caller to refuse:
     the plan then has to carry the reserved id before running that id offers it.
 
+    Every line this prints names each story through `brief_key.story_name` and
+    composes no name of its own: the plan's story as `names` — the approval
+    screen's names, `names_of` over the session's plans — gives it, and the
+    reserved story by the brief the session was planned from, `brief_key` and
+    `brief_label`. A caller handing no `names`, and a session planned from no
+    brief, get the number alone from that same composition. The names are
+    composed when this runs and stored nowhere; the planning record keeps the
+    key and the label, as it always has.
+
     The record is rewritten whole, and it keeps the session id and the base the
     record already names — `session_id` and `base` where the caller gives them,
     and otherwise the ones read back from the record — so rewriting it never
@@ -1067,6 +1092,8 @@ def hold_carried_id(
                 session_id = previous.session_id
             if base is None and previous.base:
                 base = previous.base
+    reserved_name = brief_key_field.story_name(reserved_id, brief_key or "", brief_label)
+    carried_name = _named(names, carried_id)
     if not remote:
         unrecorded = write_planning_record(
             worktree, workflow, brief_key, claimed_id=carried_id,
@@ -1076,28 +1103,28 @@ def hold_carried_id(
             print(f"{process}: {unrecorded}.")
             return False
         print(
-            f"{process}: the plan carries {carried_id}, not {reserved_id}; no "
+            f"{process}: the plan carries {carried_name}, not {reserved_name}; no "
             f"remote is configured, so nothing was claimed, and the planning "
-            f"record names {carried_id} as the id this worktree holds."
+            f"record names {carried_name} as the id this worktree holds."
         )
         return True
     start = head_of(worktree)
     if not start:
         print(
-            f"{process}: could not claim {carried_id}: git could not say which "
+            f"{process}: could not claim {carried_name}: git could not say which "
             f"commit {worktree} stands at."
         )
         return False
     made, detail = story_ids.claim(invoked_root, remote, carried_branch, start)
     if not made:
         print(
-            f"{process}: could not claim {carried_id} on {remote} as "
+            f"{process}: could not claim {carried_name} on {remote} as "
             f"{carried_branch}: {detail}. Another planning session may hold it."
         )
         return False
     print(
-        f"{process}: the plan carries {carried_id}, not the reserved "
-        f"{reserved_id}; claimed {carried_id} on {remote} as {carried_branch}."
+        f"{process}: the plan carries {carried_name}, not the reserved "
+        f"{reserved_name}; claimed {carried_name} on {remote} as {carried_branch}."
     )
     unrecorded = write_planning_record(
         worktree, workflow, brief_key, claimed_id=carried_id,
@@ -1108,12 +1135,17 @@ def hold_carried_id(
         give_back(
             process, invoked_root, remote, carried_id, carried_branch,
             "it could not be recorded as the id this worktree holds",
+            name=carried_name,
         )
         return False
-    print(f"{process}: the planning record names {carried_id} as the id this worktree holds.")
+    print(
+        f"{process}: the planning record names {carried_name} as the id this "
+        f"worktree holds."
+    )
     give_back(
         process, invoked_root, remote, reserved_id, reserved_branch,
-        f"the plan carries {carried_id}, which is claimed in its place",
+        f"the plan carries {carried_name}, which is claimed in its place",
+        name=reserved_name,
     )
     return True
 
