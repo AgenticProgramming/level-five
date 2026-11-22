@@ -894,21 +894,23 @@ def test_a_documenter_re_entered_on_a_later_attempt_inherits_no_grant(
     assert EXAMPLE in grant["message"]
     # The retry's edit to the same file was decided and undone, and the
     # retry's own words are under the discarded directory. What the tree
-    # holds afterwards is what the documenter's *first* invocation found: the
-    # stage baseline is keyed by stage and first-seen content wins, so a
-    # revert restores the tree from before any of the stage's edits, the
-    # pass's included. That the pass's words do not survive a reverted retry
-    # is the baseline rule and not this story's grant, which is bounded to the
-    # pass it was conferred on.
+    # holds afterwards is what the documenter's retry turn found: since
+    # story-270 each turn of a stage is judged against the reference that
+    # turn began with, so a revert puts the file back to how that turn found
+    # it — the pass's correction, made under the pass's grant, included. The
+    # grant itself is still bounded to the pass it was conferred on: the
+    # retry's edit was decided rather than exempt, which is this story's
+    # subject; that the pass's words survive the revert is the turn's
+    # reference, not the grant.
     record = read_json(run_dir / ARTIFACT)
     assert record["paths"] == [EXAMPLE]
     assert record["permitted"] is False
     (reverted,) = documenter_events(run_dir, REVERTED_EVENT)
     assert EXAMPLE in reverted["message"]
-    assert content(run_dir, EXAMPLE) == EXAMPLE_AT_HEAD
+    assert content(run_dir, EXAMPLE) == EXAMPLE_CORRECTED
     assert (story_coordinator.stage_baseline_dir(
         run_dir, DECLARATION["baseline"], DOCUMENTING) / EXAMPLE).read_text(
-            encoding="utf-8") == EXAMPLE_AT_HEAD
+            encoding="utf-8") == EXAMPLE_CORRECTED
     assert (run_dir / DECLARATION["discarded"] / EXAMPLE).read_text(
         encoding="utf-8") == EXAMPLE_REWORDED_AGAIN
 
@@ -920,12 +922,12 @@ def test_the_pass_itself_did_grant_that_file(retried_after_pass):
     history, so the one reverted event is shown to be the retry's rather than
     the pass's.
 
-    The tree afterwards cannot be the witness, because the retry's revert
-    restores the stage's first-seen baseline and the pass's words go with it.
-    What shows the grant was acted on is that the pass's attempt wrote no
-    revert-check record at all — its archive holds none, while the retry's
-    attempt holds the live one — and that what was discarded is the retry's
-    words rather than the pass's."""
+    The tree afterwards is one witness, since story-270: the retry's revert
+    puts the file back to how the retry's turn found it, which is the pass's
+    words, so they could only be there if the pass's edit stood. The other is
+    that the pass's attempt wrote no revert-check record at all — its archive
+    holds none, while the retry's attempt holds the live one — and that what
+    was discarded is the retry's words rather than the pass's."""
     _, runner, run_dir = retried_after_pass
     assert runner.calls.count(DOCUMENTING) == 3
     ordered = [entry["event"] for entry in history_of(run_dir)
@@ -941,6 +943,7 @@ def test_the_pass_itself_did_grant_that_file(retried_after_pass):
     assert (run_dir / DECLARATION["discarded"] / EXAMPLE).read_text(
         encoding="utf-8") == EXAMPLE_REWORDED_AGAIN
     assert content(run_dir, EXAMPLE) != EXAMPLE_REWORDED_AGAIN
+    assert content(run_dir, EXAMPLE) == EXAMPLE_CORRECTED
 
 
 # --------------------------------------------------------------------------

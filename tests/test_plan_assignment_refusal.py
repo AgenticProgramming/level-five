@@ -1111,10 +1111,14 @@ def test_the_enforced_list_reaches_both_checks_unshortened(
         # prefixes since story-106, so what the spy records is the prefix each
         # restriction is named for — which is the list this assertion has
         # always been about, arriving inside the restriction that carries it.
+        # Since story-270 the stage loop also hands both what the stage's turn
+        # changed, as a keyword; the spy forwards whatever keywords arrive, so
+        # what it records is still the list and the grant, and the call it
+        # passes on is the call the loop made.
         def spy(run_dir, record_name, restrictions, granted, _o=original,
-                _n=name):
+                _n=name, **keywords):
             seen.append((_n, [r.prefix for r in restrictions], list(granted)))
-            return _o(run_dir, record_name, restrictions, granted)
+            return _o(run_dir, record_name, restrictions, granted, **keywords)
 
         monkeypatch.setattr(story_coordinator, name, spy)
 

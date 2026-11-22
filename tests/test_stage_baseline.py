@@ -1,5 +1,5 @@
-"""Independent validation for story-037: a stage's baseline is what that stage
-first found.
+"""Independent validation for the revert check's baseline: kept by stage
+(story-037), and taken afresh for each turn of the stage (story-270).
 
 The subject is a *baseline*, so almost nothing here is asserted from source. A
 target repository with a real pytest suite is built under tmp_path, fake stage
@@ -7,39 +7,49 @@ agents edit its working tree, and the coordinator is run. Whether an edit is
 permitted is then whatever the suite does in a clone with that edit restored —
 the same question the check asks, answered by running it.
 
-The defect is reproduced before the fix is asserted. story-036's run escalated
-on "the suite still passes with those edits reverted" because the implementer's
-attempt-2 baseline already held attempt 1's edits, so reverting attempt 2 rolled
-the tree back only as far as attempt 1's and the suite passed.
-`pre_story_coordinator` reconstructs that code — today's coordinator with the
-attempt component and the capture-once-per-directory early exit put back — and
-`test_the_pre_story_code_refuses_the_same_run` drives the *identical* run
-through it and watches it refuse for exactly that reason. Every claim below
-about the two-attempt case being decided honestly is read against that
-reproduction. What a refusal *does* moved with story-106 — the edit is undone
-in the working tree and the run carries on rather than stopping — so what is
-read of the pre-story reproduction is the verdict and what it threw away
-rather than an exit status.
+story-037 keyed the baseline by stage alone and made a second capture merge
+per path, first seen winning, so a re-entered stage was decided against what
+it first found. story-270 reversed that choice for the revert check: its
+baseline is now the reference a *turn* of the stage began with — taken
+afresh, as a first capture, when a new turn begins (a retry, a correction or
+repair pass entering the stage, a later entry reaching it) and kept across a
+self-route or a resume that continues the turn. So a retry's unforced addition
+to a file the stage repaired on the previous attempt is now refused and
+undone, and the earlier repair stays. `before_this_story` reconstructs the
+coordinator as it stood before story-270 — today's, with the one mark that
+ends a turn removed, so every later invocation keeps the reference its first
+turn began with — and the identical two-attempt run is driven through it,
+where the addition is permitted. What story-037 kept still holds: the
+directory is keyed by the declared name and the stage with no attempt in it,
+and the capture function's per-path first-seen merge, which the suite census's
+first-found baseline still uses, is asserted directly; `before_story_037`
+reconstructs that function as it stood before story-037 for the controls that
+need it.
 
 Every absence asserted here carries a control:
 
-  * "the retry's edits are permitted" sits beside the same run through the
-    pre-story code, which refuses and undoes them — so a check that permitted
-    everything could not produce both;
-  * "the fix did not blanket-permit retries" is its own run, in which the
-    retry's unforced edit lands on a path the stage did *not* touch on attempt
-    1 and is refused — so the permission above is about what the baseline
-    holds, not about being on a retry;
+  * "the retry's unforced addition is refused" sits beside the same run
+    through the coordinator before this story, which permits it — so a check
+    that refused everything could not produce both;
+  * "the retry's reference holds what attempt 1 left" sits beside the same
+    run's reference through the coordinator before this story, which holds
+    what the stage first found;
   * "a capture does not overwrite what the baseline holds" sits beside a fresh
     capture into another run directory, which does see the edit, and beside a
     path new since the first capture, which the same call adds;
   * "the baseline path carries no attempt component" is paired with the
-    pre-story path built by the same function in the mutant, which does;
+    pre-story-037 path built by the same function in that mutant, which does;
   * "a governed path present in the baseline is restored" sits beside the same
     clone built from a baseline lacking that path, which *deletes* it and
     returns the opposite verdict;
   * "the resumed stage captures nothing new" is paired with a fresh capture
-    taken at the moment of the resume, which holds the changed content;
+    taken at the moment of the resume, which holds the changed content, and
+    with the same resume through a coordinator in which every invocation
+    begins a turn, which then has nothing to decide;
+  * "a path beneath a create restriction inside a confinement is captured" is
+    paired with the single listing the capture used to make over the same
+    pathspecs, which leaves it out, and with the run through a coordinator
+    making that listing, which deletes the path instead of restoring it;
   * "the baseline is not in state.json" is paired with the run directory that
     does hold it.
 
@@ -205,8 +215,10 @@ def test_greet():
 
 #: Coverage nothing forced, appended by attempt 2 on top of attempt 1's repair.
 #: It passes against the tree as attempt 1 left it and as attempt 2 leaves it,
-#: so reverting *it alone* costs nothing — which is the whole reason the
-#: pre-story code escalated on this shape.
+#: so reverting *it alone* costs nothing — which is why, judged against what
+#: attempt 2's turn found, it is refused, and why story-036 read the same
+#: refusal as forced work thrown away before story-037 decided a retry against
+#: what the stage first found.
 FREE_COVERAGE = '''
 
 def test_salute_again():
@@ -482,14 +494,22 @@ def contents_of(directory: Path) -> dict:
 
 
 # --------------------------------------------------------------------------
-# The pre-story coordinator, reconstructed by putting back what this story
-# removed: the attempt component of the baseline path, and the capture-once
-# early exit that returned an existing directory untouched.
+# Two reconstructions, each built out of today's source rather than loaded from
+# git history, because a coordinator recovered from history runs against
+# today's workflow, schemas and config and stops running as soon as any of
+# those legitimately changes — which is why `conftest.load_mutant` takes a
+# working-tree path.
 #
-# Built out of today's source rather than loaded from git history, because a
-# coordinator recovered from history runs against today's workflow, schemas and
-# config and stops running as soon as any of those legitimately changes — which
-# is why `conftest.load_mutant` takes a working-tree path.
+# `before_story_037` puts back what story-037 removed from the capture
+# function and the directory it keys: the attempt component of the baseline
+# path, and the capture-once early exit that returned an existing directory
+# untouched. Only those functions are called on it; its stage loop is never
+# run.
+#
+# `before_this_story` puts back the reference story-270 replaced: the one mark
+# that ends a stage's turn is removed, so no turn ever ends and every later
+# invocation of a stage keeps the reference its first turn began with — the
+# stage-keyed, first-found baseline story-037 chose.
 # --------------------------------------------------------------------------
 
 NEW_DIR_SIGNATURE = \
@@ -552,37 +572,45 @@ NEW_FIRST_SEEN = """        destination = directory / rel
 OLD_FIRST_SEEN = """        destination = directory / rel
 """
 
-#: Repointed by story-070, which moved the capture behind a comprehension
-#: over the baselines a stage's declarations ask for, so the arguments the
-#: substitution has to reach are spelled as the comprehension's variables
-#: rather than read off one declaration. The mutation's meaning is unchanged:
-#: it puts back the attempt the pre-story signature took positionally and
-#: takes away the authorship narrowing it did not have.
-NEW_CALL_SITE = """                baseline,
-                name,
-                prefixes,
-                accounted_for=recorded_by_other_stages(run_dir, stages, name),
-"""
-OLD_CALL_SITE = """                baseline,
-                name,
-                attempt,
-                prefixes,
-"""
-
-PRE_STORY_SUBSTITUTIONS = (
+STORY_037_SUBSTITUTIONS = (
     (NEW_DIR_SIGNATURE, OLD_DIR_SIGNATURE),
     (NEW_DIR_RETURN, OLD_DIR_RETURN),
     (NEW_CAPTURE_SIGNATURE, OLD_CAPTURE_SIGNATURE),
     (NEW_CAPTURE_HEAD, OLD_CAPTURE_HEAD),
     (NEW_FIRST_SEEN, OLD_FIRST_SEEN),
-    (NEW_CALL_SITE, OLD_CALL_SITE),
 )
 
 
-def pre_story_coordinator(tmp_path: Path):
-    """Today's coordinator with the attempt keying and capture-once put back."""
-    return load_mutant(COORDINATOR_PATH, list(PRE_STORY_SUBSTITUTIONS),
+def before_story_037(tmp_path: Path):
+    """Today's capture function and baseline directory with the attempt
+    keying and capture-once put back. Only those two functions are called on
+    it: the stage loop still calls them with today's arguments, so it is
+    never run."""
+    return load_mutant(COORDINATOR_PATH, list(STORY_037_SUBSTITUTIONS),
                        name="coordinator_before_story_037", tmp_path=tmp_path)
+
+
+#: The stage loop's one marking of a stage's turn as ended.
+TURN_ENDS = "        end_turn(run_dir, name)\n"
+
+#: The stage loop's question whether an invocation begins a new turn.
+BEGINS_A_TURN = "if turn_has_ended(run_dir, name):"
+
+
+def before_this_story(tmp_path: Path):
+    """Today's coordinator with no turn ever ending: every later invocation of
+    a stage keeps the reference its first turn began with."""
+    return load_mutant(COORDINATOR_PATH, [(TURN_ENDS, "")],
+                       name="coordinator_whose_turns_never_end",
+                       tmp_path=tmp_path)
+
+
+def beginning_a_turn_every_time(tmp_path: Path):
+    """Today's coordinator with every invocation beginning a turn, a resume
+    re-entering a stopped turn included."""
+    return load_mutant(COORDINATOR_PATH, [(BEGINS_A_TURN, "if True:")],
+                       name="coordinator_beginning_a_turn_every_time",
+                       tmp_path=tmp_path)
 
 
 #: The run shape story-036 escalated on, reduced: the implementer edits a
@@ -591,62 +619,22 @@ TWO_ATTEMPT_SHAPE = {WRITING: [forced_repair, appends_free_coverage]}
 
 
 # --------------------------------------------------------------------------
-# The defect, reproduced: the pre-story code refuses this run's edit
+# A retry is a turn of its own: its unforced addition is refused, and the
+# repair the previous attempt made stays
 # --------------------------------------------------------------------------
 
 
-def test_the_pre_story_code_refuses_the_same_run(target, harness_root, tmp_path):
-    """story-036's failure, driven rather than argued.
-
-    The attempt-2 capture holds attempt 1's edits, so reverting attempt 2's
-    edit rolls the tree back only as far as attempt 1's, the suite passes, and
-    the check refuses forced work as unforced coverage it never actually
-    tested. The verdict is the defect; where the run goes afterwards is a
-    separate question this module has nothing to say about, and since
-    story-106 a refusal undoes the edit rather than stopping the run. What is
-    read here is therefore the verdict and the undoing, and the paired test
-    below is the identical run under today's capture, where the same edit is
-    permitted.
-    """
-    coordinator = pre_story_coordinator(tmp_path)
-    code, runner = run(target, harness_root, TWO_ATTEMPT_SHAPE, [FAIL, PASS],
-                       coordinator=coordinator)
-
-    assert code == 0
-    assert runner.calls == [*STAGE_NAMES, *STAGE_NAMES]
-
-    record = record_of(target)
-    assert record["ran"] is True
-    assert record["permitted"] is False
-    assert record["exit_code"] == 0          # the suite passed with it reverted
-    assert record["paths"] == ["tests/test_app.py"]
-    # And the forced work was thrown away: the tree holds what the wrong
-    # baseline said the stage started from.
-    assert record["reverted"]["restored"] == ["tests/test_app.py"]
-    assert (worked_in(target) / "tests" / "test_app.py").read_text() \
-        == TEST_APP_REPAIRED
-
-    # And the reason it asked the wrong question: two attempt-keyed
-    # directories, the second already holding attempt 1's content.
-    run_dir = run_dir_of(target)
-    assert (run_dir / BASELINE / f"{WRITING}-attempt-2" / "tests"
-            / "test_app.py").read_text() == TEST_APP_REPAIRED
-    assert not (run_dir / BASELINE / WRITING).exists()
-
-
-# --------------------------------------------------------------------------
-# The fix: a re-entered stage is decided against what it first found
-# --------------------------------------------------------------------------
-
-
-def test_the_second_attempts_edit_to_a_file_it_also_edited_is_permitted(
+def test_the_retrys_unforced_addition_to_a_file_it_repaired_is_refused_and_the_repair_stays(
     target, harness_root,
 ):
-    """The story's first two acceptance criteria, end to end and as one run.
+    """Attempt 1 renames the module and repairs the test the rename broke;
+    attempt 2 appends coverage nothing forced to that same test file. The
+    retry's turn is judged against what that turn found — attempt 1's repair —
+    so reverting the addition leaves the suite passing, the addition is
+    refused and undone, and the tree keeps the repair.
 
-    The identical run the pre-story code escalated on completes: the check
-    restores tests/test_app.py to what the implementer found when it *first*
-    ran, the suite fails, and the edit is permitted.
+    The control is the test beneath: the identical run through the
+    coordinator before this story permits the addition.
     """
     code, runner = run(target, harness_root, TWO_ATTEMPT_SHAPE, [FAIL, PASS])
 
@@ -656,42 +644,61 @@ def test_the_second_attempts_edit_to_a_file_it_also_edited_is_permitted(
 
     record = record_of(target)
     assert record["ran"] is True
+    assert record["permitted"] is False
+    assert record["exit_code"] == 0          # the suite passed with it reverted
+    assert record["paths"] == ["tests/test_app.py"]
+    assert record["reverted"]["restored"] == ["tests/test_app.py"]
+    assert (worked_in(target) / "tests" / "test_app.py").read_text() \
+        == TEST_APP_REPAIRED
+
+
+def test_before_this_story_the_retrys_unforced_addition_was_permitted(
+    target, harness_root, tmp_path,
+):
+    """The same run through the coordinator as it stood before story-270: the
+    retry is decided against what the stage first found, so the revert takes
+    attempt 1's repair with attempt 2's addition, the suite fails, and the
+    addition rides along with the repair it sits beside."""
+    code, runner = run(target, harness_root, TWO_ATTEMPT_SHAPE, [FAIL, PASS],
+                       coordinator=before_this_story(tmp_path))
+
+    assert code == 0
+    assert runner.calls == [*STAGE_NAMES, *STAGE_NAMES]
+    record = record_of(target)
     assert record["permitted"] is True
     assert record["exit_code"] != 0          # the suite failed with it reverted
     assert record["paths"] == ["tests/test_app.py"]
+    assert "reverted" not in record
+    assert (baseline_at(target) / "tests" / "test_app.py").read_text() \
+        == TEST_APP_AT_HEAD
+    assert (worked_in(target) / "tests" / "test_app.py").read_text() \
+        == TEST_APP_WITH_FREE_COVERAGE
 
 
-def test_the_baseline_that_decision_was_made_against_holds_the_original_content(
+def test_the_baseline_that_decision_was_made_against_holds_what_the_retrys_turn_found(
     target, harness_root,
 ):
     """What the check decided against, read off the run directory: the content
-    the governed path held before the stage's *first* invocation, not the
-    content attempt 1 left.
-
-    The control is the tree the run ended on, which holds neither — so this is
-    a statement about the baseline rather than about a capture that happens to
-    agree with whatever is on disk.
-    """
+    the governed path held as the retry's turn began — attempt 1's repair —
+    not what the stage held before its first invocation. The control is the
+    test above, whose reference through the coordinator before this story
+    holds the content from before attempt 1."""
     assert run(target, harness_root, TWO_ATTEMPT_SHAPE, [FAIL, PASS])[0] == 0
 
     captured = baseline_at(target) / "tests" / "test_app.py"
-    assert captured.read_text() == TEST_APP_AT_HEAD
-    assert captured.read_text() != TEST_APP_REPAIRED
-    assert (worked_in(target) / "tests" / "test_app.py").read_text() \
-        == TEST_APP_WITH_FREE_COVERAGE
+    assert captured.read_text() == TEST_APP_REPAIRED
+    assert captured.read_text() != TEST_APP_AT_HEAD
 
 
 def test_a_retry_editing_a_path_it_did_not_touch_before_is_still_refused(
     target, harness_root,
 ):
-    """The control for the permission above, and the reason it is not a
-    blanket exemption for retries.
-
-    The same two-attempt run, with attempt 2's unforced edit landing on a
-    governed path attempt 1 never touched. The baseline holds that path at what
-    the stage first found it as — which is also what attempt 1 left it as — so
-    reverting costs nothing, the suite passes, and the edit is refused and
-    undone. Being on a retry buys nothing; what the baseline holds decides.
+    """The same two-attempt run, with attempt 2's unforced edit landing on a
+    governed path attempt 1 never touched. The retry's reference holds that
+    path at what attempt 1 left it as — which is also what the stage first
+    found — so reverting costs nothing, the suite passes, and the edit is
+    refused and undone: a retry's unforced edit is refused whichever file it
+    lands in.
     """
     code, runner = run(target, harness_root,
                        {WRITING: [forced_repair, appends_an_unused_fixture]},
@@ -725,14 +732,16 @@ BETWEEN_ATTEMPTS_SHAPE = {
 def test_a_path_created_between_two_invocations_is_captured_at_what_it_met(
     target, harness_root,
 ):
-    """The merge's other half: the file the tester created after the
-    implementer's first invocation is added to the implementer's one baseline
-    directory, at the content the tester left, and the check decides the
-    retry's repair of it as permitted — restored rather than deleted.
+    """The file the tester created after the implementer's first invocation is
+    in the reference the retry's turn began with, at the content the tester
+    left, and the check decides the retry's repair of it as permitted —
+    restored rather than deleted. Since story-270 the retry's reference is a
+    capture of its own rather than a merge into the first one, and the stage's
+    one baseline directory holds it.
 
-    The control is the file the first invocation *did* capture, which is still
-    at its original content in the same directory: the merge added a path
-    without disturbing one already held.
+    The control is the file attempt 1 did not touch, which the same reference
+    holds at the content it has always had: the capture added the new path
+    without disturbing one already there.
     """
     code, _ = run(target, harness_root, BETWEEN_ATTEMPTS_SHAPE, [FAIL, PASS])
     assert code == 0
@@ -762,13 +771,14 @@ def test_a_path_created_between_two_invocations_is_captured_at_what_it_met(
 def test_reusing_the_earlier_capture_whole_would_have_deleted_that_path(
     target, tmp_path,
 ):
-    """The control for the test above, and the reason the merge is per path.
+    """The control for the test above, and the reason the retry's reference
+    is taken when its turn begins.
 
     A baseline taken before the tester created the file — which is what
-    reusing the earlier attempt's directory wholesale would have handed the
+    reusing the earlier attempt's capture wholesale would have handed the
     check — does not hold `tests/test_new.py`, so `_build_clone` *deletes* it
     rather than restoring it, and the suite then passes: the same repair the
-    merged baseline permits would be escalated.
+    later capture permits would be refused.
     """
     module_only(target, run_dir_of(target))
     stale = capture(target, tmp_path / "before-the-tester")
@@ -796,6 +806,11 @@ def test_reusing_the_earlier_capture_whole_would_have_deleted_that_path(
 
 # --------------------------------------------------------------------------
 # A capture never overwrites what the baseline already holds
+#
+# The capture function's own rule, asserted on the function. Since story-270
+# the revert check's reference is captured into a directory emptied when its
+# turn begins, so every capture of it is a first capture; the per-path merge
+# below is what keeps the suite census's baseline what the stage first found.
 # --------------------------------------------------------------------------
 
 
@@ -831,12 +846,12 @@ def test_the_pre_story_capture_would_have_dropped_the_path_new_since_the_first(
     """The control for the adding half above, which is the half a wholesale
     reuse of the earlier capture gets wrong.
 
-    The pre-story capture returned an existing directory untouched, so the same
-    two calls against the same directory leave `tests/test_new.py` out of the
-    baseline entirely — and a governed path the baseline does not hold is
-    deleted in the clone rather than restored.
+    The capture before story-037 returned an existing directory untouched, so
+    the same two calls against the same directory leave `tests/test_new.py`
+    out of the baseline entirely — and a governed path the baseline does not
+    hold is deleted in the clone rather than restored.
     """
-    coordinator = pre_story_coordinator(tmp_path)
+    coordinator = before_story_037(tmp_path)
     scratch = tmp_path / "run"
 
     def pre_story_capture() -> Path:
@@ -860,14 +875,14 @@ def test_the_pre_story_capture_would_have_dropped_the_path_new_since_the_first(
 def test_today_neither_function_accepts_the_attempt_the_pre_story_ones_required(
     target, tmp_path,
 ):
-    """The behavioural form of the signature change: the pre-story call, made
-    with the attempt argument it required, is a TypeError today.
+    """The behavioural form of story-037's signature change: the call before
+    it, made with the attempt argument it required, is a TypeError today.
 
-    The control is the same call against the pre-story reconstruction, which
-    accepts it — so the rejection below is about today's signature rather than
-    about a call that was malformed either way.
+    The control is the same call against the pre-story-037 reconstruction,
+    which accepts it — so the rejection below is about today's signature
+    rather than about a call that was malformed either way.
     """
-    coordinator = pre_story_coordinator(tmp_path)
+    coordinator = before_story_037(tmp_path)
     assert coordinator.capture_stage_baseline(
         tmp_path / "before", target, BASELINE, WRITING, 1, [PREFIX]).is_dir()
     assert coordinator.stage_baseline_dir(tmp_path / "before", BASELINE,
@@ -980,6 +995,124 @@ def test_a_stage_declaring_neither_sense_asks_for_nothing():
 
 
 # --------------------------------------------------------------------------
+# A stage declaring both kinds of restriction
+#
+# A create restriction governs its prefix and what lies beneath it; a
+# confinement governs everything outside the paths it names. On one stage the
+# two can overlap in the way that matters here: a create restriction's prefix
+# lying inside the confinement's paths, so the confinement does not govern the
+# files beneath it and the create restriction does. A capture listing every
+# pathspec at once lets the confinement's exclusion subtract that prefix too,
+# and the revert check then has no content to restore such a file to.
+# --------------------------------------------------------------------------
+
+#: The create restriction's prefix, inside the confinement's — the target's
+#: tests directory, which the stage below is confined to.
+INSIDE_THE_CONFINEMENT = f"{PREFIX}fixtures/"
+FIXTURE_FILE = f"{INSIDE_THE_CONFINEMENT}data.txt"
+FIXTURE_AT_HEAD = "the fixture as committed\n"
+FIXTURE_EDITED = "the fixture, edited by a stage that may not touch it\n"
+
+assert INSIDE_THE_CONFINEMENT.startswith(PREFIX), INSIDE_THE_CONFINEMENT
+
+
+def declaring_both() -> dict:
+    """The writing stage confined to the tests directory and forbidden from
+    creating beneath the fixtures directory inside it."""
+    return {"name": WRITING, "revert_check": DECLARATION,
+            story_coordinator.CONFINEMENT: [PREFIX],
+            story_coordinator.CREATE_RESTRICTION: [INSIDE_THE_CONFINEMENT]}
+
+
+def with_a_fixture_file(target_root: Path) -> Path:
+    write(target_root / FIXTURE_FILE, FIXTURE_AT_HEAD)
+    conftest.commit_setup(target_root, "a file beneath the create restriction")
+    return target_root
+
+
+def test_a_stage_declaring_both_kinds_captures_every_path_either_governs(
+    target, tmp_path,
+):
+    """The capture over what the stage's declarations ask for holds the file
+    beneath the create restriction's prefix, which only that restriction
+    governs, beside a file outside the confinement and without the file the
+    confinement lets the stage write freely.
+
+    The control is the single listing the capture used to make over the same
+    pathspecs, which leaves the fixture out — so its presence here is the
+    capture listing each restriction's paths on their own."""
+    with_a_fixture_file(target)
+    stage = declaring_both()
+    restrictions = story_coordinator.restrictions_on(stage)
+    pathspecs = story_coordinator.stage_baseline_requests(stage)[BASELINE]
+    captured = set(contents_of(story_coordinator.capture_stage_baseline(
+        tmp_path / "run", target, BASELINE, WRITING, pathspecs,
+        accounted_for=set())))
+
+    assert FIXTURE_FILE in captured
+    assert "src/app.py" in captured
+    assert "tests/test_app.py" not in captured
+    assert all(any(r.governs(path) for r in restrictions) for path in captured)
+    assert [r.sense for r in restrictions if r.governs(FIXTURE_FILE)] \
+        == [story_coordinator.CREATE_RESTRICTION]
+
+    listed_once = git(target, "ls-files", "--cached", "--others",
+                      "--exclude-standard", "--", *pathspecs).stdout.split()
+    assert "src/app.py" in listed_once                               # control
+    assert FIXTURE_FILE not in listed_once                           # control
+
+
+#: The capture's one listing over every pathspec it is asked for, as it was
+#: before story-270 made it one listing per group.
+LISTED_BY_GROUP = "        for group in _pathspec_groups(prefixes)\n"
+LISTED_ONCE = "        for group in [prefixes]\n"
+
+
+def edits_the_fixture(root: Path, run_dir: Path) -> dict:
+    """A modification nothing forced, beneath the create restriction."""
+    write(root / FIXTURE_FILE, FIXTURE_EDITED)
+    return {"modified": [FIXTURE_FILE], "created": [], "deleted": []}
+
+
+def run_declaring_both(target_root: Path, tmp_path: Path,
+                       coordinator=story_coordinator) -> dict:
+    workflow = json.loads(json.dumps(WORKFLOW))
+    stage = next(s for s in workflow["stages"] if s["name"] == WRITING)
+    stage.update({key: value for key, value in declaring_both().items()
+                  if key != "name"})
+    harness = conftest.materialize_workflow(workflow, tmp_path / "both-kinds")
+    code, _ = run(with_a_fixture_file(target_root), harness,
+                  {WRITING: [edits_the_fixture]}, coordinator=coordinator)
+    assert code == 0
+    return record_of(target_root)
+
+
+def test_such_a_path_modified_and_not_needed_is_restored_rather_than_deleted(
+    target, tmp_path,
+):
+    record = run_declaring_both(target, tmp_path)
+    assert record["paths"] == [FIXTURE_FILE]
+    assert record["permitted"] is False
+    assert record["reverted"]["restored"] == [FIXTURE_FILE]
+    assert record["reverted"]["removed"] == []
+    assert (worked_in(target) / FIXTURE_FILE).read_text() == FIXTURE_AT_HEAD
+
+
+def test_a_capture_listing_every_pathspec_at_once_would_have_deleted_it(
+    target, tmp_path,
+):
+    """The control: the same run through a coordinator whose capture makes
+    one listing over every pathspec has no content for the fixture, so the
+    refused edit is undone by deleting the file the stage found."""
+    coordinator = load_mutant(COORDINATOR_PATH, [(LISTED_BY_GROUP, LISTED_ONCE)],
+                              name="coordinator_listing_once", tmp_path=tmp_path)
+    record = run_declaring_both(target, tmp_path, coordinator)
+    assert record["permitted"] is False
+    assert record["reverted"]["removed"] == [FIXTURE_FILE]
+    assert not (worked_in(target) / FIXTURE_FILE).exists()
+
+
+# --------------------------------------------------------------------------
 # A resumed run reuses the stage's stored baseline
 # --------------------------------------------------------------------------
 
@@ -988,12 +1121,16 @@ def test_a_resumed_stage_captures_nothing_new_and_decides_against_the_stored_one
     target, harness_root, tmp_path,
 ):
     """A run interrupted inside the implementer and resumed there. The stage is
-    re-entered with its edits already in the tree; the merge records nothing,
-    and the reused baseline is what makes the decision honest.
+    re-entered with its edits already in the tree; the resume continues the
+    turn the interrupted invocation began, so its reference is kept and
+    nothing is captured, and the reused baseline is what makes the decision
+    honest.
 
-    The control is a fresh capture taken at the moment of the resume, which
+    The controls are a fresh capture taken at the moment of the resume, which
     holds the interrupted stage's edit — so an overwriting capture would have
-    produced a different baseline and reversed the decision.
+    produced a different baseline and reversed the decision — and the test
+    beneath, the same resume through a coordinator in which every invocation
+    begins a turn.
 
     Since story-256 a resume of a run whose process ended without recording a
     stop is refused over what it left uncommitted, until the developer has
@@ -1028,6 +1165,29 @@ def test_a_resumed_stage_captures_nothing_new_and_decides_against_the_stored_one
     assert record["baseline"] == str(baseline_at(target))
 
 
+def test_a_reference_taken_at_the_resume_would_have_judged_nothing(
+    target, harness_root, tmp_path,
+):
+    """The control for the resume above: the same interrupted run, resumed
+    through a coordinator in which every invocation begins a turn, takes its
+    reference at the resume over the interrupted stage's own repair — so the
+    turn changed nothing against it, no revert check is decided and the
+    reference holds the repaired content."""
+    coordinator = beginning_a_turn_every_time(tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        run(target, harness_root, {WRITING: [forced_repair]},
+            interrupt=(WRITING, 1), coordinator=coordinator)
+    conftest.commit_setup(worked_in(target), "what the resumed run starts from")
+
+    code, resumed = run(target, harness_root, {WRITING: [forced_repair]},
+                        coordinator=coordinator)
+    assert code == 0
+    assert resumed.calls[0] == WRITING
+    assert not (run_dir_of(target) / ARTIFACT).exists()
+    assert contents_of(baseline_at(target))["tests/test_app.py"] \
+        == TEST_APP_REPAIRED
+
+
 # --------------------------------------------------------------------------
 # The path carries no attempt component, and neither signature takes one
 # --------------------------------------------------------------------------
@@ -1047,9 +1207,9 @@ def test_neither_function_takes_an_attempt_argument():
 def test_the_baseline_path_is_the_declared_name_and_the_stage_and_nothing_else(
     tmp_path,
 ):
-    """The control is the same function in the pre-story coordinator, which
-    builds the attempt-keyed path from the same three arguments — so the
-    absence below is about today's keying and not about a comparison that
+    """The control is the same function in the pre-story-037 reconstruction,
+    which builds the attempt-keyed path from the same three arguments — so
+    the absence below is about today's keying and not about a comparison that
     could not differ.
     """
     run_dir = tmp_path / "run"
@@ -1058,7 +1218,7 @@ def test_the_baseline_path_is_the_declared_name_and_the_stage_and_nothing_else(
     assert now.relative_to(run_dir).parts == (BASELINE, WRITING)
     assert "attempt" not in str(now.relative_to(run_dir))
 
-    before = pre_story_coordinator(tmp_path).stage_baseline_dir(
+    before = before_story_037(tmp_path).stage_baseline_dir(
         run_dir, BASELINE, WRITING, 2)
     assert "attempt" in str(before.relative_to(run_dir))
 

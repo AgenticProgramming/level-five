@@ -320,6 +320,13 @@ def nothing_governed(root: Path) -> dict:
     return {"modified": ["src/app.py"], "created": [], "deleted": []}
 
 
+def coverage_only(root: Path) -> dict:
+    """The addition's test without the addition: coverage nothing forced,
+    under the governed prefix, and no change to the module."""
+    write(root / "tests" / "test_app.py", TEST_APP_AT_HEAD + ADDED_COVERAGE)
+    return {"modified": ["tests/test_app.py"], "created": [], "deleted": []}
+
+
 class Runner:
     """A fake agent runner: each stage writes its artifacts, and the stage
     holding an edit also makes that edit in the target's working tree."""
@@ -720,8 +727,12 @@ def test_moving_the_declaration_moves_the_check(target, tmp_path):
     fake_root = mirror_harness(tmp_path / "moved", workflow)
 
     # The implementer's edit under tests/ is now ungoverned; the tester's
-    # edit under src/ is the one decided, and nothing forced it.
-    code, runner = run(target, fake_root, {WRITING: added_coverage,
+    # edit under src/ is the one decided, and nothing forced it. The
+    # implementer leaves src/ alone, so the tester's edit there is a change
+    # its own turn made: since story-270 a turn is judged on what it changed
+    # against the tree it found, and a tester rewriting src/app.py to the
+    # content the implementer already left would have changed nothing.
+    code, runner = run(target, fake_root, {WRITING: coverage_only,
                                            VALIDATING: nothing_governed})
     assert code == 0
     assert runner.calls == STAGE_NAMES
@@ -1174,6 +1185,101 @@ def test_a_run_with_nothing_governed_hands_that_stage_no_record(target,
     _, runner = run(target, harness_root, {WRITING: nothing_governed})
     assert not (run_dir_of(target) / ARTIFACT).exists()
     assert "restored" not in runner.prompts[VERIFYING]
+
+
+# --------------------------------------------------------------------------
+# The judging stage is handed one block per declaring stage, under its name
+#
+# More than one stage can declare the check, and the coordinator reads every
+# declaring stage's record back off the artifact its own declaration names and
+# sets that stage's name above it, so the judging stage can tell whose edits
+# were undone. Asserted on the prompt the run rendered, for a workflow in which
+# two stages declare the check under names of their own, and for one in which
+# none does.
+# --------------------------------------------------------------------------
+
+#: The second stage's declaration, under artifact and baseline names of its
+#: own, so the two records reaching the judging stage differ in whose they are
+#: as well as in what they say.
+SECOND_DECLARATION = {"result": "second-revert-check-result.json",
+                      "baseline": "second-stage-baseline"}
+
+#: The prefix the second declaring stage may not create under: the module the
+#: writing stage leaves alone in the runs below, so each stage has an edit of
+#: its own for its own check to decide.
+SECOND_PREFIX = "src/"
+
+#: The context field the record reaches the judging stage under, as the
+#: fixture's templates label it.
+REVERT_FIELD = "revert_check_result"
+
+
+def two_declaring_stages() -> dict:
+    """The built workflow with the validating stage declaring the check too."""
+    workflow = loaded_workflow()
+    for stage in workflow["stages"]:
+        if stage["name"] == VALIDATING:
+            stage["may_not_create"] = [SECOND_PREFIX]
+            stage["revert_check"] = dict(SECOND_DECLARATION)
+    return workflow
+
+
+def no_declaring_stage() -> dict:
+    """The built workflow with the check declared nowhere."""
+    workflow = loaded_workflow()
+    for stage in workflow["stages"]:
+        stage.pop("revert_check", None)
+    return workflow
+
+
+def test_the_judging_stage_is_handed_each_declaring_stages_record_under_its_name(
+    target, tmp_path,
+):
+    """Two stages declare the check and each makes an edit only its own check
+    governs, so each writes a record. The judging stage's prompt carries each
+    record whole, directly beneath the name of the stage that made the edits,
+    and the two blocks are different records — so a rendering that put one
+    record under both names, or one name over both records, fails here."""
+    assert REVERT_FIELD in conftest.BUILT_PROMPT_FIELDS
+    workflow = two_declaring_stages()
+    fake_root = mirror_harness(tmp_path / "two-declaring", workflow)
+
+    code, runner = run(target, fake_root, {WRITING: coverage_only,
+                                           VALIDATING: nothing_governed})
+    assert code == 0
+    run_dir = run_dir_of(target)
+    declaring = [(stage["name"], stage["revert_check"]["result"])
+                 for stage in workflow["stages"] if "revert_check" in stage]
+    assert [name for name, _ in declaring] == [WRITING, VALIDATING]
+
+    judged = runner.prompts[VERIFYING]
+    texts = {}
+    for name, artifact in declaring:
+        texts[name] = (run_dir / artifact).read_text(encoding="utf-8")
+        assert f"{name}:\n{texts[name]}" in judged, name
+    assert texts[WRITING] != texts[VALIDATING]
+    assert json.loads(texts[WRITING])["paths"] == ["tests/test_app.py"]
+    assert json.loads(texts[VALIDATING])["paths"] == ["src/app.py"]
+    assert f"{REVERT_FIELD}:\nNone" not in judged
+
+
+def test_with_no_stage_declaring_the_check_the_judging_stage_is_handed_none(
+    target, tmp_path,
+):
+    """The same edits under a workflow declaring the check nowhere: no record
+    is written and the field renders None. The test above, whose prompt
+    carries both records and does not render None, is the control — so None
+    here is the declarations' absence, not a field that renders None
+    whatever it is given."""
+    fake_root = mirror_harness(tmp_path / "none-declaring", no_declaring_stage())
+
+    code, runner = run(target, fake_root, {WRITING: coverage_only,
+                                           VALIDATING: nothing_governed})
+    assert code == 0
+    run_dir = run_dir_of(target)
+    for declaration in (DECLARATION, SECOND_DECLARATION):
+        assert not (run_dir / declaration["result"]).exists()
+    assert f"{REVERT_FIELD}:\nNone" in runner.prompts[VERIFYING]
 
 
 # --------------------------------------------------------------------------
@@ -2053,7 +2159,11 @@ def test_each_shipped_verifier_prompt_carries_the_record_under_its_slot(
     assert "`reverted` block with `permitted` false" in introduction
     assert "`permitted` of true beside a `reverted` block and a `routed` key" \
         in introduction
-    assert "the tree you are judging lacks that work" in introduction
+    # Since story-270 a routed revert puts the paths back to how the stage's
+    # latest turn found them, and the paragraph says so.
+    assert "restored the paths to what that turn of the stage found" \
+        in introduction
+    assert "the tree you are judging lacks that turn's work" in introduction
 
     without = render_shipped(target, name, template)
     assert ROUTING_RESTRICTION.wording not in without
