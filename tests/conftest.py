@@ -1767,14 +1767,41 @@ def echo_guidance(entries: Sequence[str], *,
 
     `unmet` marks every entry as not met, which is the ordinary under-delivery
     case and routes exactly as a failed verdict always has. Passing `None`
-    reports every entry met, which is the contradiction the
-    defective-guidance branch exists for.
+    reports every entry met. That alone is not the contradiction the
+    defective-guidance branch exists for since story-263: a failed verdict
+    meeting every entry is treated as guidance that sanctioned its failure
+    only where one of its blocking issues falls under an entry in force, which
+    `placing_issues_under` composes. Met in full with no issue placed, it
+    routes as an ordinary failure.
     """
     return [
         {"guidance": entry} if unmet is None
         else {"guidance": entry, "unmet": unmet}
         for entry in entries
     ]
+
+
+def placing_issues_under(verdict: dict, entries: Sequence[str]) -> dict:
+    """`verdict` with every blocking issue placed under an entry in force.
+
+    The composition a fixture needs to drive the defective-guidance re-run
+    since story-263: each blocking issue names the first of `entries` as the
+    entry it falls under, through the field the coordinator declares, so the
+    name is read rather than typed. With no entries in force the verdict is
+    returned untouched, because no issue can fall under guidance that is not
+    there. The blocking issues are copied, so the verdict handed in is left
+    as it was.
+    """
+    if not entries:
+        return verdict
+    field = story_coordinator.GUIDANCE_ENTRY_FIELD
+    return {
+        **verdict,
+        "blocking_issues": [
+            {**issue, field: entries[0]}
+            for issue in verdict.get("blocking_issues", [])
+        ],
+    }
 
 
 def guidance_in_force(run_dir: Path) -> list[str]:
