@@ -34,9 +34,11 @@ holds the story's criteria:
     with what failed, and the entries beside it read as written;
   * **what an entry left out costs** — the finding it names, or else the
     findings its list leaves unsettled; nothing for an entry of a derived
-    list, a routed entry the other lists place, or one of the record's own
-    counts and labels; and every other finding is read by every reader as it
-    would be without the entry;
+    list, a routed entry the other lists place, a left slug whose finding's
+    left entry still reads — alone or with that finding's routed slug — or
+    one of the record's own counts and labels; and every other finding,
+    such a finding among them, is read by every reader as the record whole
+    reads it;
   * **what such a finding counts as** — left, on the ground saying what the
     verifications decided about it could not be read, and never repaired,
     dropped, abandoned or a fix not started; filed so at completion,
@@ -864,8 +866,11 @@ COSTS = {
     "an acted-on slug that is not text": (
         entry_replaced(ACTED_LIST, ACTED["slug"]), (ACTED["slug"],), (), ()),
     "a left slug that is not text": (
-        entry_replaced(LEFT_LIST, DECLINED["slug"]),
-        (DECLINED["slug"],), (), ()),
+        entry_replaced(LEFT_LIST, DECLINED["slug"]), (), (), ()),
+    "a left slug that is not text, of a dropped finding": (
+        entry_replaced(LEFT_LIST, DROPPED["slug"]), (), (), ()),
+    "a left slug that is not text, of an abandoned finding": (
+        entry_replaced(LEFT_LIST, ABANDONED["slug"]), (), (), ()),
     "a routed slug whose finding the other lists place": (
         entry_replaced(ROUTED_LIST, DECLINED["slug"]), (), (), ()),
     "a fix not started damaged in a field beside its slug": (
@@ -908,8 +913,11 @@ def test_an_entry_left_out_costs_the_findings_it_could_have_been_about_and_every
     records as acted on, of both kinds; a finding of the checking stage's own
     by its key, or the key its words derive where its key failed, and lost
     where its words read nowhere; and nothing for a routed slug the other
-    lists place, an entry of a derived list, or one of the record's own
-    counts and labels.
+    lists place, a left slug whose finding's left entry still reads, an entry
+    of a derived list, or one of the record's own counts and labels. A
+    finding whose left slug was damaged and whose left entry reads is read as
+    the record whole reads it — declined with its reason, dropped, or
+    abandoned, as that entry says.
 
     Every reader then reads each finding the entry cost as left — on the
     ground saying what the verifications decided about it could not be read,
@@ -963,6 +971,63 @@ def test_an_entry_left_out_costs_the_findings_it_could_have_been_about_and_every
     for key in cost:
         assert whole["grounds"].get(key, {}).get("reason") != DAMAGED_GROUND
         assert whole["own left"].get(key, {}).get("reason") != DAMAGED_GROUND
+
+
+#: The reader the record whole names each left finding in beyond the left
+#: findings and their grounds: the dropped and the abandoned findings each
+#: in theirs, and the one declined with a reason in neither.
+PLACED_BY = {DROPPED["slug"]: "dropped", ABANDONED["slug"]: "abandoned"}
+
+
+@pytest.mark.parametrize("finding", LEFT, ids=lambda one: one["slug"])
+def test_a_left_finding_whose_routed_and_left_slugs_were_damaged_is_read_by_its_left_entry_and_costs_nothing(
+        tmp_path, finding):
+    """The record `recorded` writes, with one left finding's slug damaged
+    both in the routed list and in the list of left findings, its left entry
+    reading as written.
+
+    The reading leaves out exactly those two entries, each costing no
+    finding, and every reader reads the damaged record exactly as it reads
+    the record whole: the finding is left, with the reason, the drop or the
+    abandonment its left entry records — neither placed nowhere and filed for
+    by nothing, nor filed as though the verifications decided nothing about
+    it.
+
+    The control for the comparison is the record whole's own readers, shown
+    placing the finding among the routed and the left findings with a ground,
+    and among the dropped or the abandoned for those two, so the damaged
+    record is held to readers that say something of it. The control for
+    "each costs no finding" is the same record with the finding's left entry
+    damaged beside its slug as well, where the same reading reports that
+    entry costing the finding.
+    """
+    slug = finding["slug"]
+    whole_dir = tmp_path / "whole"
+    whole_record = json.loads(recorded(whole_dir).read_text(encoding="utf-8"))
+    whole = readers_say(whole_dir)
+    assert slug in whole["routed"] and slug in whole["left"]
+    assert slug in whole["grounds"]
+    if slug in PLACED_BY:
+        assert slug in whole[PLACED_BY[slug]]
+
+    both_slugs = (entry_replaced(ROUTED_LIST, slug),
+                  entry_replaced(LEFT_LIST, slug))
+    expected = sorted((name, index_of(whole_record, name, slug) + 1)
+                      for name in (ROUTED_LIST, LEFT_LIST))
+
+    directory = tmp_path / "damaged"
+    rewritten(recorded(directory), *both_slugs)
+    left_out = read(directory).left_out
+    assert sorted((one.field, one.position) for one in left_out) == expected
+    for one in left_out:
+        assert (one.costs, one.own_costs, one.lost) == ((), (), ()), one.field
+    assert readers_say(directory) == whole
+
+    control = tmp_path / "left-entry-damaged-too"
+    rewritten(recorded(control), *both_slugs,
+              part_holding(DECLINED_LIST, slug, OPTIONAL_PART))
+    assert {one.field: one.costs for one in read(control).left_out} == {
+        ROUTED_LIST: (), LEFT_LIST: (), DECLINED_LIST: (slug,)}
 
 
 # --------------------------------------------------------------------------

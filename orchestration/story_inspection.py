@@ -3189,9 +3189,12 @@ def _answered_decisions(kept: dict, failed: list, attempt: int):
     costs that finding alone. One that names none costs the findings its
     list could have been about that the readable entries leave unsettled: an
     entry of the routed, acted-on or left lists costs every routed finding no
-    readable entry records as acted on or as left; a left entry costs every
-    finding recorded as left that no readable left entry explains; and an
-    entry among the fixes not yet started costs every finding the record
+    readable entry records as acted on or as left. A routed finding whose left
+    entry reads is recorded as left by that entry: a damaged slug of it in
+    those lists costs nothing, and the finding is put back among the left
+    findings with its entry as written. A left entry costs every finding
+    recorded as left that no readable left entry explains; and an entry
+    among the fixes not yet started costs every finding the record
     records as acted on, since any of them could be the one whose fix was
     never started. A left or acted-on entry of the checking stage's own costs
     its finding by its own key, or by the key its words derive where its key
@@ -3203,10 +3206,12 @@ def _answered_decisions(kept: dict, failed: list, attempt: int):
     and taken out of what the record says was acted on, started, or acted on
     of the checking stage's own — so nothing the damaged record says of it
     counts as a repair, a drop, an abandonment or a fix not started. Every
-    finding no left-out entry costs is read exactly as it would be were the
-    left-out entries not there. The record is built by `accounting_record`,
-    the writer's own derivation, so the counts and derived lists are
-    recomputed as every write recomputes them.
+    finding no left-out entry costs is read as its readable entries record it
+    — exactly as it would be were the left-out entries not there, except that
+    a routed finding whose left entry reads is put back among the left
+    findings where its slug there was damaged. The record is built by
+    `accounting_record`, the writer's own derivation, so the counts and
+    derived lists are recomputed as every write recomputes them.
     """
     def strings(name: str) -> list:
         return [one for one in kept.get(name) or () if isinstance(one, str)]
@@ -3229,7 +3234,8 @@ def _answered_decisions(kept: dict, failed: list, attempt: int):
                 own_words.setdefault(one["slug"], one["finding"])
     own_known = ({one["slug"] for one in own_acted + own_left}
                  | {one["slug"] for one in not_started if one.get("own")})
-    unsettled = [one for one in routed if one not in acted and one not in left]
+    unsettled = [one for one in routed
+                 if one not in acted and one not in left and one not in explained]
     unexplained = [one for one in left if one not in explained]
 
     routed_cost: list = []
@@ -3304,8 +3310,11 @@ def _answered_decisions(kept: dict, failed: list, attempt: int):
             placed.add(key)
             routed_out.append(key)
     acted_out = [key for key in acted if key not in costed]
-    remainder_out = list(left) + [key for key in routed_cost
-                                  if key not in set(left)]
+    restored = [key for key in routed_out
+                if key in explained and key not in acted
+                and key not in left and key not in costed]
+    remainder_out = list(left) + restored + [key for key in routed_cost
+                                             if key not in set(left)]
     unmatched = [one for one in declined]
     declined_out: list = []
     for key in remainder_out:
