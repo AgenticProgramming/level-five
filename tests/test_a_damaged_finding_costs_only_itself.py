@@ -50,9 +50,10 @@ damaged one, and holds the story's criteria:
     and names each entry it left out, and splits the rest as before; a
     missing record, one recording no inspection ran, and one leaving
     nothing out write what they wrote before;
-  * **a later verdict** — leaves the accounting as written where the record
-    now leaves out a finding the accounting routed, and says so where a
-    cause would have moved one;
+  * **a later verdict** — since story-271 decides every finding the
+    accounting routed by its slug where the record now leaves that finding
+    out, acting on, declining and dropping it exactly as it does over the
+    record whole, and says nothing of the record;
   * **the hand-over and the routed slugs** — the judging stage is handed the
     record without the entries left out, and the record's text as it stands
     otherwise; the slugs read before the accounting exists are the kept
@@ -73,9 +74,10 @@ reports what it exists to catch:
     writes nothing at a first verdict" beside the record that ran and left
     an entry out, which writes its note;
   * "an accepted area suggestion is not left out" beside the refused ones;
-  * "the accounting is left as it was" beside the readable verdict and the
-    verdict over a left-out entry the accounting never routed, which both
-    amend it;
+  * "a later verdict says nothing naming the record" beside a first verdict
+    over the same record, whose note the same reading finds naming it; and
+    "a later verdict naming nothing writes no line" beside the deciding
+    verdict before it, which writes one;
   * "a finding a verdict acted on, or a later entry repaired, is not named as
     one that could not be filed" beside the finding a verdict left, which
     the same clause names so; and "the entries a record kept are not named
@@ -163,7 +165,6 @@ DECLINE_REASON = fixed.DECLINE_REASON
 DROP_WORDS = fixed.DROP_WORDS
 HELD = decisions.HELD
 SPLITTING = costs.SPLITTING
-MOVING = costs.MOVING
 
 #: The two kinds of record whose entries are judged one at a time, by their
 #: names in the cost module's table, which reads each one's judges off its
@@ -1335,77 +1336,65 @@ def test_a_first_verdict_says_what_it_could_not_read_or_left_out_and_splits_the_
     assert said_in(not_run) == []
 
 
-def test_a_later_verdict_leaves_the_accounting_as_written_where_the_record_now_leaves_out_a_routed_finding(
-        tmp_path):
+@pytest.mark.parametrize("decision", list(costs.LATER_DECISIONS))
+def test_a_later_verdict_decides_every_routed_finding_by_its_slug_where_the_record_now_leaves_it_out(
+        tmp_path, decision):
     """The first verdict corrects one of two routed findings and leaves the
-    other; the entry of one of them — the corrected one, or the one left —
-    is then damaged, keeping its slug or failing the brief schema in the
-    slug itself, each way the schema refuses one; and a later verdict
-    declines the corrected finding by name, which would move it to the
-    findings left.
+    other; the entry of one of them — the one the later verdict decides, or
+    the other — is then damaged, keeping its slug or failing the brief schema
+    in the slug itself, each way the schema refuses one; and a later verdict
+    declines the corrected finding by name, drops it as not worth filing, or
+    corrects the one left — the cases brief 548 names.
 
-    The accounting is left byte for byte as the first verdict wrote it, and
-    one line says so, naming the record, the corrected finding, and the
-    entry the record now leaves out with what failed, and the slug of the
-    finding left out: its own, or, for an entry whose slug is what failed,
-    the one the accounting routed it under. A later verdict naming nothing
-    writes no line and leaves the accounting as it is.
+    Since story-271 a later verdict decides every finding the accounting
+    records as routed by its slug, whatever the findings record now leaves
+    out: the finding moves where the verdict puts it, the accounting is byte
+    for byte what the same verdicts write over the readable record, and the
+    lines the later verdict writes are word for word that verdict's, none of
+    them naming the record. A later verdict naming nothing then writes no
+    line and leaves the accounting as it is: the deciding verdict before it,
+    which writes one, is its control.
 
-    The controls: the same verdicts over the readable record, and over a
-    record that leaves out only an entry the accounting never routed, each
-    of which amends the accounting alike — so it is a routed finding left
-    out, and not any entry left out, that leaves it as written. Each entry
+    The controls: the same verdicts over the readable record, which move the
+    finding as the damaged cases do; and a first verdict over the same record
+    damaged, whose note the same reading finds naming the record. Each entry
     losing its slug sits beside the same entry keeping it.
     """
-    first = verdict(correct=[correction_of(FOUND)])
-
-    def accounted(name: str) -> Path:
-        run_dir = fixed.accounting_dir(tmp_path, name, FOUND, OTHER_FOUND)
-        fixed.account(run_dir, first)
-        return run_dir
-
-    readable = accounted("readable")
-    fixed.account(readable, MOVING)
-    amended = fixed.artifact_bytes(readable)
-
-    unrouted = accounted("unrouted")
-    with_list(unrouted / FINDINGS_RECORD, ROUTED_LIST,
-              [FOUND, OTHER_FOUND, KEEPING_THE_SLUG.apply(PLANTED_ROUTED)])
-    assert story_inspection.read_findings(unrouted, ARTIFACT, FIRST).left_out
-    before = fixed.artifact_bytes(unrouted)
-    fixed.account(unrouted, MOVING)
-    assert fixed.artifact_bytes(unrouted) != before
-    assert fixed.artifact_bytes(unrouted) == amended
+    later, slug, before, after = costs.LATER_DECISIONS[decision]
+    readable = costs.split_then(tmp_path, "readable", slug, before)
+    readable_said = costs.decided(readable, later)
+    assert costs.placed(readable, slug) == after
+    assert readable_said
+    assert costs.lines_naming(readable_said, FINDINGS_RECORD) == []
 
     assert SLUG_DAMAGES
     for whose in (SLUG, OTHER_SLUG):
         for damage in (KEEPING_THE_SLUG, *SLUG_DAMAGES):
             case = (whose, damage.label)
-            run_dir = accounted(costs.slugged(f"left-out-{whose}-{damage.label}"))
-            damage_in_place(run_dir / FINDINGS_RECORD, ROUTED_LIST, whose,
-                            damage.apply)
+            run_dir = costs.split_then(
+                tmp_path, costs.slugged(f"left-out-{whose}-{damage.label}"),
+                slug, before, entry_damaged(whose, ROUTED_LIST, damage.apply))
             [left] = story_inspection.read_findings(run_dir, ARTIFACT,
                                                     FIRST).left_out
             assert damage.field in left.problem, case
             assert left.slug == (whose if damage is KEEPING_THE_SLUG else ""), \
                 case
-            before = fixed.artifact_bytes(run_dir)
-            logged = len(said_in(run_dir))
 
-            fixed.account(run_dir, MOVING)
-            assert fixed.artifact_bytes(run_dir) == before, case
-            [line] = said_in(run_dir)[logged:]
-            assert costs.names_record(line, FINDINGS_RECORD), case
-            assert SLUG in line, case
-            assert left.named in line and left.problem in line, case
-            # The finding left out is named by its slug: the entry's own, or,
-            # after the entry's position, the slug the accounting routed.
-            assert whose in (line if left.slug
-                             else line.split(left.named, 1)[1]), case
+            said = costs.decided(run_dir, later)
+            assert costs.placed(run_dir, slug) == after, case
+            assert fixed.artifact_bytes(run_dir) == \
+                fixed.artifact_bytes(readable), case
+            assert said == readable_said, case
 
-            fixed.account(run_dir, PASS)
-            assert len(said_in(run_dir)) == logged + 1, case
-            assert fixed.artifact_bytes(run_dir) == before, case
+            amended = fixed.artifact_bytes(run_dir)
+            assert costs.decided(run_dir, PASS) == [], case
+            assert fixed.artifact_bytes(run_dir) == amended, case
+
+    first_over = fixed.accounting_dir(tmp_path, "first-over-left-out", FOUND,
+                                      OTHER_FOUND)
+    damage_in_place(first_over / FINDINGS_RECORD, ROUTED_LIST, slug)
+    assert costs.lines_naming(costs.decided(first_over, costs.FIRST_SPLIT),
+                              FINDINGS_RECORD)
 
 
 # --------------------------------------------------------------------------

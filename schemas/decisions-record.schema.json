@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "decisions-record",
+  "description": "The record of what the verifications of one attempt decided about the findings its inspection routed to the story and about the findings the checking stage raised itself: the accounting artifact the coordinator writes as accounting-of-<findings artifact>-N.json, through write_accounting alone. It is coordinator-written and no stage is asked to satisfy it. It is read one entry at a time: the reading refuses the record as a whole only where its text cannot be read, it does not parse, it is not an object, or one of the array-typed fields declared here holds something that is not an array; otherwise each of the record's own fields and each entry of each of its lists is judged on its own against this shape, and one that fails is left out of the record the reading answers and named with what failed. Every field the writer writes is declared here, and no field is required, so a record written before a field existed reads as it did. An entry requires what a reader needs to tell which finding it is about and to act on it: its slug, and for a left entry of the checking stage's own the finding as written as well. Every other field of an entry is typed without being required, so a left entry written before a field existed reads as it did.",
+  "type": "object",
+  "properties": {
+    "story_id": {
+      "type": "string",
+      "description": "The story the attempt belongs to. A label: nothing decides on it."
+    },
+    "attempt": {
+      "type": "integer",
+      "description": "The attempt this record accounts for. A label: nothing decides on it."
+    },
+    "routed": {
+      "type": "integer",
+      "description": "How many findings the attempt's inspection routed to the story. Recounted by every write from routed_slugs."
+    },
+    "routed_slugs": {
+      "type": "array",
+      "description": "The slug of each finding the attempt's inspection routed to the story, in the order its findings record held them. A finding carrying no slug is recorded under an empty string.",
+      "items": {"type": "string"}
+    },
+    "acted_on": {
+      "type": "integer",
+      "description": "How many routed findings a verdict acted on. Recounted by every write from acted_on_slugs."
+    },
+    "acted_on_slugs": {
+      "type": "array",
+      "description": "The slugs of the routed findings a verdict of the attempt named in an entry the coordinator accepted. A fix named here that the run never started is also under not_started, and the record's readers read it as left.",
+      "items": {"type": "string"}
+    },
+    "remainder": {
+      "type": "integer",
+      "description": "How many routed findings the verdicts left. Recounted by every write from remainder_slugs."
+    },
+    "remainder_slugs": {
+      "type": "array",
+      "description": "The slugs of the routed findings the verdicts of the attempt left, which the filing at the run's completion sends on unless it drops them. Each has its left entry under declined.",
+      "items": {"type": "string"}
+    },
+    "declined": {
+      "type": "array",
+      "description": "One left entry per routed finding the verdicts left, saying why or that nothing said, in the shape _left_entry builds. The entries of the derived lists below are read off these.",
+      "items": {
+        "type": "object",
+        "description": "One left finding's entry, as _left_entry builds it.",
+        "required": ["slug"],
+        "properties": {
+          "slug": {"type": "string", "description": "The finding the entry is about."},
+          "reason_given": {"type": "boolean", "description": "Whether a reason was recorded for leaving the finding; the reason itself is under reason."},
+          "reason": {"type": "string", "description": "The verdict's reason for leaving the finding, or the coordinator's ground for a cause it decided."},
+          "dropped": {"type": "boolean", "description": "Whether the finding is dropped rather than filed, by either drop."},
+          "not_worth_filing": {"type": "string", "description": "The verdict's words judging the finding not worth filing."},
+          "abandoned": {"type": "boolean", "description": "Whether a spent pass allowance abandoned the fix the verdict asked for."},
+          "abandoned_because": {"type": "string", "description": "The coordinator's words saying which allowance was spent."},
+          "refused_files": {"type": "array", "description": "The files a bound refused for the finding's fix, still owed.", "items": {"type": "string"}},
+          "decision_rejected": {"type": "boolean", "description": "Whether a verification rejected the decision the finding's repair rested on."},
+          "dropped_as_wrong": {"type": "boolean", "description": "Whether the drop was the drop as wrong on the evidence."},
+          "wrong_on_the_evidence": {"type": "string", "description": "The verdict's evidence that the finding is wrong."},
+          "restated": {"type": "boolean", "description": "Whether a restatement replaces the finding's words in its brief."},
+          "restatement": {
+            "type": "object",
+            "description": "The restatement the brief carries in place of the finding's words.",
+            "properties": {
+              "body": {"type": "string", "description": "The restated body."},
+              "title": {"type": "string", "description": "The restated title, where one was given."}
+            }
+          },
+          "unreadable": {"type": "array", "description": "The names of the fields of the decline that were present and could not be read.", "items": {"type": "string"}}
+        }
+      }
+    },
+    "declined_with_reason": {
+      "type": "integer",
+      "description": "How many left entries carry a reason. Recounted by every write."
+    },
+    "declined_without_reason": {
+      "type": "integer",
+      "description": "How many left entries carry none. Recounted by every write."
+    },
+    "unreadable_drop_slugs": {
+      "type": "array",
+      "description": "Derived from declined: the left findings whose drop was asked for and could not be read.",
+      "items": {"type": "string"}
+    },
+    "declined_with_unreadable_drop": {
+      "type": "integer",
+      "description": "How many of those. Recounted by every write."
+    },
+    "dropped_slugs": {
+      "type": "array",
+      "description": "Derived from declined: the left findings a verdict dropped, by either drop.",
+      "items": {"type": "string"}
+    },
+    "dropped_by_verdict": {
+      "type": "integer",
+      "description": "How many of those. Recounted by every write."
+    },
+    "dropped_as_wrong_slugs": {
+      "type": "array",
+      "description": "Derived from declined: the left findings a verdict found wrong on the evidence.",
+      "items": {"type": "string"}
+    },
+    "dropped_as_wrong_by_verdict": {
+      "type": "integer",
+      "description": "How many of those. Recounted by every write."
+    },
+    "abandoned_slugs": {
+      "type": "array",
+      "description": "Derived from declined: the left findings a spent pass allowance abandoned.",
+      "items": {"type": "string"}
+    },
+    "abandoned_by_spent_allowance": {
+      "type": "integer",
+      "description": "How many of those. Recounted by every write."
+    },
+    "filed": {
+      "type": "integer",
+      "description": "Written as zero: the accounting files nothing."
+    },
+    "dropped": {
+      "type": "integer",
+      "description": "Written as zero: the accounting drops nothing."
+    },
+    "reason": {
+      "type": "string",
+      "description": "A label the writer writes. Nothing decides on it."
+    },
+    "own_left": {
+      "type": "array",
+      "description": "The findings the checking stage raised itself that the run leaves, each a left entry keyed by the finding's own key and carrying the finding as the checking stage wrote it. Written only where it holds one.",
+      "items": {
+        "type": "object",
+        "description": "One left finding's entry, as _left_entry builds it, with the finding as written beside it.",
+        "required": ["slug", "finding"],
+        "properties": {
+          "slug": {"type": "string", "description": "The finding's own key."},
+          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, which its brief is filed from."},
+          "reason_given": {"type": "boolean", "description": "Whether a reason was recorded for leaving the finding; the reason itself is under reason."},
+          "reason": {"type": "string", "description": "The verdict's reason for leaving the finding, or the coordinator's ground for a cause it decided."},
+          "dropped": {"type": "boolean", "description": "Whether the finding is dropped rather than filed, by either drop."},
+          "not_worth_filing": {"type": "string", "description": "The verdict's words judging the finding not worth filing."},
+          "abandoned": {"type": "boolean", "description": "Whether a spent pass allowance abandoned the fix the verdict asked for."},
+          "abandoned_because": {"type": "string", "description": "The coordinator's words saying which allowance was spent."},
+          "refused_files": {"type": "array", "description": "The files a bound refused for the finding's fix, still owed.", "items": {"type": "string"}},
+          "decision_rejected": {"type": "boolean", "description": "Whether a verification rejected the decision the finding's repair rested on."},
+          "dropped_as_wrong": {"type": "boolean", "description": "Whether the drop was the drop as wrong on the evidence."},
+          "wrong_on_the_evidence": {"type": "string", "description": "The verdict's evidence that the finding is wrong."},
+          "restated": {"type": "boolean", "description": "Whether a restatement replaces the finding's words in its brief."},
+          "restatement": {
+            "type": "object",
+            "description": "The restatement the brief carries in place of the finding's words.",
+            "properties": {
+              "body": {"type": "string", "description": "The restated body."},
+              "title": {"type": "string", "description": "The restated title, where one was given."}
+            }
+          },
+          "unreadable": {"type": "array", "description": "The names of the fields of the decline that were present and could not be read.", "items": {"type": "string"}}
+        }
+      }
+    },
+    "unreadable_restatement_slugs": {
+      "type": "array",
+      "description": "Derived from declined: the left findings whose restatement was given and could not be read. Written only where it holds one.",
+      "items": {"type": "string"}
+    },
+    "declined_with_unreadable_restatement": {
+      "type": "integer",
+      "description": "How many of those. Written only beside them."
+    },
+    "not_started": {
+      "type": "array",
+      "description": "The fixes a verdict of the attempt asked for that the run has not started, removed as the pass or retry carrying each passes the run ceiling check. Written only where it holds one.",
+      "items": {
+        "type": "object",
+        "description": "One fix not started.",
+        "required": ["slug"],
+        "properties": {
+          "slug": {"type": "string", "description": "The routed slug, or the key of a finding of the checking stage's own."},
+          "own": {"type": "boolean", "description": "Whether the finding is one the checking stage raised itself."},
+          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, where it is one of its own and its words were at hand."}
+        }
+      }
+    },
+    "own_acted_on": {
+      "type": "array",
+      "description": "The findings the checking stage raised itself that a verdict of the attempt acted on. Written only where it holds one.",
+      "items": {
+        "type": "object",
+        "description": "One finding of the checking stage's own a verdict acted on.",
+        "required": ["slug"],
+        "properties": {
+          "slug": {"type": "string", "description": "The finding's own key."},
+          "finding": {"type": "object", "description": "The finding as the checking stage wrote it, where its words were at hand."}
+        }
+      }
+    }
+  }
+}

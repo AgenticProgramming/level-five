@@ -762,16 +762,45 @@ def test_the_amendment_records_the_slug_declined_without_a_reason_where_none_is_
     assert "records no reason" in accounting_lines(accounted)[1]
 
 
+def without_moments(lines) -> list[str]:
+    """events.log lines without the moment each was written, so the lines of
+    two run directories can be compared."""
+    return [line.split("] ", 1)[-1] for line in lines]
+
+
 @pytest.mark.parametrize("damage", ["absent", "unparseable", "not-an-object"])
-def test_an_unreadable_findings_record_amends_nothing_and_says_so(accounted,
-                                                                   damage):
-    """The amendment rebuilds the acted-on and remainder lists from the
-    attempt's findings record, so a record that cannot be read would rewrite
-    the accounting with nothing routed and nothing left — erasing the first
-    verdict's record and the refusal with it. It stops instead: the artifact
-    is byte-for-byte as written, and an accounting event says the refusal
-    could not be amended in and why. A record that parses as JSON but is not
-    an object is as unreadable as one that does not parse."""
+def test_an_unreadable_or_missing_findings_record_still_has_the_refusal_amended_in(
+        accounted, tmp_path, damage):
+    """The attempt's findings record taken away, or made unable to be read —
+    text that does not parse, or a JSON value that is not an object — after
+    the first verdict acted on the routed finding, and a later verdict whose
+    scope extension for it the coordinator refused.
+
+    Since story-271 a later verdict decides every finding the accounting
+    records as routed by its slug, which is all a decision needs, so what
+    the findings record holds keeps no refusal from being amended in: the
+    slug moves to the findings left with the refusal as its reason, the
+    accounting is byte for byte what the same refusal writes over the
+    readable record, and the event is word for word that refusal's, saying
+    the finding moved from acted on.
+
+    The control is the same refusal over a run directory whose findings
+    record reads, which moves the slug alike.
+    """
+    handed, named = refusing(REFUSED_ON_RETURN)
+    assert named == (SLUG,)
+    readable = tmp_path / f"readable-{damage}"
+    readable.mkdir()
+    story_inspection.write_findings(readable, inspected.FINDINGS_ARTIFACT, 1,
+                                    inspected.STORY_ID, ran=True,
+                                    findings=[ROUTED_FINDING])
+    account(readable, repairing(IN_SCOPE_HALF))
+    account(readable, handed, refused_slugs=named)
+    recorded = json.loads(accounting_bytes(readable))
+    assert recorded["remainder_slugs"] == [SLUG]
+    [readable_moved] = without_moments(accounting_lines(readable)[1:])
+    assert "moved from acted on" in readable_moved
+
     findings = accounted / story_inspection.findings_artifact_file(
         inspected.FINDINGS_ARTIFACT, 1)
     if damage == "absent":
@@ -780,27 +809,12 @@ def test_an_unreadable_findings_record_amends_nothing_and_says_so(accounted,
         findings.write_text("{not json", encoding="utf-8")
     else:
         findings.write_text(json.dumps([ROUTED_FINDING]), encoding="utf-8")
-    before = accounting_bytes(accounted)
-    handed, named = refusing(REFUSED_ON_RETURN)
-    assert named == (SLUG,)
-
     account(accounted, handed, refused_slugs=named)
-    assert accounting_bytes(accounted) == before
-    lines = accounting_lines(accounted)
-    assert len(lines) == 2
-    assert "not amended" in lines[1]
-    assert SLUG in lines[1]
-    assert findings.name in lines[1]
-    assert "left as the first verdict wrote it" in lines[1]
-    assert "moved from acted on" not in lines[1]
-    # Control: the same refusal over a readable record moves the slug.
-    story_inspection.write_findings(accounted, inspected.FINDINGS_ARTIFACT, 1,
-                                    inspected.STORY_ID, ran=True,
-                                    findings=[ROUTED_FINDING])
-    account(accounted, handed, refused_slugs=named)
-    assert accounting_bytes(accounted) != before
-    assert json.loads(accounting_bytes(accounted))["remainder_slugs"] == [SLUG]
-    assert "moved from acted on" in accounting_lines(accounted)[2]
+    assert accounting_bytes(accounted) == accounting_bytes(readable)
+    assert declined_by_slug(json.loads(accounting_bytes(accounted)))[SLUG][
+        "reason"] == story_coordinator.refusal_reason(
+            inspected_check(REFUSED_ON_RETURN).refused[0])
+    assert without_moments(accounting_lines(accounted)[1:]) == [readable_moved]
 
 
 def test_a_slug_the_first_verdict_left_keeps_its_reason_as_a_function(tmp_path):

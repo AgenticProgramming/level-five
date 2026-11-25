@@ -369,7 +369,7 @@
           },
           "judgement_words": {
             "type": "string",
-            "description": "What the verification said of the finding — the latest declining verdict's reason or drop, or the coordinator's ground for an abandonment, a refusal, a rejected decision or a fix never started — or that it recorded none."
+            "description": "What the verification said of the finding — the latest declining verdict's reason or drop, or the coordinator's ground for an abandonment, a refusal, a rejected decision, a fix never started, a record of what the verifications decided that could not be read, or a damaged entry of that record that could have been part of the finding's decision — or that it recorded none."
           },
           "restatement": {
             "type": "object",
