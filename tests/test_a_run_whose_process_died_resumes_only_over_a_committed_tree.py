@@ -9,7 +9,11 @@ and running the story again carried on over whatever its tree held, so the
 run's commits could stage work no stage of it produced. Now that the run lock
 tells a run still going from a dead one, the dead one is asked the same
 question, leaving out only the harness's own record directories — its
-history, run and log directories — which are the run's record of itself.
+history, run and log directories — which are the run's record of itself. An
+escalated or paused run whose stop recorded that it could not commit what it
+left is asked it the same way, leaving out the same directories by the same
+decision; tests/test_a_resume_names_the_work_its_stop_could_not_commit_as_the_runs.py
+holds that.
 
 This module holds that criterion:
 
@@ -29,7 +33,8 @@ This module holds that criterion:
     words that name the lock's problem and do not call the run dead, naming
     every such path and saying what clears it; over a committed tree it
     resumes;
-  * **every other entry** — fresh, escalated and paused entries over the same
+  * **every other entry** — fresh entries, and escalated and paused entries
+    whose state records no stop that could not commit, over the same
     uncommitted change are refused as they always were, record directories
     included, and a completed one is refused for being complete.
 
@@ -339,8 +344,10 @@ def test_a_fresh_escalated_or_paused_entry_over_uncommitted_work_is_refused_as_b
     """The same uncommitted changes under a fresh, an escalated and a paused
     entry are refused as they always were: before any agent is invoked,
     naming every changed path — those inside the record directories too,
-    which only the dead run's resume leaves out — with the clean-tree
-    refusal's own words, and saying nothing of a process that died.
+    which the dead run's resume leaves out, as does the resume of a stop that
+    recorded it could not commit what it left, which none of these states
+    records — with the clean-tree refusal's own words, and saying nothing of a
+    process that died.
 
     The control for "inside the record directories is not named" above is
     this case's naming of the same paths, and the control for "says nothing

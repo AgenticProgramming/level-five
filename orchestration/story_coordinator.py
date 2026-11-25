@@ -109,7 +109,12 @@ class RunState:
     story_digest: str = ""
     #: The commit _escalate made on the story branch, empty when there was
     #: nothing to commit. Tells an escalation the harness committed from one a
-    #: developer committed from one where nothing was committed.
+    #: developer committed from one where nothing was committed. A stop whose
+    #: commit of its record git refused leaves it as the last escalation
+    #: commit an earlier stop of the run made, or empty where none did, and
+    #: says so in stop_could_not_commit: empty here alone does not tell a clean
+    #: tree from a refused commit, and a value here alone does not say the work
+    #: the latest stop left is committed.
     escalation_commit: str = ""
     #: The harness revision at the moment the run escalated.
     harness_revision: str = ""
@@ -265,6 +270,26 @@ class RunState:
     #: recorded stage. Defaulted, so an older state file loads as carrying no
     #: such stop.
     stopped_on_failed_write: bool = False
+    #: Whether the run's latest stop could not commit what the run left: git
+    #: refused one of the commits an escalation or a pause makes of it — the
+    #: commit of the run's record of the stop, or the commit of the work on top
+    #: of it — or the commit of what a pause wrote after its pause commit.
+    #: escalation_commit cannot say this — a refused record commit leaves it
+    #: empty, as a clean tree does, or as an earlier stop's, and a refused
+    #: commit of the work leaves it set — and stopped_on_failed_write marks an
+    #: exemption from the guard, so neither says it. Written only by a stop:
+    #: `_escalate` and `_pause` clear it in
+    #: the first save each makes and set it, with a save, where a commit they
+    #: make of what the run left is not made, decided from which attempt failed
+    #: and never from git's words; `_commit_pause_records` sets it where its
+    #: commit is not made and never clears it. Read by the clean-tree check for
+    #: an escalated or paused state, which names the uncommitted work as the
+    #: stop's; by the escalation summary, which then claims no commit and names
+    #: no undo; by `branch_moved_since_escalation`, which then answers a
+    #: reason; and by the resume record of the re-entry that follows the stop.
+    #: Defaulted, so a state file written before it existed loads as carrying
+    #: none and is treated exactly as before.
+    stop_could_not_commit: bool = False
     #: The stage a verdict judging the work unfinishable by retry named as
     #: where a resume should enter once its blocker is cleared, where the
     #: loaded workflow defines it; empty where no verdict named one, and where
@@ -1601,7 +1626,9 @@ COMPLETED_EXECUTION_STATUS = "completed"
 #: The recorded run statuses `l5-run` continues when a developer runs the story
 #: again: an escalated run is re-entered and a paused one continued. Declared
 #: once, and read by `run_story`'s clean-tree check, which refuses a resume of
-#: a run in these statuses over any uncommitted work, and by `story_picker`,
+#: a run in these statuses over any uncommitted work — or, where the stop
+#: recorded that it could not commit what the run left, over any outside the
+#: harness's record directories, named as that work — and by `story_picker`,
 #: which offers exactly the stories in these statuses beside the ones waiting
 #: for approval or approved and not yet run. The resume decision itself spells
 #: the statuses it branches on and does not read this. A run recorded as
@@ -13080,24 +13107,50 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     """Where to start, composed from facts already in hand.
 
     Every conditional here is over something recorded — which artifacts are on
-    disk, whether the escalation made a commit, and whether the stop recorded
-    a check after a stage that could not run — never over the escalation
-    reason's text. The coordinator renders what it knows; it does not classify
-    why the run stopped. A stop carrying that record gets the could-not-run
-    form: the stage's work is kept, resuming runs the check again without the
-    stage's agent and is not refused for nothing having changed, the retry
-    count and spending allowance stay where they are, and committing, changing
-    the story or naming a stage re-enters the stage instead. It ends with the
-    split every summary ends with, naming its own kind of stop between that
-    split's two sentences as one more that resumes with nothing changed; and
-    where this stop committed nothing, it says first that the resume compares
-    the branch against the last escalation commit the run made, and that a run
-    none of whose stops has committed re-enters the stage.
+    disk, whether the escalation made a commit, whether the stop could not
+    commit what the run left, and whether the stop recorded a check after a
+    stage that could not run — never over the escalation reason's text. The
+    coordinator renders what it knows; it does not classify why the run
+    stopped.
 
-    Every other summary ends with the same split, and a stop recorded as
-    `stopped_on_failed_write` names its own kind of stop inside it too, since
-    the guard's call site exempts it on that record; an ordinary escalation's
-    summary names no further stop.
+    The work is said to be committed, with the undo command, only where an
+    escalation commit is recorded and the stop could commit what the run
+    left. A stop recording `stop_could_not_commit` claims no commit and names
+    no undo — its escalation commit may be an earlier stop's, or the record
+    commit beneath a work commit git refused, which the undo would count two
+    commits back from — and says instead that the work the run left is
+    uncommitted and that the resume is refused until it is committed wherever
+    any of it lies outside the harness's record directories, the condition
+    the clean-tree check applies.
+
+    A stop carrying the record of a check that could not run gets the
+    could-not-run form. Where that stop could commit what the run left: the
+    stage's work is kept, resuming runs the check again without the stage's
+    agent and is not refused for nothing having changed, and committing,
+    changing the story or naming a stage re-enters the stage instead; it ends
+    with the split every summary ends with, naming its own kind of stop
+    between that split's two sentences as one more that resumes with nothing
+    changed; and where this stop committed nothing, it says first that the
+    resume compares the branch against the last escalation commit the run
+    made, and that a run none of whose stops has committed re-enters the
+    stage. Where that stop could not commit, it says so in place of the
+    nothing-to-commit sentence, says the resume re-enters the stage rather
+    than running the check again, and ends with the split naming its own kind
+    of stop through `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED`. In every
+    could-not-run form, that the retry count, the spending allowance and the
+    entry's spend stay where they are is said only of a resume that runs the
+    check again; a resume that re-enters the stage restores both.
+
+    Every other summary ends with the same split. A stop recorded as
+    `stopped_on_failed_write` names its own kind of stop inside it through
+    `FAILED_WRITE_STOP_RESUMES_UNCHANGED`, since the guard's call site exempts
+    it on that record. Otherwise a stop recording `stop_could_not_commit`
+    names its own kind inside it through
+    `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED`, since its branch comparison
+    answers a reason and the guard never refuses it; the failed-write sentence
+    already speaks of a stop that could not commit, so a stop carrying both
+    records keeps that one. Any other escalation's summary names no further
+    stop.
     """
     # The summary itself is left off the list it renders. It exists on a
     # re-escalation and not on a first one, and a report naming itself as
@@ -13112,7 +13165,9 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     if artifacts:
         listing = "\n".join(f"- {name}" for name in artifacts)
         blocks.append(f"Artifacts this run left in {run_dir}:\n\n{listing}")
-    if state.escalation_commit:
+    if state.stop_could_not_commit:
+        blocks.append(stop_could_not_commit_block(state))
+    elif state.escalation_commit:
         blocks.append(
             f"The escalated work is committed on branch {state.branch} at "
             f"{state.escalation_commit}, so it survives a checkout of another "
@@ -13126,18 +13181,25 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     # entry index rather than from retry_count, which this story made
     # entry-scoped.
     # A stop because a check after a stage could not run is the one whose
-    # resume does not restore the allowance, so it says so in its own form,
-    # chosen from the record and never from the reason's text; every other
-    # escalation's section is exactly what it was.
+    # resume may leave the allowance where it is, so it says so in its own
+    # form, chosen from the record and never from the reason's text; every
+    # other escalation's paragraph here is exactly what it was.
     unrun = state.unrun_check
+    # Only a resume that runs the check again continues this entry; a resume
+    # that re-enters the stage — which is what this stop's resume does where
+    # it could not commit, and what committing, changing the story or naming
+    # a stage chooses — opens another and restores both. So what stays where
+    # it is is said of that resume alone.
     if unrun:
         blocks.append(
             f"This run has taken {accumulated_attempts(run_dir, state)} "
             f"attempt(s) in all, across {state.resume_count + 1} entry(s) of "
-            f"it. Resuming this stop does not restore the run's attempt "
-            f"allowance: the retry count and the spending allowance stay where "
-            f"they are, because the resume continues this entry rather than "
-            f"opening another."
+            f"it. A resume that runs the check again does not restore the "
+            f"run's attempt allowance: the retry count and the spending "
+            f"allowance stay where they are, because that resume continues "
+            f"this entry rather than opening another. A resume that re-enters "
+            f"the stage opens another entry, and the retry count and the "
+            f"spending allowance go back to zero."
         )
     else:
         blocks.append(
@@ -13164,7 +13226,8 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
         f"entry's stage invocations spent, which is the figure a run ceiling "
         f"is compared against and which "
         + (
-            "resuming this stop leaves where it is. "
+            "a resume that runs the check again leaves where it is, while a "
+            "resume that re-enters the stage returns it to zero. "
             if unrun
             else "resuming returns to zero. "
         )
@@ -13181,12 +13244,39 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     if unrun:
         words = unrun_check_words(unrun.get(UNRUN_CHECK, ""))
         stage_name = unrun.get(UNRUN_STAGE, state.current_stage)
+        # A stop that could not commit what it left cannot be resumed by
+        # running the check again: the resume is refused until the work is
+        # committed wherever any of it lies outside the harness's record
+        # directories, and the branch comparison answers a reason for the
+        # record whatever the tree holds, so the resume re-enters the stage.
+        # Said in place of the nothing-to-commit sentence, and closed by the
+        # split naming this stop as one that could not commit rather than as
+        # one whose resume runs the check again: the guard never refuses it
+        # for nothing having changed, so the split must not leave it under the
+        # sentence saying every other escalation is refused.
+        if state.stop_could_not_commit:
+            blocks.append(
+                f"The {stage_name} stage finished its work and nothing about "
+                f"that work was judged: the run stopped because {words} could "
+                f"not run. That work is kept, uncommitted. "
+                f"{UNRUN_STOP_COULD_NOT_COMMIT} Fix what the Reason "
+                f"section names first, and commit on branch {state.branch} "
+                f"what the resumed run should start from. Then "
+                f"`{resume_command(state.story_id)}` re-enters the "
+                f"{stage_name} stage, which takes its turn again and restores "
+                f"the allowance, rather than running {words} again; "
+                f"`--stage <stage>` enters somewhere else. "
+                + _which_stops_resume_unchanged(
+                    COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED
+                )
+            )
+            return "\n\n".join(blocks)
         # The escalation commit on the state is this stop's own answer while
         # the summary is composed: _escalate assigns it before composing and
         # saves it only when non-empty, so an empty one here means this stop
         # committed nothing and the saved state still holds whatever earlier
         # stop of the run did commit — which is what the resume compares
-        # against.
+        # against. A stop that could not commit never reaches here.
         committed_nothing = (
             "" if state.escalation_commit else UNRUN_STOP_COMMITTED_NOTHING + " "
         )
@@ -13208,7 +13298,17 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     # A stop on a failed write is exempt from the guard at the same call site,
     # read off its own record, so its summary names it inside the split too
     # rather than leaving it under the sentence saying every other escalation
-    # is refused. Chosen from the record and never from the reason's text.
+    # is refused. So is a stop that could not commit what the run left: its
+    # branch comparison answers a reason, so the guard never refuses it for
+    # nothing having changed. The failed-write sentence already speaks of a
+    # stop that could not commit, so a stop carrying both records keeps it.
+    # Each is chosen from the record and never from the reason's text.
+    if state.stopped_on_failed_write:
+        also = FAILED_WRITE_STOP_RESUMES_UNCHANGED
+    elif state.stop_could_not_commit:
+        also = COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED
+    else:
+        also = ""
     if state.recorded_resume_stage:
         where = (
             f"resumes this run at {state.recorded_resume_stage}, the stage the "
@@ -13224,10 +13324,7 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     blocks.append(
         f"`{resume_command(state.story_id)}` {where}; `--stage <stage>` "
         f"overrides that and enters somewhere else. "
-        + _which_stops_resume_unchanged(
-            FAILED_WRITE_STOP_RESUMES_UNCHANGED
-            if state.stopped_on_failed_write else ""
-        )
+        + _which_stops_resume_unchanged(also)
     )
     return "\n\n".join(blocks)
 
@@ -13257,6 +13354,57 @@ FAILED_WRITE_STOP_RESUMES_UNCHANGED = (
     "clean-tree check asks."
 )
 
+#: The sentence the summary of a stop recording `stop_could_not_commit` puts
+#: between the two sentences `_which_stops_resume_unchanged` returns, so that a
+#: stop whose commit of what the run left git refused is named among the stops
+#: that resume with nothing changed and is not covered by the sentence saying
+#: every other escalation is refused. Its branch comparison answers a reason
+#: while the record is set, so the nothing-has-changed guard never refuses it.
+#: A stop also recorded as `stopped_on_failed_write` passes that stop's
+#: sentence instead, which already speaks of a stop that could not commit.
+COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED = (
+    "So does a run whose stop, as this one's did, could not commit the work "
+    "the run left, since nothing can then establish that the branch is the "
+    "one the stop left; whatever of that work lies outside the harness's "
+    "record directories is committed or discarded first, as the clean-tree "
+    "check asks."
+)
+
+#: What the could-not-run form says in place of `UNRUN_STOP_COMMITTED_NOTHING`
+#: where the stop recorded that it could not commit what the run left: the work
+#: is uncommitted, and the resume is refused until it is committed wherever any
+#: of it lies outside the harness's record directories.
+UNRUN_STOP_COULD_NOT_COMMIT = (
+    "This stop could not commit the work the run left, so its resume cannot "
+    "run that check again on the work as the stop left it."
+)
+
+
+def stop_could_not_commit_block(state: RunState) -> str:
+    """What the Recommended Investigation section says of a stop recording
+    that it could not commit what the run left, in place of the claim that
+    the work is committed: that the work is uncommitted, and that running the
+    story again is refused until it is committed wherever any of it lies
+    outside the harness's record directories — the condition the clean-tree
+    check applies — while where all of it lies inside them the run resumes.
+    It names no undo, because the undo counts two commits back from a tip
+    that holds no commit of the work, and no commit, because the escalation
+    commit may be an earlier stop's or the record commit beneath a refused
+    commit of the work.
+    """
+    return (
+        f"This stop could not commit the work the run left: git refused a "
+        f"commit the stop tried to make of it, as events.log records, so the "
+        f"work is uncommitted on branch {state.branch} and does not survive a "
+        f"checkout of another branch. Where any of it lies outside the "
+        f"harness's own "
+        f"record directories, running the story again is refused until it is "
+        f"committed: commit on that branch what the resumed run should start "
+        f"from — the refusal names each uncommitted path outside those "
+        f"directories — then run the story again. Where all of it lies inside "
+        f"them, the run resumes."
+    )
+
 #: What the could-not-run form adds where this stop committed nothing: the
 #: resume compares the branch against the last escalation commit an earlier
 #: stop of the run made, and a run none of whose stops has committed has none,
@@ -13279,18 +13427,23 @@ def _which_stops_resume_unchanged(also: str = "") -> str:
     retry allowance, a spent self-route budget and a cost ceiling are exempt
     because the resume restores what stopped them; a stop recorded as a check
     that could not run and a stop recorded as `stopped_on_failed_write` are
-    exempt, each read off its own record; and every other stop is refused
+    exempt, each read off its own record; a stop recording
+    `stop_could_not_commit` is never refused, because its branch comparison
+    answers a reason while the record is set; and every other stop is refused
     while nothing has changed.
 
     Called with no argument it returns exactly its two sentences — the stops
     that resume because the resume restores what stopped them, and every other
     escalation refused — which is what an ordinary summary ends with. Given
-    `also`, it
-    puts that sentence between the two, so a summary naming one more kind of
-    stop that resumes with nothing changed names it before the sentence saying
-    every other escalation is refused: the could-not-run form passes
-    `UNRUN_STOP_RESUMES_UNCHANGED`, and the summary of a stop on a failed write
-    passes `FAILED_WRITE_STOP_RESUMES_UNCHANGED`.
+    `also`, it puts that sentence between the two, so a summary naming one
+    more kind of stop that resumes with nothing changed names it before the
+    sentence saying every other escalation is refused. The could-not-run form
+    passes `UNRUN_STOP_RESUMES_UNCHANGED`, or
+    `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED` where its stop could not commit
+    what the run left; the ordinary form passes
+    `FAILED_WRITE_STOP_RESUMES_UNCHANGED` for a stop on a failed write, and
+    otherwise `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED` for a stop recording
+    `stop_could_not_commit`.
     """
     resumes = (
         "A run stopped because its retries were spent, its self-route budget "
@@ -13460,7 +13613,22 @@ def branch_moved_since_escalation(
     working-tree comparison, because a re-run interrupted by a crash has
     already written to them and must still be taken for the tree the stop
     left.
+
+    A state recording that the latest stop could not commit what it left is
+    answered with a reason ahead of every other comparison. After a refused
+    commit of the work the tip's parent is the escalation commit, and the
+    developer's commit of the leftover work sits exactly where the stop's own
+    would have, so the shape of the branch cannot tell the two apart; after a
+    refused commit of the record, the escalation commit is an earlier stop's.
+    Either way the branch is never taken for the one the stop left.
     """
+    if state.stop_could_not_commit:
+        return (
+            "the latest stop could not commit what the run left, so the "
+            "branch cannot be taken for the one the stop left: a commit on it "
+            "since may be the developer's commit of that work rather than the "
+            "stop's own"
+        )
     if not state.escalation_commit:
         return (
             "the stop committed nothing, so there is no commit to compare the "
@@ -13835,7 +14003,9 @@ def unchanged_since_escalation(
     decision to re-run a check also makes: the tip must be the very commit the
     escalation made on top of the escalation commit, so a holding commit
     amended, or reset and committed again, counts as a change, and nothing
-    outside the paths the coordinator itself writes may differ from it.
+    outside the paths the coordinator itself writes may differ from it. A
+    state recording that the latest stop could not commit what it left counts
+    as a change there, whatever the branch looks like.
 
     The third comparison has two forms, decided by whether the tree the run
     works in and the harness root are one working tree. The harness is read
@@ -13917,6 +14087,12 @@ def unchanged_since_escalation(
     # checkout — it refuses, so it stays above every act — so an off-branch
     # resume asked about HEAD could never establish sameness and could never
     # refuse.
+    #
+    # A state recording that the latest stop could not commit what it left is
+    # answered with a reason there too, ahead of every other comparison, so a
+    # developer's commit of that leftover work — which sits exactly where the
+    # stop's own commit of the work would have — is never taken for the stop's
+    # own, and such a resume is not refused for nothing having changed.
     if branch_moved_since_escalation(state, target_root, config):
         return []
     evidence.append(
@@ -14269,7 +14445,12 @@ def _refuse_dirty_tree(target_root: Path, paths: list[str]) -> int:
     """Refuse a run whose target tree already holds work no stage produced.
 
     The friction here is the point of contact a developer meets most often, so
-    the message names every dirty path and says what clears it.
+    the message names every dirty path and says what clears it. It is the
+    refusal for a fresh run and for a resume of a stop whose commits went
+    through, where what is uncommitted is the developer's own; a stop that
+    recorded it could not commit what it left is refused by
+    `_refuse_uncommitted_stop_tree` instead, which names the run's own work as
+    such.
     """
     return refuse(
         f"{target_root} has uncommitted changes, so a run starting here could "
@@ -14277,6 +14458,36 @@ def _refuse_dirty_tree(target_root: Path, paths: list[str]) -> int:
         paths,
         "Commit or stash them, then run the story again.",
     )
+
+
+def uncommitted_outside_the_records(run_root: Path, config: dict) -> list[str]:
+    """The uncommitted paths in `run_root` outside the harness's record
+    directories.
+
+    The one decision of which uncommitted paths a resume over the run's own
+    leftover work is refused for: the refusal for a run whose process died and
+    the refusal for a stop that could not commit what it left both read it,
+    so the two cannot come to disagree about what they leave out. The record
+    directories are `suite_pass.record_directories` — the history, run and log
+    directories the configuration names — because no stage may write the
+    history and the run and log directories are the run's own record of
+    itself. A hand edit inside them is not named, and rides into the run's
+    next commit.
+    """
+    records = suite_pass.record_directories(run_root, config)
+    return [
+        path for path in dirty_paths(run_root)
+        if not any(_inside(f"{record}/", path) for record in records)
+    ]
+
+
+#: What clears a refusal to resume over work the run itself left uncommitted:
+#: shared by the refusal for a run whose process died and the refusal for a
+#: stop that could not commit, so the two say one thing in one set of words.
+COMMIT_WHAT_THE_RESUME_STARTS_FROM = (
+    "Commit what the resumed run should start from and discard the rest, "
+    "then run the story again."
+)
 
 
 def _refuse_dead_run_tree(target_root: Path, paths: list[str]) -> int:
@@ -14293,8 +14504,31 @@ def _refuse_dead_run_tree(target_root: Path, paths: list[str]) -> int:
         f"process died without recording a stop, and left these changes "
         f"uncommitted — its unfinished work, and anything changed since:",
         paths,
-        "Commit what the resumed run should start from and discard the rest, "
-        "then run the story again.",
+        COMMIT_WHAT_THE_RESUME_STARTS_FROM,
+    )
+
+
+def _refuse_uncommitted_stop_tree(
+    target_root: Path, status: str, paths: list[str]
+) -> int:
+    """Refuse to resume a stop that could not commit what the run left.
+
+    The stop — an escalation or a pause — recorded on the state that git
+    refused a commit it made of the run's work, so the changes named are that
+    work and anything changed in the tree since, not changes the developer
+    made by hand. Resuming over them would carry the run's own work and its
+    record into the next commit unexamined, and setting them aside would set
+    aside the run's work and history before the resume re-enters, so no stash
+    is offered: committing what the resumed run should start from is what
+    clears it, in the words the refusal for a run whose process died uses.
+    """
+    return refuse(
+        f"The run recorded in {target_root} as {status} stopped without being "
+        f"able to commit the work it left: git refused that commit, and these "
+        f"changes are uncommitted — the work the stop could not commit, and "
+        f"anything changed since:",
+        paths,
+        COMMIT_WHAT_THE_RESUME_STARTS_FROM,
     )
 
 
@@ -14450,6 +14684,16 @@ def _commits_the_tree_it_ends_on(escalate):
     the checkout this story exists to make safe is refused. Wrapping is how the
     ordering is expressed without moving the escalation's own writing around,
     whose last act is the summary a separate request owns.
+
+    The commit of the work is attempted only where this stop's commit of its
+    record was made — a refused record commit leaves escalation_commit naming
+    an earlier stop's commit, and `stop_could_not_commit` says so. Where git
+    refuses the commit of the work, the summary written above already says
+    the work is committed, so the record is set, the state saved and
+    escalation-summary.md rewritten, composed afresh from that record, each
+    as a part of the same recording: the summary then claims no commit and
+    names no undo, and the next run's clean-tree check names the work as the
+    stop's.
     """
 
     @functools.wraps(escalate)
@@ -14472,11 +14716,22 @@ def _commits_the_tree_it_ends_on(escalate):
             recording=recording,
             **event_fields,
         )
-        if state.escalation_commit:
-            recording.attempt(
+        if state.escalation_commit and not state.stop_could_not_commit:
+            made = recording.attempt(
                 "the escalation's commit of the work",
                 lambda: commit_escalated_tree(target_root, state, reason),
+                default=NOT_MADE,
             )
+            if made is NOT_MADE:
+                state.stop_could_not_commit = True
+                recording.attempt("state.json", lambda: save_state(run_dir, state))
+                recording.attempt(
+                    "escalation-summary.md",
+                    lambda: _write_text(
+                        run_dir / "escalation-summary.md",
+                        escalation_summary(run_dir, state, reason),
+                    ),
+                )
         recording.report(run_dir)
         return code
 
@@ -14524,6 +14779,12 @@ def _escalate(
     re-run whose recorded check has not yet answered, a stop of another kind
     is not that check failing to run again, and the record it would otherwise
     carry would send the next resume past the check that actually stopped it.
+
+    Every escalation writes `stop_could_not_commit` afresh: cleared in the
+    first save, and set, with a save, where the commit of the run's record is
+    attempted and not made — decided from that attempt failing, never from
+    git's words — in which case escalation_commit keeps whatever an earlier
+    stop of the run recorded. The summary composed after reads it.
     """
     part = (recording or StopRecording("escalation")).attempt
     state.harness_revision = part(
@@ -14534,6 +14795,7 @@ def _escalate(
     if not keeps_unrun_check:
         state.unrun_check = {}
     state.status = "escalated"
+    state.stop_could_not_commit = False
     part("state.json", lambda: save_state(run_dir, state))
     # What the startup read counted past the retention bound, said before the
     # escalation's own entry so the history still ends with that entry, and
@@ -14550,12 +14812,19 @@ def _escalate(
             **event_fields,
         ),
     )
-    state.escalation_commit = part(
+    made = part(
         "the escalation's commit of its record",
         lambda: commit_escalated_work(target_root, state, reason, run_dir=run_dir),
-        default="",
+        default=NOT_MADE,
     )
-    if state.escalation_commit:
+    if made is NOT_MADE:
+        # Git refused the commit, which is not a clean tree: the work stays
+        # uncommitted, escalation_commit keeps the last one an earlier stop
+        # made, and the record says so for every reader of this stop.
+        state.stop_could_not_commit = True
+    else:
+        state.escalation_commit = made
+    if state.escalation_commit or state.stop_could_not_commit:
         part("state.json", lambda: save_state(run_dir, state))
     part(
         "escalation-summary.md",
@@ -14714,6 +14983,14 @@ def _commit_pause_records(
     commit the pair was made on. Its message therefore names that commit by
     revision, found by `_pause_pair_base` as the commit is made, and says the
     pause commit's own undo no longer applies; the pause commit is unchanged.
+
+    Where the commit is not made — git refused it, or anything else raised —
+    `stop_could_not_commit` is set and saved, so the next run's clean-tree
+    check names what is left uncommitted as the pause's work. It is never
+    cleared here: this commit stages the run directory alone, so its being
+    made says nothing about the work outside it, which the pause's own two
+    commits decided. A save that fails is said on the terminal, as every
+    failure here is.
     """
     subject = PAUSE_RECORD_SUBJECT.format(story_id=state.story_id)
     try:
@@ -14746,10 +15023,28 @@ def _commit_pause_records(
                 f"commit could not be committed on {state.branch}",
                 file=sys.stderr,
             )
+            _record_a_pause_record_not_committed(run_dir, state)
     except Exception as problem:  # noqa: BLE001 - recording may not stop a pause
         print(
             f"what the pause of {state.story_id} wrote after its pause commit "
             f"could not be committed on {state.branch}: {problem}",
+            file=sys.stderr,
+        )
+        _record_a_pause_record_not_committed(run_dir, state)
+
+
+def _record_a_pause_record_not_committed(run_dir: Path, state: RunState) -> None:
+    """Set `stop_could_not_commit` where the commit of what a pause wrote
+    after its pause commit was not made, and save it; a save that fails is
+    said on the terminal, as `_commit_pause_records` says its own failures.
+    """
+    state.stop_could_not_commit = True
+    try:
+        save_state(run_dir, state)
+    except Exception as problem:  # noqa: BLE001 - recording may not stop a pause
+        print(
+            f"that the pause of {state.story_id} could not commit what it "
+            f"left could not be saved in state.json: {problem}",
             file=sys.stderr,
         )
 
@@ -15046,9 +15341,13 @@ def _pause(
     needs: work left uncommitted for days is what they exist to protect, and
     the clean-tree pre-flight would otherwise refuse the very resume this
     pause exists to allow. What is not shared is the subject; see
-    `pause_commit_subject`. The commit's sha is not recorded, because
-    `state.json` gains no field for a pause: the status is the whole of it,
-    and which kind of pause it was is not stored there either.
+    `pause_commit_subject`. The commit's sha is not recorded, and which kind
+    of pause it was is not stored in `state.json` either: the status says the
+    run paused. What a pause does write beside the status is whether it could
+    commit what the run left — `stop_could_not_commit`, cleared in the first
+    save, and set with a save where either commit is attempted and not made,
+    decided from which attempt failed and never from git's words — so the next
+    run's clean-tree check names the uncommitted work as the pause's.
 
     Every part of that recording is attempted and none raises: a part that
     fails is reported with its cause on stderr and in events.log where that is
@@ -15057,6 +15356,7 @@ def _pause(
     recording = StopRecording("pause")
     part = recording.attempt
     state.status = "paused"
+    state.stop_could_not_commit = False
     part("state.json", lambda: save_state(run_dir, state))
     if login is not None:
         part(
@@ -15076,13 +15376,18 @@ def _pause(
         lambda: commit_escalated_work(
             target_root, state, reason, run_dir=run_dir, message=message
         ),
-        default="",
+        default=NOT_MADE,
     )
-    if committed:
-        part(
+    refused = committed is NOT_MADE
+    if committed and not refused:
+        refused = part(
             "the pause's commit of the work",
             lambda: commit_escalated_tree(target_root, state, reason, message=message),
-        )
+            default=NOT_MADE,
+        ) is NOT_MADE
+    if refused:
+        state.stop_could_not_commit = True
+        part("state.json", lambda: save_state(run_dir, state))
     recording.report(run_dir)
 
 
@@ -15215,9 +15520,15 @@ def resume_record(
     why, any suite failure still outstanding — `outstanding`, the record the
     run loop hands in already repointed by the move — which earlier pass
     carries on,
-    and what can be established as changed since the stop. What the record
-    means is written here, once; each stage prompt carries only its heading
-    and placeholder.
+    and what can be established as changed since the stop: the commits made
+    since the escalation commit the list counts from, named as the last one
+    the run made, or that the run has made none; and, after a stop that could
+    not commit what it left, that whatever of that work lay outside the
+    harness's record directories was committed or discarded by the developer
+    before this resume — the clean-tree check refuses only over changes
+    outside them — so a commit listed may hold the run's own earlier work
+    rather than a fix. What the record means is written here, once; each
+    stage prompt carries only its heading and placeholder.
     """
     lines = [
         f"This is a resume of {state.story_id}: entry {state.resume_count} of "
@@ -15278,16 +15589,42 @@ def resume_record(
     else:
         lines.append("The story artifact is the one the run first read.")
     if stopped_status == "escalated":
-        commits = _commits_since_escalation(target_root, state)
-        if commits:
+        # Named by the commit the list counts from, as the last escalation
+        # commit the run made — which, after a stop whose commit of its record
+        # git refused, is an earlier stop's — and said outright where the run
+        # has made none rather than read as no commit since.
+        if not state.escalation_commit:
             lines.append(
-                "Commits made on the branch since the escalation commit: "
-                + "; ".join(commits) + "."
+                "This run has made no escalation commit, so there is no commit "
+                "to list the branch's commits from."
             )
         else:
+            since = state.escalation_commit[:12]
+            commits = _commits_since_escalation(target_root, state)
+            if commits:
+                lines.append(
+                    f"Commits made on the branch since {since}, the last "
+                    f"escalation commit this run made: "
+                    + "; ".join(commits) + "."
+                )
+            else:
+                lines.append(
+                    f"No commit was made on the branch since {since}, the last "
+                    f"escalation commit this run made, or none could be read."
+                )
+        # Read here, once, at the re-entry that follows the stop that wrote
+        # it: the stop could not commit what the run left, and the clean-tree
+        # check refuses the resume over whatever of it lies outside the
+        # harness's record directories until the developer has committed or
+        # discarded that part — not over what lies inside them — so a commit
+        # listed may be that work.
+        if state.stop_could_not_commit:
             lines.append(
-                "No commit was made on the branch since the escalation commit, "
-                "or none could be read."
+                "The stop before this resume could not commit the work the run "
+                "left, so whatever of that work lay outside the harness's own "
+                "record directories was committed or discarded by the developer "
+                "before this resume: a commit made on the branch since the stop "
+                "may hold the run's own earlier work rather than a fix."
             )
     return "\n\n".join(lines) + "\n"
 
@@ -17104,6 +17441,11 @@ class StopRecording:
     traceback is printed on stderr as it is met, because that is the account
     needed to fix it; `defect` then says so, which is what keeps a completion
     ended by it from being recorded as a stop on a failed write.
+
+    A caller that must tell a part that failed from one that succeeded with an
+    empty answer — a commit of a clean tree answers "" — passes `NOT_MADE` as
+    the default and compares against it, so which attempt failed decides and
+    the failure's words never do.
     """
 
     stop: str
@@ -17146,6 +17488,12 @@ class StopRecording:
                 f"l5: and events.log could not be written either: {error}",
                 file=sys.stderr,
             )
+
+
+#: What `StopRecording.attempt` answers, when handed it as the default, for a
+#: part that failed: distinct from every answer a part can give, so a commit
+#: that was not made is never read as a clean tree's empty answer.
+NOT_MADE = object()
 
 
 class RefusedCommit(Exception):
@@ -17700,10 +18048,20 @@ def run_story(
     # state the run is *starting from*, which is already loaded above for the
     # resume decision. No state is a fresh run; an escalated state is a resume
     # of a run whose stop committed what it left or, where git refused that
-    # commit, reported the refusal and left the work uncommitted. So anything
-    # uncommitted now is the developer's own fix, the work a refused stop
-    # commit left, or both, and having it committed deliberately before the
-    # run goes on is what this check is for. A `running` state is asked too: the run lock
+    # commit, reported the refusal, left the work uncommitted and recorded
+    # `stop_could_not_commit` on the state. A stop carrying none committed
+    # what it left, so anything uncommitted now is the developer's own, and
+    # `_refuse_dirty_tree` names every path as that. A stop carrying the
+    # record left its own work uncommitted, so the uncommitted paths outside
+    # the harness's record directories are that work and anything changed
+    # since, and `_refuse_uncommitted_stop_tree` names them as such, offers no
+    # stash — setting them aside would set aside the run's own work and
+    # history — and says committing what the resumed run should start from
+    # clears it, in the words the crashed-run refusal uses; the paths it
+    # leaves out are decided by `uncommitted_outside_the_records`, which the
+    # crashed-run branch below reads too. Either way, having the tree
+    # committed deliberately before the run goes on is what this check is
+    # for. A `running` state is asked too: the run lock
     # taken before anything was read says no process is running it, so its
     # process died, and nothing commits when a process dies — the tree holds
     # its unfinished work and anything changed since, which the developer
@@ -17716,10 +18074,11 @@ def run_story(
     # or configuration key that skips it: a bypass on a correctness guard
     # becomes the default invocation.
     # A `paused` state joins `escalated` here on the same reasoning: a pause
-    # commits what the run left or, where git refuses that commit, reports the
-    # refusal and leaves the work uncommitted, so anything uncommitted now is
-    # the developer's own, the work a refused pause commit left, or both.
-    # Leaving it out would have the
+    # commits what the run left or, where git refuses that commit — or the
+    # commit of what it wrote after its pause commit — reports the refusal,
+    # leaves the work uncommitted and records `stop_could_not_commit`, which
+    # chooses the refusal exactly as it does for an escalation. Leaving it out
+    # would have the
     # clean-tree check refuse the very resume the pause exists to allow.
     #
     # Read against the run root rather than against the invoked tree, because
@@ -17729,9 +18088,16 @@ def run_story(
     # any commit the run makes — while a resume, whose run root is the worktree
     # its earlier entry left, is still refused for a dirty one.
     if state is None or state.status in CONTINUED_RUN_STATUSES:
-        dirty = dirty_paths(run_root.path)
-        if dirty:
-            return _refuse_dirty_tree(run_root.path, dirty)
+        if state is not None and state.stop_could_not_commit:
+            left = uncommitted_outside_the_records(run_root.path, config)
+            if left:
+                return _refuse_uncommitted_stop_tree(
+                    run_root.path, state.status, left
+                )
+        else:
+            dirty = dirty_paths(run_root.path)
+            if dirty:
+                return _refuse_dirty_tree(run_root.path, dirty)
     elif state.status != "completed":
         # A run recorded as running whose process is gone — the run lock taken
         # above says no process holds it — left whatever its stages had
@@ -17746,11 +18112,7 @@ def run_story(
         # holder, nothing establishes that no process holds the run, so the
         # same tree is refused in words that say so rather than calling the
         # run dead: its process may still be going in another terminal.
-        records = suite_pass.record_directories(run_root.path, config)
-        dirty = [
-            path for path in dirty_paths(run_root.path)
-            if not any(_inside(f"{record}/", path) for record in records)
-        ]
+        dirty = uncommitted_outside_the_records(run_root.path, config)
         if dirty:
             untaken = _run_lock_untaken.get("problem", "")
             if untaken:

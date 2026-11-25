@@ -1246,9 +1246,12 @@ def test_every_escalation_says_what_a_resume_does_to_the_allowance(shape, reques
 
     Since story-250 there are two such facts, chosen by what the run recorded
     rather than by why it says it stopped. A stop that recorded a check it
-    could not run resumes by running that check again in the same entry, so
-    its section says the retry count and the spending allowance stay where
-    they are and never that the count goes back to zero; every other shape
+    could not run may be resumed by running that check again in the same
+    entry, so its section says the retry count and the spending allowance stay
+    where they are for that resume, and never says in every other shape's
+    words that the retry count goes back to zero. It says too that a resume
+    re-entering the stage instead restores them, which is how such a stop is
+    resumed where it could not commit what the run left. Every other shape
     says a resume restores the allowance. Each branch is the other's control:
     the phrase one shape must not carry is shown carried by the rest.
     """
