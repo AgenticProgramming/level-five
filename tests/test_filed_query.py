@@ -195,12 +195,6 @@ import harness_source
 import machine_load
 import schema_validator
 
-#: The reader of a pid a fixture recorded, borrowed from the transport
-#: module's kill case rather than written again: it answers None for a pid
-#: file that is absent, empty or caught mid-write, which `spawned_child_pid`
-#: below takes as its unmet precondition.
-from test_command_transport import recorded_pid
-
 REPO_ROOT = Path(filed_query.__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "scripts"
 TEMPLATES = REPO_ROOT / "templates"
@@ -1116,6 +1110,27 @@ def alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def recorded_pid(child_pid: Path) -> int | None:
+    """The pid the fixture recorded, or None where it has recorded none yet.
+
+    The fixture records it with `echo $! >`, and a shell redirect creates and
+    truncates the file before `echo` puts anything in it -- the same window
+    a kill case's marker is read through, and for the same reason. So a path that
+    is absent, one that is there holding nothing, and one caught mid-write all
+    mean the same thing here: no pid has been recorded. Answering None for
+    each is what lets a caller wait for the value it is about to use rather
+    than for the path to appear.
+    """
+    try:
+        recorded = child_pid.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    try:
+        return int(recorded)
+    except ValueError:
+        return None
 
 
 def spawned_child_pid(child_pid: Path) -> int:

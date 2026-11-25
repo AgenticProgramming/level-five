@@ -82,7 +82,7 @@ import story_ids
 
 #: The reader of a pid a fixture recorded, borrowed rather than written again:
 #: it answers None for a pid file that is absent, empty or caught mid-write.
-from test_command_transport import recorded_pid
+from test_filed_query import recorded_pid
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     INTERPRETER,
     QUERY_JOB,

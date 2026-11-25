@@ -80,6 +80,7 @@ from test_filed_query import (
     STUB_ENVIRONMENT,
     ledger_state,
     needs_jq,
+    recorded_pid,
     stub_tracker,
 )
 
@@ -577,26 +578,6 @@ def wait_until(predicate, patience: float = PATIENCE_SECONDS) -> bool:
         time.sleep(0.05)
     return predicate()
 
-
-def recorded_pid(child_pid: Path) -> int | None:
-    """The pid the fixture recorded, or None where it has recorded none yet.
-
-    The fixture records it with `echo $! >`, and a shell redirect creates and
-    truncates the file before `echo` puts anything in it -- the same window
-    the marker below is read through, and for the same reason. So a path that
-    is absent, one that is there holding nothing, and one caught mid-write all
-    mean the same thing here: no pid has been recorded. Answering None for
-    each is what lets a caller wait for the value it is about to use rather
-    than for the path to appear.
-    """
-    try:
-        recorded = child_pid.read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-    try:
-        return int(recorded)
-    except ValueError:
-        return None
 
 
 def spawned_child_pid(child_pid: Path) -> int:
