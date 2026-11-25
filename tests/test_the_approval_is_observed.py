@@ -83,6 +83,7 @@ import harness_config
 import plan_mandate
 import plan_approval
 import plan_run_offer
+import schema_validator
 import story_coordinator
 
 import conftest
@@ -839,12 +840,29 @@ def conferring_declaration() -> dict:
     return story_coordinator.history_log_declarations()[CONFERRED_LOG]
 
 
-def test_the_field_the_record_carries_is_declared_by_the_schema():
+@pytest.mark.parametrize("written", [BODY + conftest.MANDATE_BLOCK, BODY],
+                         ids=["a block discarded", "nothing discarded"])
+def test_the_field_the_record_carries_is_declared_by_the_schema(
+        planning: Planning, written: str):
     """A record carrying a field no declaration names would be a record whose
-    reader has nowhere to learn what it means."""
-    declared = conferring_declaration()["properties"]
-    assert "discarded_session_block" in declared
-    assert declared["discarded_session_block"]["type"] == "boolean"
+    reader has nowhere to learn what it means. The records the two runs above
+    write, the one discarding a block and the one discarding none, are each
+    one the declaration admits, whatever it declares the field to be.
+
+    The control is the same record with a field the declaration requires
+    taken out, which the same validation reports."""
+    declaration = conferring_declaration()
+    assert "discarded_session_block" in declaration["properties"]
+
+    assert run_plan(planning, L5_STUB_WRITE=session_writing(written)).returncode == 0
+    (record,) = planned_conferring_records(planning)
+    assert "discarded_session_block" in record
+    assert schema_validator.validate(record, declaration) == []
+
+    required = declaration["required"]
+    assert required, "the conferring declaration requires no field"
+    lacking = {key: value for key, value in record.items() if key != required[0]}
+    assert schema_validator.validate(lacking, declaration)
 
 
 def test_the_declaration_says_a_rejection_writes_no_record_at_all():

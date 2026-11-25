@@ -83,8 +83,12 @@ Every absence asserted here carries a demonstration that it can fail:
     a non-empty key, which does record a question;
   * "a brief naming an undefined workflow is refused" sits beside the same
     brief after that definition is written into the root, which fetches;
-  * "`orchestration/brief_fetch.py` has one importer" sits beside a throwaway
-    root with an importer planted in it, which the same scan reports;
+  * "`orchestration/brief_fetch.py` has the importers it declares" sits beside
+    a throwaway root with an importer planted in it, which the same scan
+    reports;
+  * "no run, resume or sweep path reaches the fetch" sits beside a throwaway
+    root whose run path reaches it through a module between, which the same
+    graph scan reports;
   * "the two scripts record and read one payload marker" sits beside a
     rendering of one of them with the marker changed, which the same
     extraction reports;
@@ -150,10 +154,17 @@ from test_filed_query import (  # noqa: F401 - shared fixtures and idioms
     waited_for,
 )
 
+from test_the_assist_agent_files_a_brief import imported_modules
+
 import brief_fetch
 import filed_query
 import harness_config
+import outbox_sweep
+import own_brief
+import plan_approval
+import plan_validation
 import schema_validator
+import story_coordinator
 
 #: What the modules say about themselves, read off them so this file names no
 #: key, bound or schema of its own.
@@ -820,10 +831,8 @@ def envelope_schema() -> dict:
 
 
 def test_the_envelope_is_registered_and_loads_under_the_name_the_module_uses():
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    assert ENVELOPE_SCHEMA in manifest["schemas"]
-    assert envelope_schema()["properties"]["brief"]["type"] == "object"
+    assert ENVELOPE_SCHEMA in schema_validator.shipped_schemas()
+    assert "brief" in envelope_schema()["properties"]
 
 
 def test_an_answer_with_a_brief_and_an_answer_with_none_both_satisfy_it():
@@ -914,32 +923,101 @@ def test_a_brief_carrying_neither_optional_list_renders_without_their_headings(
 # ==========================================================================
 
 
-def test_the_fetch_is_imported_by_the_planning_entry_point_and_the_lookup_alone(
+def test_the_fetch_is_imported_by_the_planning_entry_point_the_lookup_and_the_own_brief_alone(
 ):
-    """The brief is a plan-time input; the lookup asks only for its key.
+    """The brief is a plan-time input; the lookup asks only for its key, and so
+    does the module that resolves the key of a brief a story filed for itself.
 
     An exact set equality in both directions over `orchestration/` and
-    `scripts/`: the planning entry point, which plans from the brief, and the
-    lookup, which reaches the fetch question for the canonical key alone, are
-    the only importers, so a second importer fails here and either one that
-    stopped importing fails here too. The lookup in turn is imported by the
-    entry points that resolve a typed key and by nothing else — the run and the
-    status listing, and since story-268 the planning entry point, whose
-    --resume reaches a kept session's story through the lookup as l5-run does
-    and which already imports the fetch — which is what makes "no coordinator,
-    run, resume or sweep path reaches the fetch" a fact about the whole graph:
-    a module a run reaches cannot reach either without appearing here.
+    `scripts/`: the planning entry point, which plans from the brief, the
+    lookup, which reaches the fetch question for the canonical key alone, and
+    the story's own brief, which reaches it for the canonical key of the
+    reference its brief landed under, are the only importers, so another
+    importer fails here and any one that stopped importing fails here too. The
+    lookup in turn is imported by the entry points that resolve a typed key
+    and by nothing else — the run and the status listing, and since story-268
+    the planning entry point, whose --resume reaches a kept session's story
+    through the lookup as l5-run does and which already imports the fetch —
+    and the story's own brief by the approval places — the planning script and
+    the run-time approval it shares with `l5-run` — by the plan-time check
+    that composes its brief, and by `l5-run`, which makes the completion
+    attempt after a run. That is what makes "no coordinator, run, resume or
+    sweep path reaches the fetch" a fact about the whole graph: a module a run
+    reaches cannot reach either without appearing here, and which of these a
+    run can reach is the import-graph test below.
 
     Its control is beside it, where the same scan over a throwaway root with an
     importer planted in it reports that importer.
     """
     lookup = str(Path("orchestration") / "story_lookup.py")
-    assert sources_importing(FETCH_MODULE, REPO_ROOT) == {PLANNING_ENTRY_POINT, lookup}
+    resolver = str(Path("orchestration") / Path(own_brief.__file__).name)
+    assert sources_importing(FETCH_MODULE, REPO_ROOT) == {
+        PLANNING_ENTRY_POINT, lookup, resolver}
     assert sources_importing(Path(lookup).stem, REPO_ROOT) == {
         PLANNING_ENTRY_POINT,
         str(Path("scripts") / "l5-run"),
         str(Path("scripts") / "l5-status"),
     }
+    assert sources_importing(Path(resolver).stem, REPO_ROOT) == {
+        PLANNING_ENTRY_POINT,
+        str(Path("scripts") / "l5-run"),
+        str(Path("orchestration") / Path(plan_approval.__file__).name),
+        str(Path("orchestration") / Path(plan_validation.__file__).name),
+    }
+
+
+#: Where a run, a resume and a sweep start: the module `run_story` and its
+#: resume and completion live in, and the module both of the run's sweeps go
+#: through.
+RUN_PATHS = (Path(story_coordinator.__file__).stem,
+             Path(outbox_sweep.__file__).stem)
+
+
+def modules_reached_from(start: str, root: Path) -> set[str]:
+    """Every module under `root`'s `orchestration/` that `start` imports,
+    directly or through another, wherever in a module the import stands — a
+    function body's import is a path a call can take."""
+    available = {path.stem: path
+                 for path in (root / "orchestration").glob("*.py")}
+    reached: set[str] = set()
+    waiting = [start]
+    while waiting:
+        name = waiting.pop()
+        if name in reached or name not in available:
+            continue
+        reached.add(name)
+        waiting.extend(imported_modules(
+            available[name].read_text(encoding="utf-8")))
+    return reached
+
+
+def test_no_run_resume_or_sweep_path_reaches_the_fetch_or_the_own_brief():
+    """A story's key is resolved only by what the two entry points call
+    outside `run_story`: neither the fetch nor the module that files and links
+    a story's own brief is among the modules the coordinator or the sweep
+    reaches, however indirectly. The scan is shown reaching what each start
+    imports, so an empty intersection is about the graph rather than about a
+    scan that reached nothing."""
+    resolver = Path(own_brief.__file__).stem
+    for start in RUN_PATHS:
+        reached = modules_reached_from(start, REPO_ROOT)
+        assert start in reached and len(reached) > 1, (start, reached)
+        assert {FETCH_MODULE, resolver}.isdisjoint(reached), (
+            start, sorted({FETCH_MODULE, resolver} & reached))
+
+
+def test_the_graph_scan_reports_the_fetch_reached_through_a_module_between(
+        tmp_path):
+    """The control for the disjointness above: a throwaway root whose run path
+    imports, inside a function, a module that imports the fetch."""
+    root = planted_root(tmp_path, "between.py", f"import {FETCH_MODULE}\n")
+    start = RUN_PATHS[0]
+    (root / "orchestration" / f"{start}.py").write_text(
+        "def later():\n    import between\n", encoding="utf-8")
+    (root / "orchestration" / f"{FETCH_MODULE}.py").write_text(
+        "", encoding="utf-8")
+
+    assert {"between", FETCH_MODULE} <= modules_reached_from(start, root)
 
 
 def test_the_import_scan_reports_an_orchestration_importer_when_there_is_one(

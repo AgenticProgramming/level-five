@@ -11,11 +11,12 @@ implementation. Three subjects, each asserted at the altitude it lives at:
     directly, then end to end through the real `scripts/l5-plan` against a
     throwaway repository with a stub `claude` on PATH, reusing the fixture
     story-023, story-025 and story-032 built.
-  * **the prose.** `prompts/story-tester.md` and `.harness/docs/ARCHITECTURE.md` are
-    read and searched, never eyeballed.
+  * **the prose.** The prompt of the stage confined to the tests directory and
+    the configured architecture documents are read and searched, never
+    eyeballed.
 
 The absence asserted here carries a demonstration that it can fail: "every
-tests/ path in the architecture document exists" sits beside the same search
+tests path in the architecture document exists" sits beside the same search
 over that text with a stale path planted in it.
 
 Nothing here invokes a model: every planning run goes through the stub
@@ -54,13 +55,40 @@ import story_coordinator  # noqa: E402
 WORKFLOW = conftest.shipped_workflow(REPO_ROOT, "story-workflow")
 STAGES = WORKFLOW["stages"]
 
+#: This repository's configuration, which says where its stories, its tests
+#: and its architecture documents live. The workflow above is resolved against
+#: it, so its restrictions name the same tests directory read here.
+CONFIG = conftest.repository_config()
+TESTS_DIR = CONFIG["tests_dir"]
+
 #: The committed corpus. Reached with `joinpath` rather than the `/` operator
 #: because story-004 holds the suite to naming no path under the repository's
 #: own run directory that way.
-STORIES_DIR = REPO_ROOT.joinpath(".harness", "stories")
+STORIES_DIR = REPO_ROOT.joinpath(CONFIG["stories_dir"])
 
-TESTER_PROMPT = REPO_ROOT / "prompts" / "story-tester.md"
-ARCHITECTURE = REPO_ROOT.joinpath(".harness", "docs", "ARCHITECTURE.md")
+#: The architecture documents this repository configures.
+ARCHITECTURE_DOCS = [REPO_ROOT.joinpath(document)
+                     for document in CONFIG["architecture_docs"]]
+
+
+def prompt_of_the_stage_writing_tests() -> Path:
+    """The template of the stage the workflow's restrictions confine to the
+    tests directory, which is the stage that writes validation modules."""
+    confined = [restriction.stage for restriction
+                in story_coordinator.stage_restrictions(STAGES)
+                if restriction.sense == story_coordinator.CONFINEMENT
+                and restriction.prefix == TESTS_DIR]
+    assert confined, f"no stage of {WORKFLOW['name']} is confined to {TESTS_DIR}"
+    template = next(stage["prompt"] for stage in STAGES
+                    if stage["name"] == confined[0])
+    return REPO_ROOT / "prompts" / template
+
+
+def architecture_text() -> str:
+    """Every configured architecture document's text, joined."""
+    assert ARCHITECTURE_DOCS, "this repository configures no architecture document"
+    return "\n".join(document.read_text(encoding="utf-8")
+                     for document in ARCHITECTURE_DOCS)
 
 
 # --------------------------------------------------------------------------
@@ -110,17 +138,17 @@ def test_all_three_statements_of_the_convention_decide_a_name_alike(
 # --------------------------------------------------------------------------
 
 
-#: The stage a plan may assign a file under tests/ to. Read off the loaded
-#: workflow rather than written as a literal: a stage some restriction governs
-#: there would have the entry refused by the assignment check instead of by the
-#: one these tests are about.
+#: The stage a plan may assign a file under the tests directory to. Read off
+#: the loaded workflow rather than written as a literal: a stage some
+#: restriction governs there would have the entry refused by the assignment
+#: check instead of by the one these tests are about.
 #:
 #: Whether a stage is barred is the restriction's own decision rather than a
 #: prefix comparison written here, because the two senses answer it opposite
-#: ways over the same prefix: the stage forbidden to *create* under tests/ is
-#: governed there, and the stage *confined* to tests/ is governed everywhere
-#: else and so is exactly the stage this may be assigned to.
-UNDER_TESTS = "tests/"
+#: ways over the same prefix: the stage forbidden to *create* under the tests
+#: directory is governed there, and the stage *confined* to it is governed
+#: everywhere else and so is exactly the stage this may be assigned to.
+UNDER_TESTS = TESTS_DIR
 BARRED_FROM_TESTS = {
     stage["name"] for stage in STAGES
     if any(restriction.governs(UNDER_TESTS)
@@ -138,8 +166,8 @@ def plan_block(*files: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-OFFENDING = "tests/test_story_900_validation.py"
-WELL_NAMED = "tests/test_validation_module_naming.py"
+OFFENDING = f"{TESTS_DIR}test_story_900_validation.py"
+WELL_NAMED = f"{TESTS_DIR}test_validation_module_naming.py"
 
 OFFENDING_ARTIFACT = artifact("story-900") + plan_block(OFFENDING, WELL_NAMED)
 WELL_NAMED_ARTIFACT = artifact("story-900") + plan_block(WELL_NAMED)
@@ -349,7 +377,7 @@ def test_pre_flight_does_not_start_refusing_the_naming_class(planning: Planning)
 def test_the_tester_prompt_states_the_convention_positively():
     """One sentence, in its own words, telling the tester what to do rather
     than reciting the mechanical rule two other layers enforce."""
-    prompt = TESTER_PROMPT.read_text(encoding="utf-8")
+    prompt = prompt_of_the_stage_writing_tests().read_text(encoding="utf-8")
     sentence = next((line for line in prompt.splitlines()
                      if re.search(r"(?i)name a validation module", line)), None)
     assert sentence is not None, prompt
@@ -365,11 +393,15 @@ def test_the_tester_prompt_states_the_convention_positively():
     assert not re.search(r"(?i)\b(must not|never|do not)\b", paragraph), paragraph
 
 
-#: A path written in the architecture document. Bounded at a non-word
-#: character so `.harness/runs-archive/story-013-vacuous-tests/pre-reset-...`
-#: is not read as a `tests/` path — the directory there ends in the word
-#: "tests", and the file beneath it is not under `tests/` at all.
-DOCUMENT_PATH = re.compile(r"(?<![\w./-])tests/[\w./-]*\.\w+")
+#: A path under the tests directory written in the architecture document.
+#: Bounded at a non-word character so
+#: `.harness/runs-archive/story-013-vacuous-tests/pre-reset-...` is not read as
+#: such a path — the directory there ends in the directory's name, and the file
+#: beneath it is not under the tests directory at all.
+DOCUMENT_PATH = re.compile(rf"(?<![\w./-]){re.escape(TESTS_DIR)}[\w./-]*\.\w+")
+
+#: A module the corpus once carried and no longer does.
+STALE = f"{TESTS_DIR}test_story_017_validation.py"
 
 
 def paths_under_tests_named_in(text: str) -> list[str]:
@@ -378,7 +410,7 @@ def paths_under_tests_named_in(text: str) -> list[str]:
 
 def test_every_tests_path_the_architecture_document_names_exists():
     """Established by a search over the document rather than by reading it."""
-    named = paths_under_tests_named_in(ARCHITECTURE.read_text(encoding="utf-8"))
+    named = paths_under_tests_named_in(architecture_text())
     assert len(named) >= 15, named
     missing = [rel for rel in named if not (REPO_ROOT / rel).is_file()]
     assert missing == [], missing
@@ -387,9 +419,7 @@ def test_every_tests_path_the_architecture_document_names_exists():
 def test_the_same_search_reports_a_stale_path_planted_in_the_document():
     """The negative control the absence needs: the search is shown finding a
     path that does not exist, in the document's own text."""
-    planted = (ARCHITECTURE.read_text(encoding="utf-8")
-               + "\nA sentence naming `tests/test_story_017_validation.py`.\n")
+    planted = architecture_text() + f"\nA sentence naming `{STALE}`.\n"
     named = paths_under_tests_named_in(planted)
-    assert "tests/test_story_017_validation.py" in named
-    assert [rel for rel in named if not (REPO_ROOT / rel).is_file()] == [
-        "tests/test_story_017_validation.py"]
+    assert STALE in named
+    assert [rel for rel in named if not (REPO_ROOT / rel).is_file()] == [STALE]

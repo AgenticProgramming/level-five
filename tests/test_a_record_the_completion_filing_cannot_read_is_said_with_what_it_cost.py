@@ -18,16 +18,18 @@ readable, and holds the story's criteria:
   * **one reading** — each kind of record is read one way, which tells a
     missing record from one that cannot be read and from one that can, and
     says which way an unreadable one is damaged: its text cannot be read, it
-    does not parse, it holds a JSON value that is not a record, or a field
-    read as a list holds something else — the record's own, or one inside a
-    decisions record's left entry, named with the entry — and the fields
-    each kind declares it reads as lists are the ones its writer writes as
-    lists;
+    does not parse, it holds a JSON value that is not a record, or one of the
+    record's own fields read as a list holds something else — and the fields
+    each kind reads as lists, its own and its entries', are the ones its
+    writer writes as lists: the findings and held records' declared beside
+    their writers and in the brief schema, and, since story-271, the
+    decisions record's read off its own schema as loaded;
   * **a list inside an entry holding a number** — stops neither the
     accounting after a later verdict, nor the filing at completion, nor the
     completion report's account, nor the judgement records, whichever record
     it is in; inside a finding of a findings or held record, since story-267,
-    it leaves that finding out of a record that still reads;
+    and inside an entry of a decisions record, since story-271, it leaves
+    that entry out of a record that still reads and names it;
   * **a finding failing the brief schema in any field** — since story-267
     is left out of its findings or held record, which still reads, and named
     by its slug, or its position where the slug is what failed, with the
@@ -56,9 +58,11 @@ readable, and holds the story's criteria:
   * **a decisions record the filing cannot read** — what it says of the same
     attempt's findings record says whether that record is missing or what was
     wrong with it;
-  * **a later verdict that cannot rebuild from the findings record** — says
-    whether the record is missing or what was wrong with it, and speaks when,
-    and leaves the accounting as, it did before;
+  * **a later verdict over a findings record that is missing or cannot be
+    read** — since story-271 decides every finding the accounting records as
+    routed by its slug, acting on, declining and dropping one exactly as it
+    does over the record readable, and writes exactly what that verdict
+    writes;
   * **an earlier entry of a resumed run** — its records read from its own
     directory, and every record of every entry the filing could not read
     named in the one line it says; and a finding both entries left, filed
@@ -91,17 +95,21 @@ reports what it exists to catch:
     none apart" beside the damaged runs, which render and count them;
   * "nothing is kept aside" and "the record is left as it was" beside the
     readable call, which writes the record anew;
-  * "a later verdict naming nothing writes no line" beside the declining
+  * "a later verdict naming nothing writes no line" beside the deciding
     verdict before it, which writes one;
+  * "a later verdict's lines do not name the findings record" beside a first
+    verdict over the same record, whose line the same reading finds naming
+    it;
   * "a line names no other case's state" beside the same line naming its own;
   * "nothing says a step could not run" and "the account carries no problem"
     beside the same steps with the body each guard guards made to raise,
     where the same checks find the guard's line and the problem;
   * "no field is written as a list that its kind does not declare" beside
     the same selection holding every declared field and not every field;
-  * "nothing is left out" of a record whose finding holds a list where the
-    brief schema declares one beside the same finding holding anything else,
-    which the same reading leaves out; and "nothing is counted apart and
+  * "nothing is left out" of a record whose finding, or whose decisions
+    entry, holds a list where its schema declares one beside the same entry
+    holding anything else, which the same reading leaves out; and "nothing
+    is counted apart and
     nothing is named unfiled" of a readable split attempt beside the same
     attempt with its declined finding failing the brief schema, whose
     completion line and account the same readings find counting and naming
@@ -119,11 +127,14 @@ reports what it exists to catch:
 
 Every stage name and record name is read off the workflows the borrowed
 drivers build or produced by the function that writes the name. Each kind of
-record's list fields, its own and a decisions record's entries', and how each
-list of a findings or held record has its entries judged, are read off its
-declaration; what a finding must carry, and so every way a finding is damaged
-here, is read off the brief schema as its loader loads it. Nothing here
-reaches a model and nothing here sleeps.
+record's list fields, its own and its entries', and how each list of a
+findings or held record has its entries judged, are read off its declaration
+— the decisions record's off its schema as its loader loads it; what a
+finding must carry, and so every way a finding is damaged here, is read off
+the brief schema as its loader loads it. What a damaged decisions entry costs
+is held by
+tests/test_a_damaged_decisions_entry_costs_only_the_finding_it_was_about.py.
+Nothing here reaches a model and nothing here sleeps.
 """
 from __future__ import annotations
 
@@ -172,7 +183,15 @@ DECISIONS_RECORD = story_inspection.accounting_artifact_file(ARTIFACT, FIRST)
 FINDINGS_RECORD = story_inspection.findings_artifact_file(ARTIFACT, FIRST)
 HELD_RECORD = story_inspection.held_artifact_file(ARTIFACT, FIRST)
 
-ACCOUNTING_LIST_FIELDS = story_inspection.ACCOUNTING_LIST_FIELDS
+#: The decisions record's shape as its loader loads it, by the name the one
+#: reading loads it by: since story-271 the one statement of which of the
+#: record's own fields are lists and of what an entry of each list carries.
+DECISIONS_SHAPE = schema_validator.load_schema(story_inspection.DECISIONS_SCHEMA)
+
+#: The decisions record's own fields its schema declares as lists.
+ACCOUNTING_LIST_FIELDS = tuple(
+    name for name, shape in DECISIONS_SHAPE["properties"].items()
+    if shape.get("type") == "array")
 FINDINGS_LIST_FIELDS = story_inspection.FINDINGS_LIST_FIELDS
 HELD_LIST_FIELDS = story_inspection.HELD_LIST_FIELDS
 
@@ -243,12 +262,13 @@ BRIEF_LIST_FIELDS = tuple(name for name, shape in BRIEF["properties"].items()
 
 class Kind(NamedTuple):
     """One kind of an attempt's records: its name for an attempt, the one
-    reading of it, the fields its writer declares it reads as lists, the
-    fields of an entry of those lists it reads as lists, keyed by the list
-    holding the entry, and a write of a readable one for the first attempt —
-    the decisions module's, through the record's own writer. And, for the
-    kinds whose entries are judged one at a time, how each of their lists'
-    entries is judged, read off the kind's declaration."""
+    reading of it, the fields of its own it reads as lists, the fields of an
+    entry of those lists it reads as lists, keyed by the list holding the
+    entry, and a write of a readable one for the first attempt — the
+    decisions module's, through the record's own writer. Each is read off the
+    kind's declaration: the decisions record's off its schema as loaded. And,
+    for the kinds whose entries are held to the brief schema, how each of
+    their lists' entries is judged, read off the kind's declaration."""
 
     name: Callable[[int], str]
     read: Callable
@@ -273,6 +293,21 @@ def finding_list_fields(judges: dict) -> dict:
             if judge == story_inspection.FINDING}
 
 
+def entry_list_fields_of(schema: dict) -> dict:
+    """The fields an entry of each of a schema's lists is declared to hold as
+    lists, keyed by the list, for every list whose entry declares any — read
+    off the schema, so a field it gains, loses or retypes moves these with no
+    edit here."""
+    found: dict = {}
+    for inside, shape in schema["properties"].items():
+        items = shape.get("items") if isinstance(shape.get("items"), dict) else {}
+        fields = tuple(name for name, field in (items.get("properties") or {}).items()
+                       if field.get("type") == "array")
+        if fields:
+            found[inside] = fields
+    return found
+
+
 KINDS = {
     "the decisions record": Kind(
         name=lambda attempt: story_inspection.accounting_artifact_file(
@@ -280,7 +315,7 @@ KINDS = {
         read=story_inspection.read_decisions,
         list_fields=ACCOUNTING_LIST_FIELDS,
         write=written_by("the decisions record"),
-        entry_list_fields=story_inspection.ACCOUNTING_ENTRY_LIST_FIELDS),
+        entry_list_fields=entry_list_fields_of(DECISIONS_SHAPE)),
     "the findings record": Kind(
         name=lambda attempt: story_inspection.findings_artifact_file(
             ARTIFACT, attempt),
@@ -354,8 +389,9 @@ def a_number_for(field: str):
 
 
 #: What this story adds to what a decisions record may hold that cannot be
-#: read: each field its writer declares as a list holding a number — so every
-#: list today's readers iterate is among them — and text that cannot be read.
+#: read: each of its own fields its schema declares as a list holding a
+#: number — so every list today's readers iterate is among them — and text
+#: that cannot be read.
 #: Text that does not parse and a JSON value that is not a record are
 #: story-252's, held in its module.
 DECISIONS_DAMAGES = {
@@ -632,9 +668,12 @@ def test_each_kind_of_record_declares_as_lists_exactly_the_fields_its_writer_wri
     write holding an entry. The fields the record holds as lists are exactly
     the fields its kind declares it reads as lists: none declared that the
     writer does not write as one, and none the writer writes as one that the
-    one reading does not check. The decisions record's left entries, built
-    the way the run builds them, are held the same way to the fields its
-    kind declares for an entry of the list holding them.
+    one reading does not check. For the decisions record that declaration is
+    its schema as loaded. Its left entries, built the way the run builds
+    them, are held the same way to the fields that schema declares as lists
+    for an entry of the list holding them — under both lists that hold left
+    entries, so the two statements of a left entry's shape the schema carries
+    are each held to the writer.
 
     The control for "none written as a list that is not declared" is what
     the same selection picks out: every field declared, so it is reading
@@ -648,7 +687,9 @@ def test_each_kind_of_record_declares_as_lists_exactly_the_fields_its_writer_wri
         assert set(record) - lists_in(record), kind
 
     record = json.loads(written["the decisions record"].read_text(encoding="utf-8"))
-    for inside, fields in KINDS["the decisions record"].entry_list_fields.items():
+    entry_lists = KINDS["the decisions record"].entry_list_fields
+    assert entry_lists
+    for inside, fields in entry_lists.items():
         entries = [one for one in record[inside] if isinstance(one, dict)]
         assert entries, inside
         for entry in entries:
@@ -656,10 +697,10 @@ def test_each_kind_of_record_declares_as_lists_exactly_the_fields_its_writer_wri
             assert set(entry) - lists_in(entry), (inside, entry["slug"])
 
 
-#: The fields read as lists inside an entry, of the kinds whose entries are
-#: not judged one at a time — the decisions record's left entries — and of
-#: the kinds whose entries are: a finding's list fields, as the brief schema
-#: declares them.
+#: The fields read as lists inside an entry, of the decisions record — its
+#: entries' list fields, as its schema declares them — and of the kinds whose
+#: entries are held to the brief schema: a finding's list fields, as that
+#: schema declares them.
 ENTRY_LIST_FIELDS = [(kind, inside, field) for kind, of in KINDS.items()
                      if not of.judges
                      for inside, fields in of.entry_list_fields.items()
@@ -669,21 +710,30 @@ FINDING_LIST_FIELDS = [(kind, inside, field) for kind, of in KINDS.items()
                        for inside, fields in of.entry_list_fields.items()
                        for field in fields]
 
+#: The ground a finding is left on where the decisions entry that was part of
+#: its decision was left out, read off the module that declares it.
+DAMAGED_GROUND = story_inspection.DAMAGED_DECISION_GROUND
+
 
 @pytest.mark.parametrize(
     "kind, inside, field", ENTRY_LIST_FIELDS,
     ids=[f"{kind}: {inside}: {field}" for kind, inside, field in ENTRY_LIST_FIELDS])
-def test_a_field_inside_an_entry_read_as_a_list_holding_anything_else_makes_the_record_unreadable_and_names_the_entry(
+def test_a_field_inside_a_decisions_entry_read_as_a_list_holding_anything_else_leaves_that_entry_out_and_names_it(
         tmp_path, kind, inside, field):
-    """Each field a kind of record declares it reads as a list inside an
-    entry of one of its lists, in the first entry of that list as the
-    record's own writer wrote it, given each JSON value that is not a list:
-    the record is unreadable — nothing is read from it — and what is said of
-    it names the field, the entry by its slug, and the list holding it. The
-    control is the same entry with the field holding a list, which reads,
-    holding what was written. Since story-267 this is the decisions record's
-    rule alone: a finding's list field holding something else leaves that
-    finding out of its record, which the test below holds."""
+    """Each field the decisions schema declares as a list inside an entry of
+    one of the record's lists, in the first entry of that list as the
+    record's own writer wrote it, given each JSON value that is not a list.
+    Since story-271 that is the entry's damage alone, as a finding's list
+    field holding something else is since story-267, which the test below
+    holds: the record still reads, that entry is left out of it and named by
+    its slug, with the list it stood in and a problem naming the field, and
+    the finding it was about is read as left on the ground saying what the
+    verifications decided about it could not be read.
+
+    The control is the same entry with the field holding a list: the record
+    reads holding what was written, and nothing is left out of it — the
+    absence the damaged cases above it show the same reading reporting.
+    """
     of = KINDS[kind]
     path = fully_written(tmp_path / "records")[kind]
     record = json.loads(path.read_text(encoding="utf-8"))
@@ -695,14 +745,21 @@ def test_a_field_inside_an_entry_read_as_a_list_holding_anything_else_makes_the_
         damaged[inside][0][field] = value
         path.write_text(json.dumps(damaged), encoding="utf-8")
         reading = of.read(path.parent, ARTIFACT, FIRST)
-        assert reading.unreadable and reading.record is None, name
-        for named in (field, entry["slug"], inside):
-            assert named in reading.problem, (name, named)
+        assert not reading.unreadable and reading.record is not None, name
+        [left] = reading.left_out
+        assert (left.field, left.position, left.slug) == \
+            (inside, 1, entry["slug"]), name
+        assert field in left.problem, name
+        assert entry["slug"] in left.costs + left.own_costs, name
+        answered = {one["slug"]: one for one in reading.record[inside]}
+        assert answered[entry["slug"]]["reason"] == DAMAGED_GROUND, name
 
     controlled = json.loads(json.dumps(record))
     controlled[inside][0][field] = []
     path.write_text(json.dumps(controlled), encoding="utf-8")
-    assert of.read(path.parent, ARTIFACT, FIRST).record == controlled
+    reading = of.read(path.parent, ARTIFACT, FIRST)
+    assert reading.record == controlled
+    assert reading.left_out == ()
 
 
 @pytest.mark.parametrize(
@@ -747,71 +804,133 @@ def test_a_list_field_inside_a_finding_holding_anything_else_leaves_that_finding
 
 
 # --------------------------------------------------------------------------
-# A later verdict that cannot rebuild from the findings record
+# A later verdict over a findings record that is missing or cannot be read
 # --------------------------------------------------------------------------
 
 
-def test_a_later_verdict_that_cannot_rebuild_from_the_findings_record_says_whether_it_is_missing_or_what_was_wrong(
-        tmp_path):
-    """The first verdict corrects one of two routed findings; the attempt's
-    findings record is then taken away, or damaged each way a record can be;
-    and a later verdict declines the corrected finding by name, which would
-    move it to the findings left.
+#: The first verdict of the cases below, and of the damaged-finding module's:
+#: it corrects one of two routed findings and says nothing of the other,
+#: which it leaves.
+FIRST_SPLIT = verdict(correct=[correction_of(FOUND)])
 
-    The accounting is left byte for byte as the first verdict wrote it, and
-    one line says so, naming the record and the finding and saying whether
-    the record is missing or what was wrong with it — each case its own
-    words, and none another case's. A later verdict naming nothing writes no
-    line and leaves the accounting as it is, as before: the declining verdict
-    beside it, which writes one, is its control.
+#: Where a decisions record places a routed finding, as `placed` reads it off
+#: the record's own lists.
+PLACED_ACTED_ON, PLACED_LEFT, PLACED_DROPPED = "acted on", "left", "dropped"
 
-    The control for the wording is the same verdict over the readable
-    record: it amends the accounting, and its line carries no case's words.
-    """
-    cases = [MISSING, *DAMAGES]
-    said: dict = {}
-    states: dict = {}
-    moving = verdict(decline=[declining(SLUG, reason=DECLINE_REASON)])
-    for how in cases:
-        run_dir = fixed.accounting_dir(tmp_path, f"rebuild-{slugged(how)}",
-                                       FOUND, OTHER_FOUND)
-        fixed.account(run_dir, verdict(correct=[correction_of(FOUND)]))
+#: Each way a later verdict decides a routed finding after that split, as
+#: brief 548 names them: the verdict, the finding it decides, and where the
+#: decisions record places that finding before the verdict and after it.
+LATER_DECISIONS = {
+    "declines the finding acted on": (
+        verdict(decline=[declining(SLUG, reason=DECLINE_REASON)]),
+        SLUG, PLACED_ACTED_ON, PLACED_LEFT),
+    "drops the finding acted on": (
+        verdict(decline=[declining(SLUG, reason=DECLINE_REASON,
+                                   small=DROP_WORDS)]),
+        SLUG, PLACED_ACTED_ON, PLACED_DROPPED),
+    "acts on the finding left": (
+        verdict(correct=[correction_of(OTHER_FOUND)]),
+        OTHER_SLUG, PLACED_LEFT, PLACED_ACTED_ON),
+}
+
+
+def placed(run_dir: Path, slug: str) -> str:
+    """Where the first attempt's decisions record places `slug`: acted on,
+    left and dropped, left, or "" where it places it nowhere."""
+    record = fixed.artifact_of(run_dir)
+    if slug in record["acted_on_slugs"]:
+        return PLACED_ACTED_ON
+    if slug in record["dropped_slugs"]:
+        return PLACED_DROPPED
+    if slug in record["remainder_slugs"]:
+        return PLACED_LEFT
+    return ""
+
+
+def without_moments(lines) -> list[str]:
+    """events.log lines without the moment each was written, so the lines of
+    two run directories can be compared."""
+    return [line.split("] ", 1)[-1] for line in lines]
+
+
+def split_then(tmp_path: Path, name: str, slug: str, before: str,
+               damage=None) -> Path:
+    """A run directory routing two findings, split by the first verdict —
+    which places `slug` as `before`, read back here — and then given
+    `damage`, what is done to the findings record's bytes, or left readable
+    where it is None."""
+    run_dir = fixed.accounting_dir(tmp_path, name, FOUND, OTHER_FOUND)
+    fixed.account(run_dir, FIRST_SPLIT)
+    assert placed(run_dir, slug) == before, name
+    if damage is not None:
         record = run_dir / FINDINGS_RECORD
-        leave(record, done_to(how, FINDINGS_LIST_FIELDS)(record.read_bytes()))
-        states[how] = story_inspection.read_findings(
-            run_dir, ARTIFACT, FIRST).state
-        before = fixed.artifact_bytes(run_dir)
-        lines = len(fixed.accounting_lines(run_dir))
+        leave(record, damage(record.read_bytes()))
+    return run_dir
 
-        fixed.account(run_dir, moving)
-        assert fixed.artifact_bytes(run_dir) == before, how
-        [line] = fixed.accounting_lines(run_dir)[lines:]
-        assert names_record(line, FINDINGS_RECORD), how
-        assert SLUG in line, how
-        said[how] = line
 
-        fixed.account(run_dir, PASS)
-        assert len(fixed.accounting_lines(run_dir)) == lines + 1, how
-        assert fixed.artifact_bytes(run_dir) == before, how
+def accounting_said(run_dir: Path) -> list[str]:
+    """The accounting's lines in the run's events.log, read by the
+    fixed-finding module's reader — none where nothing has written the log
+    yet."""
+    return fixed.accounting_lines(run_dir) if every_path.events_log(run_dir) else []
 
-    for how, line in said.items():
-        assert states[how], how
-        assert states[how] in line, how
-        for other in cases:
-            if other != how:
-                assert states[other] not in line, (how, other)
 
-    readable = fixed.accounting_dir(tmp_path, "rebuild-readable", FOUND,
-                                    OTHER_FOUND)
-    fixed.account(readable, verdict(correct=[correction_of(FOUND)]))
-    before = fixed.artifact_bytes(readable)
-    lines = len(fixed.accounting_lines(readable))
-    fixed.account(readable, moving)
-    assert fixed.artifact_bytes(readable) != before
-    [line] = fixed.accounting_lines(readable)[lines:]
-    assert SLUG in line
-    for state in states.values():
-        assert state not in line
+def decided(run_dir: Path, later: dict) -> list[str]:
+    """Account `later` over `run_dir`, answering the accounting lines it
+    wrote, without their moments."""
+    logged = len(accounting_said(run_dir))
+    fixed.account(run_dir, later)
+    return without_moments(accounting_said(run_dir)[logged:])
+
+
+@pytest.mark.parametrize("decision", list(LATER_DECISIONS))
+def test_a_later_verdict_over_a_findings_record_missing_or_unreadable_decides_every_routed_finding_by_its_slug(
+        tmp_path, decision):
+    """The first verdict corrects one of two routed findings and leaves the
+    other; the attempt's findings record is then taken away, or damaged each
+    way a record can be; and a later verdict declines the corrected finding
+    by name, drops it as not worth filing, or corrects the one left.
+
+    Since story-271 a later verdict decides every finding the decisions
+    record records as routed by its slug, whatever the findings record holds:
+    the finding moves where the verdict puts it, the decisions record is byte
+    for byte what the same verdicts write over the readable record, and the
+    lines the later verdict writes are word for word that verdict's — none
+    of them naming the findings record. A later verdict naming nothing then
+    writes no line and leaves the record as it is: the deciding verdict
+    before it, which writes one, is its control.
+
+    The controls: the same verdicts over the readable record, which move the
+    finding as the damaged cases do; and a first verdict over the same record
+    damaged, whose line the same reading finds naming it.
+    """
+    later, slug, before, after = LATER_DECISIONS[decision]
+    readable = split_then(tmp_path, "readable", slug, before)
+    readable_said = decided(readable, later)
+    assert placed(readable, slug) == after
+    assert readable_said
+    assert [line for line in readable_said
+            if names_record(line, FINDINGS_RECORD)] == []
+
+    for how in [MISSING, *DAMAGES]:
+        run_dir = split_then(tmp_path, slugged(how), slug, before,
+                             done_to(how, FINDINGS_LIST_FIELDS))
+        said = decided(run_dir, later)
+        assert placed(run_dir, slug) == after, how
+        assert fixed.artifact_bytes(run_dir) == fixed.artifact_bytes(readable), how
+        assert said == readable_said, how
+
+        amended = fixed.artifact_bytes(run_dir)
+        assert decided(run_dir, PASS) == [], how
+        assert fixed.artifact_bytes(run_dir) == amended, how
+
+    first_over = fixed.accounting_dir(tmp_path, "first-over-damaged", FOUND,
+                                      OTHER_FOUND)
+    record = first_over / FINDINGS_RECORD
+    leave(record, done_to(next(iter(DAMAGES)), FINDINGS_LIST_FIELDS)(
+        record.read_bytes()))
+    assert [line for line in decided(first_over, FIRST_SPLIT)
+            if names_record(line, FINDINGS_RECORD)]
 
 
 # --------------------------------------------------------------------------
@@ -1250,9 +1369,9 @@ def split_beside_the_change(tmp_path: Path, name: str) -> Path:
 def a_number_inside(run_dir: Path, kind: str, inside: str, field: str) -> str:
     """Put a number at `field` of the first entry of `inside` that is a
     record, in the first attempt's record of `kind`, answering what the one
-    reading then says was wrong: of a kind whose entries are not judged one
-    at a time, the whole record, which cannot be read; of one whose entries
-    are, that entry, which is left out of a record that still reads."""
+    reading then says was wrong of that entry, which it leaves out of a
+    record that still reads — a finding of a findings or held record since
+    story-267, and an entry of a decisions record since story-271."""
     of = KINDS[kind]
     path = run_dir / of.name(FIRST)
     record = json.loads(path.read_text(encoding="utf-8"))
@@ -1260,9 +1379,6 @@ def a_number_inside(run_dir: Path, kind: str, inside: str, field: str) -> str:
     entry[field] = NOT_A_LIST
     path.write_text(json.dumps(record), encoding="utf-8")
     reading = of.read(run_dir, ARTIFACT, FIRST)
-    if not of.judges:
-        assert reading.unreadable
-        return reading.problem
     assert reading.record is not None and not reading.unreadable
     [left] = reading.left_out
     assert (left.field, left.slug) == (inside, entry["slug"])
@@ -1298,18 +1414,18 @@ def test_a_number_inside_an_entry_stops_neither_the_accounting_nor_the_filing_no
         tmp_path, monkeypatch, capsys, kind):
     """A split attempt's record of each kind, with a number put at each
     field read as a list inside an entry, wherever the record holds such an
-    entry: a declined entry's lists in the decisions record, which its kind
-    declares and which make that record one that cannot be read; and each
-    list field the brief schema declares, in a finding of the findings
-    record and of the held record, which since story-267 leaves that finding
-    out of a record that still reads.
+    entry: each list field the decisions schema declares in a declined
+    entry, which since story-271 leaves that entry out of a record that
+    still reads; and each list field the brief schema declares, in a finding
+    of the findings record and of the held record, which since story-267
+    leaves that finding out of a record that still reads.
 
-    The filing at completion says the record cannot be read, or which entry
-    it left out of it, naming the record and what was wrong, and nothing says
-    it could not run; the completion report's account carries no problem;
-    the judgement records are derived, holding one for the declined finding;
-    and a later verdict's accounting writes its line, which does not say it
-    could not run.
+    The filing at completion says which entry it left out of the record,
+    naming the record and what was wrong, and nothing says it could not run;
+    the completion report's account carries no problem; the judgement
+    records are derived, holding one for the declined finding; and a later
+    verdict's accounting writes its lines, none of which says it could not
+    run.
 
     The controls: the readable record, which the filing says nothing naming
     and over which the same steps complete; and the same steps over it with

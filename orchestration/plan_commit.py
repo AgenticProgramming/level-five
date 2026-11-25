@@ -131,11 +131,51 @@ def commit_artifacts(
     """
     relative = tuple(str(a.relative_to(target_root)) for a in artifacts)
     subject = commit_subject(artifacts, harness_root)
+    return _commit_exactly(target_root, relative, subject, unstage_if_refused=False)
+
+
+def commit_paths(
+    target_root: Path, paths: Sequence[Path], subject: str
+) -> CommitResult:
+    """Commit exactly `paths`, under `subject`, and nothing else.
+
+    The commit `commit_artifacts` makes, for a caller whose commit is not a
+    plan and so carries a subject of its own: the brief key the completion
+    attempt records on a story's artifact is that caller. Where the commit
+    fails the paths are unstaged again, so the index is left as the commit
+    found it and the caller can put the files back.
+    """
+    relative = tuple(str(Path(path).relative_to(target_root)) for path in paths)
+    return _commit_exactly(target_root, relative, subject, unstage_if_refused=True)
+
+
+def _commit_exactly(
+    target_root: Path,
+    relative: tuple[str, ...],
+    subject: str,
+    *,
+    unstage_if_refused: bool,
+) -> CommitResult:
+    """Stage exactly `relative` and commit exactly them under `subject`.
+
+    The one place this module says how a set of paths is committed, so the
+    plan commit and the completion attempt's commit cannot come to stage or
+    commit differently. Both the add and the commit carry the pathspec, so
+    unrelated work in the tree stays uncommitted and whatever was already
+    staged stays staged.
+
+    What a refused commit leaves is the caller's to say, because the two
+    callers want different things. The plan commit leaves its paths staged,
+    as it always has; the completion attempt unstages them, so it can put its
+    artifact back with nothing left in the index.
+    """
     staged = _git(target_root, "add", "--", *relative)
     if staged.returncode != 0:
         return CommitResult(relative, subject, "", staged.stderr.strip())
     committed = _git(target_root, "commit", "-m", subject, "--", *relative)
     if committed.returncode != 0:
+        if unstage_if_refused:
+            _git(target_root, "restore", "--staged", "--", *relative)
         return CommitResult(relative, subject, "", committed.stderr.strip())
     revision = _git(target_root, "rev-parse", "HEAD")
     sha = revision.stdout.strip() if revision.returncode == 0 else ""

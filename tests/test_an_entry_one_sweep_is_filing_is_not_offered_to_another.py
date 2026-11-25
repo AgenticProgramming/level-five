@@ -313,9 +313,11 @@ def test_a_claimed_entry_leaves_the_queue_for_the_in_flight_directory(
 
     assert claim.held and not claim.gone and not claim.problem, claim
     held = in_flight_copy(queue, key)
-    # The shipped location is the subject here: the criterion names it.
+    # The location the outbox declares, built from its constants as the
+    # declaration test below builds it.
     assert held.relative_to(target) == (
-        Path(".harness", "outbox", "in-flight") / f"{key}{outbox.ENTRY_SUFFIX}")
+        Path(*outbox.QUEUE_DIR, outbox.IN_FLIGHT_DIR)
+        / f"{key}{outbox.ENTRY_SUFFIX}")
     assert held.name == queue_copy(queue, key).name
     # A rename and not a rewrite: the same bytes, still a valid pending entry.
     assert held.read_bytes() == before
@@ -842,16 +844,19 @@ class Timed:
         raise AssertionError("not called")
 
 
-def test_the_bound_is_twice_the_transports_timeout_or_twice_the_default():
+def test_the_bound_is_the_declared_multiple_of_the_transports_timeout_or_the_default():
+    """The bound is the declared multiple of the transport's own timeout, or
+    of the default timeout where the transport carries none."""
+    multiple = outbox_sweep.RECLAIM_TIMEOUTS
     real = command_transport.CommandTransport(command="true", timeout=7,
                                               cwd=Path("."))
-    assert outbox_sweep.reclaim_bound(real) == 14
-    assert outbox_sweep.reclaim_bound(Timed(0.5)) == 1.0
+    assert outbox_sweep.reclaim_bound(real) == multiple * 7
+    assert outbox_sweep.reclaim_bound(Timed(0.5)) == multiple * 0.5
     assert outbox_sweep.reclaim_bound(None) == (
-        2 * command_transport.DEFAULT_TIMEOUT_SECONDS)
+        multiple * command_transport.DEFAULT_TIMEOUT_SECONDS)
     # A transport carrying no usable timeout is bounded by the default too.
     assert outbox_sweep.reclaim_bound(FakeTransport(answer=filing())) == (
-        2 * command_transport.DEFAULT_TIMEOUT_SECONDS)
+        multiple * command_transport.DEFAULT_TIMEOUT_SECONDS)
 
 
 def test_drain_hands_sync_the_bound_it_derived(queue, monkeypatch):
@@ -869,7 +874,9 @@ def test_drain_hands_sync_the_bound_it_derived(queue, monkeypatch):
     outbox_sweep.drain(queue, Timed(7), reclaim_after=3)
 
     assert [call["reclaim_after"] for call in handed] == [
-        14, 2 * command_transport.DEFAULT_TIMEOUT_SECONDS, 3]
+        outbox_sweep.RECLAIM_TIMEOUTS * 7,
+        outbox_sweep.RECLAIM_TIMEOUTS * command_transport.DEFAULT_TIMEOUT_SECONDS,
+        3]
 
 
 def test_the_sweep_reaches_sync_through_drain(target, monkeypatch):
@@ -897,7 +904,7 @@ def test_the_sweep_reaches_sync_through_drain(target, monkeypatch):
     assert len(handed) == 2, handed
     assert "args" in handed[0]
     assert handed[1]["sync"]["reclaim_after"] == (
-        2 * command_transport.DEFAULT_TIMEOUT_SECONDS)
+        outbox_sweep.RECLAIM_TIMEOUTS * command_transport.DEFAULT_TIMEOUT_SECONDS)
 
 
 def test_the_explicit_drain_reaches_sync_through_drain():

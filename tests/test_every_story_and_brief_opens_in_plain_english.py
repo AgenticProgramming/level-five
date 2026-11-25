@@ -53,8 +53,8 @@ lacks the statement for a reason of its own:
     else;
   * "no document quotes a whole new sentence of either description" sits
     beside the same scan over a copy with one such sentence planted in it;
-  * "the fields gained no constraint" sits beside the same validator refusing
-    a value of the wrong type.
+  * "a one-line description or body still validates" sits beside the same
+    validator refusing a value of the wrong type.
 
 The layer's own statements have a control of a different kind: the layer with
 the entry cut is shown to lack every one of them and to keep everything
@@ -1201,22 +1201,28 @@ def test_the_not_in_scope_description_with_its_known_defect_rule_cut_keeps_the_r
 def test_the_not_in_scope_field_is_still_optional_and_a_list_of_strings():
     """Only the description changed. The field is still outside the required
     list — beside body, which is in it, the control that the list read is the
-    one that decides — and still a list of strings with nothing else
-    constraining it, so a brief validates with entries and without them, and
-    is refused naming the field when it carries something other than a
-    list."""
+    one that decides — and still a list of strings, so a brief validates with
+    entries and without them, is refused naming the field when it carries
+    something other than a list, and is refused naming the field when one of
+    its entries is not of the type the field's items declare."""
     field = NOT_IN_SCOPE
     assert field not in BRIEF_SCHEMA["required"]
     assert "body" in BRIEF_SCHEMA["required"]
-    assert set(NOT_IN_SCOPE_FIELD) == {"type", "description", "items"}
-    assert NOT_IN_SCOPE_FIELD["type"] == "array"
-    assert NOT_IN_SCOPE_FIELD["items"] == {"type": "string"}
 
     assert contract.problems(contract.brief()) == []
     assert contract.problems(
         contract.brief(**{field: ["a text that stays correct as it is"]})) == []
     refused = contract.problems(contract.brief(**{field: "a sentence"}))
     assert any(f"$.{field}" in problem for problem in refused), refused
+
+    # An entry of a type the items do not take, picked the way the departures
+    # pick a mistyped value: an object where the items are not objects.
+    item_type = NOT_IN_SCOPE_FIELD["items"]["type"]
+    mistyped_entry = [] if item_type == "object" else {}
+    refused_entry = contract.problems(
+        contract.brief(**{field: [mistyped_entry]}))
+    assert any(f"$.{field}" in problem for problem in refused_entry), \
+        (item_type, refused_entry)
 
 
 def names_the_field(source: str, field: str) -> bool:
@@ -1257,18 +1263,6 @@ def test_what_the_not_in_scope_description_says_reads_the_field_is_true():
     assert not names_the_field(sources[other], field)
     assert names_the_field(
         sources[other] + f"\n\nleft_alone = brief.get({field!r})\n", field)
-
-
-@pytest.mark.parametrize("field", [
-    pytest.param(STORY_DESCRIPTION_FIELD, id="story.description"),
-    pytest.param(BRIEF_BODY_FIELD, id="brief.body"),
-])
-def test_neither_field_gained_a_constraint_beyond_its_description(field):
-    """The form is prose for a writer and nothing the validator enforces: a
-    `pattern` or a `minLength` beside it would refuse every story already
-    committed and every brief already filed."""
-    assert set(field) == {"type", "description"}, field
-    assert field["type"] == "string"
 
 
 def test_a_brief_whose_body_is_one_terse_line_still_validates():

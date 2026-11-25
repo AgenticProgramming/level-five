@@ -110,11 +110,14 @@ import conftest
 
 # story-048 converted tests/test_revert_check.py to a workflow it builds for
 # itself, so the stage the borrowed `run` drives is that definition's rather
-# than the shipped one. The runs below name it through this import; the
-# *shipped* restriction those runs are checked against stays read off the
-# deployed workflow, which is this module's own subject.
+# than the shipped one. The runs below name it through this import, and take
+# the restriction they are checked against from the same definition — the one
+# they execute — rather than from the deployed workflow, whose restriction
+# they never run.
 from test_revert_check import WRITING as WRITING_STAGE  # noqa: F401
 from test_revert_check import STAGE_NAMES as RUN_STAGE_NAMES  # noqa: F401
+from test_revert_check import WORKFLOW as RUN_WORKFLOW
+from test_revert_check import PREFIX as RUN_PREFIX
 from test_revert_check import record_of as revert_record_of  # noqa: F401
 from test_revert_check import (  # noqa: F401 - fixtures used by name
     APP_ADDITIVE,
@@ -188,9 +191,6 @@ RESTRICTED_STAGE, RESTRICTED_PREFIX = RESTRICTION.stage, RESTRICTION.prefix
 RESTRICTED_STAGES = {restriction.stage for restriction in RESTRICTIONS}
 UNRESTRICTED_STAGE = next(n for n in STAGE_NAMES if n not in RESTRICTED_STAGES)
 UNDEFINED_STAGE = "cartographer"
-RESTRICTED_DECLARATION = next(
-    stage for stage in STAGES if stage["name"] == RESTRICTED_STAGE
-)
 
 #: The entry story-031's artifact carried, reconstructed from the workflow
 #: rather than recovered from history: the file it named sits beneath the
@@ -832,7 +832,7 @@ def changed_record(tmp_path: Path, **groups) -> Path:
     """A stage record on disk, which is what both run-time checks read."""
     record = {"modified": [], "created": [], "deleted": []}
     record.update(groups)
-    (tmp_path / "changed-files.json").write_text(
+    (tmp_path / conftest.CHANGED_FILES).write_text(
         json.dumps(record), encoding="utf-8")
     return tmp_path
 
@@ -859,18 +859,18 @@ def test_the_three_readers_all_go_through_the_one_matcher(monkeypatch,
     # With the real matcher, all three say "covered".
     assert plan_validation.assignment_problems(granted_story, STAGES, ABSENT_ROOT) == []
     assert story_coordinator._ownership_violation(
-        run_dir, "changed-files.json", restrictions, granted) is None
+        run_dir, conftest.CHANGED_FILES, restrictions, granted) is None
     assert story_coordinator.governed_edits(
-        run_dir, "changed-files.json", restrictions, granted).paths == ()
+        run_dir, conftest.CHANGED_FILES, restrictions, granted).paths == ()
 
     monkeypatch.setattr(story_coordinator, "grant_covers",
                         lambda granted, path: False)
 
     assert plan_validation.assignment_problems(granted_story, STAGES, ABSENT_ROOT) != []
     assert story_coordinator._ownership_violation(
-        run_dir, "changed-files.json", restrictions, granted) is not None
+        run_dir, conftest.CHANGED_FILES, restrictions, granted) is not None
     assert story_coordinator.governed_edits(
-        run_dir, "changed-files.json", restrictions, granted).paths == (FILE_GRANT,)
+        run_dir, conftest.CHANGED_FILES, restrictions, granted).paths == (FILE_GRANT,)
 
 
 def test_the_retired_prefix_reader_is_gone_and_nothing_calls_it():
@@ -899,9 +899,15 @@ def test_the_matcher_names_no_stage():
 # --------------------------------------------------------------------------
 
 
-GRANTED_FILE = f"{RESTRICTED_PREFIX}test_extra.py"
-SECOND_FILE = f"{RESTRICTED_PREFIX}test_app.py"
-NEW_FILE = f"{RESTRICTED_PREFIX}test_a_second_module.py"
+#: The writing stage's declaration in the workflow these runs execute, and the
+#: files beneath the prefix it may not create under. Taken from that workflow
+#: rather than from the deployed one, so the paths the runs are checked
+#: against are the ones the run they drive restricts.
+RUN_DECLARATION = next(stage for stage in RUN_WORKFLOW["stages"]
+                       if stage["name"] == WRITING_STAGE)
+GRANTED_FILE = f"{RUN_PREFIX}test_extra.py"
+SECOND_FILE = f"{RUN_PREFIX}test_app.py"
+NEW_FILE = f"{RUN_PREFIX}test_a_second_module.py"
 
 NEW_MODULE = '''\
 def test_a_second_module_is_still_arithmetic():
@@ -928,16 +934,15 @@ def grant(target_root: Path, *creates: str) -> None:
 def unforced_edit_to_the_granted_file(root: Path) -> dict:
     """An addition to the module, and unforced coverage in the granted file."""
     write(root / "src" / "app.py", APP_ADDITIVE)
-    write(root / RESTRICTED_PREFIX / "test_extra.py", TEST_EXTRA_PLUS_COVERAGE)
+    write(root / GRANTED_FILE, TEST_EXTRA_PLUS_COVERAGE)
     return {"modified": ["src/app.py", GRANTED_FILE], "created": [], "deleted": []}
 
 
 def unforced_edits_to_both_files(root: Path) -> dict:
     """Unforced coverage in the granted file and in a second governed file."""
     write(root / "src" / "app.py", APP_ADDITIVE)
-    write(root / RESTRICTED_PREFIX / "test_extra.py", TEST_EXTRA_PLUS_COVERAGE)
-    write(root / RESTRICTED_PREFIX / "test_app.py",
-          TEST_APP_AT_HEAD + ADDED_COVERAGE)
+    write(root / GRANTED_FILE, TEST_EXTRA_PLUS_COVERAGE)
+    write(root / SECOND_FILE, TEST_APP_AT_HEAD + ADDED_COVERAGE)
     return {"modified": ["src/app.py", GRANTED_FILE, SECOND_FILE],
             "created": [], "deleted": []}
 
@@ -945,7 +950,7 @@ def unforced_edits_to_both_files(root: Path) -> dict:
 def creates_a_second_file(root: Path) -> dict:
     """The granted file edited, and a second file beneath the prefix created."""
     write(root / "src" / "app.py", APP_ADDITIVE)
-    write(root / RESTRICTED_PREFIX / "test_extra.py", TEST_EXTRA_PLUS_COVERAGE)
+    write(root / GRANTED_FILE, TEST_EXTRA_PLUS_COVERAGE)
     write(root / NEW_FILE, NEW_MODULE)
     return {"modified": ["src/app.py", GRANTED_FILE], "created": [NEW_FILE],
             "deleted": []}
@@ -1019,7 +1024,7 @@ def test_a_second_file_created_beneath_the_same_prefix_still_escalates(
     assert code != 0
     reason = escalation_reason(target)
     assert NEW_FILE in reason
-    assert RESTRICTED_PREFIX in reason
+    assert RUN_PREFIX in reason
     assert "created" in reason
     # The granted path is not what escalated.
     assert GRANTED_FILE not in reason
@@ -1050,7 +1055,7 @@ def test_a_whole_prefix_grant_behaves_exactly_as_it_does_today(
     creation is the ownership check's, the two unforced edits the revert
     check's, and both controls are the two tests above.
     """
-    grant(target, RESTRICTED_PREFIX)
+    grant(target, RUN_PREFIX)
 
     def everything(root: Path) -> dict:
         record = unforced_edits_to_both_files(root)
@@ -1073,7 +1078,7 @@ def stage_exception_events(target_root: Path) -> list[str]:
 def test_one_stage_exception_applied_event_per_grant_naming_the_granted_value(
         target: Path, harness_root: Path):
     """Two grants of different granularity, two lines, each naming its value."""
-    grant(target, GRANTED_FILE, RESTRICTED_PREFIX)
+    grant(target, GRANTED_FILE, RUN_PREFIX)
 
     run(target, harness_root, {WRITING_STAGE: unforced_edit_to_the_granted_file})
 
@@ -1081,7 +1086,7 @@ def test_one_stage_exception_applied_event_per_grant_naming_the_granted_value(
     assert len(lines) == 2, lines
     assert any(line.endswith(f"{WRITING_STAGE} may create {GRANTED_FILE}")
                for line in lines), lines
-    assert any(line.endswith(f"{WRITING_STAGE} may create {RESTRICTED_PREFIX}")
+    assert any(line.endswith(f"{WRITING_STAGE} may create {RUN_PREFIX}")
                for line in lines), lines
 
 
@@ -1100,8 +1105,8 @@ def test_the_enforced_list_reaches_both_checks_unshortened(
     granted prefix outright — so a list that still holds it is this story's
     change and not an accident of the fixture.
     """
-    declared = list(RESTRICTED_DECLARATION[story_coordinator.CREATE_RESTRICTION])
-    assert RESTRICTED_PREFIX in declared
+    declared = list(RUN_DECLARATION[story_coordinator.CREATE_RESTRICTION])
+    assert RUN_PREFIX in declared
     seen: list[tuple[str, list[str], list[str]]] = []
 
     for name in ("_ownership_violation", "governed_edits"):
@@ -1111,14 +1116,18 @@ def test_the_enforced_list_reaches_both_checks_unshortened(
         # prefixes since story-106, so what the spy records is the prefix each
         # restriction is named for — which is the list this assertion has
         # always been about, arriving inside the restriction that carries it.
+        # Since story-270 the stage loop also hands both what the stage's turn
+        # changed, as a keyword; the spy forwards whatever keywords arrive, so
+        # what it records is still the list and the grant, and the call it
+        # passes on is the call the loop made.
         def spy(run_dir, record_name, restrictions, granted, _o=original,
-                _n=name):
+                _n=name, **keywords):
             seen.append((_n, [r.prefix for r in restrictions], list(granted)))
-            return _o(run_dir, record_name, restrictions, granted)
+            return _o(run_dir, record_name, restrictions, granted, **keywords)
 
         monkeypatch.setattr(story_coordinator, name, spy)
 
-    grant(target, RESTRICTED_PREFIX)
+    grant(target, RUN_PREFIX)
     code, _ = run(target, harness_root, {WRITING_STAGE:
                                          unforced_edit_to_the_granted_file})
 
@@ -1127,7 +1136,7 @@ def test_the_enforced_list_reaches_both_checks_unshortened(
     # and only the restricted stage has a grant; the calls that carry one are
     # the restricted stage's.
     granted_calls = [(name, prefixes) for name, prefixes, granted in seen
-                     if granted == [RESTRICTED_PREFIX]]
+                     if granted == [RUN_PREFIX]]
     assert {name for name, _ in granted_calls} == {"_ownership_violation",
                                                    "governed_edits"}
     for name, prefixes in granted_calls:
@@ -1137,7 +1146,7 @@ def test_the_enforced_list_reaches_both_checks_unshortened(
     # empty list is what the *unrestricted* stages' calls carry, so the
     # comparison above is not one an empty list would have satisfied.
     assert [p for _, p, granted in seen if not granted] != [declared]
-    assert declared != [p for p in declared if p != RESTRICTED_PREFIX]
+    assert declared != [p for p in declared if p != RUN_PREFIX]
 
 
 # --------------------------------------------------------------------------

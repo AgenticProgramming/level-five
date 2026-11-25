@@ -398,10 +398,10 @@ DECLINED_ITEM = VERDICT_SCHEMA["properties"][DECLINED]["items"]
 
 
 def test_the_schema_declares_the_new_field_optional_beside_slug_and_reason():
-    """The criterion: an optional string, and the required set untouched."""
-    assert set(DECLINED_ITEM["required"]) == {SLUG, REASON}
+    """The criterion: a declining entry declares the field. That it is an
+    optional string, and that a reason stays required beside it, is what the
+    acceptance and refusal tests below drive through the validator."""
     assert NOT_WORTH_FILING in DECLINED_ITEM["properties"]
-    assert DECLINED_ITEM["properties"][NOT_WORTH_FILING]["type"] == "string"
 
 
 def test_the_new_fields_description_says_what_it_signals_and_what_it_is_not():

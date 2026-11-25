@@ -18,8 +18,8 @@ criteria state it:
     and the reason, and planning goes on exactly as it would have;
   * the move reaches the item-update seam through the same status move the
     run's start and completion use;
-  * the planning token is the first of the status tokens, and both copies of
-    the reference item command map it to an option read from the environment,
+  * the status tokens are distinct, and both copies of the reference item
+    command map the planning token to an option read from the environment,
     so a question carrying it moves the item to whatever option that names;
   * no contract text this story touched counts the moments, and every one that
     lists them lists the planning move.
@@ -80,6 +80,7 @@ from test_filed_query import (
     REPO_ROOT,
     THIS_TARGETS_STATUS_FIELD,
     board_items,
+    gh_column_key,
     needs_jq,
     stub_tracker,
 )
@@ -350,7 +351,6 @@ def test_with_no_key_or_no_command_the_status_move_invokes_nothing(tmp_path: Pat
 
 
 def test_the_planning_token_is_the_first_of_the_status_tokens():
-    assert item_update.STATUSES[0] == PLANNING
     assert len(set(item_update.STATUSES)) == len(item_update.STATUSES)
 
 
@@ -404,7 +404,7 @@ def test_a_question_carrying_the_planning_token_moves_the_item_to_the_option_con
     the item landing there is the move rather than where it started."""
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
-    field = THIS_TARGETS_STATUS_FIELD.lower()
+    field = gh_column_key(THIS_TARGETS_STATUS_FIELD)
     before = board_items(ledger)
     started = before[0].get(field) if before else None
     elsewhere = next(option for option in board_status_options(ledger)

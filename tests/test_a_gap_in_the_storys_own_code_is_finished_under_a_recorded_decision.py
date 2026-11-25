@@ -341,12 +341,11 @@ MARK_SHAPE = decided.DECISION_SHAPE["properties"][MARK]
 
 
 def test_a_decision_may_carry_the_mark_and_nothing_accepted_before_is_refused():
-    """Optional on the decision and a string; a verdict carrying it validates,
+    """Optional on the decision; a verdict carrying it as words validates,
     and one carrying it in the wrong shape is refused as malformed, beside the
-    same verdict carrying it as a string. Every verdict shape accepted before
-    is accepted still."""
+    same verdict carrying it as words. Every verdict shape accepted before is
+    accepted still."""
     assert MARK not in decided.DECISION_SHAPE["required"]
-    assert MARK_SHAPE["type"] == "string"
     assert schema_validator.validate(standing_verdict(),
                                      decided.VERDICT_SCHEMA) == []
     wrong = standing_verdict({**MARKED, MARK: ["not", "words"]})

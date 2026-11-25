@@ -103,9 +103,11 @@ import pytest
 
 import agent_runner
 import conftest
+import filed_query
 import harness_config
 import item_update
 import machine_load
+import outbox_sweep
 import story_coordinator
 import story_inspection
 from agent_runner import AgentResult, CapacityStop
@@ -1582,13 +1584,13 @@ def test_the_push_bound_is_a_positive_constant_no_key_configures():
     """A real duration in harness source and nowhere else: zero would be no
     bound at all, and no configuration key reaches it. The absence of a key is
     controlled by the same reader over the same surface, which finds the
-    bounds that are configured."""
+    bounds that are configured, under the keys their readers name."""
     assert isinstance(story_coordinator.PUSH_TIMEOUT_SECONDS, (int, float))
     assert story_coordinator.PUSH_TIMEOUT_SECONDS > 0
 
     keys = list(harness_config.declared_config_keys())
     assert [key for key in keys if PUSH in key] == []
-    assert {"sync_timeout_seconds", "filed_query_timeout_seconds"} <= set(keys)
+    assert {outbox_sweep.TIMEOUT_KEY, filed_query.TIMEOUT_KEY} <= set(keys)
 
 
 def a_pre_push_hook(root: Path, marker: Path, child_pid: Path, then: str) -> None:

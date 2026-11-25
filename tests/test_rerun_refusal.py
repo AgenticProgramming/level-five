@@ -47,6 +47,7 @@ import pytest
 
 from conftest import BASELINE, ENDPOINT
 import conftest
+import harness_config
 import worktrees
 
 import story_coordinator
@@ -66,13 +67,19 @@ STORY_TITLE = "Sample story for coordinator tests"
 DEFAULT_BRANCH = "main"
 STORY_BRANCH = f"story/{STORY_ID}"
 
-#: The message `_complete` composed inline before story-027 extracted it,
-#: written out here as a literal so "the bytes are unchanged" is a comparison
-#: against the old code rather than against the new code restated.
-PRE_EXTRACTION_MESSAGE = (
+#: The message a finished run of this story commits, worked out by hand for
+#: this story's id and title around the marker the coordinator declares, so a
+#: change to the marker's wording moves it with the declaration.
+COMPLETED_MESSAGE = (
     f"{STORY_ID}: {STORY_TITLE}\n\n"
-    f"Implemented by the l5 harness story workflow."
+    f"{story_coordinator.COMPLETION_COMMIT_MARKER}"
 )
+
+#: The definition the target below is configured to run, chosen by name.
+WORKFLOW_NAME = "story-workflow"
+#: That definition as this repository ships it, which is what every run here
+#: executes: the harness root these runs load is this repository's own.
+WORKFLOW = conftest.shipped_workflow(REPO_ROOT, WORKFLOW_NAME)
 
 DOC_OUTPUT = ".harness/docs/ARCHITECTURE.md"
 
@@ -134,8 +141,8 @@ mandate:
   recorded_by: l5-plan
 """
 
-CONFIG = """\
-workflow: story-workflow
+CONFIG = f"""\
+workflow: {WORKFLOW_NAME}
 branch_prefix: story/
 permission_mode: acceptEdits
 stories_dir: .harness/stories
@@ -216,19 +223,47 @@ def harness_root() -> Path:
 # holds in the target's working tree, and writes to the log path it was given
 # — as the real runner does, which is what makes "no log line" an observable
 # consequence of no agent having been invoked rather than of this fake being
-# quiet.
+# quiet. Which artifacts a stage writes, and where its edit goes, come off the
+# declaration of that stage in the workflow the run loads, never off a list
+# written here.
 # --------------------------------------------------------------------------
 
 
 class Runner:
-    def __init__(self, target_root: Path, verdicts: list | None = None):
+    def __init__(self, target_root: Path, harness: Path = REPO_ROOT,
+                 verdicts: list | None = None):
         self.target_root = target_root
         self.run_dir = conftest.run_dir_for(target_root, STORY_ID)
         self.verdicts = verdicts or [PASS]
         self.calls: list[str] = []
+        # Resolved against the target's own configuration, as the coordinator
+        # resolves it, so each restriction names the place the run governs.
+        config = harness_config.load_config(target_root)
+        self.stages = harness_config.load_workflow(
+            harness, config["workflow"], config)["stages"]
+        assert self.stages, "the workflow the run loads declares no stage"
 
     def _nth(self, sequence: list, index: int):
         return sequence[min(index, len(sequence) - 1)]
+
+    def _edit(self, declaration: dict, tree: Path, attempt: int) -> dict:
+        """The edit a stage makes in the tree, as its changed-files record.
+
+        A stage confined to a directory adds a test there, one confined to a
+        file rewrites that file, and a stage confined to nothing changes the
+        source the story is about.
+        """
+        confined = declaration.get(story_coordinator.CONFINEMENT)
+        if confined:
+            entry = confined[0]
+            if entry.endswith("/"):
+                created = f"{entry}test_attempt_{attempt}.py"
+                write(tree / created, "def test_attempt():\n    assert True\n")
+                return {"modified": [], "created": [created], "deleted": []}
+            write(tree / entry, f"# Architecture\n\nDocumented on attempt {attempt}.\n")
+            return {"modified": [entry], "created": [], "deleted": []}
+        write(tree / "src" / "app.py", APP_AT_HEAD + f"print('attempt {attempt}')\n")
+        return {"modified": ["src/app.py"], "created": [], "deleted": []}
 
     def __call__(self, prompt, *, stage, cwd=None, log_path=None,
                  permission_mode=None, model=None, allowed_tools=None,
@@ -242,42 +277,29 @@ class Runner:
             log.parent.mkdir(parents=True, exist_ok=True)
             with log.open("a", encoding="utf-8") as handle:
                 handle.write(f"{stage} ran\n")
-        attempt = max(1, self.calls.count("implementer"))
+        attempt = max(1, self.calls.count(self.stages[0]["name"]))
+        declaration = next(s for s in self.stages if s["name"] == stage)
 
-        if stage == "implementer":
-            write(tree /"src" / "app.py",
-                  APP_AT_HEAD + f"print('attempt {attempt}')\n")
-            write_json(self.run_dir / "changed-files.json", {
-                "modified": ["src/app.py"], "created": [], "deleted": [],
-            })
-            write(self.run_dir / "implementation-summary.md",
-                  f"Implemented on attempt {attempt}.\n")
-        elif stage == "tester":
-            write(tree /"tests" / f"test_attempt_{attempt}.py",
-                  "def test_attempt():\n    assert True\n")
-            write_json(self.run_dir / "test-results.json", {
-                "status": "passed", "tests_written": 1, "tests_run": 1,
-                "tests_passed": 1, "tests_failed": 0, "failures": [],
-            })
-            write_json(self.run_dir / "tester-changed-files.json", {
-                "modified": [], "created": [f"tests/test_attempt_{attempt}.py"],
-                "deleted": [],
-            })
-        elif stage == "verifier":
-            write_json(self.run_dir / "verification-result.json",
+        if stage == conftest.VERIFYING_STAGE:
+            write_json(self.run_dir / conftest.VERIFICATION_RESULT,
                        self._nth(self.verdicts, self.calls.count(stage) - 1))
-        elif stage == "documenter":
-            write(tree /DOC_OUTPUT,
-                  f"# Architecture\n\nDocumented on attempt {attempt}.\n")
-            write(self.run_dir / "documentation-report.md", "Documented.\n")
-            write_json(self.run_dir / "documenter-changed-files.json",
-                       {"modified": [DOC_OUTPUT], "created": [], "deleted": []})
+            return AgentResult(ok=True, result_text=f"{stage} done")
+
+        record = self._edit(declaration, tree, attempt)
+        for artifact in story_coordinator.required_artifacts(declaration):
+            path = self.run_dir / artifact
+            if artifact == declaration.get("changed_files"):
+                write_json(path, record)
+            elif artifact == conftest.TEST_RESULTS:
+                write_json(path, {"tests_written": 1})
+            else:
+                write(path, f"{artifact} written on attempt {attempt}.\n")
         return AgentResult(ok=True, result_text=f"{stage} done")
 
 
 def run(target_root: Path, harness: Path = REPO_ROOT, verdicts: list | None = None,
         coordinator=story_coordinator) -> tuple[int, Runner]:
-    runner = Runner(target_root, verdicts)
+    runner = Runner(target_root, harness, verdicts)
     code = coordinator.run_story(STORY_ID, harness, target_root, runner)
     return code, runner
 
@@ -689,48 +711,66 @@ def test_a_branch_that_exists_but_never_finished_still_runs(
 #: it leaves, the events it logs, and the commit it ends on. Named rather than
 #: recovered — the check this story adds must change none of them, and a
 #: regression in any one fails by name rather than as "the two runs differ".
+#: Each is composed from the workflow the run loads rather than listed here,
+#: so the definition can gain, lose or rename a stage without moving them.
 #: The artifacts are required rather than exhaustive, per the standing rule
 #: that a run directory is not asserted as an exact set: every story that adds
 #: an artifact would otherwise fail an assertion about something else.
-FIRST_RUN_STAGES = ["implementer", "tester", "documenter", "verifier"]
+FIRST_RUN_STAGES = [stage["name"] for stage in WORKFLOW["stages"]]
 FIRST_RUN_ARTIFACTS = [
-    "changed-files.json", "clean-clone-result.json", "completion-report.md",
-    "events.log", "execution-history.json", "implementation-summary.md",
-    "state.json", "test-results.json", "tester-changed-files.json",
-    "verification-result.json", "verification/iteration-1.json",
+    # What each stage the run invokes is declared to write, and the result of
+    # the clean-clone check the judging stage declares.
+    *(artifact for stage in WORKFLOW["stages"]
+      for artifact in story_coordinator.required_artifacts(stage)),
+    *(stage["clean_clone"]["result"] for stage in WORKFLOW["stages"]
+      if "clean_clone" in stage),
+    # What the harness itself writes, by names it fixes.
+    "completion-report.md", "events.log", "execution-history.json",
+    "state.json", "verification/iteration-1.json",
 ]
-FIRST_RUN_EVENTS = [
-    # story-072: a fresh run's first line names the definition it is executing
-    # as well as the story. The name is the one
-    # `conftest.configured_workflow` configures this target to run.
-    # story-097: it also names the story's title after the id, taken from the
-    # reading the run already made.
-    f"workflow story-workflow started for {STORY_ID}: {STORY_TITLE}",
-    # story-087: the second thing a run says is what its pre-flight mandate
-    # walk resolved, for the same reason the claim-support note below is
-    # listed rather than dropped — this stays an exact equality.
-    conftest.MANDATE_NOTE,
-    "implementer stage started", "implementer stage completed",
-    "tester stage started",
-    # story-173: the suite the tester declares now says it finished, with its
-    # exit code, so how long it took is an observation the cross-run duration
-    # log records. It sits after the announcement `stage_stream` drops and
-    # before the stage completes, and is listed rather than dropped for the
-    # reason the claim-support line below is.
-    "the suite the tester stage declares finished with exit code 0",
-    "tester stage completed",
-    "documenter stage started",
-    # story-051: the shipped workflow declares a claim-support check on the
-    # documenter, so a run that reaches that stage records what the check saw
-    # before the stage completes. Listed rather than dropped from the
-    # comparison: this stays an exact equality on the whole stream, which is
-    # what makes it able to report an event that should not be there.
-    "claim support check on documenter's documents reports nothing",
-    "documenter stage completed",
-    "verifier stage started", "verification passed",
-    "clean-clone suite passed with the story committed",
-    f"story completed on branch {STORY_BRANCH}",
-]
+
+
+def first_run_events(workflow: dict) -> list[str]:
+    """The event stream a first run of `workflow` logs, composed from its
+    declarations in order. The coordinator's wording is the outcome text a run
+    writes; which lines appear, and where, is what the declarations govern."""
+    events = [
+        # story-072: a fresh run's first line names the definition it is
+        # executing as well as the story. story-097: it also names the story's
+        # title after the id, taken from the reading the run already made.
+        f"workflow {workflow['name']} started for {STORY_ID}: {STORY_TITLE}",
+        # story-087: the second thing a run says is what its pre-flight mandate
+        # walk resolved, for the same reason the claim-support note below is
+        # listed rather than dropped — this stays an exact equality.
+        conftest.MANDATE_NOTE,
+    ]
+    for stage in workflow["stages"]:
+        name = stage["name"]
+        events.append(f"{name} stage started")
+        if "suite_run" in stage:
+            # story-173: the suite a stage declares says it finished, with its
+            # exit code, after the announcement `stage_stream` drops and before
+            # the stage completes.
+            events.append(f"the suite the {name} stage declares finished with "
+                          f"exit code 0")
+        if "claim_support" in stage:
+            # story-051: a stage declaring a claim-support check records what
+            # the check saw before the stage completes. Listed rather than
+            # dropped: this stays an exact equality on the whole stream, which
+            # is what makes it able to report an event that should not be there.
+            events.append(f"claim support check on {name}'s documents reports "
+                          f"nothing")
+        if name == conftest.VERIFYING_STAGE:
+            events.append("verification passed")
+            if "clean_clone" in stage:
+                events.append("clean-clone suite passed with the story committed")
+        else:
+            events.append(f"{name} stage completed")
+    events.append(f"story completed on branch {STORY_BRANCH}")
+    return events
+
+
+FIRST_RUN_EVENTS = first_run_events(WORKFLOW)
 
 
 def test_a_first_run_of_a_story_whose_branch_does_not_exist_is_unaffected(
@@ -750,6 +790,7 @@ def test_a_first_run_of_a_story_whose_branch_does_not_exist_is_unaffected(
     firing.
     """
     assert STORY_BRANCH not in branches(target)
+    assert FIRST_RUN_STAGES, "the workflow the runs load declares no stage"
 
     code, runner = run(target, harness_root)
 
@@ -768,7 +809,7 @@ def test_a_first_run_of_a_story_whose_branch_does_not_exist_is_unaffected(
 
     assert git(conftest.run_root_for(target, STORY_ID), "log", "-1",
                "--format=%B").stdout.rstrip("\n") \
-        == PRE_EXTRACTION_MESSAGE
+        == COMPLETED_MESSAGE
 
 
 def test_each_first_run_expectation_above_can_fail(target, harness_root):
@@ -1057,21 +1098,76 @@ def test_that_same_comparison_reports_each_thing_the_check_must_not_do(
 # --------------------------------------------------------------------------
 
 
+def rendered(node: ast.AST, names: dict, functions: dict) -> str:
+    """What an f-string in a recovered text renders to, worked out by walking
+    its parts rather than by running it: a recovered text is read, never
+    executed. `names` gives each name or attribute the string interpolates,
+    and `functions` the definitions a call inside it reaches, whose return is
+    rendered with the call's arguments bound. Anything else is refused by name
+    rather than rendered as nothing."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(rendered(part, names, functions) for part in node.values)
+    if isinstance(node, ast.FormattedValue):
+        return rendered(node.value, names, functions)
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        return names[ast.unparse(node)]
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        called = functions[node.func.id]
+        bound = {parameter.arg: rendered(argument, names, functions)
+                 for parameter, argument in zip(called.args.args, node.args)}
+        returned = next(n for n in ast.walk(called) if isinstance(n, ast.Return))
+        return rendered(returned.value, {**names, **bound}, functions)
+    raise AssertionError(f"cannot render {ast.unparse(node)}")
+
+
+def pre_extraction_message() -> str:
+    """The message `_complete` committed before story-027 extracted it, for
+    this story: the f-string its baseline text hands `git commit`, rendered."""
+    tree = ast.parse(coordinator_function("_complete", BASELINE))
+    composed = [argument for node in ast.walk(tree) if isinstance(node, ast.Call)
+                and any(isinstance(a, ast.Constant) and a.value == "commit"
+                        for a in node.args)
+                for argument in node.args if isinstance(argument, ast.JoinedStr)]
+    assert len(composed) == 1, "the baseline _complete composes no one message"
+    return rendered(composed[0], {"state.story_id": STORY_ID, "title": STORY_TITLE},
+                    {})
+
+
+def endpoint_message() -> str:
+    """The message `completion_commit_message` composed for this story as
+    story-027's endpoint left it, rendered from the text of that revision: the
+    function, the subject builder it calls and the marker it closes with."""
+    tree = ast.parse(conftest.history_fixture(
+        "story_coordinator.completion_commit_message.at-story-027-endpoint.py.txt"))
+    functions = {node.name: node for node in tree.body
+                 if isinstance(node, ast.FunctionDef)}
+    constants = {node.targets[0].id: node.value.value for node in tree.body
+                 if isinstance(node, ast.Assign)
+                 and isinstance(node.value, ast.Constant)}
+    returned = next(n for n in ast.walk(functions["completion_commit_message"])
+                    if isinstance(n, ast.Return))
+    return rendered(returned.value,
+                    {**constants, "state.story_id": STORY_ID, "title": STORY_TITLE},
+                    functions)
+
+
 def test_the_composed_message_is_byte_for_byte_the_pre_extraction_string():
-    """Asserted against the string the old inline f-string produced, written
-    out here and read back off `_complete` as it stood before the extraction,
-    rather than by inspection.
+    """Held to story-027's own two revisions: what `_complete`'s inline
+    f-string produced before the extraction, rendered off its baseline text,
+    against what the extracted `completion_commit_message` produced at the
+    story's endpoint, rendered off that revision's text. Today's composition
+    is not the subject, so a later change to the marker reddens nothing here.
 
-    The old text is *read* rather than loaded as a module: what it says is the
-    whole subject, and a recovered coordinator no longer runs anyway.
+    Both texts are *read* rather than loaded as modules: what they say is the
+    whole subject, and a recovered coordinator no longer runs anyway. The
+    subject line is worked out by hand for this story, so two renderings that
+    had both lost the story's id and title cannot agree by being empty.
     """
-    state = story_coordinator.RunState(story_id=STORY_ID, branch=STORY_BRANCH)
-    composed = story_coordinator.completion_commit_message(state, STORY_TITLE)
-    assert composed == PRE_EXTRACTION_MESSAGE
-
-    old = coordinator_function("_complete", BASELINE)
-    assert '"commit", "-m", f"{state.story_id}: {title}\\n\\n' \
-        'Implemented by the l5 harness story workflow."' in old
+    before = pre_extraction_message()
+    assert before.startswith(f"{STORY_ID}: {STORY_TITLE}\n\n")
+    assert endpoint_message() == before
 
 
 def test_the_message_a_real_run_commits_is_that_message(target, harness_root):
@@ -1086,10 +1182,10 @@ def test_the_message_a_real_run_commits_is_that_message(target, harness_root):
 
     committed = git(conftest.run_root_for(target, STORY_ID), "log", "-1",
                     "--format=%B").stdout.rstrip("\n")
-    assert committed == PRE_EXTRACTION_MESSAGE
+    assert committed == COMPLETED_MESSAGE
     assert git(conftest.run_root_for(target, STORY_ID), "log", "-1",
                "--format=%B", parent).stdout.rstrip("\n") \
-        != PRE_EXTRACTION_MESSAGE
+        != COMPLETED_MESSAGE
 
 
 # --------------------------------------------------------------------------

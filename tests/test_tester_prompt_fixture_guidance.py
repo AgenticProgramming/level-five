@@ -29,18 +29,12 @@ Nothing here asserts that a tester *followed* the guidance. There is no
 deterministic way to check that, and this module does not construct a test that
 appears to.
 """
-import json
-
 import pytest
 
+import conftest
+import harness_config
 import story_coordinator
 from test_changed_files_records import StageRunner
-
-#: The tester's template, named because it is the subject. The stage that
-#: carries it is derived from the workflow rather than written out, so a
-#: workflow that renames or moves the stage reddens here rather than silently
-#: leaving this module reading nothing.
-TESTER_TEMPLATE = "story-tester.md"
 
 #: The question the guidance is built around, and the two halves of the
 #: distinction it draws. Phrases rather than sentences, so rewording the prose
@@ -74,23 +68,31 @@ THE_STANDING_RULE = "no stage name"
 THE_RECONCILIATION = "does not reverse the rule"
 
 
-def stage_carrying_the_template(harness_root) -> str:
-    workflow = json.loads(
-        (harness_root / "workflows" / "story-workflow.json").read_text(
-            encoding="utf-8"))
-    return next(stage["name"] for stage in workflow["stages"]
-                if stage["prompt"] == TESTER_TEMPLATE)
+def validating_stage(harness_root, workflow_name: str) -> str:
+    """The stage whose work is validation, found by its declaration: the one
+    the workflow confines to the configured tests directory. Derived rather
+    than named by its template, so a workflow that renames the stage or its
+    template reddens here rather than silently leaving this module reading
+    nothing."""
+    config = conftest.repository_config()
+    stages = harness_config.load_workflow(
+        harness_root, workflow_name, config)["stages"]
+    confined = [stage["name"] for stage in stages
+                if stage.get("may_only_change") == [config["tests_dir"]]]
+    assert confined, (
+        f"no stage of {workflow_name} is confined to the configured tests_dir")
+    return confined[0]
 
 
 @pytest.fixture
-def rendered(target_root, harness_root) -> str:
+def rendered(target_root, harness_root, configured_workflow) -> str:
     """The tester's prompt as a run actually handed it to the stage."""
     runner = StageRunner(target_root)
     code = story_coordinator.run_story(
         "story-001", harness_root, target_root, runner)
     assert code == 0, "the run has to reach the tester for there to be a prompt"
 
-    stage = stage_carrying_the_template(harness_root)
+    stage = validating_stage(harness_root, configured_workflow)
     written = sorted(runner.run_dir.glob(f"prompt-{stage}-*.md"))
     assert written, "the run left no rendered tester prompt to read"
     return written[0].read_text(encoding="utf-8")

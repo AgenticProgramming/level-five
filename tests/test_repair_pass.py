@@ -190,7 +190,11 @@ HISTORY_SCHEMA = schema_validator.load_schema("execution-history")
 #: every schema assertion derives from these.
 REPAIRABLE = "repairable_findings"
 CORRECTABLE = "correctable_findings"
-REQUIRED_OF_A_FINDING = {"path", "location", "finding", "correction", "category"}
+
+#: The fields the verification-result schema requires of each repairable
+#: finding, read off the schema when the module loads rather than retyped.
+REQUIRED_OF_A_FINDING = tuple(sorted(
+    VERDICT_SCHEMA["properties"][REPAIRABLE]["items"]["required"]))
 
 #: The events this mechanism appends, as the execution-history schema
 #: enumerates them, beside the ones it is asserted against.
@@ -1695,12 +1699,9 @@ def test_the_check_accepts_a_workflow_that_declares_no_repair_pass():
 
 
 def test_the_verification_result_schema_declares_the_field_as_optional():
-    """Presence is the signal: the field is not required, and each entry
-    requires exactly the five keys the record copies."""
+    """Presence is the signal: a verdict without the field validates, and so
+    does one carrying complete findings."""
     assert REPAIRABLE in VERDICT_SCHEMA["properties"]
-    assert REPAIRABLE not in VERDICT_SCHEMA.get("required", [])
-    item = VERDICT_SCHEMA["properties"][REPAIRABLE]["items"]
-    assert set(item["required"]) == REQUIRED_OF_A_FINDING
     assert schema_validator.validate(repairing(BEHAVIOUR_FINDING),
                                      VERDICT_SCHEMA) == []
     assert schema_validator.validate(
@@ -1708,9 +1709,18 @@ def test_the_verification_result_schema_declares_the_field_as_optional():
     assert schema_validator.validate(PASS, VERDICT_SCHEMA) == []
 
 
-@pytest.mark.parametrize("missing", sorted(REQUIRED_OF_A_FINDING))
+def required_of_a_finding() -> list[str]:
+    """The fields the schema requires of a repairable finding, refused empty so
+    the parametrization below cannot collect nothing and pass."""
+    assert REQUIRED_OF_A_FINDING, \
+        "the verification-result schema requires no field of a repairable finding"
+    return list(REQUIRED_OF_A_FINDING)
+
+
+@pytest.mark.parametrize("missing", required_of_a_finding())
 def test_an_entry_missing_any_required_field_is_refused(missing):
-    """Control: the schema check above must be able to fail, on each field."""
+    """Control: the schema check above must be able to fail, on each field the
+    schema requires of an entry."""
     broken = repairing({k: v for k, v in BEHAVIOUR_FINDING.items()
                         if k != missing})
     assert schema_validator.validate(broken, VERDICT_SCHEMA), missing
@@ -1865,7 +1875,7 @@ def bounding_section(prompt: str) -> str:
     assert REPAIRABLE in text, prompt
     mention = text.index(REPAIRABLE)
     start = text.rindex("\n\n", 0, mention)
-    end = text.index("retry-guidance.json", mention)
+    end = text.index(conftest.RETRY_GUIDANCE, mention)
     return flowed(text[start:end])
 
 

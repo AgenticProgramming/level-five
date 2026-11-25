@@ -848,6 +848,25 @@ def local_state(target_root: Path, key: str,
     be pending. That holds of an entry a sweep holds as of one in the queue.
     `entry_shape_problem` names the file for a caller reporting it.
     """
+    entry, unjudged = _held_entry(target_root, key, harness_root)
+    if unjudged:
+        return UNJUDGED
+    return entry.get("state", "") if entry is not None else ""
+
+
+def _held_entry(target_root: Path, key: str,
+                harness_root: Path | None = None):
+    """The entry this harness holds for one key, and whether it could be judged.
+
+    Returns `(entry, unjudged)`. The one lookup of the three places a key is
+    held — the receipt index first, the queue second and the in-flight
+    directory beneath it third — which `local_state` and `landed_reference`
+    both read, so the state a filing is decided by and the reference a landed
+    entry is read for cannot come to be looked for in different places. A file
+    that is not there, or that cannot be read as an entry, is a place that does
+    not hold the key; an entry file that is there while the harness's own entry
+    shape cannot be loaded answers `unjudged` true and no entry.
+    """
     queue = queue_dir(target_root)
     for directory in (receipts_dir(target_root), queue,
                       in_flight_beside(queue)):
@@ -855,12 +874,44 @@ def local_state(target_root: Path, key: str,
         if not path.is_file():
             continue
         if entry_shape_problem(harness_root):
-            return UNJUDGED
+            return None, True
         entry, _ = read_entry(path, harness_root)
         if entry is None:
             continue
-        return entry.get("state", "")
-    return ""
+        return entry, False
+    return None, False
+
+
+def landed_reference(target_root: Path, key: str,
+                     harness_root: Path | None = None) -> tuple[str, str]:
+    """The reference a landed entry recorded for one key, or why there is none.
+
+    Returns `(reference, problem)`, read from wherever `local_state` would find
+    the key, through the lookup the two share. The reference is passed on
+    exactly as the transport recorded it: nothing here reads its content or
+    decides anything from its form. An entry that is held but not landed, one
+    that landed and carries no reference, a key nothing holds and an entry that
+    could not be judged each come back with an empty reference and a sentence
+    saying which it was. Raises on nothing.
+    """
+    try:
+        entry, unjudged = _held_entry(target_root, key, harness_root)
+    except OSError as error:
+        return "", f"the entry for key {key} could not be read: {error}"
+    if unjudged:
+        return "", entry_shape_problem(harness_root)
+    if entry is None:
+        return "", f"this harness holds no entry for key {key}"
+    state = entry.get("state", "")
+    if state != LANDED:
+        error = entry.get("last_error")
+        said = f": {error}" if isinstance(error, str) and error else ""
+        return "", (f"the entry for key {key} is {state or 'in no state'}, "
+                    f"not {LANDED}{said}")
+    reference = entry.get("reference")
+    if not isinstance(reference, str) or not reference:
+        return "", f"the landed entry for key {key} recorded no reference"
+    return reference, ""
 
 
 # --------------------------------------------------------------------------
@@ -968,7 +1019,8 @@ class _Tally:
 def sync(queue: Path, transport=None, harness_root: Path | None = None,
          now: float | None = None, *, limit: int | None = None,
          receipts: Path | None = None,
-         reclaim_after: float | None = None) -> Summary:
+         reclaim_after: float | None = None,
+         key: str | None = None) -> Summary:
     """Drain the queue through a transport, and never raise into the caller.
 
     Every path through this function returns a summary. A transport that is
@@ -1016,15 +1068,22 @@ def sync(queue: Path, transport=None, harness_root: Path | None = None,
     and is tallied as landed exactly as it was before. That is the whole of
     the migration: no one-off command and no flag day, so a deployment that
     never runs a migration step cannot silently lose dedupe.
+
+    `key`, where given, narrows the drain to the one entry filed under it: the
+    queue's listing, and the in-flight listing the reclaim reads, are cut to
+    that key's file before any entry is read, so every other entry is left
+    unread, unattempted and exactly as it was. That is how a story's own brief
+    is sent to the tracker the moment it is filed, without the filing of one
+    brief becoming a sweep of everything else waiting.
     """
     tally = _Tally()
     if receipts is None:
         receipts = receipts_beside(queue)
     in_flight = in_flight_beside(queue)
     if reclaim_after is not None:
-        reclaim_stale(queue, reclaim_after, now, tally, harness_root)
+        reclaim_stale(queue, reclaim_after, now, tally, harness_root, key=key)
     try:
-        files = entry_files(queue)
+        files = _only_key(entry_files(queue), key)
     except OSError as error:
         tally.notes.append(f"the queue could not be listed: {error}")
         return tally.summary(transport is not None)
@@ -1094,8 +1153,18 @@ def claim_past_bound(path: Path, reclaim_after: float,
     return path.stat().st_ctime <= cutoff
 
 
+def _only_key(files: list[Path], key: str | None) -> list[Path]:
+    """`files` cut to the one entry file named for `key`, or all of them where
+    no key is given. Decided by the file's name alone, so no entry is opened
+    to decide it."""
+    if key is None:
+        return files
+    return [path for path in files if path.stem == key]
+
+
 def reclaim_stale(queue: Path, reclaim_after: float, now: float | None,
-                  tally: _Tally, harness_root: Path | None = None) -> None:
+                  tally: _Tally, harness_root: Path | None = None,
+                  *, key: str | None = None) -> None:
     """Return every in-flight entry claimed longer ago than the bound.
 
     A sweep that exits through the transport call returns its entry itself;
@@ -1119,10 +1188,13 @@ def reclaim_stale(queue: Path, reclaim_after: float, now: float | None,
     fails, a file that cannot be read as an entry, or a write that fails is
     noted and stops nothing, and an unreadable in-flight file is left where
     it is rather than moved somewhere its problems would read as poison.
+
+    `key`, where given, cuts the listing to that one key's file, as `sync`
+    cuts the queue's, so a one-key drain reads no other in-flight entry.
     """
     in_flight = in_flight_beside(queue)
     try:
-        files = entry_files(in_flight)
+        files = _only_key(entry_files(in_flight), key)
     except OSError as error:
         tally.notes.append(
             f"the in-flight directory could not be listed: {error}")

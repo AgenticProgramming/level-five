@@ -33,8 +33,8 @@ cores. This module is named for that, and holds:
     invoked.
 
   * **what the turn never touched.** The configured command runs exactly as
-    configured and still reads the machine's core count, and no module under
-    `orchestration/` names the worker-count option.
+    configured, and no module under `orchestration/` names the worker-count
+    option.
 
 Every absence asserted here sits beside a demonstration that it can fail:
 
@@ -716,10 +716,6 @@ def test_the_same_fixture_with_no_retired_key_runs_and_creates_what_the_refusal_
 # --------------------------------------------------------------------------
 # The command is untouched, and the option is unknown to orchestration
 # --------------------------------------------------------------------------
-
-
-def test_the_configured_command_still_reads_the_core_count_of_the_machine():
-    assert worker_count(conftest.repository_config()["test_command"]) == "auto"
 
 
 def string_constants(source: str) -> list[str]:

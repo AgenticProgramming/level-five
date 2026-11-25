@@ -129,23 +129,23 @@ class StampingRunner:
             sorted(p.name for p in attempts.iterdir()) if attempts.is_dir() else [],
         ))
         if stage == WRITING:
-            write_json(self.run_dir / "changed-files.json", {
+            write_json(self.run_dir / conftest.CHANGED_FILES, {
                 "modified": ["src/app.py"],
                 "created": [f"src/attempt_{self.attempt}.py"],
                 "deleted": [],
             })
-            (self.run_dir / "implementation-summary.md").write_text(
+            (self.run_dir / conftest.IMPLEMENTATION_SUMMARY).write_text(
                 f"Implemented on attempt {self.attempt}.\n", encoding="utf-8")
             for name in self.extra_outputs:
                 (self.run_dir / name).write_text(
                     f"extra output from attempt {self.attempt}\n", encoding="utf-8")
         elif stage == VALIDATING:
-            write_json(self.run_dir / "test-results.json", {
+            write_json(self.run_dir / conftest.TEST_RESULTS, {
                 "status": "passed", "tests_written": self.attempt,
                 "tests_run": 5, "tests_passed": 5, "tests_failed": 0,
                 "failures": [],
             })
-            write_json(self.run_dir / "tester-changed-files.json", {
+            write_json(self.run_dir / conftest.TESTER_CHANGED_FILES, {
                 "modified": [],
                 "created": [f"tests/test_attempt_{self.attempt}.py"],
                 "deleted": [],
@@ -156,9 +156,9 @@ class StampingRunner:
             # under-delivery case, which routes as it always has.
             verdict = conftest.answering_guidance(
                 self.verdicts.pop(0), self.run_dir)
-            write_json(self.run_dir / "verification-result.json", verdict)
+            write_json(self.run_dir / conftest.VERIFICATION_RESULT, verdict)
             if verdict["status"] == "failed":
-                write_json(self.run_dir / "retry-guidance.json", {
+                write_json(self.run_dir / conftest.RETRY_GUIDANCE, {
                     "current_focus": [{
                         "focus": f"guidance issued after attempt {self.attempt}",
                         "satisfied_when": "the next attempt closes it",
@@ -168,9 +168,9 @@ class StampingRunner:
                 })
                 self.attempt += 1
         elif stage == DOCUMENTING:
-            (self.run_dir / "documentation-report.md").write_text(
+            (self.run_dir / conftest.DOCUMENTATION_REPORT).write_text(
                 f"Documented after attempt {self.attempt}.\n", encoding="utf-8")
-            write_json(self.run_dir / "documenter-changed-files.json",
+            write_json(self.run_dir / conftest.DOCUMENTER_CHANGED_FILES,
                        {"modified": [], "created": [], "deleted": []})
         return AgentResult(ok=True, result_text=f"{stage} done")
 
@@ -183,20 +183,22 @@ def read_state(run_dir: Path) -> dict:
     return json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
 
 
-#: What a superseded attempt leaves behind, sorted as the archive lists it.
-#: The documenter's two artifacts joined it in story-045: the documenter now
-#: runs before the verifier, so an attempt that fails verification has already
-#: produced them.
-ATTEMPT_1_ARTIFACTS = [
-    "changed-files.json",
-    "documentation-report.md",
-    "documenter-changed-files.json",
-    "implementation-summary.md",
-    "retry-guidance.json",
-    "test-results.json",
-    "tester-changed-files.json",
-    "verification-result.json",
-]
+#: What a superseded attempt leaves behind, sorted as the archive lists it:
+#: every name WORKFLOW above declares as an output, a changed-files record or a
+#: schema key, written as the fixture constants it was built from. The
+#: documenter's artifacts joined it in story-045: the documenter now runs before
+#: the verifier, so an attempt that fails verification has already produced
+#: them.
+ATTEMPT_1_ARTIFACTS = sorted({
+    conftest.CHANGED_FILES,
+    conftest.IMPLEMENTATION_SUMMARY,
+    conftest.TEST_RESULTS,
+    conftest.TESTER_CHANGED_FILES,
+    conftest.DOCUMENTATION_REPORT,
+    conftest.DOCUMENTER_CHANGED_FILES,
+    conftest.VERIFICATION_RESULT,
+    conftest.RETRY_GUIDANCE,
+})
 
 
 # --------------------------------------------------------------------------
@@ -225,18 +227,19 @@ def test_the_archived_contents_are_attempt_1s_not_attempt_2s(retry_then_pass):
     _, run_dir = retry_then_pass
     archive = run_dir / "attempts" / "attempt-1"
 
-    assert (archive / "implementation-summary.md").read_text() == (
+    assert (archive / conftest.IMPLEMENTATION_SUMMARY).read_text() == (
         "Implemented on attempt 1.\n")
-    changed = json.loads((archive / "changed-files.json").read_text())
+    changed = json.loads((archive / conftest.CHANGED_FILES).read_text())
     assert changed["created"] == ["src/attempt_1.py"]
-    results = json.loads((archive / "test-results.json").read_text())
+    results = json.loads((archive / conftest.TEST_RESULTS).read_text())
     assert results["tests_written"] == 1
-    tester_changed = json.loads((archive / "tester-changed-files.json").read_text())
+    tester_changed = json.loads(
+        (archive / conftest.TESTER_CHANGED_FILES).read_text())
     assert tester_changed["created"] == ["tests/test_attempt_1.py"]
-    verdict = json.loads((archive / "verification-result.json").read_text())
+    verdict = json.loads((archive / conftest.VERIFICATION_RESULT).read_text())
     assert verdict["status"] == "failed"
     assert "attempt 1" in verdict["blocking_issues"][0]["issue"]
-    guidance = json.loads((archive / "retry-guidance.json").read_text())
+    guidance = json.loads((archive / conftest.RETRY_GUIDANCE).read_text())
     assert [entry["focus"] for entry in guidance["current_focus"]] == [
         "guidance issued after attempt 1"]
 
@@ -244,15 +247,16 @@ def test_the_archived_contents_are_attempt_1s_not_attempt_2s(retry_then_pass):
 def test_the_root_copies_describe_attempt_2(retry_then_pass):
     _, run_dir = retry_then_pass
 
-    assert (run_dir / "implementation-summary.md").read_text() == (
+    assert (run_dir / conftest.IMPLEMENTATION_SUMMARY).read_text() == (
         "Implemented on attempt 2.\n")
-    changed = json.loads((run_dir / "changed-files.json").read_text())
+    changed = json.loads((run_dir / conftest.CHANGED_FILES).read_text())
     assert changed["created"] == ["src/attempt_2.py"]
-    results = json.loads((run_dir / "test-results.json").read_text())
+    results = json.loads((run_dir / conftest.TEST_RESULTS).read_text())
     assert results["tests_written"] == 2
-    tester_changed = json.loads((run_dir / "tester-changed-files.json").read_text())
+    tester_changed = json.loads(
+        (run_dir / conftest.TESTER_CHANGED_FILES).read_text())
     assert tester_changed["created"] == ["tests/test_attempt_2.py"]
-    verdict = json.loads((run_dir / "verification-result.json").read_text())
+    verdict = json.loads((run_dir / conftest.VERIFICATION_RESULT).read_text())
     assert verdict["status"] == "passed"
 
 
@@ -341,7 +345,7 @@ def test_the_verifiers_own_archive_and_the_root_verdict_are_unchanged(
     assert read_state(run_dir)["verification_iterations"] == 2
 
 
-def test_routing_is_unchanged_by_the_archive(retry_then_pass):
+def test_routing_is_unchanged_by_the_archive(retry_then_pass, harness_root):
     runner, run_dir = retry_then_pass
     state = read_state(run_dir)
     assert state["status"] == "completed"
@@ -349,7 +353,8 @@ def test_routing_is_unchanged_by_the_archive(retry_then_pass):
     assert runner.calls == [
         *STAGE_NAMES, *STAGE_NAMES,
     ]
-    assert "retry 1 of 2" in (run_dir / "events.log").read_text()
+    ceiling = harness_config.load_rules(harness_root)["max_retries"]
+    assert f"retry 1 of {ceiling}" in (run_dir / "events.log").read_text()
 
 
 # --------------------------------------------------------------------------
@@ -367,30 +372,53 @@ def test_a_run_without_a_retry_produces_no_attempts_directory(target_root,
     assert not (run_dir / "attempts").exists()
 
 
-def test_exhausted_retries_produce_attempt_1_and_attempt_2(target_root,
-                                                           harness_root):
+#: The retry ceiling of the harness the exhausted-retries case runs under. It
+#: is the module's own, set in the rules that harness carries, so the number of
+#: attempts the case archives follows from it rather than from the ceiling this
+#: repository deploys.
+OWN_MAX_RETRIES = 2
+
+
+@pytest.fixture
+def own_ceiling_harness_root(tmp_path: Path) -> Path:
+    """A harness root carrying WORKFLOW under rules with the module's own
+    retry ceiling; every other rule is the harness's."""
+    rules = {**harness_config.load_rules(conftest.HARNESS_ROOT),
+             "max_retries": OWN_MAX_RETRIES}
+    return conftest.materialize_workflow(
+        WORKFLOW, tmp_path / "own-ceiling-harness", rules=rules)
+
+
+def test_exhausted_retries_produce_attempt_1_and_attempt_2(
+        target_root, own_ceiling_harness_root):
+    ceiling = OWN_MAX_RETRIES
+    last_attempt = ceiling + 1
     runner = StampingRunner(
-        target_root, [failing_verdict(1), failing_verdict(2), failing_verdict(3)])
+        target_root,
+        [failing_verdict(number) for number in range(1, last_attempt + 1)])
     assert story_coordinator.run_story(
-        "story-001", harness_root, target_root, runner) == 2
+        "story-001", own_ceiling_harness_root, target_root, runner) == 2
     run_dir = run_dir_of(target_root)
     assert read_state(run_dir)["status"] == "escalated"
-    assert read_state(run_dir)["retry_count"] == 2
+    assert read_state(run_dir)["retry_count"] == ceiling
 
     attempts = run_dir / "attempts"
-    assert sorted(p.name for p in attempts.iterdir()) == ["attempt-1", "attempt-2"]
-    for number in (1, 2):
+    superseded = range(1, last_attempt)
+    assert sorted(p.name for p in attempts.iterdir()) == sorted(
+        f"attempt-{number}" for number in superseded)
+    for number in superseded:
         archive = attempts / f"attempt-{number}"
         assert sorted(p.name for p in archive.iterdir()) == ATTEMPT_1_ARTIFACTS
-        assert (archive / "implementation-summary.md").read_text() == (
+        assert (archive / conftest.IMPLEMENTATION_SUMMARY).read_text() == (
             f"Implemented on attempt {number}.\n")
-        verdict = json.loads((archive / "verification-result.json").read_text())
+        verdict = json.loads(
+            (archive / conftest.VERIFICATION_RESULT).read_text())
         assert f"attempt {number}" in verdict["blocking_issues"][0]["issue"]
-    # The third, escalating attempt is not archived; its artifacts stay at the
+    # The last, escalating attempt is not archived; its artifacts stay at the
     # root, where the escalation's reader expects them.
-    assert not (attempts / "attempt-3").exists()
-    assert (run_dir / "implementation-summary.md").read_text() == (
-        "Implemented on attempt 3.\n")
+    assert not (attempts / f"attempt-{last_attempt}").exists()
+    assert (run_dir / conftest.IMPLEMENTATION_SUMMARY).read_text() == (
+        f"Implemented on attempt {last_attempt}.\n")
 
 
 # --------------------------------------------------------------------------

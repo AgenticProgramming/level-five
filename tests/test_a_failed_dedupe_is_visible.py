@@ -24,8 +24,8 @@ The subjects are kept apart deliberately:
 
   * **what the declaration says the field is.** `schemas/cross-run-history.
     schema.json` is a live harness artifact and is the subject of the
-    assertions that name it: the field is declared, it is declared a boolean,
-    and it says what it means.
+    assertions that name it: the field is declared and it says what it means,
+    and the records the runs wrote validate against it.
 
   * **what a developer is shown.** Read through `scripts/l5-inspect` itself
     against reports this module constructs, so the wording is read where it
@@ -301,7 +301,10 @@ def test_the_declaration_declares_the_field_a_boolean_and_says_what_it_means():
     The description is required to say the thing a reader needs and cannot get
     from the value — that a false is an inspection made without the only tier
     that sees what another checkout filed, so what it filed may already be
-    filed. A boolean nobody can interpret is a column of true and false.
+    filed. A boolean nobody can interpret is a column of true and false. That
+    the declaration takes a boolean and refuses anything else is shown by
+    validating records against it, those the runs above wrote and the one the
+    control below alters, rather than by reading its type keyword.
     """
     declared = []
     for declaration in routed_logs().values():
@@ -311,7 +314,6 @@ def test_the_declaration_declares_the_field_a_boolean_and_says_what_it_means():
 
     assert declared, "no log this record reaches declares the field"
     for field in declared:
-        assert field["type"] == "boolean"
         assert field.get("description", "").strip()
 
 

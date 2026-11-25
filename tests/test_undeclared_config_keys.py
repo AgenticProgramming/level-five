@@ -100,6 +100,13 @@ SURVIVING_NAME = "undeclared_config_problems"
 PASS_VERDICT = {"status": "passed", "blocking_issues": [], "unverified": [],
                 "retry_recommended": False}
 
+#: The definition every run here executes: the targets are configured with
+#: this repository's story workflow and run out of this repository's harness.
+WORKFLOW = conftest.shipped_workflow()
+
+#: The stages a run of it that reaches its end invokes, in order.
+ALL_STAGES = [stage["name"] for stage in WORKFLOW["stages"]]
+
 
 # --------------------------------------------------------------------------
 # Fixture plumbing
@@ -111,7 +118,8 @@ class Runner:
 
     It records every stage it was asked to run, which is how "no agent was
     invoked" is observed as a fact about the coordinator rather than as the
-    absence of a log file nobody wrote.
+    absence of a log file nobody wrote. What each stage writes is keyed on
+    what its declaration in the workflow the run executes says it writes.
     """
 
     def __init__(self, target_root: Path, run_dir: Path):
@@ -127,29 +135,31 @@ class Runner:
         Path(log_path).parent.mkdir(parents=True, exist_ok=True)
         with open(log_path, "a", encoding="utf-8") as handle:
             handle.write(f"===== stage: {stage} =====\n")
-        if stage == "implementer":
-            (Path(cwd) / "src" / "app.py").write_text(
-                "print('hello')\n# the story's change\n", encoding="utf-8")
-            _write_json(self.run_dir / "changed-files.json",
-                        {"modified": ["src/app.py"], "created": [],
-                         "deleted": []})
-            (self.run_dir / "implementation-summary.md").write_text(
-                "Did the work.\n", encoding="utf-8")
-        elif stage == "tester":
-            _write_json(self.run_dir / "test-results.json", {
-                "status": "passed", "tests_written": 1, "tests_run": 1,
-                "tests_passed": 1, "tests_failed": 0, "failures": [],
-            })
-            _write_json(self.run_dir / "tester-changed-files.json",
-                        {"modified": [], "created": ["tests/test_app.py"],
-                         "deleted": []})
-        elif stage == "verifier":
-            _write_json(self.run_dir / "verification-result.json", PASS_VERDICT)
-        elif stage == "documenter":
-            (self.run_dir / "documentation-report.md").write_text(
-                "No changes needed.\n", encoding="utf-8")
-            _write_json(self.run_dir / "documenter-changed-files.json",
-                        {"modified": [], "created": [], "deleted": []})
+        declaration = next(s for s in WORKFLOW["stages"] if s["name"] == stage)
+        for artifact in story_coordinator.required_artifacts(declaration):
+            path = self.run_dir / artifact
+            if artifact == conftest.VERIFICATION_RESULT:
+                _write_json(path, PASS_VERDICT)
+            elif artifact == conftest.CHANGED_FILES:
+                (Path(cwd) / "src" / "app.py").write_text(
+                    "print('hello')\n# the story's change\n", encoding="utf-8")
+                _write_json(path, {"modified": ["src/app.py"], "created": [],
+                                   "deleted": []})
+            elif artifact == conftest.TEST_RESULTS:
+                _write_json(path, {
+                    "status": "passed", "tests_written": 1, "tests_run": 1,
+                    "tests_passed": 1, "tests_failed": 0, "failures": [],
+                })
+            elif artifact == conftest.TESTER_CHANGED_FILES:
+                _write_json(path, {"modified": [], "created": ["tests/test_app.py"],
+                                   "deleted": []})
+            elif artifact == conftest.DOCUMENTER_CHANGED_FILES:
+                _write_json(path, {"modified": [], "created": [], "deleted": []})
+            else:
+                # The implementation summary and the documentation report: prose
+                # the coordinator requires to exist and reads nothing from.
+                path.write_text(f"{artifact} written by {stage}.\n",
+                                encoding="utf-8")
         return AgentResult(ok=True, result_text=f"{stage} done")
 
 
@@ -376,7 +386,7 @@ def test_the_same_fixture_without_the_key_creates_all_five(
     assert (conftest.run_root_for(sound_target, STORY_ID) / ".harness" /
             "logs" / f"{STORY_ID}.log").is_file()
     assert branches(sound_target) - before == {f"story/{STORY_ID}"}
-    assert runner.calls == ["implementer", "tester", "documenter", "verifier"]
+    assert runner.calls == ALL_STAGES
 
 
 def test_removing_the_offending_key_from_a_refused_target_lets_it_run(
@@ -393,7 +403,7 @@ def test_removing_the_offending_key_from_a_refused_target_lets_it_run(
 
     code, runner, _ = run(sound_target, harness_root)
     assert code == 0, runner.calls
-    assert runner.calls == ["implementer", "tester", "documenter", "verifier"]
+    assert runner.calls == ALL_STAGES
 
 
 def test_several_undeclared_keys_are_all_named_in_one_refusal(
@@ -434,7 +444,7 @@ def test_a_comment_naming_a_retired_or_unknown_key_is_not_refused(
     code, runner, _ = run(sound_target, harness_root)
 
     assert code == 0, runner.calls
-    assert runner.calls == ["implementer", "tester", "documenter", "verifier"]
+    assert runner.calls == ALL_STAGES
 
 
 def test_the_same_line_without_its_comment_marker_is_refused(
@@ -679,7 +689,12 @@ def test_a_freshly_initialised_target_can_run_a_story(
 
     code, runner, _ = run(target_root, harness_root)
     assert code == 0, (runner.calls, result.stdout)
-    assert runner.calls == ["implementer", "tester", "documenter", "verifier"]
+    # The definition l5-init's configuration names, read through the reader
+    # the coordinator resolves it with, fallback included.
+    initialised = conftest.shipped_workflow(
+        name=harness_config.configured_workflow(
+            harness_config.load_config(target_root)))
+    assert runner.calls == [stage["name"] for stage in initialised["stages"]]
 
 
 #: The declared set, read once, for deciding which runs of lines in a test
@@ -847,8 +862,11 @@ def test_the_same_scan_reports_a_tie_planted_under_orchestration(tmp_path):
     root rather than by editing this one."""
     root = tmp_path / "throwaway"
     (root / "orchestration").mkdir(parents=True)
+    # A member of the token list the scan reads, whatever the list holds.
+    assert harness_source.STACK_TOKENS, "the scan declares no stack token"
+    token = harness_source.STACK_TOKENS[0]
     (root / "orchestration" / "planted.py").write_text(
-        "COMMAND = 'pytest tests/'\n", encoding="utf-8")
+        f"COMMAND = '{token} run'\n", encoding="utf-8")
 
     findings = harness_source.scan(root)
 

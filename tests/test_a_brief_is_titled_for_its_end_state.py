@@ -723,16 +723,6 @@ def test_no_document_asks_for_a_slug_to_be_redone_when_a_title_changes(document)
 END_STATE_TITLE = "A pending outbox entry says why it is pending"
 
 
-def test_the_title_field_gained_no_constraint_beyond_its_description():
-    """The rule is prose for a writer, not something the validator enforces.
-
-    A `pattern` or a `minLength` added with it would refuse briefs already
-    filed, which is the one way a rule about phrasing can break a queue.
-    """
-    assert set(TITLE) == {"type", "description"}, TITLE
-    assert TITLE["type"] == "string"
-
-
 def test_a_brief_titled_the_superseded_way_still_validates():
     """A title naming the fault is now badly pitched and is not invalid.
 

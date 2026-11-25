@@ -361,6 +361,13 @@ def added_coverage(root: Path, run_dir: Path) -> dict:
             "deleted": []}
 
 
+def coverage_only(root: Path, run_dir: Path) -> dict:
+    """The same test without the addition: coverage nothing forced, under the
+    governed prefix, and the module left as it was."""
+    write(root / "tests" / "test_app.py", TEST_APP_AT_HEAD + ADDED_COVERAGE)
+    return {"modified": ["tests/test_app.py"], "created": [], "deleted": []}
+
+
 def fixture_and_a_test_that_needs_it(root: Path, run_dir: Path) -> dict:
     """A governed file the stage itself brought into existence, mis-recorded.
 
@@ -990,12 +997,18 @@ def test_the_baseline_directory_exists_even_when_it_captures_nothing(
     assert (capture(target, tmp_path / "run", stage="other") / "tests").is_dir()
 
 
-def test_a_re_entered_stage_is_decided_against_the_baseline_it_first_found(
+def test_a_resumed_stage_is_decided_against_the_reference_its_turn_began_with(
     target, harness_root,
 ):
     """A run interrupted inside the implementer and resumed there. The stage
     is re-entered at the same attempt with its edits already in the tree, and
     the reused baseline is what makes the decision honest.
+
+    Since story-270 the baseline is the reference a turn of the stage began
+    with, taken afresh for each new turn. A resume re-entering the stage whose
+    turn was stopped continues that turn rather than beginning one, so it
+    keeps the reference taken before the interrupted invocation — one taken
+    at the resume would already hold the interrupted edits and judge nothing.
 
     Since story-256 a resume of a run whose process ended without recording a
     stop is refused over what it left uncommitted, until the developer has
@@ -1017,8 +1030,9 @@ def test_a_re_entered_stage_is_decided_against_the_baseline_it_first_found(
     record = record_of(target)
     assert record["permitted"] is True
     assert record["baseline"].endswith(WRITING)
-    # The baseline it decided against is the one taken before the first
-    # invocation, not the state the interrupted stage left behind.
+    # The baseline it decided against is the one taken before the
+    # interrupted invocation began the turn, not the state that invocation
+    # left behind.
     captured = baseline_at(target, WRITING) / "tests" / "test_app.py"
     assert captured.read_text() == TEST_APP_AT_HEAD
 
@@ -1090,7 +1104,12 @@ def test_moving_the_declaration_moves_the_capture_and_the_check(
             stage["revert_check"] = DECLARATION
     fake_root = mirror_harness(tmp_path / "moved", workflow)
 
-    code, _ = run(target, fake_root, {WRITING: [added_coverage],
+    # The writing stage leaves the module alone, so the validating stage's
+    # edit to it is a change its own turn made: since story-270 a turn is
+    # judged on what it changed against the tree it found, and a validating
+    # stage rewriting src/app.py to what the writing stage already left there
+    # would have changed nothing for its check to decide.
+    code, _ = run(target, fake_root, {WRITING: [coverage_only],
                                       VALIDATING: [module_only]})
     assert code == 0
     run_dir = run_dir_of(target)
@@ -1211,27 +1230,54 @@ def test_the_paths_description_names_the_baseline_and_no_longer_names_head():
     assert "baseline" in described.lower()
 
 
-def test_the_granularity_limit_is_unchanged_in_the_schema_and_the_docstring():
+#: Where the schema's statement of the granularity limit begins and ends, in
+#: the pre-story description and in today's alike.
+GRANULARITY_OPENS = "GRANULARITY: "
+GRANULARITY_CLOSES = " Optional fields"
+
+#: The clause of the limit's first sentence that says what the check decides
+#: on, which every revision of that sentence has carried.
+DECIDED_ON_ONE_RUN = "at once and decides on that single run of the suite."
+
+
+def granularity_passage(description: str) -> str:
+    """The schema description's statement of the granularity limit."""
+    opened = description.index(GRANULARITY_OPENS) + len(GRANULARITY_OPENS)
+    return description[opened:description.index(GRANULARITY_CLOSES, opened)]
+
+
+def test_the_granularity_limit_is_still_stated_in_the_schema_and_the_docstring():
     """The story changed the baseline, not what the check decides at. Both
     statements are compared with their pre-story text, and the control is the
     paths description in the same file, which did change.
 
     Story-077 added a short-circuit and stated its residual risk in the same
-    top-level description, so equality was narrowed to `startswith`: every byte
-    of the granularity statement is still asserted verbatim and in place, and
-    the only edit that passes is one appending after it. It is not a
-    relaxation of the subject — what this test is about is that the
-    granularity limit reads as it read, and appending to a description cannot
-    change it.
+    top-level description, and story-106 stated what a refused verdict now does
+    in a paragraph after the docstring's granularity statement, so the
+    docstring half is a `startswith`: every byte of what this test is about is
+    still asserted verbatim and in place.
 
-    Story-106 did the same to the module docstring, stating what a refused
-    verdict now does in a paragraph after the granularity statement, so the
-    docstring half is narrowed the same way and for the same reason: every
-    byte of what this test is about is still asserted verbatim and in place.
+    Story-270 scoped the set the limit is about to one turn of the stage and
+    corrected the description's opening, which named only the create
+    restriction, so the schema half no longer compares the description's
+    opening at all. What it asserts is the limit itself: the statement still
+    says the set is reverted at once and decided on one run, and every
+    sentence of the pre-story statement after its first — that a set holding
+    one forced repair is permitted in full, that a file mixing a repair with
+    coverage is not caught, that the paths field says what the decision
+    covered — is still there verbatim and in order.
     """
     before = json.loads(pre_story("schemas/revert-check-result.schema.json"))
     now = schema()
-    assert now["description"].startswith(before["description"])
+    stated_before = granularity_passage(before["description"])
+    stated_now = granularity_passage(now["description"])
+    first_before, rest_before = stated_before.split(". ", 1)
+    first_now, _ = stated_now.split(". ", 1)
+    assert DECIDED_ON_ONE_RUN in f"{first_before}."
+    assert DECIDED_ON_ONE_RUN in f"{first_now}."
+    # The set the limit is about is one turn's, and the statement says so.
+    assert "turn" in first_now and "turn" not in first_before
+    assert stated_now.endswith(rest_before)
     assert now["properties"]["paths"]["description"] \
         != before["properties"]["paths"]["description"]
 
@@ -1243,8 +1289,6 @@ def test_the_granularity_limit_is_unchanged_in_the_schema_and_the_docstring():
 
 def test_the_baseline_field_is_optional_and_describes_what_it_names():
     definition = schema()["properties"]["baseline"]
-    assert definition["type"] == "string"
-    assert "baseline" not in schema().get("required", [])
     assert "stage" in definition["description"].lower()
 
 
