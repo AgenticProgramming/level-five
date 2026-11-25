@@ -145,8 +145,9 @@ naming no brief, or a brief failing its shape or naming a workflow nothing
 defines -- is refused, naming the word and the fetch's own reason and saying
 that a request of more than one word is planned as text. Where options
 followed the word, the refusal also says the arguments after it were read as
-options, and that the whole line, given as one quoted argument, is planned as
-text. It is never planned as text in its place. A first argument after the
+options, and gives the command that plans the line as text: the word and the
+arguments after it as one quoted argument, with any options written ahead of
+the word kept ahead of it as typed. It is never planned as text in its place. A first argument after the
 leading options that begins with a dash and is none of them, an argument
 after the request that is none of them, a value-taking option with nothing
 after it, and a request holding no non-whitespace character, are refused with
@@ -459,6 +460,9 @@ def main() -> None:
     # request exactly as if the options had been written first.
     options = Options()
     rest = read_options(sys.argv[1:], options)
+    # The leading options exactly as typed, kept so a fetch refusal can offer
+    # a command that keeps them ahead of the request it would plan as text.
+    ahead = sys.argv[1:][: len(sys.argv[1:]) - len(rest)]
     argv, after = request_and_after(rest, options.resume)
     if after:
         read_options(after, options, every=True)
@@ -536,6 +540,7 @@ def main() -> None:
         if not fetched.fetched:
             sys.exit(refuse_fetch(
                 brief_key, fetched.reason, given_bare=given_bare,
+                options_ahead=ahead if given_bare else (),
                 options_after=after if given_bare else (),
             ))
         brief = fetched.brief
@@ -1516,6 +1521,7 @@ def refuse_fetch(
     reason: str,
     *,
     given_bare: bool = False,
+    options_ahead: Sequence[str] = (),
     options_after: Sequence[str] = (),
 ) -> int:
     """Refuse an invocation whose brief could not be fetched.
@@ -1536,11 +1542,13 @@ def refuse_fetch(
     `options_after` is the arguments that followed such a word and were read
     as l5-plan's options, because the first of them began with a dash. Where
     there are any, the heading names them as read that way and the guidance
-    says how to have the whole line planned as text instead -- given as one
-    quoted argument, which is a request of more than one word -- so a
-    developer who typed a word, an option and a value meaning all of it as
-    text is told what was read and how to say it. A word given alone, and
-    --brief, are worded as they were.
+    gives the command that has the line planned as text instead: the word and
+    the arguments after it as one quoted argument, which is a request of more
+    than one word, with `options_ahead` -- the options written ahead of the
+    word -- kept ahead of it exactly as typed. So a developer who typed a
+    word, an option and a value meaning all of it as text is told what was
+    read and how to say it, without losing an option they wrote first. A word
+    given alone, and --brief, are worded as they were.
 
     Reached above the workflow decision, above the template render and above
     the stories directory snapshot, so this refuses an invocation that has
@@ -1548,7 +1556,9 @@ def refuse_fetch(
     """
     if given_bare and options_after:
         read_as_options = " ".join(options_after)
-        whole_line = shlex.quote(" ".join([key, *options_after]))
+        as_text = shlex.join(
+            ["l5-plan", *options_ahead, " ".join([key, *options_after])]
+        )
         return story_coordinator.refuse(
             f"l5-plan read the request {key} as a brief's key, read the "
             f"arguments after it ({read_as_options}) as its options, and "
@@ -1556,9 +1566,9 @@ def refuse_fetch(
             [reason],
             "Nothing was invoked, written or committed. A one-word request "
             "followed by an argument beginning with a dash is a brief's key "
-            "with l5-plan's options after it. To have the whole "
-            f"line planned as text instead, give it as one quoted argument: "
-            f"l5-plan {whole_line}.",
+            "with l5-plan's options after it. To have the whole line planned "
+            "as text instead, give the word and the arguments after it as one "
+            f"quoted argument: {as_text}.",
         )
     if given_bare:
         return story_coordinator.refuse(

@@ -234,10 +234,22 @@ def spawns_a_child(directory: Path, child_pid: Path, marker: Path,
     marker it writes after sleeping is what separates the two ways of leaving
     the process table: a child that survived its leader writes it, and a
     child killed with the group never does.
+
+    The pid is recorded once the child is running its own commands, not
+    merely once it has been forked, for the reason the same idiom in
+    `tests/test_filed_query.py` gives: a child still starting when the kill
+    comes has not reached the question the kill case asks, and one clean-clone
+    run saw a recorded child outlive its group's kill. So the child's first
+    act is to write its own pid beside `child_pid`, and the leader waits for
+    that write before it records `$!`, which is the precondition
+    `spawned_child_pid` reports.
     """
+    running = child_pid.with_name(child_pid.name + ".running")
     return fixture_command(
         directory, name,
-        f'sh -c \'sleep {CHILD_SLEEP_SECONDS}; echo survived > "{marker}"\' &\n'
+        f'sh -c \'echo $$ > "{running}"; sleep {CHILD_SLEEP_SECONDS}; '
+        f'echo survived > "{marker}"\' &\n'
+        f'until [ -s "{running}" ]; do sleep 0.05; done\n'
         f'echo $! > "{child_pid}"\n'
         f"sleep {LONGER_THAN_ANY_BOUND}\n")
 

@@ -193,6 +193,12 @@ import harness_source
 import machine_load
 import schema_validator
 
+#: The reader of a pid a fixture recorded, borrowed from the transport
+#: module's kill case rather than written again: it answers None for a pid
+#: file that is absent, empty or caught mid-write, which `spawned_child_pid`
+#: below takes as its unmet precondition.
+from test_command_transport import recorded_pid
+
 REPO_ROOT = Path(filed_query.__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "scripts"
 TEMPLATES = REPO_ROOT / "templates"
@@ -625,10 +631,30 @@ def spawns_a_child(directory: Path, marker: Path, *, name: str,
     it, and a child killed with the group never does. `then` is what the
     leader does afterwards — sleeping past every bound, or answering and
     exiting — and it runs only once the pid is on disk.
+
+    The pid goes on disk once the child is running its own commands, not
+    merely once it has been forked. A forked child is still starting: on
+    macOS `/bin/sh` is a launcher that starts the shell it selects, so the
+    child is two programs starting one after the other, and on a loaded
+    machine they can still be starting when the leader's bound expires. One clean-clone
+    run saw a child whose pid had been recorded outlive the kill sent to its
+    group and write its marker, and the likeliest reading of that record is a
+    child caught partway through starting. Whatever the cause, a child that
+    had not started had not reached the question this idiom asks. So the
+    child's first act is to write its own pid beside `child_pid`, and the
+    leader waits for that write before it records `$!`. A leader the kill
+    reached writes nothing afterwards, so a pid on disk means the child was
+    already running when the kill came, and no pid is the precondition
+    `spawned_child_pid` reports. The wait polls every twentieth of a second;
+    where a `sleep` refuses a fraction it exits at once and the loop still
+    works, only without pausing.
     """
+    running = child_pid.with_name(child_pid.name + ".running")
     return fixture_command(
         directory, name,
-        f'sh -c \'sleep {CHILD_SLEEP_SECONDS}; echo survived > "{marker}"\' &\n'
+        f'sh -c \'echo $$ > "{running}"; sleep {CHILD_SLEEP_SECONDS}; '
+        f'echo survived > "{marker}"\' &\n'
+        f'until [ -s "{running}" ]; do sleep 0.05; done\n'
         f'echo $! > "{child_pid}"\n'
         + then)
 
@@ -1064,13 +1090,27 @@ def spawned_child_pid(child_pid: Path) -> int:
     standard allows for that, and the reason names the bound so a reader of
     a run that reported it is told which precondition the machine did not
     let happen.
+
+    The precondition is that a pid was *recorded*, not that the path is
+    there. The command is killed at the bound, so one killed partway through
+    its redirect leaves the path behind holding nothing, and reading that as
+    a pid is a crash where the honest answer is the report this already makes
+    for a command that never reached the redirect at all. Nothing is waited
+    for: the call has returned and the command is dead, so what the file
+    holds now is what it will hold. What a recorded pid says is that the
+    child was running its own commands before the kill, because every
+    fixture whose pid this reads records it only then: `spawns_a_child`
+    here, and `a_pre_push_hook` in
+    `tests/test_a_completed_run_pushes_its_branch.py`, whose kill case
+    borrows this helper.
     """
-    if not child_pid.exists():
+    pid = recorded_pid(child_pid)
+    if pid is None:
         machine_load.inconclusive(
             f"the command was killed at the {SPAWN_BOUND_SECONDS:g}s bound "
-            f"before it had backgrounded the child this test is about, so "
-            f"nothing could be established about the group")
-    return int(child_pid.read_text(encoding="utf-8").strip())
+            f"before the child this test is about was running and its pid "
+            f"recorded, so nothing could be established about the group")
+    return pid
 
 
 def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None:

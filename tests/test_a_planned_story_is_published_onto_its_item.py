@@ -80,6 +80,9 @@ import plan_mandate
 import story_coordinator
 import story_ids
 
+#: The reader of a pid a fixture recorded, borrowed rather than written again:
+#: it answers None for a pid file that is absent, empty or caught mid-write.
+from test_command_transport import recorded_pid
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     INTERPRETER,
     QUERY_JOB,
@@ -279,10 +282,22 @@ def spawns_a_child(directory: Path, marker: Path, *, name: str,
     ways of leaving the process table: a child that survived its leader writes
     it, and a child killed with the group never does. `then` is what the
     leader does afterwards, and it runs only once the pid is on disk.
+
+    The pid is recorded once the child is running its own commands, not
+    merely once it has been forked, for the reason the same idiom in
+    `tests/test_filed_query.py` gives: a child still starting when the kill
+    comes has not reached the question the kill case asks, and one clean-clone
+    run saw a recorded child outlive its group's kill. So the child's first
+    act is to write its own pid beside `child_pid`, and the leader waits for
+    that write before it records `$!`, which is the precondition
+    `spawned_child_pid` reports.
     """
+    running = child_pid.with_name(child_pid.name + ".running")
     return fixture_command(
         directory, name,
-        f'sh -c \'sleep {CHILD_SLEEP_SECONDS}; echo survived > "{marker}"\' &\n'
+        f'sh -c \'echo $$ > "{running}"; sleep {CHILD_SLEEP_SECONDS}; '
+        f'echo survived > "{marker}"\' &\n'
+        f'until [ -s "{running}" ]; do sleep 0.05; done\n'
         f'echo $! > "{child_pid}"\n'
         + then)
 
@@ -731,13 +746,20 @@ def spawned_child_pid(child_pid: Path) -> int:
     standard allows for that, and the reason names the bound so a reader of a
     run that reported it is told which precondition the machine did not let
     happen.
+
+    The precondition is that a pid was *recorded*, not that the path is
+    there, read through `recorded_pid` as the transport module's kill case
+    reads it: a command killed partway through its redirect leaves the path
+    holding nothing, which is the same unmet precondition as a command that
+    never reached the redirect, and not a crash.
     """
-    if not child_pid.exists():
+    pid = recorded_pid(child_pid)
+    if pid is None:
         machine_load.inconclusive(
             f"the command was killed at the {SPAWN_BOUND_SECONDS:g}s bound "
-            f"before it had backgrounded the child this test is about, so "
-            f"nothing could be established about the group")
-    return int(child_pid.read_text(encoding="utf-8").strip())
+            f"before the child this test is about was running and its pid "
+            f"recorded, so nothing could be established about the group")
+    return pid
 
 
 def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None:

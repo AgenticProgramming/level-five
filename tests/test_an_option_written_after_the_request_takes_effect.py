@@ -74,6 +74,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import shlex
 import subprocess
 import uuid
 from pathlib import Path
@@ -712,7 +713,9 @@ def test_a_key_followed_by_options_whose_fetch_yields_no_brief_is_refused_saying
 
     Each refusal names the word and carries the fetch's own reason; its
     guidance says the arguments after the word were read as options, gives
-    the whole line as it would be planned as text, and says so. It is worded
+    the whole line as it would be planned as text, and says so. Driven with
+    an option on both sides of the word, the line it gives keeps the one
+    ahead of the word ahead of the quoted text, as typed. It is worded
     apart from the refusal of the same word with the option ahead of it and
     from the --brief refusal, and the ways are worded apart from one another.
 
@@ -733,6 +736,11 @@ def test_a_key_followed_by_options_whose_fetch_yields_no_brief_is_refused_saying
         alone = refusal_output(planning, planning_harness, *after, key)
         by_brief = refusal_output(planning, planning_harness,
                                   *after, BRIEF_OPTION, key)
+        # Options on both sides of the word: the fetch is refused before the
+        # base is resolved, so the branch need not exist in this target.
+        ahead = (BASE_OPTION, ELSEWHERE)
+        both_sides = refusal_output(planning, planning_harness,
+                                    *ahead, key, *after)
         assert what_it_could_touch(planning) == before, way
 
         assert key in followed, (way, followed)
@@ -743,6 +751,11 @@ def test_a_key_followed_by_options_whose_fetch_yields_no_brief_is_refused_saying
         assert re.search(r"(?i)as text", followed), (way, followed)
         assert followed != alone, (way, followed)
         assert followed != by_brief, (way, followed)
+        # The command offered for planning the line as text keeps the option
+        # written ahead of the word ahead of it, exactly as typed, followed by
+        # the word and the arguments after it as one quoted argument.
+        assert shlex.join((*ahead, " ".join((key, *after)))) in both_sides, \
+            (way, both_sides)
         said[way] = followed
 
     assert said
