@@ -563,9 +563,22 @@ stands; the Inspector is not running the suite and may be wrong. `ran` false
 means no inspection was made and `reason` says why, which is a statement about
 the evidence you have rather than about the work; `ran` true with an empty
 `findings` list means the Inspector read this change and found nothing about
-it to report. A record that is absent entirely means the coordinator could not
+it to report, but only where no entry is named in `coordinator_left_out`
+beside it. A record that is absent entirely means the coordinator could not
 write one, which is the same statement about your evidence and not a statement
-about the work. Findings about files this story did not change are not here:
+about the work. The coordinator may add a statement of its own, in a field the
+Inspector never writes. `coordinator_left_out`, beside the findings, names each
+entry the coordinator left out of the record because it failed the shape a
+brief must have — by its slug where it carries one, otherwise by its position
+— with what failed: those entries are not among the findings handed to you,
+and none of them can be filed from the record as it stands. An object carrying
+`coordinator_could_not_read`, handed in place of the record, means the
+coordinator could not read the record at all, and the field says why: it gives
+you no finding to act on, and none is filed from it, so treat your inspection
+evidence as missing, as for an inspection that was not made. Either statement,
+like `ran` false, is about the evidence you have and not about the work, and
+each means the same on a verification returning within this attempt as on the
+first. Findings about files this story did not change are not here:
 those are filed as briefs, which is where a backlog item belongs. When you
 raise a blocking issue, a correctable finding or a repairable finding from one
 of these findings, name that finding's `slug` in the entry's `location` beside

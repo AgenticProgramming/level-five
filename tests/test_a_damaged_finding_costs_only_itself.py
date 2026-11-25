@@ -28,7 +28,9 @@ damaged one, and holds the story's criteria:
     and named and costs only itself;
   * **a whole run** — the findings beside a left-out one are routed,
     accounted, handed to the judging stage, filed, reported and kept exactly
-    as in the run whose record never held it;
+    as in the run whose record never held it, and since story-274 the
+    judging stage is handed, on every entry, the coordinator's statement
+    naming the entry left out beside them;
   * **the filing's one line** — each entry left out of a record that reads is
     named once, on stderr and in events.log, with what failed and what it
     cost: could not be filed, not filed beside the change, not read, nothing
@@ -54,9 +56,12 @@ damaged one, and holds the story's criteria:
     now leaves out a finding the accounting routed, and says so where a
     cause would have moved one;
   * **the hand-over and the routed slugs** — the judging stage is handed the
-    record without the entries left out, and the record's text as it stands
-    otherwise; the slugs read before the accounting exists are the kept
-    ones, in an earlier entry as in the current one;
+    record without the entries left out, with the coordinator's statement
+    naming each beside the findings; in place of a record that cannot be
+    read, the coordinator's statement that it could not be read and why; and
+    the record's text as it stands otherwise, as story-274 has it; the slugs
+    read before the accounting exists are the kept ones, in an earlier entry
+    as in the current one;
   * **the target's own list** — every reader judges against it, and where it
     cannot be loaded none judges against the harness's instead;
   * **an earlier entry of a resumed run** — its entries left out are named in
@@ -91,7 +96,13 @@ reports what it exists to catch:
     entry's record filing it, whose clause says so;
   * "no count of the findings left that could not be filed" for an attempt
     whose decisions record cannot be read, beside the same attempt with a
-    decisions record that reads, whose completion line carries that count.
+    decisions record that reads, whose completion line carries that count;
+  * "no statement naming an entry left out" in what a record leaving
+    nothing out, or the control run, hands the judging stage, beside the
+    record or run holding the entry left out, in whose hand-off the same
+    parse finds the statement; and "none of the record's text" in what a
+    record that cannot be read hands it, beside the same record readable,
+    in whose hand-off the same search finds the findings' slugs.
 
 Every stage name and record name is read off the workflows the borrowed
 drivers build or produced by the function that writes the name; every damage
@@ -199,6 +210,13 @@ COST_NOTHING = story_inspection.COST_NOTHING
 COST_FILED_ELSEWHERE = story_inspection.COST_FILED_ELSEWHERE
 cost_said = costs.cost_said
 
+#: The fields the coordinator writes its own statements in when it hands the
+#: judging stage the findings record: beside the findings, naming each entry
+#: the reading left out, and in place of a record it cannot read. Read off
+#: the module that declares them.
+HANDED_LEFT_OUT = story_inspection.HANDED_LEFT_OUT_FIELD
+HANDED_UNREADABLE = story_inspection.HANDED_UNREADABLE_FIELD
+
 #: Every way a finding fails the brief schema as loaded, each with one kind
 #: of value for each field's type, and the same with every kind; and the
 #: first of them leaving the finding's slug as it was.
@@ -304,6 +322,24 @@ def handed(prompt: str) -> str:
     field the templates render after it."""
     return inspected.rendered_findings(prompt).split(
         f"\n{decided.REPAIR_FIELD}:\n", 1)[0]
+
+
+def handed_record(prompt: str) -> dict:
+    """The findings record the judging stage's prompt renders, parsed, with
+    the coordinator's statement naming the entries left out taken out — so a
+    run's hand-off is compared with its control's finding for finding, and
+    the statement is asserted on its own through `left_out_handed`."""
+    record = json.loads(handed(prompt))
+    record.pop(HANDED_LEFT_OUT, None)
+    return record
+
+
+def left_out_handed(run) -> list:
+    """The coordinator's statement naming the entries left out, as each of
+    the run's judging prompts renders it, in order; None for a prompt
+    carrying none."""
+    return [json.loads(handed(prompt)).get(HANDED_LEFT_OUT)
+            for prompt in run.runner.prompts[JUDGING]]
 
 
 def offered_by(filings, run_dir: Path, place) -> list[str]:
@@ -1413,17 +1449,28 @@ def test_a_later_verdict_leaves_the_accounting_as_written_where_the_record_now_l
 # --------------------------------------------------------------------------
 
 
-def test_the_judging_stage_is_handed_the_record_without_the_entries_left_out_and_as_it_stands_otherwise(
+def test_the_judging_stage_is_handed_what_was_left_out_and_what_could_not_be_read_and_the_record_as_it_stands_otherwise(
         tmp_path):
     """The findings record as the judging stage is handed it. Holding an
     entry the reading leaves out, it is the record its writer writes holding
-    the findings beside it alone — and not the record's own text. Leaving
-    nothing out, it is the record's text exactly, even in a form its writer
-    does not write. Unable to be read, each way, it is the record's text as
-    it stands, bytes that are not text replaced. Missing, it is nothing.
+    the findings beside it alone, with the coordinator's statement beside
+    them naming the entry left out and what failed — and not the record's
+    own text. Leaving nothing out, it is the record's text exactly, even in
+    a form its writer does not write, with no statement beside it. Unable to
+    be read, each way, it is the coordinator's statement that the record
+    could not be read, carrying the reading's own words for why and none of
+    the record's text. Missing, it is nothing.
 
-    The control for "not the record's own text" is the record leaving
-    nothing out, handed as its text stands, and the other way about.
+    The controls: for "not the record's own text", the record leaving
+    nothing out, handed as its text stands, and the other way about; for "no
+    statement", the record holding the entry left out, in whose hand-off the
+    same parse finds one; for "none of the record's text", the record
+    leaving nothing out, in whose hand-off the same search finds the
+    findings' slugs and the story id its writer wrote. The story id is
+    searched for beside the slugs because one damage, a number in place of
+    the findings list, leaves no slug in the record, and every damage leaves
+    the story id — so for each damage there is text the record still carries
+    for the search to miss.
     """
     control = written(tmp_path / "control", FINDINGS_KIND,
                       [FOUND, OTHER_FOUND])
@@ -1431,10 +1478,16 @@ def test_the_judging_stage_is_handed_the_record_without_the_entries_left_out_and
                       [FOUND, OTHER_FOUND])
     with_list(damaged, ROUTED_LIST,
               [FOUND, KEEPING_THE_SLUG.apply(PLANTED_ROUTED), OTHER_FOUND])
+    [left] = story_inspection.read_findings(damaged.parent, ARTIFACT,
+                                            FIRST).left_out
     handed_over = story_inspection.findings_handed_over(
         damaged.parent, ARTIFACT, FIRST)
-    assert handed_over == control.read_text(encoding="utf-8")
     assert handed_over != damaged.read_text(encoding="utf-8")
+    as_handed = json.loads(handed_over)
+    assert HANDED_LEFT_OUT in as_handed
+    [named] = as_handed.pop(HANDED_LEFT_OUT)
+    assert left.named in named and left.problem in named
+    assert as_handed == json.loads(control.read_text(encoding="utf-8"))
 
     compact = tmp_path / "compact" / FINDINGS_RECORD
     compact.parent.mkdir()
@@ -1442,19 +1495,34 @@ def test_the_judging_stage_is_handed_the_record_without_the_entries_left_out_and
         encoding="utf-8"))), encoding="utf-8")
     assert story_inspection.read_findings(compact.parent, ARTIFACT,
                                           FIRST).left_out == ()
-    assert story_inspection.findings_handed_over(
-        compact.parent, ARTIFACT, FIRST) == compact.read_text(encoding="utf-8")
+    as_it_stands = story_inspection.findings_handed_over(
+        compact.parent, ARTIFACT, FIRST)
+    assert as_it_stands == compact.read_text(encoding="utf-8")
+    assert HANDED_LEFT_OUT not in json.loads(as_it_stands)
+    # Text a record of these findings carries: the findings' slugs, and the
+    # story id its writer writes beside them.
+    record_texts = (SLUG, OTHER_SLUG, STORY_ID)
+    for text in record_texts:
+        assert text in as_it_stands, text
 
     for how in costs.DAMAGES:
         path = written(tmp_path / costs.slugged(how), FINDINGS_KIND,
                        [FOUND, OTHER_FOUND])
         costs.leave(path, costs.done_to(how, costs.FINDINGS_LIST_FIELDS)(
             path.read_bytes()))
-        assert story_inspection.read_findings(path.parent, ARTIFACT,
-                                              FIRST).unreadable, how
-        assert story_inspection.findings_handed_over(
-            path.parent, ARTIFACT, FIRST) == path.read_bytes().decode(
-                "utf-8", errors="replace"), how
+        reading = story_inspection.read_findings(path.parent, ARTIFACT, FIRST)
+        assert reading.unreadable, how
+        # What the damage leaves of that text: the slugs where it leaves
+        # them, and the story id, which no damage takes away.
+        carried = [text for text in record_texts
+                   if text.encode("utf-8") in path.read_bytes()]
+        assert carried, how
+        handed_over = story_inspection.findings_handed_over(
+            path.parent, ARTIFACT, FIRST)
+        assert json.loads(handed_over) == {HANDED_UNREADABLE: reading.problem}, \
+            how
+        for text in carried:
+            assert text not in handed_over, (how, text)
 
     (tmp_path / "missing").mkdir()
     assert story_inspection.findings_handed_over(
@@ -1521,12 +1589,14 @@ def planted_as_inspected(monkeypatch, *plants):
 
 def what_the_run_did(run) -> dict:
     """Everything a run did with the findings beside a left-out one, by
-    where it went: what the judging stage was handed on each entry, the
-    decisions record, the accounting's lines, what was filed, the completion
-    line, the completion report's account and the judgement log."""
+    where it went: what the judging stage was handed on each entry, but for
+    the coordinator's statement naming an entry left out, the decisions
+    record, the accounting's lines, what was filed, the completion line, the
+    completion report's account and the judgement log."""
     return {
         "status": (run.code, run.state["status"]),
-        "handed": [handed(prompt) for prompt in run.runner.prompts[JUDGING]],
+        "handed": [handed_record(prompt)
+                   for prompt in run.runner.prompts[JUDGING]],
         "decided": json.loads((run.run_dir / DECISIONS_RECORD).read_text(
             encoding="utf-8")),
         "accounted": [one["message"] for one in inspected.accounting_events(run)],
@@ -1548,21 +1618,28 @@ def test_across_a_whole_run_the_findings_beside_a_left_out_one_go_exactly_where_
     Every finding beside the left-out entries is handed to the judging
     stage, accounted, filed, counted on the completion line, reported and
     kept exactly as in the run whose records never held them: the judging
-    stage is handed the very text that run was handed. The first verdict
-    names the findings record and its left-out entry in events.log, and the
-    filing's line names the entry left out of each record with what it
-    cost — the routed one nothing was decided about, the one beside the
-    change not filed, and each suggestion not read.
+    stage is handed the very record that run was handed, finding for
+    finding. Beside those findings, on every entry of the judging stage —
+    the first, and the verification the correction pass returns to — it is
+    handed the coordinator's statement naming the entry left out and what
+    failed. The first verdict names the findings record and its left-out
+    entry in events.log, and the filing's line names the entry left out of
+    each record with what it cost — the routed one nothing was decided
+    about, the one beside the change not filed, and each suggestion not
+    read.
 
     The control is the run whose records never held the damaged entries,
-    which names neither record in any line — the absence the damaged runs
-    show the same readings finding.
+    which names neither record in any line and is handed no statement on
+    any entry — the absences the damaged runs show the same readings
+    finding.
     """
     control = costs.whole_run(tmp_path, "whole-control")
     capsys.readouterr()
     did = what_the_run_did(control)
     for record in (FINDINGS_RECORD, HELD_RECORD):
         assert costs.lines_naming(control.messages, record) == []
+    assert did["handed"]
+    assert left_out_handed(control) == [None] * len(did["handed"])
 
     unusable = unusable_suggestion(
         suggestion_as_written(tmp_path / "suggested", SUGGESTED))
@@ -1588,6 +1665,13 @@ def test_across_a_whole_run_the_findings_beside_a_left_out_one_go_exactly_where_
         findings = story_inspection.read_findings(run.run_dir, ARTIFACT, FIRST)
         held = story_inspection.read_held(run.run_dir, ARTIFACT, FIRST)
         [routed_left] = findings.left_out
+        statements = left_out_handed(run)
+        assert len(statements) == len(did["handed"]), label
+        for statement in statements:
+            assert statement, label
+            [named] = statement
+            assert routed_left.named in named, label
+            assert routed_left.problem in named, label
         assert len(held.left_out) == 3, label
         [note, line] = costs.lines_naming(run.messages, FINDINGS_RECORD)
         assert routed_left.named in note and routed_left.problem in note, label
@@ -1664,8 +1748,11 @@ def test_every_reader_judges_against_the_list_of_kinds_the_target_names(
 
     The control, in each run, is a finding of the kind the other list
     declares, put into the findings record as each inspection writes it: the
-    first verdict names it as left out, with a problem naming its kind, so
-    the readers judge against a list and not against nothing.
+    first verdict names it as left out, and the judging stage is handed the
+    coordinator's statement naming it, each with a problem naming its kind,
+    so the readers judge against a list and not against nothing. That
+    statement is compared nowhere between the runs, because its problem
+    quotes the run's own list.
     """
     runs = {listing.label: listed_run(tmp_path, monkeypatch, listing)
             for listing in kinds.LISTINGS}
@@ -1673,13 +1760,10 @@ def test_every_reader_judges_against_the_list_of_kinds_the_target_names(
     did = {label: what_the_run_did(run) for label, run in runs.items()}
     named, unnamed = (did[listing.label] for listing in kinds.LISTINGS)
     for one in did.values():
-        record = json.loads(one["handed"][0])
+        record = one["handed"][0]
         assert sorted(found["slug"] for found in record[ROUTED_LIST]) == \
             costs.slugs(*decisions.SETTLED)
-    assert without_kinds({**named, "handed": [json.loads(text) for text in
-                                              named["handed"]]}) == \
-        without_kinds({**unnamed, "handed": [json.loads(text) for text in
-                                             unnamed["handed"]]})
+    assert without_kinds(named) == without_kinds(unnamed)
 
     for label, run in runs.items():
         said = costs.lines_naming(run.messages, FINDINGS_RECORD,
@@ -1687,6 +1771,13 @@ def test_every_reader_judges_against_the_list_of_kinds_the_target_names(
         assert said, label
         for line in said:
             assert KIND_FIELD in line, (label, line)
+        statements = left_out_handed(run)
+        assert statements, label
+        for statement in statements:
+            assert statement, label
+            [named_there] = statement
+            assert PLANTED_ROUTED["slug"] in named_there, (label, named_there)
+            assert KIND_FIELD in named_there, (label, named_there)
 
 
 def test_where_the_targets_list_cannot_be_loaded_no_reader_judges_against_the_harnesss_list_instead(
@@ -1698,8 +1789,10 @@ def test_where_the_targets_list_cannot_be_loaded_no_reader_judges_against_the_ha
     and a held record holding a finding to judge each read as unable to be
     read, the problem naming the file; records holding none read as they
     read under a list that loads. The slugs read before the accounting are
-    none, and the judging stage is handed the record's text as it stands.
-    The first verdict, handed that target, says the findings record cannot
+    none, and the judging stage is handed, in place of the record's text,
+    the coordinator's statement that it could not be read, carrying the
+    reading's own words, which name the file, and neither finding's slug; a
+    record holding no finding is handed as its text. The first verdict, handed that target, says the findings record cannot
     be read, naming the file, and accounts nothing as routed; the filing at
     completion says the same in its line and files nothing from it; the
     completion report's account names the finding its verdict left among
@@ -1707,8 +1800,9 @@ def test_where_the_targets_list_cannot_be_loaded_no_reader_judges_against_the_ha
     judgement log raises nothing. None of these entry points raises.
 
     The control is the target naming no list, under which the same records
-    read with every finding kept, the first verdict accounts both findings
-    as routed, the filing files the one its verdict left, and the report's
+    read with every finding kept, the judging stage is handed the record's
+    text, both slugs in it, the first verdict accounts both findings as
+    routed, the filing files the one its verdict left, and the report's
     account sends that finding to the backlog and names none not filed.
     """
     named, unnamed = kinds.LISTINGS
@@ -1751,9 +1845,23 @@ def test_where_the_targets_list_cannot_be_loaded_no_reader_judges_against_the_ha
         holding, ARTIFACT, FIRST, shape=shapes["broken"]) == ()
     assert story_inspection.findings_slugs(
         holding, ARTIFACT, FIRST, shape=shapes["loading"]) == (SLUG, OTHER_SLUG)
+    refused_findings = story_inspection.read_findings(
+        holding, ARTIFACT, FIRST, shape=shapes["broken"])
+    assert refused_findings.unreadable
+    assert the_file in refused_findings.problem
+    refused_handed = story_inspection.findings_handed_over(
+        holding, ARTIFACT, FIRST, shape=shapes["broken"])
+    assert json.loads(refused_handed) == {
+        HANDED_UNREADABLE: refused_findings.problem}
+    as_it_stands = (holding / FINDINGS_RECORD).read_text(encoding="utf-8")
     assert story_inspection.findings_handed_over(
-        holding, ARTIFACT, FIRST, shape=shapes["broken"]) == \
-        (holding / FINDINGS_RECORD).read_text(encoding="utf-8")
+        holding, ARTIFACT, FIRST, shape=shapes["loading"]) == as_it_stands
+    for slug in (SLUG, OTHER_SLUG):
+        assert slug in as_it_stands, slug
+        assert slug not in refused_handed, slug
+    assert story_inspection.findings_handed_over(
+        empty, ARTIFACT, FIRST, shape=shapes["broken"]) == \
+        (empty / FINDINGS_RECORD).read_text(encoding="utf-8")
 
     accounted: dict = {}
     for label, target, config in (("broken", broken, broken_config),

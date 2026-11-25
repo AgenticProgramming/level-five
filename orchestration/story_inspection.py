@@ -2120,16 +2120,21 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
         _note(run_dir, f"inspection record of {story_id} NOT written: "
                        f"{write_problem}")
     # Last, so a failure to write the record cannot cost the holding above it.
-    # What the judging stage is given is each finding about the story's own
-    # change exactly as the Inspector wrote it — title, body, severity and
-    # paths unchanged — with one addition where the Inspector named no
-    # workflow: the workflow the inspection supplied and the mark saying it was
-    # supplied. Nothing is appended to the body. The sentence a filed brief
-    # carries about a supplied workflow is written for someone planning the
-    # brief, so it is appended where a finding becomes a filed brief, and a
-    # routed finding the verdict leaves is filed with it then; nothing here
-    # rewrites, rates or summarises a finding, because what the stage is being
-    # given is the Inspector's reading rather than the coordinator's.
+    # What this record holds is each finding about the story's own change
+    # exactly as the Inspector wrote it — title, body, severity and paths
+    # unchanged — with one addition where the Inspector named no workflow: the
+    # workflow the inspection supplied and the mark saying it was supplied.
+    # Nothing is appended to the body. The sentence a filed brief carries
+    # about a supplied workflow is written for someone planning the brief, so
+    # it is appended where a finding becomes a filed brief, and a routed
+    # finding the verdict leaves is filed with it then; nothing here rewrites,
+    # rates or summarises a finding, because every finding the stage is given
+    # is the Inspector's reading rather than the coordinator's. What the stage
+    # is handed is composed from this record by `findings_handed_over`: the
+    # findings it keeps, unchanged, and — only where the reading left entries
+    # out, or could not read the record at all — a statement of the
+    # coordinator's own in a field the Inspector never writes, beside the
+    # findings or in place of the record.
     if inspection.was_made(result.dropped):
         write_findings(
             run_dir, artifact, attempt, story_id, ran=True,
@@ -3415,34 +3420,87 @@ def findings_slugs(run_dir: Path, artifact: str, attempt: int, *,
         return ()
 
 
+#: The field the coordinator adds, beside the findings it hands the judging
+#: stage, naming each entry the reading left out of the findings record and
+#: what failed — in `LeftOut.said`, the words the first verdict's events.log
+#: note names it in. The Inspector never writes it, and the record's writer
+#: never writes it, so a finding handed to the stage and the run's own
+#: statement about the record cannot be mistaken for each other. Declared once
+#: here; the verifier prompts name it and the tests read it from here.
+HANDED_LEFT_OUT_FIELD = "coordinator_left_out"
+
+#: The field of the statement the coordinator hands the judging stage in place
+#: of a findings record that is present and cannot be read, carrying the
+#: reading's own words for why — `RecordReading.problem` — or, where composing
+#: what is handed itself failed, what failed. Nothing of the record's text is
+#: in it. Declared once here, on `HANDED_LEFT_OUT_FIELD`'s terms.
+HANDED_UNREADABLE_FIELD = "coordinator_could_not_read"
+
+#: Both fields, so whatever holds each shipped prompt to naming them reads
+#: them from here rather than from a list of its own.
+HANDED_STATEMENT_FIELDS = (HANDED_LEFT_OUT_FIELD, HANDED_UNREADABLE_FIELD)
+
+
+def _could_not_read_statement(words: str) -> str:
+    """The statement handed in place of a findings record the run could not
+    read: one object carrying `words` under `HANDED_UNREADABLE_FIELD`, and
+    nothing of the record's text.
+    """
+    return json.dumps({HANDED_UNREADABLE_FIELD: words}, indent=2) + "\n"
+
+
 def findings_handed_over(run_dir: Path, artifact: str, attempt: int, *,
                          shape: BriefShape | None = None) -> str | None:
-    """The findings record's text as the judging stage is handed it, or None
-    where no record is there.
+    """What the judging stage is handed of the attempt's findings record, or
+    None where no record is there.
 
-    Read through `read_findings` with `shape`, the reading every reader of
-    the record shares, so what the stage reviews is exactly what the run
-    accounts for and files: where the reading left entries out, the record
-    is handed without them, written as its writer writes it. Where it left
-    nothing out, or the record cannot be read at all, the record's text is
-    handed exactly as it stands, bytes that are not text replaced so a record
-    damaged that way reaches the stage as text. Raises nothing: a failure
-    anywhere here hands the text as it stands, so this read cannot stop the
-    run.
+    Composed from the one reading, `read_findings` with `shape` — the brief
+    schema filled from the target's list of kinds, the reading every reader of
+    the record shares — so what the stage reviews is exactly what the run
+    accounts for and files, and what it is handed says what the run did with
+    the record:
+
+    - Where the reading left entries out, the record without them, written
+      as before, with `HANDED_LEFT_OUT_FIELD` added beside the findings,
+      naming each entry left out and what failed, in `LeftOut.said`. A
+      record whose every finding was left out is therefore never handed as
+      an empty findings list alone, which is what an inspection that found
+      nothing is handed.
+    - Where the record is present and cannot be read, for any reason the
+      reading gives — its text unreadable, not parsing, not an object, a list
+      field holding something else, or a finding to judge under a list of
+      kinds that cannot be loaded — a statement in place of the record's
+      text, carrying the reading's own words for why under
+      `HANDED_UNREADABLE_FIELD` and nothing of the text itself.
+    - Where the reading left nothing out, the record's text exactly as it
+      stands, byte for byte as before, with nothing beside it.
+
+    Both fields are the coordinator's and never the Inspector's, and the
+    verifier prompts say what each means. Raises nothing: a failure anywhere
+    in composing what is handed hands the could-not-read statement naming what
+    failed, never the record's text unread, so this cannot stop the run.
     """
     path = Path(run_dir) / findings_artifact_file(artifact, attempt)
-    if not path.is_file():
-        return None
     try:
+        if not path.is_file():
+            return None
         reading = read_findings(run_dir, artifact, attempt, shape=shape)
-        if reading.left_out and reading.record is not None:
-            return json.dumps(reading.record, indent=2) + "\n"
-    except Exception:  # noqa: BLE001 - the hand-off may not stop the run
-        pass
-    try:
+        if reading.absent:
+            return None
+        if reading.unreadable:
+            return _could_not_read_statement(reading.problem)
+        if reading.left_out:
+            handed = dict(reading.record)
+            handed[HANDED_LEFT_OUT_FIELD] = [one.said for one in reading.left_out]
+            return json.dumps(handed, indent=2) + "\n"
         return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
+    except Exception as error:  # noqa: BLE001 - the hand-off may not stop the run
+        try:
+            return _could_not_read_statement(
+                f"composing what the judging stage is handed failed: "
+                f"{type(error).__name__}: {error}")
+        except Exception:  # noqa: BLE001 - not even the statement may raise
+            return None
 
 
 def slugs_routed_before(run_dir: Path, artifact: str, *,
