@@ -414,8 +414,12 @@ CLAUSES = {
 #: parted there would read the second half as a finding of its own.
 BETWEEN_FINDINGS = re.compile(r"; (?![^()]*\))")
 
-#: The three sentences the account writes instead of naming findings.
-NOTHING_TO_ROUTE = "found nothing to route to the story"
+#: The sentences the account writes instead of naming findings. Since
+#: story-274 the first is worded true whatever lies behind an account naming
+#: no finding — an inspection that found nothing, one that could not be made,
+#: or a findings record the run could not use — so it says the account names
+#: none rather than that the inspection found nothing.
+NOTHING_TO_ROUTE = "account names no finding"
 NOT_KNOWN_YET = "is not known when this report is written"
 COULD_NOT_BE_DERIVED = "could not be derived"
 
