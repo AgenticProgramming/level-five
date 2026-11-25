@@ -1,0 +1,281 @@
+story:
+  id: story-278
+  title: A section a document marks planned is kept as intent until a story builds it, and a story that breaks that rule fails verification
+  description: |
+    The harness keeps its architecture documents in step with the code: after
+    every story, a documenter stage updates them to say what the code now
+    does. That works for what exists, but it leaves no way to write a design
+    down before it is built. A section describing planned behaviour looks, to
+    the next documenter, like a description that has drifted from the code, so
+    it would be rewritten or deleted, and the Inspector would report it as
+    drift. The design the next stories in the model-accounts series are meant
+    to build to is already committed, so it needs this first.
+
+    This story lets a document mark each of its sections as planned or built,
+    with what the marks are and what they mean written once and given to every
+    agent that reads, maintains or judges the documents. A planned section is
+    kept as written until a story builds what it describes; that story marks
+    it built and makes it describe the code. The verifier fails a story that
+    changes a planned section it did not build, marks a section built that the
+    code does not carry out, or leaves planned a section it built, and the
+    Inspector no longer reports a planned section as drift. The design
+    document then joins the documents the documenter maintains, and the main
+    architecture document gains a short section saying what exists and
+    pointing to the design for the rest.
+
+    It leaves alone how an unmarked section is maintained — every section
+    written so far carries no mark and is kept up to date exactly as today —
+    and which files the documenter may edit, which stays the configured list.
+
+    This story was planned from brief #567.
+
+    Where the rule lives. A new shared partial,
+    `prompts/section-status-layer.md`, is the one statement of the vocabulary
+    and the rule. It is injected under `{{section_status_layer}}`, the
+    placeholder named for its file, which is how the suite recognises a
+    partial, and resolved through `context_assembler.resolved_partial` at the
+    renders that already resolve the prose partial: `build_context` for the
+    stage prompts, `inspection._render` for the Inspector in every mode, and
+    `render_planner_prompt` in `scripts/l5-plan`. The templates that carry it
+    are the documenter's, the story and refactor implementers', the story and
+    refactor verifiers', the Inspector's and the planner's, and each says only
+    what its own reader does with a planned section. The marks it defines are
+    the ones the committed design already carries, so none of its planned
+    sections is re-marked.
+
+    What the sweep found. Texts that say what a documentation defect is, and
+    so make a planned section one today: the Inspector's account of a drifted
+    document (`prompts/inspector.md`, the paragraph opening "A finding that
+    cites a rule"); `DOCUMENT_FRAMING` in `orchestration/story_inspection.py`,
+    which both the pre-stage and the post-story framing carry; the docs-drift
+    definition in `schemas/brief-categories.vocabulary.json`; the
+    documentation route's `when` in each shipped workflow; and the description
+    of `architecture_docs` in `schemas/harness-config.schema.json`. Readers of
+    the documents beyond the stages the brief names:
+    `prompts/story-implementer.md` and `prompts/refactor-implementer.md`,
+    which inject the documents' whole text under an instruction to treat
+    injected content as authoritative, so a planned section would reach the
+    implementer as a statement of what exists; and `prompts/planner.md`, which
+    tells the planner to read them, where a story's building of a planned
+    section is first decided. Both are folded in. Consumers of
+    `architecture_docs` that stay right as they are: the assembly in
+    `orchestration/context_assembler.py`, the documenter's confinement
+    resolved in `orchestration/harness_config.py`, the inspection scope's
+    `declared_documents`, and the claim-support check in
+    `orchestration/story_coordinator.py`.
+
+    This run. A run reads the target's configuration once, from the tree it
+    was started in. Started in the planning worktree, as approve-and-run
+    starts it, this run's documenter is confined to
+    `.harness/docs/ARCHITECTURE.md`, so an edit it made to the design document
+    would be undone by the revert check, and the pre-stage inspection does not
+    take the design document into scope. A resume started in that worktree
+    after the implementer's turn reads the edited configuration, though, and
+    hands the design document to a documenter and an inspection running the
+    prompts installed before this story, which would read its planned sections
+    as drift. A constraint holds every stage of this run to the two edits to
+    the design document the tasks ask for, and a finding asking for more is
+    declined on it. The later stories in the series need this one merged
+    before they run, because a run uses the prompts installed on the main
+    checkout rather than those on its own branch.
+
+    What the change would break, by the planning questions. Another path doing
+    the same job: the story and refactor verifiers judge documentation alike;
+    the Inspector's prompt and the document framing both say what a finding
+    about a document is; each workflow's documentation route says what a
+    documentation defect is; the story and refactor implementers read the
+    documents alike; and the docs-drift definition classifies every
+    documentation finding, including what the assist session and the
+    file-a-brief skill file. Each moves with the rule. This was looked for in
+    the configured source directories, the architecture documents and
+    `tests/`, and beyond them in `README.md`, `plugin/skills/`, `templates/`,
+    the installed tracker script under `.harness/scripts/`, and the target's
+    own list of brief kinds, which this repository does not configure. The
+    second time through: every render builds the partial afresh, so a retry, a
+    correction or repair pass and a resumed entry each carry it; the verifier
+    applies the rule on every verification of the run; a fix on a pass that
+    would change a planned section the story does not build is not made; and
+    this run's own resume is the case above. Whether the validation can fail:
+    the reach test reads the partial from its file and asserts it has text, so
+    a template that drops the placeholder, or a render that stops resolving
+    it, fails it; each statement check fails when its statement goes. An
+    absent or unreadable value: an absent partial renders as None, as the
+    other partials do so that a test's partial copy of the harness still
+    assembles, and the reach test fails on the shipped tree; a line meant as a
+    mark but misspelt is not a mark, so the section is left as it is and the
+    line reported; a configured document that does not exist yet is skipped
+    where the documents are assembled, which is right, because a new target's
+    document does not exist until its first documenter writes it. Written
+    statements the change makes untrue: the design document's opening
+    restates each stage's part of the rule and would fall short of it; the
+    inspection texts, the docs-drift definition, the routes and the schema
+    description call any claim the code lacks a defect; the architecture
+    document's account of the shared partials describes two; the module
+    docstring of `tests/test_harness_layer_extraction.py` describes itself as
+    holding two; and `README.md` names one architecture document. Looked for
+    in the same places. The question about a second implementation found
+    nothing: the partial is resolved through the existing helper at the
+    renders that already resolve the prose partial, and the tests extend the
+    module that is the one home of where a partial reaches and reuse its
+    fixtures; searched in the system's own source directories and in the
+    machinery that validates it, `tests/` with its helpers, fixtures and
+    `conftest.py`.
+  workflow: story-workflow
+
+tasks:
+  - Write `prompts/section-status-layer.md`, the one statement of the section-status vocabulary and rule. It says that it applies to the documents the target configures under `architecture_docs`; what a section is, a heading and what follows it up to the next heading of the same or a higher level; where a section states its status and the marks that state it, which are the marks the committed design already carries beneath its section headings, so none of its planned sections is re-marked; that a section carrying no mark is built, so every section written before the rule is maintained as before; that a mark covers the subsections beneath it that carry none of their own; that planned means what the harness is designed to do and not what the code does, and built means a description of the code; that a run adds, changes or deletes a planned section only where its story builds what that section describes, or its plan asks for that section to be written or changed; that the story which builds what a planned section describes marks it built and makes it describe the code as built, and, where it builds only part, gives the built part a section of its own marked built and leaves the rest planned as written; what breaks the rule, which is a planned section added, changed or deleted otherwise, a section marked built or stripped of its mark whose description the code does not carry out, and a planned section left planned although the story built what it describes; and that a line beneath a heading that seems meant as a mark but is neither is not a mark, so the section is left as it is and the line is reported wherever its reader reports. It names no stage and carries no placeholder of its own.
+  - Resolve the partial through `context_assembler.resolved_partial` under `{{section_status_layer}}`, naming its file once through a constant in `orchestration/context_assembler.py` beside `PROSE_LAYER`, at each render that resolves the prose partial for a reader of the documents, which is `build_context`, `inspection._render` and `render_planner_prompt` in `scripts/l5-plan`.
+  - Carry the placeholder in `prompts/documenter.md`, `prompts/story-implementer.md`, `prompts/refactor-implementer.md`, `prompts/story-verifier.md`, `prompts/refactor-verifier.md`, `prompts/inspector.md` and `prompts/planner.md`, and in each say only what its own reader does with a planned section, in the partial's terms and without restating its marks. The documenter keeps the rule on every turn, a correction or repair pass included, and its documentation report names each planned section it marked built or split, or says there was none. Each verifier fails a story whose run broke the rule — status failed, a retry recommended, retry_target the category the routing table gives the defect — on every verification of the run, and makes no fix, routed or its own, that would change a planned section the story neither builds nor was asked to change. The Inspector does not report a planned section for describing behaviour the code does not have. The implementers read a planned section as intent rather than as what the code does. The planner reads one the same way, and a plan whose story builds or revises what a planned section describes names that section.
+  - Make the other texts that say what a documentation defect is agree with the rule, which are `DOCUMENT_FRAMING` in `orchestration/story_inspection.py`, the Inspector's account of a drifted document in `prompts/inspector.md`, the docs-drift definition in `schemas/brief-categories.vocabulary.json`, the documentation route's `when` in each shipped workflow, which also names a breach of the rule among documentation defects, and the description of `architecture_docs` in `schemas/harness-config.schema.json`.
+  - List `.harness/docs/model-accounts.md` under `architecture_docs` in `.harness/config.yaml`, after `.harness/docs/ARCHITECTURE.md`.
+  - In `.harness/docs/model-accounts.md`, mark the section "Decisions this design records" planned, and rewrite the opening above the first section so it says what the document is — a design written before it is built, whose sections carry the marks the partial defines — and points to the partial for what those marks mean, rather than restating what each stage does and claiming a status of its own. Change nothing else in the document.
+  - In `README.md`, where it tells a reader where the architecture document is and what configures it, say that a configured document may carry sections marked planned, and point to the partial for how they are marked.
+  - Extend `tests/test_harness_layer_extraction.py`, the one home of where a shared partial reaches, so it holds the new partial's reach off rendered prompts; and write `tests/test_a_planned_section_is_kept_as_intent.py` for what the partial and each reader's prompt state.
+  - In `.harness/docs/ARCHITECTURE.md`, add a short section saying what the harness does about model accounts today and pointing to `.harness/docs/model-accounts.md` for the design, and describe the section-status partial and rule where the document describes the shared partials, the documenter and the Inspector's reading of documents, pointing to the partial for the marks themselves. Leave `.harness/docs/model-accounts.md` as the implementer left it.
+
+acceptance_criteria:
+  - "`prompts/section-status-layer.md` states each part of the vocabulary and rule the first task lists, names no stage, and carries no placeholder of its own. The marks it defines are the ones `.harness/docs/model-accounts.md` already carries beneath its section headings, so each section of that document marked planned before this story reads as planned under the partial."
+  - The prompt rendered for the documenter, the story implementer, the refactor implementer, the story verifier, the refactor verifier, the Inspector in each of its modes, and the planner each carries the partial's text, injected under the placeholder named for its file and resolved through `context_assembler.resolved_partial`. No prompt template other than the partial states where a section states its status or how a mark is written.
+  - "`prompts/documenter.md` tells the documenter, on every turn including a correction or repair pass, to leave a planned section as written unless the story builds what it describes or its plan asks for that section to change; where the story builds it, to mark it built and make it describe the code, giving a part built a section of its own; and to name in the documentation report each planned section it marked built or split, or say there was none."
+  - "`prompts/story-verifier.md` and `prompts/refactor-verifier.md` each tell the verifier that a story whose run broke the partial's rule fails the verdict, with status failed, a retry recommended and retry_target the category the routing table gives the defect, on every verification of the run; and that a fix, routed or its own, that would change a planned section the story neither builds nor was asked to change is not made in the run."
+  - "`prompts/inspector.md` and `DOCUMENT_FRAMING` each tell the Inspector that a section a document marks planned is not a finding for describing behaviour the code does not have, while a claim the document contradicts elsewhere in itself, a fact it states more than once, and a section not marked planned that the code contradicts remain findings. `DOCUMENT_FRAMING` stays a single line."
+  - Neither the docs-drift definition in `schemas/brief-categories.vocabulary.json` nor the documentation route's `when` in either shipped workflow makes a planned section a defect for describing behaviour the code does not have, and the route names a breach of the partial's rule among documentation defects while still telling a defect in the document from wrong behaviour the document describes accurately. The description of `architecture_docs` in `schemas/harness-config.schema.json` says what the Inspector is told about a planned section in agreement with `DOCUMENT_FRAMING`.
+  - "`prompts/story-implementer.md`, `prompts/refactor-implementer.md` and `prompts/planner.md` tell their readers that a planned section states intent rather than what the code does, and `prompts/planner.md` tells the planner that a plan whose story builds or revises what a planned section describes names that section."
+  - "`.harness/config.yaml` lists `.harness/docs/model-accounts.md` under `architecture_docs` beside `.harness/docs/ARCHITECTURE.md`."
+  - In `.harness/docs/model-accounts.md` every section below the title carries a mark, "Decisions this design records" now marked planned. Its opening says what the document is and points to the partial for what the marks mean, restating no stage's part of the rule and claiming no status of its own, and every other line of the document is as it was.
+  - "`.harness/docs/ARCHITECTURE.md` has a short section saying what the harness does about model accounts today and pointing to `.harness/docs/model-accounts.md` for the design, and it describes the section-status partial — which prompts it reaches and the rule it states, pointing to the partial for the marks themselves — where it describes the shared partials, the documenter and the Inspector's reading of documents."
+  - "`README.md` tells a reader that a configured document may carry sections marked planned, and points to the partial for how they are marked."
+  - A test reads the partial's text from its file, asserts that text is not empty, and fails if any prompt the second criterion names, rendered as that reader is rendered, lacks it.
+  - A test fails if the partial stops stating a part of the vocabulary or rule the first task lists, or if `prompts/documenter.md`, either verifier prompt, `prompts/inspector.md`, `DOCUMENT_FRAMING`, either implementer prompt or `prompts/planner.md` stops stating what its own reader does with a planned section. No test holds a mark's exact form to a typed copy.
+
+technical_plan:
+  implementation_steps:
+    - Write the partial, stage-neutral and carrying no placeholder of its own, with its marks taken from the design document's existing section marks.
+    - Add the constant naming the partial beside PROSE_LAYER and resolve it in build_context, inspection._render and render_planner_prompt.
+    - Add the placeholder and each reader's own sentences to the documenter, implementer, verifier, Inspector and planner templates.
+    - Amend DOCUMENT_FRAMING, keeping it one line, the Inspector's drift paragraph, the docs-drift definition, each workflow's documentation route and the architecture_docs schema description.
+    - List the design document in the configuration, mark its Decisions section planned, rewrite its opening, and add the README pointer.
+    - Extend the partial-reach module and write the statement module.
+    - Write the architecture document's model-accounts section and its account of the partial and rule.
+  likely_file_changes:
+    - file: prompts/section-status-layer.md
+      stage: implementer
+      reason: The new shared partial, the one statement of the section-status vocabulary and rule.
+    - file: orchestration/context_assembler.py
+      stage: implementer
+      reason: The constant naming the partial, and its resolution in build_context.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: The Inspector's render resolves the partial.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The planner's render resolves the partial.
+    - file: prompts/documenter.md
+      stage: implementer
+      reason: Carries the placeholder and says how the documenter keeps the rule and reports what it marked built.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: Carries the placeholder and says a breach of the rule fails the verdict on every verification.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same as the story verifier, for the refactor workflow.
+    - file: prompts/inspector.md
+      stage: implementer
+      reason: Carries the placeholder, and its account of a drifted document excepts a planned section.
+    - file: prompts/story-implementer.md
+      stage: implementer
+      reason: Carries the placeholder where it hands over the architecture documents.
+    - file: prompts/refactor-implementer.md
+      stage: implementer
+      reason: The same as the story implementer, for the refactor workflow.
+    - file: prompts/planner.md
+      stage: implementer
+      reason: Carries the placeholder and asks a plan to name a planned section its story builds or revises.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: DOCUMENT_FRAMING excepts a planned section and stays one line.
+    - file: schemas/brief-categories.vocabulary.json
+      stage: implementer
+      reason: The docs-drift definition excepts a planned section.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The architecture_docs description agrees with the framing about planned sections.
+    - file: workflows/story-workflow.json
+      stage: implementer
+      reason: The documentation route's when excepts a planned section and names a breach of the rule.
+    - file: workflows/refactor-workflow.json
+      stage: implementer
+      reason: The same documentation route, in the refactor workflow.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: Lists the design document under architecture_docs.
+    - file: .harness/docs/model-accounts.md
+      stage: implementer
+      reason: Marks the Decisions section planned and rewrites the opening to point to the partial.
+    - file: README.md
+      stage: implementer
+      reason: Tells a reader a configured document may carry planned sections and where the marks are defined.
+    - file: tests/test_harness_layer_extraction.py
+      stage: tester
+      reason: Holds the new partial's reach off rendered prompts, beside the other partials' reach.
+    - file: tests/test_a_planned_section_is_kept_as_intent.py
+      stage: tester
+      reason: Holds what the partial and each reader's prompt state about a planned section.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The model-accounts section, and the account of the partial and the rule.
+
+scope:
+  modify:
+    - prompts/section-status-layer.md
+    - prompts/documenter.md
+    - prompts/story-implementer.md
+    - prompts/refactor-implementer.md
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - prompts/inspector.md
+    - prompts/planner.md
+    - orchestration/context_assembler.py
+    - orchestration/inspection.py
+    - orchestration/story_inspection.py
+    - scripts/l5-plan
+    - schemas/brief-categories.vocabulary.json
+    - schemas/harness-config.schema.json
+    - workflows/story-workflow.json
+    - workflows/refactor-workflow.json
+    - .harness/config.yaml
+    - .harness/docs/model-accounts.md
+    - .harness/docs/ARCHITECTURE.md
+    - README.md
+    - tests/
+  do_not_modify:
+    - prompts/assist.md (the assist session neither maintains nor judges the configured documents; what it files is classified by the brief kinds list, whose docs-drift definition this story amends, and the developer is present to decide every filing)
+    - scripts/l5-assist (it renders the assist prompt, which carries no section-status placeholder, for the reason given for prompts/assist.md)
+    - orchestration/harness_config.py (the documenter's confinement is resolved here from architecture_docs, and this story keeps that confinement the configured documents exactly as it resolves today)
+    - orchestration/story_coordinator.py (its readings of the configured documents, the claim-support scan and the files a correction pass grants the documenter, are right for a design document as for any other, and nothing in it says what a planned section is)
+    - templates/config.yaml (what l5-init installs in a new target names one architecture document, which that target's first documenter writes; a target lists a design document itself when it writes one, and nothing in the template becomes untrue)
+
+verification_requirements:
+  - Run `tests/test_harness_layer_extraction.py`, `tests/test_a_planned_section_is_kept_as_intent.py`, `tests/test_a_completed_story_is_inspected.py`, `tests/test_documenter_before_verification.py` and `tests/test_a_question_to_the_developer_is_about_consequences.py`, and take the whole-suite verdict from the coordinator's suite run.
+  - Confirm from the diff against the commit the story branch was cut from that `.harness/docs/model-accounts.md` changed only in its opening and by the mark on "Decisions this design records", and that the documenter's changed-files record names no edit to it.
+  - Confirm from the tree that no prompt template other than the partial states where a section states its status or how a mark is written, and that the partial names no stage.
+  - Confirm that the documenter's `may_only_change` declaration in each shipped workflow is unchanged.
+  - Confirm that the new text in `.harness/docs/ARCHITECTURE.md` points to the partial for the marks rather than restating them.
+
+constraints:
+  - A section carrying no mark is built and is maintained exactly as every section is today; nothing changes how the documenter maintains one.
+  - The documenter's confinement stays the configured architecture documents, so its `may_only_change` declaration in each shipped workflow, and the token resolution in `orchestration/harness_config.py`, are unchanged.
+  - The partial's placeholder is its file name with hyphens as underscores, the convention the suite recognises a partial by; code names the file once, through a constant in `orchestration/context_assembler.py` as `PROSE_LAYER` is named, and never by its spelling in a launcher. An absent partial renders as every partial does, as None.
+  - No stage of this run changes `.harness/docs/model-accounts.md` beyond the opening and the mark on "Decisions this design records" the tasks ask for. This run's stages run under the prompts installed before this story, and a resume started in the run's worktree after the implementer's turn reads the edited configuration and hands the design document to a documenter and an inspection that would read its planned sections as drift; a finding asking to change one is declined on this constraint.
+  - "`DOCUMENT_FRAMING` stays a single line, and the documentation route keeps telling a defect in the document from wrong behaviour the document describes accurately."
+  - No test holds a mark's exact form to a typed copy; a check that needs it reads it from the partial or supplies its own in a fixture.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-25 12:01:08
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 567
+brief_label: #567
