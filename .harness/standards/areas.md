@@ -53,9 +53,16 @@ file it happens to touch.
 - **outbox** — the durable queue: entries, identity and dedupe, receipts, and
   the sweeps that drain it.
 - **configured-commands** — the commands a target configures and how each is
-  run: the sync, query and item commands, the scripts that implement them and
-  what reaches the board; the test command; a command's bound, its kill, its
-  exit codes, and what its output is read as.
+  run: the test command, the census and test-selection commands; a command's
+  bound, its kill, its exit codes, and what its output is read as.
+- **trackers** — talking to an issue tracker: the built-in tracker adapters and
+  the interface they share, the `tracker:` configuration, the configured
+  command a target uses instead for a tracker no adapter covers, what reaches
+  the board, and the pass lookup CI asks.
+- **platform-support** — which operating systems the harness runs on, and the
+  small modules that hide the differences between them: locks, terminal input,
+  stopping a process tree, launching the harness's own scripts, links and text
+  encoding.
 - **remote-execution** — running the harness's commands on a server machine:
   starting and stopping it, reaching it, the `l5r-*` commands that launch a
   local command there in a tmux session, and attaching to, copying from and
