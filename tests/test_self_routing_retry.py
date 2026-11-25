@@ -456,14 +456,18 @@ class Runner:
     def _declaration(self, stage: str) -> dict:
         return next(s for s in self.stages if s["name"] == stage)
 
+    def _records_changes(self, stage: str, artifact: str) -> bool:
+        """Whether `artifact` is the changed-files record `stage` declares."""
+        return artifact == self._declaration(stage).get("changed_files")
+
     def _fresh(self, artifact: str, stage: str, call: int, verdict: dict) -> None:
         path = self.run_dir / artifact
-        if artifact == "verification-result.json":
+        if artifact == conftest.VERIFICATION_RESULT:
             write_json(path, verdict)
-        elif artifact.endswith("changed-files.json"):
+        elif self._records_changes(stage, artifact):
             write_json(path, {"modified": ["src/app.py"], "created": [],
                               "deleted": []})
-        elif artifact == "test-results.json":
+        elif artifact == conftest.TEST_RESULTS:
             write_json(path, {"status": "passed", "tests_written": 1,
                               "tests_run": 1, "tests_passed": 1,
                               "tests_failed": 0, "failures": []})
@@ -506,13 +510,13 @@ class Runner:
                 self._declaration(stage)):
             if artifact in skipped:
                 continue
-            if record is not None and artifact.endswith("changed-files.json"):
+            if record is not None and self._records_changes(stage, artifact):
                 write_json(self.run_dir / artifact, record)
                 continue
             self._fresh(artifact, stage, call, verdict)
 
         if stage == VERIFIER_NAME and verdict.get("retry_recommended"):
-            write_json(self.run_dir / "retry-guidance.json", GUIDANCE)
+            write_json(self.run_dir / conftest.RETRY_GUIDANCE, GUIDANCE)
 
         hook = _nth(self.hooks.get(stage, []), call - 1, None)
         if hook:
@@ -1211,10 +1215,6 @@ def test_a_resumed_run_starts_the_resumed_stage_with_a_count_of_zero(
 
 def test_the_schema_exists_is_listed_in_the_manifest_and_is_supported():
     assert SCHEMA_PATH.is_file()
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    assert SCHEMA_STEM in manifest["schemas"]
-    assert SCHEMA_STEM in schema_validator.shipped_schemas(REPO_ROOT)
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     assert schema_validator.unsupported_keywords(schema) == []
 

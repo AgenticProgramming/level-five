@@ -980,26 +980,20 @@ def test_the_same_change_under_the_declaring_workflow_is_refused(
 
 
 # --------------------------------------------------------------------------
-# The record as evidence: the schema, the inventory, and who reads it
+# The record as evidence: the schema, and who reads it
 # --------------------------------------------------------------------------
 
 
-def test_the_schema_exists_and_is_named_in_the_inventory():
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    assert SCHEMA_PATH.is_file()
-    assert SCHEMA_STEM in manifest["schemas"]
-    assert schema_validator.load_schema(SCHEMA_STEM)["title"] == SCHEMA_STEM
-
-
 def test_this_repository_configures_a_census_and_is_not_refused_for_it():
-    """The key is declared, this repository carries it, and carrying it is no
-    offence. The control is a copy of the same configuration with the key
-    mistyped, which the same check reports — so "no problem" here is a
-    statement about the declaration rather than about a check that stopped
-    looking."""
-    config = conftest.repository_config()
-    assert config["census_command"]
+    """The key is declared, and a configuration carrying it is no offence.
+    The configuration is this repository's own with a census command of this
+    test's choosing, so what it says does not rest on which command this
+    repository configures. The control is a copy of the same configuration
+    with the key mistyped, which the same check reports — so "no problem"
+    here is a statement about the declaration rather than about a check that
+    stopped looking."""
+    config = {**conftest.repository_config(),
+              "census_command": "count-the-tests --quietly"}
     assert "census_command" in harness_config.declared_config_keys()
     assert harness_config.undeclared_config_problems(config) == []
 
@@ -1007,14 +1001,6 @@ def test_this_repository_configures_a_census_and_is_not_refused_for_it():
                 if key != "census_command"}
     mistyped["cencus_command"] = config["census_command"]
     assert harness_config.undeclared_config_problems(mistyped)
-
-
-def test_this_repositorys_configured_census_is_the_census_it_ships():
-    """The command names the script this module has been running all along,
-    so the demonstrations above are demonstrations about what a run would
-    take."""
-    configured = shlex.split(conftest.repository_config()["census_command"])
-    assert any(Path(word).name == SHIPPED_CENSUS.name for word in configured)
 
 
 def test_the_written_record_validates_against_that_schema(censused, harness_root):

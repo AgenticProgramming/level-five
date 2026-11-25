@@ -77,13 +77,13 @@ import pytest
 import item_update
 
 from test_filed_query import (
-    A_COLUMN_A_HUMAN_MOVED_IT_TO,
     BOTH_SYNC_COPIES,
     EMPTY_VARIABLE,
     FAIL_VARIABLE,
     GRAPHQL_CALL,
     INSTALLED_SCRIPT,
     INTERPRETER,
+    IN_PROGRESS_OPTION_CONSTANT,
     ISSUE_CREATE_CALL,
     ISSUE_LIST_CALL,
     ISSUE_VIEW_CALL,
@@ -96,17 +96,21 @@ from test_filed_query import (
     REFUSAL_SEPARATOR,
     RETRY_HELPER,
     SYNC_VARIABLE_PREFIX,
+    TEMPLATE_CONSTANTS,
     TEMPLATE_SCRIPT,
+    THIS_TARGETS_STATUS_FIELD,
     TRANSIENT_EXIT,
     a_filed_brief,
     asked,
     attempts,
+    board_field_value,
     board_items,
     branch_source,
     file_through_the_reference_sync,
     fixture_file,
     named_outside,
     needs_jq,
+    status_options,
     stub_tracker,
     sync_constants,
     sync_to_the_board,
@@ -294,7 +298,7 @@ def test_an_entry_whose_item_read_was_refused_once_still_lands_in_its_column(
         script, tmp_path, refused(GRAPHQL_CALL, times=1))
 
     assert result.returncode == 0, result.stderr
-    assert board_items(ledger)[0]["status"] == \
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         the_column_a_filing_lands_in(script)
     assert attempts(ledger, GRAPHQL_CALL) == [GRAPHQL_CALL] * 2
 
@@ -321,12 +325,20 @@ def test_an_item_whose_url_read_was_refused_once_is_still_moved(tmp_path):
 
     The board is asserted to carry the column, not merely the command to have
     exited zero — an item that was not moved must not be read as one that was.
+    The column is one this test points the move at, through the variable the
+    template reads its in-progress option from, and one the board offers that
+    is not the template's own default, so the item lands where the test said
+    rather than where the template happens to fall back to.
     """
+    variable, default = TEMPLATE_CONSTANTS[IN_PROGRESS_OPTION_CONSTANT]
+    pointed_at = next(one["name"] for one in status_options()
+                      if one["name"] != default)
     result, ledger = a_move_whose_url_read_is_refused(
-        TEMPLATE_SCRIPT, tmp_path, refused(ISSUE_VIEW_CALL, times=1))
+        TEMPLATE_SCRIPT, tmp_path,
+        {**refused(ISSUE_VIEW_CALL, times=1), variable: pointed_at})
 
     assert result.returncode == 0, result.stderr
-    assert board_items(ledger)[0]["status"] == A_COLUMN_A_HUMAN_MOVED_IT_TO
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == pointed_at
     assert attempts(ledger, ISSUE_VIEW_CALL) == [ISSUE_VIEW_CALL] * 2
 
 

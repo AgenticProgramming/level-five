@@ -824,8 +824,9 @@ def test_the_scan_reports_a_source_that_does_read_one(planted):
 def test_the_inspections_cost_is_one_entry_in_that_runs_cost_json(
         target, harness, monkeypatch):
     """Beside the stage invocations, at the entry index the run records for the
-    entry now running, and at attempt zero because it is not an attempt at a
-    stage."""
+    entry now running, and at the attempt the inspection declares for its cost,
+    which is none of the attempts the stage invocations record because it is
+    not an attempt at a stage."""
     stage_cost = 0.05
     code, _inspector, runner = narrow_run(
         target, harness, monkeypatch, findings=[finding()],
@@ -837,13 +838,30 @@ def test_the_inspections_cost_is_one_entry_in_that_runs_cost_json(
     assert len(appended) == 1, record
     entry = appended[0]
     assert entry["cost_usd"] == FIRST_COST
-    assert entry["attempt"] == story_inspection.COST_ATTEMPT == 0
+    assert entry["attempt"] == story_inspection.COST_ATTEMPT
+    # An attempt at nothing: no stage invocation in the same record carries it.
+    assert stage_attempts(record), record
+    assert story_inspection.COST_ATTEMPT not in stage_attempts(record), record
+    # The control: a stage invocation recorded at that attempt is reported by
+    # the same reading.
+    stage_invocation = next(one for one in record["invocations"]
+                            if one["stage"] != story_inspection.COST_STAGE)
+    planted = {**record, "invocations": record["invocations"] + [
+        {**stage_invocation, "attempt": story_inspection.COST_ATTEMPT}]}
+    assert story_inspection.COST_ATTEMPT in stage_attempts(planted)
     assert entry["entry"] == state_of(target)["resume_count"]
     # Beside the stage invocations rather than instead of them, and the total
     # accounts for both.
     assert len(record["invocations"]) == len(runner.calls) + 1
     assert record["total_usd"] == pytest.approx(
         stage_cost * len(runner.calls) + FIRST_COST)
+
+
+def stage_attempts(record: dict) -> list:
+    """The attempts a cost record's stage invocations carry, leaving out the
+    entries an inspection appended."""
+    return [one["attempt"] for one in record["invocations"]
+            if one["stage"] != story_inspection.COST_STAGE]
 
 
 def runner_stages() -> list[str]:

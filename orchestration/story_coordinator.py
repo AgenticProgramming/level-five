@@ -15502,7 +15502,10 @@ def announce_item_status(
     was — so a caller reports what happened without asking a second question
     about whether anything did. Two things make it `None`, and both are
     ordinary rather than failures: a story artifact carrying no brief key,
-    which is every story planned from typed request text, and a target
+    which is a story planned from typed request text whose own brief has not
+    reached the tracker — on a target configuring no sync command, where its
+    plan carries no own_brief block, or until l5-run records the key once the
+    run completes — and a target
     configuring no item-update command, which is every target that tracks its
     work somewhere the harness has not been told about. Neither is announced,
     because a run that invoked nothing has nothing to say.
@@ -15608,11 +15611,13 @@ def _findings_account_section(account) -> str:
     verdict asked for and that could not be read says so in its clause. A
     routed finding the run left to be filed — declined by a verification, or
     abandoned by a spent pass allowance — that the filing could not file,
-    because its text could not be read, is named in a sentence of its own,
-    rendered only where it names something, with the ground recorded for
-    leaving it, and never among the findings sent to the backlog; the sentence
+    because its findings record could not be read or the reading left its
+    entry out, is named in a sentence of its own, rendered only where it names
+    something, with the ground recorded for leaving it, and never among the
+    findings sent to the backlog; the sentence is true of both causes, and
     does not say a verification left it, since an abandoned one was asked to
-    be fixed. Which record could not be read is the filing's to say.
+    be fixed. Which record could not be read, or what an entry left out of
+    one failed, is the filing's to say.
     Where the run leaves a finding the judgement log gets a record for, the
     section says what the verification made of each is appended to that log
     as the run completes, and that events.log says where it could not be;
@@ -15699,19 +15704,21 @@ def _findings_account_section(account) -> str:
                 + _named_findings(account.unclassified) + "."
             )
         # Rendered only where it names something, so a run whose records all
-        # read renders the section it rendered before. Such a finding was left
-        # to be filed — declined by a verification, or abandoned by a spent
-        # pass allowance, which its ground says — and the filing could not file
-        # it because its text could not be read: it is not among the findings
-        # sent to the backlog. Worded so it says neither way of being left of
-        # every finding it names, since each finding's ground says which it
-        # was. Which record could not be read is the filing's to say, and this
-        # sentence does not say it.
+        # read and leave nothing out renders the section it rendered before.
+        # Such a finding was left to be filed — declined by a verification, or
+        # abandoned by a spent pass allowance, which its ground says — and the
+        # filing could not file it because its text was not at hand: its
+        # findings record could not be read, or the reading left its entry
+        # out. It is not among the findings sent to the backlog. Worded so it
+        # is true of both causes and says neither way of being left of every
+        # finding it names, since each finding's ground says which it was.
+        # Which record could not be read, or what its entry failed, is the
+        # filing's to say, and this sentence does not say it.
         if getattr(account, "unfiled", ()):
             body.append(
-                "Not filed and not sent to the backlog, because their text "
-                "could not be read, each with the ground recorded for leaving "
-                "it: "
+                "Not filed and not sent to the backlog, because their findings "
+                "record could not be read or left their entry out, each with "
+                "the ground recorded for leaving it: "
                 + _named_findings(account.unfiled) + "."
             )
         if body:
@@ -18608,7 +18615,11 @@ def run_story(
         #
         # Nothing below branches on any of this. The inspection returns nothing,
         # raises on no path, and what it wrote is read only to be rendered: the
-        # verifier decides and the inspection supplies. Its text is read with
+        # verifier decides and the inspection supplies. It is read through the
+        # one reading of the record, so a finding that reading leaves out is
+        # not handed to the stage — the record goes without it, as the run
+        # accounts for and files it — and where nothing was left out, or the
+        # record cannot be read at all, its text is handed as it stands, with
         # bytes that are not UTF-8 replaced rather than raised on, so a record
         # damaged that way reaches the stage as text, as a record damaged any
         # other way already does, and cannot stop the run; what it costs at the
@@ -18645,9 +18656,17 @@ def run_story(
                     # it was before the key existed.
                     effort=declaration.get("effort"),
                 )
-            if record.is_file():
-                inspection_findings = record.read_text(
-                    encoding="utf-8", errors="replace")
+            # Handed through the one reading every reader of the record
+            # shares, judged against the brief schema filled from this
+            # target's list of kinds: without the entries it leaves out, so
+            # what the stage reviews is what the run accounts for and files,
+            # and as the text stands where it leaves none out or the record
+            # cannot be read. Raises nothing.
+            inspection_findings = story_inspection.findings_handed_over(
+                run_dir, declared_inspection, attempt,
+                shape=story_inspection.brief_shape(
+                    target_root, config or {}, harness_root),
+            )
 
         # The stage's start line, and the start of its clock. Bare where the
         # history holds too few observations of this stage's kind of pass, and
@@ -19681,7 +19700,10 @@ def run_story(
         inspected_by = inspection_declaration(stages).get("result")
         not_put_back = check_story_code_repairs(
             run_dir, target_root, stages, state, attempt, name, inspected_by,
-            story_inspection.findings_slugs(run_dir, inspected_by, attempt)
+            story_inspection.findings_slugs(
+                run_dir, inspected_by, attempt,
+                shape=story_inspection.brief_shape(
+                    target_root, config or {}, harness_root))
             if inspected_by else (),
         ) if skip_to is None else ()
         if not_put_back:
@@ -19913,9 +19935,14 @@ def run_story(
             # repair is answered by them. A pure read, so it sits above the
             # send-back below, which must be decided before anything about
             # this verdict is recorded.
+            # Judged against the brief schema filled from this target's own
+            # list of kinds, so the slugs are those of the findings the
+            # reading kept, which is what the accounting routes.
             routed_named: tuple = (
                 story_inspection.findings_slugs(
-                    run_dir, declared_inspection, attempt
+                    run_dir, declared_inspection, attempt,
+                    shape=story_inspection.brief_shape(
+                        target_root, config or {}, harness_root),
                 ) if declared_inspection else ()
             )
             # The repairs a correction pass postponed to this verification,
@@ -20254,7 +20281,9 @@ def run_story(
                             carried_repairs,
                         ),
                         routed_before=story_inspection.slugs_routed_before(
-                            run_dir, declared_inspection
+                            run_dir, declared_inspection,
+                            shape=story_inspection.brief_shape(
+                                target_root, config or {}, harness_root),
                         ),
                     ),
                 }

@@ -1573,8 +1573,10 @@ def test_the_comparison_tells_a_prompt_whose_sentence_drifted_apart():
 # The schemas this harness ships
 # ==========================================================================
 
-#: The judgements a classification carries in a brief's own vocabulary.
-VOCABULARY = ("category", "severity", "confidence", "effort")
+#: The judgements a classification carries in a brief's own vocabulary: those
+#: the coordinator holds a classification to before filing it, read off the
+#: coordinator rather than listed here.
+VOCABULARY = story_inspection._CLASSIFIED_BY_VOCABULARY
 
 
 def finding_items() -> dict:
@@ -1587,6 +1589,7 @@ def finding_items() -> dict:
 def vocabulary_differences(classification: dict, brief: dict) -> list[str]:
     """Each judgement whose declared values the classification and the brief
     schema do not agree on."""
+    assert VOCABULARY, "the coordinator holds a classification to no judgement"
     return [name for name in VOCABULARY
             if classification["properties"][name].get("enum")
             != brief["properties"][name].get("enum")
@@ -1598,15 +1601,16 @@ def vocabulary_differences(classification: dict, brief: dict) -> list[str]:
 def test_a_finding_may_carry_a_classification_in_a_briefs_vocabulary(field):
     """Optional on the finding, which requires what it required, and no
     property of it required either: an incomplete one costs the brief, never
-    the verdict. Its slug and title are words, and its category, severity,
-    confidence and effort are declared exactly as a brief declares them."""
+    the verdict. Its slug and title, which are filed as the brief's, are
+    typed as a brief types them, and each judgement the coordinator holds to a
+    brief's vocabulary is declared exactly as a brief declares it."""
     item = finding_items()[field]
     classification = item["properties"][CLASSIFICATION]
     assert CLASSIFICATION not in item.get("required", [])
-    assert classification["type"] == "object"
     assert not classification.get("required")
     for name in ("slug", "title"):
-        assert classification["properties"][name]["type"] == "string", name
+        assert classification["properties"][name]["type"] == \
+            BRIEF_SCHEMA["properties"][name]["type"], name
     assert vocabulary_differences(classification, BRIEF_SCHEMA) == []
 
 

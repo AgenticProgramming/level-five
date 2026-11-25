@@ -119,7 +119,6 @@ from test_execution_history import default_kind, kind_spellings
 from test_repair_pass import (
     CORRECTION_ROUTED,
     GRANT_EVENT,
-    REQUIRED_OF_A_FINDING,
     ROUTED,
     paths_named_in,
 )
@@ -459,17 +458,25 @@ BRIEF_CONFIDENCE = schema_validator.load_schema(
 
 
 def test_a_repairable_finding_may_carry_a_decision_whose_source_is_not_required():
-    """Optional on the finding, which still requires what it required; every
-    field the decision records is declared, and every one but the source is
-    required — a sourceless decision is the coordinator's to refuse, not the
-    validator's."""
+    """Optional on the finding, and every field the decision records is
+    declared. That the source is not required — a sourceless decision is the
+    coordinator's to refuse, not the validator's — is what the sourceless
+    verdicts below show by validating."""
     assert DECISION in REPAIRABLE_ITEM["properties"]
-    assert set(REPAIRABLE_ITEM["required"]) == REQUIRED_OF_A_FINDING
-    assert DECISION_SHAPE["type"] == "object"
-    assert set(DECISION_SHAPE["required"]) == set(CHOSEN) - {SOURCE}
-    assert SOURCE in DECISION_SHAPE["properties"]
-    for field in set(CHOSEN) - {CONFIDENCE, BLAST_RADIUS}:
-        assert DECISION_SHAPE["properties"][field]["type"] == "string", field
+    required = REPAIRABLE_ITEM["required"]
+    assert DECISION not in required, required
+    # The control for that absence: the same verdict, whose findings carry no
+    # decision, is refused naming the field by a schema whose finding requires
+    # one, and accepted by the shipped schema.
+    demanding = json.loads(json.dumps(VERDICT_SCHEMA))
+    demanding["properties"][REPAIRABLE]["items"]["required"] = [
+        *required, DECISION]
+    undecided = the_verdict(None)
+    assert schema_validator.validate(undecided, VERDICT_SCHEMA) == []
+    refused = schema_validator.validate(undecided, demanding)
+    assert any(DECISION in problem for problem in refused), refused
+    for field in CHOSEN:
+        assert field in DECISION_SHAPE["properties"], field
     for field in (CONFIDENCE, BLAST_RADIUS):
         assert DECISION_SHAPE["properties"][field]["enum"] == BRIEF_CONFIDENCE
 
@@ -481,11 +488,20 @@ def test_a_verdict_carrying_a_decision_validates_with_or_without_its_source(
     assert schema_validator.validate(the_verdict(decision), VERDICT_SCHEMA) == []
 
 
-@pytest.mark.parametrize("field", sorted(set(CHOSEN) - {SOURCE}))
+def required_of_a_decision() -> list[str]:
+    """The fields the loaded schema requires of a decision; a declaration
+    read as requiring none fails collection rather than leaving nothing to
+    parametrize over."""
+    required = DECISION_SHAPE["required"]
+    assert required, "the decision declares no field required"
+    return sorted(required)
+
+
+@pytest.mark.parametrize("field", required_of_a_decision())
 def test_a_decision_missing_any_other_field_is_refused_as_malformed(field):
-    """The rest of the decision is the schema's to hold, and the refusal names
-    the missing field. The control is the whole decision, accepted by the same
-    call."""
+    """Each field the schema requires of a decision is the schema's to hold,
+    and the refusal names the missing field. The control is the whole
+    decision, accepted by the same call."""
     short = {key: value for key, value in CHOSEN.items() if key != field}
     errors = schema_validator.validate(the_verdict(short), VERDICT_SCHEMA)
     assert errors
@@ -508,19 +524,20 @@ def test_a_malformed_decision_is_refused_by_the_schema(decision):
 
 def test_a_verdict_may_reject_decisions_whether_it_passes_or_fails():
     """Optional at the top level, each entry naming a slug and a reason, and
-    accepted on a failing verdict as on a passing one. Each entry missing
-    either field is refused, beside the whole entry accepted."""
+    accepted on a failing verdict as on a passing one. An entry missing any
+    field the schema requires of it is refused, beside the whole entry
+    accepted."""
     assert REJECTED in VERDICT_SCHEMA["properties"]
     assert REJECTED not in VERDICT_SCHEMA.get("required", [])
     item = VERDICT_SCHEMA["properties"][REJECTED]["items"]
-    assert set(item["required"]) == {"slug", "reason"}
+    required = item["required"]
+    assert required, "a rejection entry declares no field required"
     for base in (PASS, inspected.failing_into(CATEGORY)):
         assert schema_validator.validate(rejecting(SLUG, base),
                                          VERDICT_SCHEMA) == []
-    for missing in ("slug", "reason"):
-        entry = {key: value for key, value in
-                 {"slug": SLUG, "reason": REJECTION_REASON}.items()
-                 if key != missing}
+    (whole,) = rejecting(SLUG)[REJECTED]
+    for missing in required:
+        entry = {key: value for key, value in whole.items() if key != missing}
         errors = schema_validator.validate({**PASS, REJECTED: [entry]},
                                            VERDICT_SCHEMA)
         assert errors, missing
@@ -774,10 +791,12 @@ def test_the_decision_reaches_the_decision_log_as_one_record(decided_run):
     assert event["sequence"] > routed["sequence"]
 
     (record,) = decision_records(run)
-    assert record == {"story_id": STORY_ID, "timestamp": event["timestamp"],
-                      "stage": JUDGING, "finding": DECIDED["location"],
-                      **CHOSEN}
     assert record == projected(event)
+    assert record["story_id"] == STORY_ID
+    assert record["stage"] == JUDGING
+    assert record["finding"] == DECIDED["location"]
+    for field, value in CHOSEN.items():
+        assert record[field] == value, field
     assert REJECTION not in record
 
     path = decision_log_path(run)
@@ -972,14 +991,15 @@ def test_a_rejection_is_a_record_of_its_own_and_leaves_the_finding_for_the_backl
 
     decision, rejection = decision_records(run)
     assert decision == projected(recorded)
-    assert decision == {"story_id": STORY_ID, "timestamp": recorded["timestamp"],
-                        "stage": JUDGING, "finding": DECIDED["location"],
-                        **CHOSEN}
-    assert rejection == {"story_id": STORY_ID,
-                         "timestamp": rejected["timestamp"], "stage": JUDGING,
-                         "finding": DECIDED["location"],
-                         "question": CHOSEN["question"],
-                         REJECTION: REJECTION_REASON}
+    assert rejection == projected(rejected)
+    for record in (decision, rejection):
+        assert record["story_id"] == STORY_ID
+        assert record["stage"] == JUDGING
+        assert record["finding"] == DECIDED["location"]
+    for field, value in CHOSEN.items():
+        assert decision[field] == value, field
+    assert rejection["question"] == CHOSEN["question"]
+    assert rejection[REJECTION] == REJECTION_REASON
 
     accounted = inspected.accounting(run)
     assert accounted["acted_on_slugs"] == [OTHER_SLUG]
@@ -1152,11 +1172,11 @@ def test_a_decision_on_the_verifiers_own_finding_is_rejected_by_its_own_slug(
     decision, rejection = decision_records(run)
     assert decision == projected(recorded)
     assert REJECTION not in decision
-    assert rejection == {"story_id": STORY_ID,
-                         "timestamp": rejected["timestamp"], "stage": JUDGING,
-                         "finding": OWN_DECIDED_NAMED["location"],
-                         "question": CHOSEN["question"],
-                         REJECTION: REJECTION_REASON}
+    assert rejection == projected(rejected)
+    assert rejection["stage"] == JUDGING
+    assert rejection["finding"] == OWN_DECIDED_NAMED["location"]
+    assert rejection["question"] == CHOSEN["question"]
+    assert rejection[REJECTION] == REJECTION_REASON
 
     accounted = inspected.accounting(run)
     assert accounted["acted_on_slugs"] == [SLUG]
@@ -1369,12 +1389,12 @@ def test_each_new_kind_is_declared_and_spelled_in_exactly_one_function():
 
 
 def test_the_decision_kinds_reach_the_decision_log_alone_and_a_refusal_none():
-    """The decision log's enum names the recorded and rejected kinds, no other
-    log names either, and the refused kind is named by no log at all — so a
-    refused decision is in the run's events and nowhere in the history."""
+    """No log but the decision log names the recorded or the rejected kind,
+    and the refused kind is named by no log at all — so a refused decision is
+    in the run's events and nowhere in the history. That both kinds do reach
+    the decision log is what the driven runs above read back from it."""
     routing = {log: set(shape["properties"][EVENT]["enum"])
                for log, shape in DECLARATIONS.items()}
-    assert routing[DECISION_LOG] == {DECISION_RECORDED, DECISION_REJECTED}
     for log, routed in routing.items():
         assert DECISION_REFUSED not in routed, log
         if log != DECISION_LOG:
@@ -1390,8 +1410,7 @@ def test_every_field_a_decision_record_carries_is_one_append_event_accepts():
     declared = set(HISTORY_SCHEMA["items"]["properties"])
     carried = set(DECLARATIONS[DECISION_LOG]["properties"]) - {EVENT}
     derived = {"story_id", "timestamp"}
-    assert derived <= carried
-    assert "timestamp" in declared
+    assert carried - derived, carried
     for field in carried - derived:
         assert field in accepted, field
         assert field in declared, field

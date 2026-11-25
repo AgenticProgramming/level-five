@@ -14,8 +14,8 @@ Written from the story's acceptance criteria rather than from the
 implementation, at four altitudes:
 
   * **the declaration.** `schemas/story.schema.json` is read here as the
-    subject it is — an artifact this harness ships — and asked whether it
-    declares the field, optionally, and says what its absence means.
+    subject it is — an artifact this harness ships — and asked whether it says
+    what an absent workflow means.
   * **the functions.** `harness_config.workflow_names`,
     `harness_config.load_workflow` and `plan_validation.workflow_problems` are
     pure over inputs a test can construct, so they are driven directly.
@@ -71,6 +71,7 @@ from test_plan_commit import (Planning, STUB, as_the_session_left_it,
                               bare_remote, give_back_a_kept_session,
                               kept_worktree, remote_refs, writes)
 
+import context_assembler
 import harness_config
 import plan_validation
 import story_coordinator
@@ -465,7 +466,7 @@ def branches(target: Path) -> set[str]:
 
 
 # ==========================================================================
-# 1. The declaration: the story schema carries an optional workflow field
+# 1. The declaration: the story schema says what an absent workflow means
 # ==========================================================================
 
 
@@ -475,19 +476,6 @@ def story_schema() -> dict:
 
 def story_object() -> dict:
     return story_schema()["properties"]["story"]
-
-
-def test_the_schema_declares_workflow_on_the_story_object_as_a_string():
-    declared = story_object()["properties"]["workflow"]
-    assert declared["type"] == "string"
-
-
-def test_the_schema_leaves_workflow_out_of_the_story_objects_required_list():
-    """Its control is in the same assertion: the fields that *are* required are
-    read from the same list, so an empty or missing list cannot pass this."""
-    required = story_object()["required"]
-    assert "workflow" not in required
-    assert {"id", "title", "description"} <= set(required)
 
 
 def test_the_schemas_description_says_what_an_absent_workflow_means():
@@ -1051,7 +1039,7 @@ tests_dir: tests/
 #: prose partial it resolves. Both are this repository's own artifacts — the
 #: planner template is a subject of the assertions below rather than an input
 #: to them — so they are copied rather than rebuilt.
-PLANNER_PROMPTS = ("planner.md", "prose-layer.md")
+PLANNER_PROMPTS = ("planner.md", context_assembler.PROSE_LAYER)
 
 
 @pytest.fixture

@@ -1138,7 +1138,8 @@ def committed_entries() -> list[str]:
     """Every do_not_modify entry of every story artifact committed under
     .harness/stories/, parsed as the coordinator parses a story."""
     entries: list[str] = []
-    for path in sorted((REPO_ROOT / ".harness" / "stories").glob("*.yaml")):
+    stories_dir = REPO_ROOT / conftest.repository_config()["stories_dir"]
+    for path in sorted(stories_dir.glob("*.yaml")):
         parsed = story_parser.parse(path.read_text(encoding="utf-8"), STORY_SCHEMA)
         for entry in (parsed.get("scope") or {}).get("do_not_modify") or ():
             if isinstance(entry, str):

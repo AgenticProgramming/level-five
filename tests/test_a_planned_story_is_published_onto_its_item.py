@@ -78,6 +78,7 @@ import item_update
 import machine_load
 import plan_mandate
 import story_coordinator
+import story_ids
 
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     INTERPRETER,
@@ -87,7 +88,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     SYNC_JOB,
     TEMPLATES,
     asked,
-    A_COLUMN_A_HUMAN_MOVED_IT_TO,
+    IN_PROGRESS_OPTION_CONSTANT,
     PROJECT_CONSTANT,
     STATUS_FIELD_CONSTANT,
     TEMPLATE_CONSTANTS,
@@ -97,6 +98,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     bodies,
     branch_source,
     differences_that_are_not_constant_values,
+    gh_column_key,
     in_a_case_the_board_does_not_use,
     sync_constants,
     file_through_the_reference_sync,
@@ -109,6 +111,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     sources_importing,
     sources_reading,
     stub_tracker,
+    this_targets,
 )
 from test_plan_commit import (  # noqa: F401 - shared idioms
     Planning,
@@ -1352,6 +1355,22 @@ def plan_session(session: Session, harness: Path, *args: str,
         L5_STUB_WRITE=writes(*written))
 
 
+def reserved_in(output: str) -> str:
+    """The id a session reserved, read off the line saying it was reserved.
+
+    Since story-269 that line names the story the way every other line does —
+    by its brief first, its number in parentheses, and by the number alone in
+    a session with no brief — so the id is not the word after "reserved". It is
+    the one word on the line that, its parentheses aside, is a story id as
+    `story_ids` spells one; the branch it was reserved as holds the id too, but
+    inside a word carrying a `/`, which spells no id.
+    """
+    line = output.split("l5-plan: reserved ", 1)[1].splitlines()[0]
+    words = [word.strip("()") for word in line.split()]
+    [reserved] = [word for word in words if story_ids.story_id_of(word) == word]
+    return reserved
+
+
 def artifact_relative(story_id: str) -> str:
     return f".harness/stories/{story_id}.yaml"
 
@@ -1642,7 +1661,7 @@ def test_a_failed_publish_prints_one_line_naming_the_story_and_the_reason(
     # the reason that line carries is the seam's own, which says the command
     # did not publish. The session writes an id other than the one reserved,
     # so the two lines name different stories.
-    reserved = output.split("l5-plan: reserved ")[1].split()[0]
+    reserved = reserved_in(output)
     assert reserved != PLANNED_ID, output
     lines = [line for line in output.splitlines()
              if "did not publish" in line and PLANNED_ID in line]
@@ -1698,6 +1717,21 @@ def move_through_the_reference_script(
              KEY_VARIABLE: key})
 
 
+def the_in_progress_option(script: Path) -> str:
+    """The column a copy moves an item to for the in-progress token, as that
+    copy declares it — read off the copy being driven rather than written
+    here, so the move is held to where that copy says it goes."""
+    return this_targets(IN_PROGRESS_OPTION_CONSTANT,
+                        sync_constants(script.read_text(encoding="utf-8")))
+
+
+def moved_to(ledger: Path, column: str) -> list[dict]:
+    """Every item the board reports in `column` of this target's Status field,
+    keyed the way gh keys that field's column."""
+    return [one for one in board_items(ledger)
+            if one.get(gh_column_key(THIS_TARGETS_STATUS_FIELD)) == column]
+
+
 @needs_jq
 def test_the_item_branch_resolves_a_field_name_the_board_spells_differently(
         tmp_path):
@@ -1725,7 +1759,8 @@ def test_the_item_branch_resolves_a_field_name_the_board_spells_differently(
         status=item_update.IN_PROGRESS, extra=named)
 
     assert result.returncode == 0, result.stderr
-    assert board_items(ledger)[0]["status"] == A_COLUMN_A_HUMAN_MOVED_IT_TO
+    assert board_items(ledger)[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
+        the_in_progress_option(TEMPLATE_ITEM)
 
 
 @needs_jq
@@ -1737,7 +1772,9 @@ def test_that_same_move_fails_where_the_field_name_is_matched_verbatim(
     comparison rather than a file that has since been deleted: the shared rule
     is replaced by an equality against the board's own name, which is what the
     item script carried, and the same drive must then report a field the
-    project does not have and move nothing.
+    project does not have and move nothing. That "nothing moved" is itself
+    controlled: the shipped copy driven the same way afterwards moves the item,
+    and the same read reports it.
     """
     environment, ledger = stub_tracker(tmp_path)
     item = an_item_already_filed(tmp_path, environment)
@@ -1757,9 +1794,15 @@ def test_that_same_move_fails_where_the_field_name_is_matched_verbatim(
     assert result.returncode != 0
     assert "no field named" in result.stderr
     # Nothing was moved: the board reports the column the passing case above
-    # reaches for no item at all.
-    assert [one for one in board_items(ledger)
-            if one.get("status") == A_COLUMN_A_HUMAN_MOVED_IT_TO] == []
+    # reaches — the one the driven copy declares — for no item at all.
+    column = the_in_progress_option(verbatim)
+    assert moved_to(ledger, column) == []
+
+    shipped = move_through_the_reference_script(
+        tmp_path, environment, key=item, story_id=STORY,
+        status=item_update.IN_PROGRESS, extra=named)
+    assert shipped.returncode == 0, shipped.stderr
+    assert len(moved_to(ledger, column)) == 1, board_items(ledger)
 
 
 def test_this_repositorys_installed_copy_names_a_project_for_the_item_branch():

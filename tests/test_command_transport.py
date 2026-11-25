@@ -47,11 +47,14 @@ implementation. The subjects are kept apart deliberately:
     harness artifacts and are the subjects of the assertions that name them:
     what this repository ships is read as it ships.
 
-Every command driven here is a file the test wrote, and
+Every command driven here but one is a file the test wrote, and
 `fixture_command_problems` is what makes that a checked property rather than
 a habit: it refuses a path that already exists and a path inside this
-repository. Nothing here reaches a network, invokes `gh`, or depends on a
-tracker existing.
+repository. The one is this repository's own configured sync command, run to
+show that the job its arguments ask for is the one that files; it runs
+against the stub `gh` `tests/test_filed_query.py` writes, first on PATH.
+Nothing here reaches a network, invokes a real `gh`, or depends on a tracker
+existing.
 """
 from __future__ import annotations
 
@@ -71,6 +74,14 @@ import conftest
 import harness_config
 import machine_load
 import outbox
+import outbox_sweep
+from test_filed_query import (
+    AN_ENTRY,
+    STUB_ENVIRONMENT,
+    ledger_state,
+    needs_jq,
+    stub_tracker,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "scripts"
@@ -83,7 +94,6 @@ TEMPLATES = REPO_ROOT / "templates"
 #: answers each of them, dispatching on its first argument, so the sync
 #: command is that file plus the word that names its job.
 SYNC_DIR = "scripts"
-SYNC_JOB = "sync"
 REFERENCE_SCRIPTS = sorted(path.name for path in (TEMPLATES / SYNC_DIR).glob("*.sh"))
 
 #: What the transport says it will do, read off the module so this file names
@@ -1130,9 +1140,9 @@ def test_this_repository_carries_the_installed_script_and_both_live_keys():
 
     # A configured command is split into words before it is run, so the first
     # word is the path and the rest are the command's own arguments — which
-    # since story-130 is the job this one file is being asked for.
+    # since story-130 is the job this one file is being asked for. Which job
+    # that is, is held by what running the command does, in the test below.
     configured = shlex.split(config["sync_command"])
-    assert configured[1:] == [SYNC_JOB], configured
     command = REPO_ROOT / configured[0]
     assert command.is_file()
     assert os.access(command, os.X_OK)
@@ -1140,6 +1150,45 @@ def test_this_repository_carries_the_installed_script_and_both_live_keys():
         installed = REPO_ROOT / ".harness" / SYNC_DIR / name
         assert installed.is_file()
         assert os.access(installed, os.X_OK)
+
+
+@needs_jq
+def test_this_repositorys_configured_sync_command_files_an_entry(
+        tmp_path, monkeypatch):
+    """The job the configured command's arguments ask for is the one that files.
+
+    The command is run as this repository configures it — the transport built
+    from `.harness/config.yaml` by the harness's own builder, so split into
+    words as the harness splits it and run from this repository's root — on one
+    seeded entry, and the entry lands with the reference of the issue the
+    command created. A command whose arguments asked the script for any other
+    job would create no issue, so no entry would land carrying an issue's
+    reference.
+
+    Nothing reaches a network: the stub `gh` `tests/test_filed_query.py` wrote
+    is first on PATH, the board it writes to is a file under `tmp_path`, and
+    every variable the script could read a board value out of is taken out of
+    the environment the command inherits, exactly as that module drives the
+    installed copy.
+    """
+    config = harness_config.load_config(REPO_ROOT)
+    environment, ledger = stub_tracker(tmp_path)
+    for name in set(os.environ) - set(environment):
+        monkeypatch.delenv(name)
+    for name in STUB_ENVIRONMENT:
+        monkeypatch.setenv(name, environment[name])
+
+    transport, problem = outbox_sweep.build_transport(config, REPO_ROOT)
+    assert transport is not None, problem
+    queue = outbox.queue_dir(tmp_path / "this-repository")
+    key = outbox.enqueue(queue, AN_ENTRY, IDENTITY)
+    drained(queue, transport)
+
+    entry = entry_of(queue, key)
+    assert entry["state"] == outbox.LANDED, entry
+    created = ledger_state(ledger)["issues"]
+    assert len(created) == 1, created
+    assert entry["reference"] == created[0]["url"]
 
 
 def test_the_reference_script_states_the_contract_it_satisfies():

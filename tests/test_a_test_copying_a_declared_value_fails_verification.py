@@ -18,12 +18,14 @@ The subjects, in the order the criteria state them:
     through the assembler that renders the standards into their prompts —
     forbids holding any value declared outside a test to a typed copy, names
     every kind of declaration the rule covers, says what is not a copy and
-    bounds the exception for a test whose subject is a text, keeps the
-    guidance the rule carried and says a broken copy is rewritten rather than
-    retyped;
+    bounds the exception for a test whose subject is a text, says the word
+    the program writes to report what happened is worked out by hand while a
+    typed copy of the list of those words is a copy, keeps the guidance the
+    rule carried and says a broken copy is rewritten rather than retyped;
   * **the starter testing standard**, read from a target this module
     initialises with the harness's own installer, carries the rule, bounds
-    the same exception, and names no language, toolchain or directory;
+    the same exception, says the same of outcome words, and names no
+    language, toolchain or directory;
   * **each shipped verifier prompt** carries the statement that a copy the run
     brought in fails the verdict, with each claim the criteria give it, naming
     the category its own workflow routes a copy to, taking what counts as a
@@ -443,6 +445,34 @@ def test_the_standard_keeps_its_guidance_and_says_a_broken_copy_is_rewritten():
             assert claim in stated, (claim, stated)
 
 
+#: The sentence on outcome words, by the words that find it in either
+#: standard, and what it must say there: the word the program writes to report
+#: what happened, named by a test for its own input, is a result worked out by
+#: hand even where a declaration lists the words that field may hold, while a
+#: test holding that list itself to a typed copy holds a copy. The two
+#: standards word the rest of the sentence each in its own register, so the
+#: claims are the words both carry.
+OUTCOME_WORDS = "writes to report what happened"
+OUTCOME_CLAIMS = (
+    OUTCOME_WORDS,
+    "out by hand",
+    "the one its own input produces",
+    "lists the words that field may hold",
+    "a test holding that list itself to a typed copy holds a copy",
+)
+
+
+def test_the_standard_says_an_outcome_word_is_worked_out_by_hand():
+    """The rule on copies says the word the program writes to report what
+    happened is a result the test works out by hand when it names the one its
+    own input produces, even where a schema lists the words that field may
+    hold, and that a test holding that list itself to a typed copy holds a
+    copy."""
+    stated = sentence_carrying(copy_rule(repository_testing_standard()),
+                               OUTCOME_WORDS)
+    assert unsaid(stated, OUTCOME_CLAIMS) == [], stated
+
+
 # ==========================================================================
 # The starter testing standard a new target receives
 # ==========================================================================
@@ -487,6 +517,17 @@ def test_the_starter_standard_limits_the_text_subject_exception_too(
         listing
     limit = limit_on_the_text_subject(rule, STARTER_NOT_COPIES)
     assert unsaid(limit, LIMIT_CLAIMS) == [], limit
+
+
+def test_the_starter_standard_says_an_outcome_word_is_worked_out_by_hand(
+        starter_standard):
+    """The starter's rule says the same of outcome words: the word the code
+    under test writes to report what happened is a result worked out by hand
+    when the test names the one its own input produces, even where a
+    declaration lists the words that field may hold, and a test holding that
+    list itself to a typed copy holds a copy."""
+    stated = sentence_carrying(starter_rule(starter_standard), OUTCOME_WORDS)
+    assert unsaid(stated, OUTCOME_CLAIMS) == [], stated
 
 
 def test_the_starter_rule_names_no_language_toolchain_or_directory(

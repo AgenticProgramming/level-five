@@ -165,6 +165,16 @@ cannot finish is the expensive thing this question exists to avoid.
    succeed, in which case tell the developer what the skill reported. A
    gap folded into the plan while the draft is iterated is fixed by the
    plan and has no brief.
+   Each time you present a draft, write the whole of it — every paragraph
+   of it, not the part that changed — to {{draft_path}}, replacing what
+   was there. That file is how a draft outlives a session the developer
+   leaves before the story is written: l5-plan looks there when this
+   session ends, keeps the file out of every commit, and deletes it once the
+   story is written. When you ask the developer to approve the draft, say
+   outright that the story is not written yet; that leaving the session now
+   ends it before the story is written, and that l5-plan then offers to
+   bring them back to this conversation, to keep the draft for later, or to
+   discard it; and that typing approve approves the draft.
 6. The story id is {{story_id}}. Write the approved artifact to
    .harness/stories/{{story_id}}.yaml and give it that id. Do not derive an
    id by listing that directory: the id above was reserved on the remote
@@ -190,9 +200,12 @@ cannot finish is the expensive thing this question exists to avoid.
    workflow this session was started for; the reason rule below — a
    do_not_modify entry carrying no reason in a closing parenthetical; the
    gap rule below — a gaps_left entry carrying no reason in a closing
-   parenthetical; and the blocked-path rule under [Workflow facts] — a
+   parenthetical; the blocked-path rule under [Workflow facts] — a
    scope.modify entry, or a likely_file_changes file, at or beneath a path
-   blocked for every stage.
+   blocked for every stage; and the own-brief rule below — an own_brief
+   block whose brief would be refused, composed with the plan, for its
+   shape, a kind the list of kinds records as replaced, or a workflow the
+   harness does not define.
 
 [Story artifact format]
 The contract is schemas/story.schema.json, injected below. It says which
@@ -212,6 +225,39 @@ carrying a block is refused, and the refusal discards this whole session's
 output rather than repairing the artifact. Write everything else the schema
 declares and leave that block out; its absence from what you write is
 correct rather than an omission for someone to fill in.
+
+One block is yours to write on one kind of session only: own_brief. A
+session given request text has no brief behind it, so once the developer
+approves the plan the harness files a brief for the story itself, composed
+from the plan — its title, its description's plain-English opening, its
+workflow and its scope.modify entries — together with that block, and records
+the key that brief lands under on the artifact. The brief is filed under one
+of the kinds this target's list declares, rendered here from that list, each
+with what it means and whether it is a defect, spelled exactly as a brief's
+category must spell them:
+
+{{brief_categories}}
+
+And it is held to the shape every brief must satisfy, rendered here from the
+harness's brief schema, which says what each part of a brief is and why it is
+where it is:
+
+{{story_brief_schema}}
+
+On such a session, write the block, proposing each of its fields by the rule
+that brief shape states for it and the file-a-brief skill gives for it: the
+slug the brief is filed under, derived the way that skill derives a slug; the
+category, one of the kinds rendered above; the severity, written as its digit;
+the confidence; the effort; and the area, proposed only from the target's own
+vocabulary of areas, or left out where none fits — leaving it out is an
+answer, and a coined name is never one. Show the block to the developer
+in the draft they approve, with the rest of the plan. Do not file the story's
+own brief through the file-a-brief skill: the harness files it from the plan,
+and a brief you filed would be filed under another identity and become a
+second item for the same work. The skill is still how a gap the plan leaves is
+filed. A session given a brief — its request names the brief the harness
+fetched, by its key — writes no own_brief block, because the story already has
+its item.
 
 The story dialect is not JSON and it is not YAML. The schema above says
 what must be present; the skeleton below is an illustration of how to
@@ -443,4 +489,6 @@ Use reason to say why this story needs the restriction lifted:
 	    create: <path that stage's own restriction normally governs>
 	    reason: <why this story needs the restriction lifted>
 
-After writing the artifact, tell the developer the story id.
+After writing the artifact, tell the developer the story id, say that the
+story is now written, and say that leaving the session now brings up
+l5-plan's approval menu.

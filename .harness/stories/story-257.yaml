@@ -1,0 +1,234 @@
+story:
+  id: story-257
+  title: Every test reads the values it checks from where they are declared, not from a copy typed into the test
+  description: |
+    Many tests check a value against a copy of it typed into the test: a
+    spending limit, a timeout, a configured command, the list of names a record
+    allows, the fields a record carries, the stages a workflow runs and the file
+    names it gives their outputs. When anyone changes one of those values on
+    purpose, the test turns red although nothing is broken, and the obvious
+    repair, retyping the copy, proves nothing. Since #413 the testing standard
+    forbids such copies and verification fails a run that brings a new one in,
+    but the copies already in the suite were never swept.
+
+    This story sweeps them. Planning read the whole suite and listed every copy
+    it found, with how each is rewritten, in a file committed beside this plan.
+    Each test then reads the value from where it is set, or supplies a value of
+    its own in what it builds, and goes on checking the behaviour the value
+    governs. Where a test, or one check inside it, claimed nothing but the
+    copied value, it is removed and recorded with the reason. The story folds in
+    #30, #277 and #293, three filed briefs about tests that type facts they
+    could read. It adds one sentence to the testing standard and its starter
+    copy, saying that the word the program writes to report what happened (a
+    run's final status, an event's kind, what became of a finding) is a result
+    the test works out by hand, not a copy. And it corrects the sentence in the
+    standard and in the README that calls a typed command the configured test
+    command "verbatim", which stopped being true when a flag reporting the
+    slowest tests was added to the configured one.
+
+    It leaves alone the tests that name an outcome word, read one field of a
+    record by its name, check what a document says in words, hold two
+    declarations in agreement with each other, or hold a declaration's shape
+    without typing any value, such as that this repository leaves a setting
+    unset or that every stage declares a budget. None of them copies a value,
+    and each stays correct as it is. No harness code, prompt, schema or
+    workflow changes.
+
+    This story was planned from the brief filed under key 412. It folds in #30
+    (the tester escalation test expects the invocation count the budget
+    produces), #277 (the tests reading a board column derive it from the Status
+    field this target declares) and #293 (the filed-query tests derive the
+    transient-rule calls from the script, gh's column keying from one place, and
+    a severity payload the brief schema accepts); each is closed as superseded
+    once this artifact is written. #277 also asked for a standing check that
+    would catch a typed board-column key coming back. This story builds none:
+    such a check would either run other tests or read test files for the value,
+    which the testing standard's criteria for a test that is not needed and the
+    architecture document's account of the copy rule both rule out, and
+    verification already fails any new copy a run brings in.
+
+    What counts as a copy, as the developer decided: a value, a whole list, and
+    the stage and artifact names a workflow gives. How the open cases were read,
+    so the list is consistent and the verifier can judge a literal the list does
+    not name. Only a value the test types is a copy: a literal, or a count or
+    bound the test writes, and a check that types nothing stays. A count or
+    bound on the size of something declared is a copy, except the minimum a
+    test needs to have anything to check: at least one, or at least two where it
+    compares members with each other. Field names, declaration keys, event
+    kinds, outcome words, the mandate source kind and a workflow's name typed to
+    choose which definition to load are not copies, even where an orchestration
+    constant holds the same string. A literal inside orchestration code that is
+    not a named constant, such as "main", ".harness/runs" or "state.json", is
+    not a declared value. The filed-brief payload marker stays, under the same
+    exception as filed digests. A verdict or retry plan sized so that it only
+    works under the shipped retry ceiling is a copy of that ceiling, and those
+    modules supply rules of their own. A source anchor quoting a named
+    constant's text is a copy and is rebuilt from the constant. A typed value
+    inside a check of what a text says stays only where it is the text's
+    wording; a number, name or list the text sets for the code to read is a
+    copy. Every removal is recorded under the criterion "it can no longer
+    fail": once the value is read from where it is set, the check compares that
+    declaration with itself.
+
+    The list. Every copy this story rewrites or removes, with its lines at the
+    planned base, what is copied, where the value is set and what the test
+    becomes, is in .harness/stories/story-257-copies.md, committed beside this
+    artifact before the run and part of this plan. Each entry's action is READ
+    (read the value where it is set), OWN (supply the test's own value), DERIVE
+    (take a stage or artifact name from the workflow the test runs, or from the
+    tests/conftest.py constant for a name the harness reads by a fixed name),
+    REMOVE-TEST or REMOVE-PART. Its last section, "Removals, for
+    removed_tests", gives one line per removal in the form removed_tests takes.
+    It sits outside this artifact because every stage is handed the artifact
+    whole on every turn, and only the tester and the verifier need the list;
+    they read it by module or check against it by script rather than carrying
+    it. No stage may edit it: the stories directory is blocked to every stage.
+
+    The standards and this run. The testing standard is read from the run's own
+    tree, so the sentence on outcome words governs the tester's and the
+    verifier's reading of what a copy is in this same run, and the list was
+    built under that reading. The sentence and the reworded command claim are
+    the only changes before the tester's turn, and neither moves anything a
+    test reads.
+
+    What the change could break. Another path doing the same job: the copy rule
+    is stated in the testing standard, its starter and the architecture
+    document, the tester prompt states its name-deriving form, and the verifier
+    prompts defer to the standard; the new sentence goes into both standards
+    and the document's account, and the prompts, which take what counts as a
+    copy from the standards, need no edit. The claim that a typed command is the
+    configured one "verbatim" was in two places, the standard's first bullet
+    and README.md, and both move; .github/workflows/tests.yml says only that CI
+    runs -n auto as test_command does, which stays true. Looked in the source
+    directories, .harness/docs/, tests/, both standards, README.md,
+    plugin/skills/, .github/ and the installed tracker script beside its
+    template. Second time through: a retried or resumed tester finds its earlier
+    rewrites made, finds each entry by name and content rather than by line
+    number, and writes the whole removed_tests list each time; the sentences in
+    the standards are added once, checked for on re-entry. Can the validation
+    fail: the risk is a rewrite that compares a declaration with itself and so
+    cannot fail; the list removes such a check rather than keeping it, a rewrite
+    that loops over values it reads first asserts it read at least one, the
+    verifier reads every rewrite for this, and its scratch-copy check shows
+    sample rewrites accepting a changed value. A value that is absent or
+    unreadable: a rewrite reading a value fails loudly, naming what it tried to
+    read, rather than falling back to a default, except where the coordinator
+    itself applies one, read through the coordinator's own reader. Found
+    nothing: a second implementation, since the rewrites reuse the readers that
+    exist (conftest's shipped_workflow and repository_config, the harness-fixed
+    name constants, the schema loaders and the tracker-script readers) and the
+    one new function, gh's column keying, replaces the spellings the #277 and
+    #293 sites carry, searched in the source directories and in the validation
+    machinery, tests/conftest.py, the helper modules tests share and
+    tests/history-fixtures/; and written statements made untrue beyond those
+    above, which are only the architecture document's lines describing a listed
+    check as held, in the documenter's task, while story accounts and history
+    stay as written, looked for in the same places as another path.
+  workflow: story-workflow
+
+tasks:
+  - Add this sentence to the rule on copies in .harness/standards/testing.md, directly after the sentence opening "That last is about what a text says in words" - "The word the program writes to report what happened — the status a run ends in, the kind of an event, what became of a finding — is a result the test works out by hand when it names the one its own input produces, even where a schema lists the words that field may hold; a test holding that list itself to a typed copy holds a copy." Add to the starter's rule on copies in templates/standards/testing.md, directly after its own sentence opening "That last is about what a text says in words" - "The word the code under test writes to report what happened, such as a status or the kind of an event, is a result worked out by hand when the test names the one its own input produces, even where a declaration lists the words that field may hold; a test holding that list itself to a typed copy holds a copy." The starter keeps naming no language, toolchain or directory.
+  - Reword the first bullet of .harness/standards/testing.md, and the paragraph under README.md's Tests heading that follows the command it shows, so that neither says a command it writes out is test_command in .harness/config.yaml verbatim. Each says the harness's gates (the revert check, the coordinator's suite run and the clean-clone check) run the command test_command names, so running that command is running what a gate runs. Keep what each says about -n auto reading the machine's core count, and README.md's account of requirements-dev.txt and the two interpreters.
+  - Work through .harness/stories/story-257-copies.md module by module, making each READ, OWN and DERIVE rewrite and each REMOVE-TEST and REMOVE-PART removal it names. Find an entry by its name and content, since its line numbers are those of the planned base. Where an entry's removal rests on another test still guarding the behaviour and that no longer holds in the run, make it a READ or OWN rewrite instead, as the list's preamble says.
+  - Where a rewrite reads values from a declaration and then checks something for each one, assert first that it read at least one, so a declaration read as empty fails the test rather than passing it. Where a value a rewrite reads is absent or unreadable, the test fails naming what it tried to read; it falls back to a default only where the coordinator does, through the coordinator's own reader.
+  - Give tests/test_filed_query.py one function for the key gh gives a field's column, and key every board-column read the list marks #277 or #293 through it, applied to the Status field this target declares, in tests/test_filed_query.py, tests/test_a_brief_follows_its_story.py and tests/test_a_planned_story_is_published_onto_its_item.py. The stub gh's own board_key stays as the fake's statement of how it keys.
+  - Add to tests/test_a_test_copying_a_declared_value_fails_verification.py the claims that this repository's testing standard and the starter standard each state the outcome-words sentence, read from the rule on copies the module already reads, beside the claims it already makes.
+  - For every module a rewrite makes read a shipped workflow, rules, prompt, schema or configuration file through REPO_ROOT, HARNESS_ROOT or conftest.shipped_workflow(), add its entry to DECLARED_LIVE_ARTIFACT_READERS in tests/test_baseline_honesty.py with the reason that the shipped file is its subject. Where the shipped file is only an input to the behaviour under test, supply a value of the test's own in what it builds instead.
+  - Remove every helper, constant and import a rewrite or removal leaves unused, and only those. Reword each docstring, comment or message in a kept module that describes a rewritten check's typed value, or a removed check as one the suite holds.
+  - Record every removal in test-results.json under removed_tests, generated from the list's section headed "Removals, for removed_tests" - one entry per line of that section, the test as the line names it (tests/<module>.py::<name>, with the part named where the line says part), the criterion "it can no longer fail" in the standard's own words, and the reason the list's entry gives. Each time the turn writes test-results.json it lists every removal this run has made so far.
+  - Bring .harness/docs/ARCHITECTURE.md into line with the run. In the section headed "A copy of a declared value that a run brings into its tests fails verification", state the outcome-words sentence where the account gives what is not a copy, and replace "(brief 412 sweeps those)" with this story's account - the list beside the plan, how the open cases were read, the removals and where they are recorded, and #30, #277 and #293 folded in. Rewrite or remove each statement describing a check this story rewrote or removed as one the suite still holds; the lines to read at the planned base are 207, 1389, 1462, 1822, 3450, 3865, 4317, 4363, 4382 and 4383. Accounts of what a past story did stay history.
+
+acceptance_criteria:
+  - This repository's testing standard, read as the stages receive it, states in its rule on copies that the word the program writes to report what happened, named by a test for its own input, is a result worked out by hand even where a schema lists the words that field may hold, and that a test holding that list itself to a typed copy holds a copy. The starter standard states the same and names no language, toolchain or directory. Nothing else in either rule on copies changes.
+  - Neither the testing standard nor README.md says that a command it writes out is the configured test_command; each says the harness's gates run the command test_command in .harness/config.yaml names.
+  - Every rewrite .harness/stories/story-257-copies.md names is made, so that the test reads its value from where the list says it is set, or supplies its own, and still asserts the behaviour that value governs - changing only the declaration leaves it green, and breaking that behaviour still fails it.
+  - Every test and part of a test the list names for removal is gone, the rest of each part-removal's test is in place, and test-results.json lists under removed_tests exactly the removals the list names, each with the criterion "it can no longer fail" in the standard's own words and the reason the list gives.
+  - The tests that read a board column key it through one function in tests/test_filed_query.py for the key gh gives a field's column, applied to the Status field this target declares, so no test spells that key itself.
+  - A test fails if either standard stops saying that the word the program writes to report what happened is a result worked out by hand, or that a test holding the list of those words to a typed copy holds a copy.
+  - Every module that reads a shipped workflow, rules, prompt, schema or configuration file through the repository or harness root, or through conftest.shipped_workflow(), is declared in DECLARED_LIVE_ARTIFACT_READERS with the reason the shipped file is its subject.
+  - Tests and checks the list does not name keep their assertions as they were.
+  - The architecture document accounts for the sweep and the outcome-words sentence where it accounts for the copy rule, and no longer describes a rewritten or removed check as one the suite still holds.
+  - The whole suite passes, in the run's tree and in a clean clone.
+  - No file under orchestration/, scripts/, hooks/, prompts/, schemas/ or workflows/ changes, and under templates/ only templates/standards/testing.md does.
+
+technical_plan:
+  implementation_steps:
+    - Implementer - add the outcome-words sentence to both standards, then reword the command claim in the standard's first bullet and in README.md.
+    - Tester - read the list one module at a time, making its rewrites and removals by script where an entry is mechanical (a constant bound to the declaration's reader, a name taken from the workflow the test builds) and by hand where it is not; write removed_tests from the list's removals section as it goes, so a retry or a resume finds it current.
+    - Tester - run the modules it edited, in groups, where its permissions allow, to catch a rewrite that reads the wrong place or a helper removed that a kept test still needs; the coordinator's suite run after the turn is the check that counts.
+    - Documenter - write the account in the copy rule's section, then read the lines the task names.
+  likely_file_changes:
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: the rule on copies gains the outcome-words sentence, and the first bullet stops calling a typed command the configured one verbatim
+    - file: templates/standards/testing.md
+      stage: implementer
+      reason: the starter's rule on copies gains the same sentence in starter form
+    - file: README.md
+      stage: implementer
+      reason: the Tests section stops calling a typed command the configured test_command verbatim
+    - file: tests/
+      stage: tester
+      reason: the rewrites and removals .harness/stories/story-257-copies.md names, across the modules it names
+    - file: tests/conftest.py
+      stage: tester
+      reason: the log_path_for and story_branch_on_trunk rewrites, and any derivation several modules need
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: the one function for the key gh gives a field's column, which the #277 and #293 sites use
+    - file: tests/test_a_test_copying_a_declared_value_fails_verification.py
+      stage: tester
+      reason: the claims for the outcome-words sentence in both standards
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: the TESTS_DIR rewrite, and a DECLARED_LIVE_ARTIFACT_READERS entry for each module a rewrite makes read a shipped file it is about
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: the account of the sweep and the new sentence, and the lines describing a rewritten or removed check as held
+
+scope:
+  modify:
+    - tests/
+    - .harness/standards/testing.md
+    - templates/standards/testing.md
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/, scripts/, hooks/, schemas/ and workflows/ (they hold the declared values and the code that reads them, which the rewritten tests now read; the story changes how a test reaches a value, never the value or its reader, so a green suite means each rewrite reads what the harness declares)
+    - prompts/ (every stage that writes or judges tests takes what counts as a copy from the testing standard, so the new sentence reaches the tester, the verifier and the Inspector without a prompt edit; a prompt restating it would be a second statement of the rule that could drift from the standard)
+    - templates/, apart from templates/standards/testing.md (the tracker script templates and the other starter files are declarations several rewrites now read, such as the template's item-branch options, so they must stay as they are for those tests to mean what the list says)
+    - .harness/config.yaml (its values, test_command among them, are declarations the rewrites read; the standard and README.md stop calling a typed command the configured one, rather than test_command changing to match them)
+    - Everything in .harness/standards/testing.md and templates/standards/testing.md beyond the outcome-words sentence and the first bullet's claim about the test command (story-237 and story-247 wrote the rules this story applies, and it applies them as written)
+    - The tests and checks the list does not name (each was read in the planning sweep and is not a copy as the standard states it - an outcome word, a field read by its name, a check of what a text says in words, two declarations held in agreement, or a check that types no value - so its assertions must stay as they are, though a test may change where a rewrite elsewhere moves a name it imports)
+    - tests/history-fixtures/ (each file is a record of a file at a past revision that a test compares against, so a value in it is that revision's text rather than a copy, and editing one would falsify the record)
+    - .github/workflows/tests.yml (its comment says CI runs the suite with -n auto as test_command does, which stays true; it does not call its own command the configured one)
+
+verification_requirements:
+  - Check by script that the tests and parts of tests the diff removes are exactly those the list's section "Removals, for removed_tests" names, and that removed_tests in test-results.json lists the same, each with the criterion "it can no longer fail"; read a removal only where the two disagree.
+  - Read every hunk the diff carries under tests/. Each rewrite the list names reads its value from where the list says it is set, or supplies its own, and still asserts the behaviour the value governs; no assertion beyond the list's removals is removed, skipped or loosened; no new typed copy of a declared value appears.
+  - For at least one READ rewrite and one OWN rewrite, from different modules, change the declared value the list names in a scratch copy of the tree and run that test file there; each stays green. A rewrite that goes red when only the declaration changed still holds a copy.
+  - Confirm both standards carry the outcome-words sentence where the tasks place it and nothing else in their rules on copies changed, and that neither the standard's first bullet nor README.md calls a command it writes out the configured test_command.
+  - Confirm every module a rewrite made read a shipped workflow, rules, prompt, schema or configuration file through the repository or harness root has its entry in DECLARED_LIVE_ARTIFACT_READERS.
+  - Confirm the suite run and the clean-clone check passed, from their records rather than by re-running them.
+  - Confirm the architecture document's account of the copy rule states the new sentence and the sweep, and that the lines the documenter's task names no longer describe a rewritten or removed check as one the suite still holds.
+
+constraints:
+  - Shipped code, scripts, hooks, prompts, schemas and workflows stay exactly as they are; the suite's verdict on the run speaks to how tests reach their values alone.
+  - A rewrite reuses the readers that already exist - conftest's shipped_workflow and repository_config, the harness-fixed name constants and VERIFYING_STAGE in tests/conftest.py, and the schema loaders and tracker-script readers the modules already use - and puts a derivation several modules need in one shared place rather than a copy per module.
+  - A rewritten test still asserts the behaviour its value governs and still fails where that behaviour breaks; no rewrite compares a declaration with itself.
+  - The run removes no test or check the list does not name for removal; helpers, constants and imports a rewrite leaves unused go, as the tasks say.
+  - implementer may not create files under tests/; tester may only change files under tests/; documenter may only change files under .harness/docs/ARCHITECTURE.md.
+  - New and edited code under tests/ reads no clock, sleeps, or puts a time limit on a wait for a child process unless the load guard classifies it.
+
+gaps_left:
+  - Two settings nothing reads - the escalation rule both workflow definitions declare (escalation_rules, holding max_retries_exceeded) and require_verifier_pass in rules/execution-rules.json - with their copies in the test fixtures and the architecture document's statements of them at lines 252 and 900 of the planned base; this story removes only the test that held the escalation rule's value, as a copy (it lies in a different part of the system, the workflow definitions and execution rules rather than the suite's copies, and no stage of this workflow may write rules/; carried by #504, filed during this planning under key 45f6865ccf760a8e1e3ba4efbc679600c21f27d56d91ca1d45c4364c436f683d)
+
+brief_key: 412
+brief_label: #412
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-20 15:49:40
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan

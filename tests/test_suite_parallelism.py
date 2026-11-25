@@ -3,10 +3,11 @@
 Independent validation for story-079. Two claims, and they are one claim split
 across two files:
 
-  * `.harness/config.yaml` configures a parallel suite run whose worker count is
-    `auto` — no number, so the same command is correct on a two-core CI runner
-    and on a ten-core laptop; and
-  * the plugin that makes that flag a recognised argument is declared in a
+  * the suite command `.harness/config.yaml` configures pins no worker count —
+    no number, so the same command is correct on a two-core CI runner and on a
+    ten-core laptop; and
+  * where it names a worker count, the plugin that makes that flag a
+    recognised argument is declared in a
     tracked `requirements-dev.txt`, and the CI workflow installs *that file*
     rather than a hand-written list that can silently disagree with the
     configured command.
@@ -24,8 +25,7 @@ Every absence asserted here sits beside a demonstration that it can fail:
   * "the configured command pins no worker count" sits beside the same reading
     applied to commands that pin one in each of the four spellings pytest-xdist
     accepts, which it reports — and beside a serial command, for which the
-    reading answers `None` rather than `auto`, so the positive assertion above
-    cannot be satisfied by a parse that has stopped finding anything;
+    reading answers `None`, which is read as naming no fixed count;
   * "the declared file is tracked" sits beside the same query for a name this
     repository does not track, which answers no;
   * "CI hand-lists no test dependency" sits beside a mutated copy of the same
@@ -77,9 +77,8 @@ def worker_count(command: str) -> str | None:
 
     All four spellings: `-n auto`, `-nauto`, `--numprocesses auto` and
     `--numprocesses=auto`. Answering None for a command that names no worker
-    count at all is what makes the positive assertion below mean something —
-    a reading that silently answered `auto` when it found nothing would pass
-    for a serial command too.
+    count at all is what lets the plugin check below ask whether the command
+    needs the plugin at all.
     """
     tokens = shlex.split(command)
     for index, token in enumerate(tokens):
@@ -190,18 +189,15 @@ def tracked(relative: str) -> bool:
 # --------------------------------------------------------------------------
 
 
-def test_the_configured_command_runs_the_suite_in_parallel():
-    assert worker_count(CONFIGURED_COMMAND) == "auto"
-
-
 def test_the_configured_command_names_no_fixed_worker_count():
-    """`auto` reads the core count of whatever machine the command lands on.
+    """The configured command pins no number of workers.
 
     A number here would be a statement about one machine, written down in the
     one place every gate reads: the revert check, the coordinator's run in the
-    tree and the clean-clone check all execute this command.
+    tree and the clean-clone check all execute this command. A command naming
+    no worker count at all runs serially and pins nothing, so it is accepted.
     """
-    count = worker_count(CONFIGURED_COMMAND)
+    count = worker_count(CONFIGURED_COMMAND) or ""
     assert not any(character.isdigit() for character in count), count
     assert numeric_tokens(CONFIGURED_COMMAND) == [], CONFIGURED_COMMAND
 
@@ -225,7 +221,9 @@ def test_the_same_reading_reports_a_pinned_worker_count(pinned):
 
 
 def test_the_same_reading_answers_nothing_for_a_serial_command():
-    """So `== "auto"` above is not satisfied by a reading that found nothing."""
+    """A serial command reads as naming no worker count, which the assertion
+    above accepts as naming no fixed one, while the blunter reading still
+    reports a number written into a command."""
     assert worker_count(".venv/bin/python -m pytest tests/ -q") is None
     assert numeric_tokens(".venv/bin/python -m pytest tests/ -q -n 8") == ["8"]
 
@@ -253,10 +251,11 @@ def test_the_same_query_answers_no_for_a_path_this_repository_does_not_track():
 
 def test_the_plugin_the_configured_command_needs_is_the_one_declared():
     """The two halves of the story meet here: the flag and the distribution
-    that makes it a recognised argument."""
-    assert worker_count(CONFIGURED_COMMAND) is not None
-    assert "pytest-xdist" in declared_requirements(
-        (REPO_ROOT / DECLARATION).read_text(encoding="utf-8"))
+    that makes it a recognised argument. Only a command naming a worker count
+    needs the plugin, so whether this one does is read off the command."""
+    if worker_count(CONFIGURED_COMMAND) is not None:
+        assert "pytest-xdist" in declared_requirements(
+            (REPO_ROOT / DECLARATION).read_text(encoding="utf-8"))
 
 
 # --------------------------------------------------------------------------

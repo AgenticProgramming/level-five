@@ -70,7 +70,9 @@ reaches a network or touches a tracker.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import re
+import uuid
 from pathlib import Path
 
 import pytest
@@ -239,8 +241,11 @@ def test_a_one_word_request_is_fetched_moved_recorded_and_handed_as_brief_s_is(
     for form, request in FORMS.items():
         seen, _, output = a_session(tmp_path, planning_harness, form, *request,
                                     reply=CONFIRMS + REJECTS.encode())
-        seen["record"] = plan_approval.read_planning_record(
-            kept_worktree_in(output))
+        record = plan_approval.read_planning_record(kept_worktree_in(output))
+        # Since story-268 each session records an id of its own, generated
+        # fresh, so the two forms' records agree in everything but that.
+        uuid.UUID(record.session_id)
+        seen["record"] = dataclasses.replace(record, session_id="")
         seen["reserved"] = reserved_in(output)
         done[form] = seen
 

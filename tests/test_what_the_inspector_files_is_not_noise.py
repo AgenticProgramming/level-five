@@ -181,22 +181,32 @@ def queued_slugs(found: producer.Inspected) -> list[str]:
 
 def test_an_unconfigured_floor_files_above_it_and_drops_what_is_beneath(
         tmp_path):
-    """The first criterion: with the key unset, the two higher severities are
-    filed and the lowest is not.
+    """The first criterion: with the key unset, what is at or above the floor
+    the harness defaults to is filed and what is beneath it is not.
 
-    Observed at the queue as well as at the report, so what is asserted is the
-    filing rather than a partition the report happened to describe. The control
-    for the absence — that the lowest was not filed — is the same two reads in
-    the same test reporting the other two, so an empty answer would have to be
-    empty of everything.
+    Which findings those are is worked out here from each finding's severity
+    against that default, read off the module that declares it, so the default
+    can move without this moving. Observed at the queue as well as at the
+    report, so what is asserted is the filing rather than a partition the
+    report happened to describe. The control for the absence — that what is
+    beneath was not filed — is the same two reads in the same test reporting
+    what is above, so an empty answer would have to be empty of everything.
     """
+    findings = three_severities()
+    above = sorted(one["slug"] for one in findings
+                   if one["severity"] >= DEFAULT_MIN_SEVERITY)
+    beneath = sorted(one["slug"] for one in findings
+                     if one["severity"] < DEFAULT_MIN_SEVERITY)
+    assert above, "no finding here is at or above the default floor"
+
     found = inspecting_at(tmp_path, None, name="unset-floor")
 
-    assert sorted(found.filed_slugs) == sorted([HIGH, MIDDLING])
-    assert queued_slugs(found) == sorted([HIGH, MIDDLING])
-    assert LOW not in found.filed_slugs
-    assert LOW not in queued_slugs(found)
-    assert slugs_beneath(found) == [LOW]
+    assert sorted(found.filed_slugs) == above
+    assert queued_slugs(found) == above
+    for slug in beneath:
+        assert slug not in found.filed_slugs
+        assert slug not in queued_slugs(found)
+    assert sorted(slugs_beneath(found)) == beneath
 
 
 def test_the_finding_the_floor_excluded_is_named_with_its_own_severity(
@@ -205,9 +215,11 @@ def test_the_finding_the_floor_excluded_is_named_with_its_own_severity(
 
     The reason is required to be one no other way of dropping a finding
     carries, so a reader meeting it in the report cannot mistake it for a
-    duplicate, a malformed brief or a finding crowded out by the cap.
+    duplicate, a malformed brief or a finding crowded out by the cap. The floor
+    is this test's own, the middle severity, so exactly the lowest finding is
+    beneath it.
     """
-    found = inspecting_at(tmp_path, None, name="named-with-severity")
+    found = inspecting_at(tmp_path, MIDDLE, name="named-with-severity")
 
     assert BENEATH_THE_FLOOR not in OTHER_REASONS
     dropped = found.dropped(BENEATH_THE_FLOOR)
@@ -259,11 +271,12 @@ def test_a_finding_beneath_the_floor_is_not_reported_as_past_the_cap(tmp_path):
     reached and the floor still excluded a finding.
 
     The cap is set past what the invocation wrote, so nothing can have been
-    crowded out; the finding beneath the floor is reported under the floor's
-    reason and the cap's list is empty. The control for that emptiness is the
-    test below, where the same read of the same list does carry a finding.
+    crowded out; the finding beneath the floor — the test's own, at the middle
+    severity — is reported under the floor's reason and the cap's list is
+    empty. The control for that emptiness is the test below, where the same
+    read of the same list does carry a finding.
     """
-    found = inspecting_at(tmp_path, None, name="cap-not-reached",
+    found = inspecting_at(tmp_path, MIDDLE, name="cap-not-reached",
                           **{producer.MAX_FINDINGS_KEY: str(len(SEVERITIES) + 1)})
 
     assert slugs_beneath(found) == [LOW]
@@ -274,16 +287,17 @@ def test_a_finding_beneath_the_floor_is_not_reported_as_past_the_cap(tmp_path):
 def test_the_cap_spends_its_places_on_what_the_floor_left(tmp_path):
     """The same ordering where both bounds exclude something.
 
-    Four findings, one beneath the floor and three above it, and a cap of two.
-    A cap applied first would have spent a place on the finding beneath the
-    floor and left one of the higher ones unexplained; here the floor takes
-    the low one and the cap takes the lowest of what remains, and the two
-    exclusions name different findings under different reasons.
+    Four findings, one beneath the floor and three above it, and a cap of two,
+    under a floor of the test's own at the middle severity. A cap applied
+    first would have spent a place on the finding beneath the floor and left
+    one of the higher ones unexplained; here the floor takes the low one and
+    the cap takes the lowest of what remains, and the two exclusions name
+    different findings under different reasons.
     """
     second_middling = "zzz-the-other-middling-thing-found"
     findings = (*three_severities(),
                 producer.brief(slug=second_middling, severity=MIDDLE))
-    found = inspecting_at(tmp_path, None, name="cap-after-floor",
+    found = inspecting_at(tmp_path, MIDDLE, name="cap-after-floor",
                           findings=findings,
                           **{producer.MAX_FINDINGS_KEY: "2"})
 
@@ -309,10 +323,11 @@ def test_a_dry_run_applies_the_floor_and_still_enqueues_nothing(tmp_path):
     The queue is read before the dry run and after it, so "enqueued nothing"
     is a comparison rather than a claim, and the ordinary inspection that
     follows is the control for it — the same target, the same findings and the
-    same floor do put entries there.
+    same floor do put entries there. The floor is the test's own, at the
+    middle severity.
     """
     target = producer.target_repository(tmp_path, name="dry-and-ordinary")
-    config = producer.configuration()
+    config = producer.configuration(**{MIN_SEVERITY_KEY: str(MIDDLE)})
 
     before = producer.queue_listing(target)
     dry = producer.inspecting(tmp_path, target=target, config=config,

@@ -6,10 +6,12 @@ blocked-path enforcement — using its own fake runner rather than the one in
 test_story_coordinator.py.
 """
 import json
+import posixpath
 import shutil
 from pathlib import Path
 
 import conftest
+import harness_config
 import story_coordinator
 from agent_runner import AgentResult
 
@@ -18,8 +20,60 @@ def _write(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def shipped_stages() -> list[dict]:
+    """The stages of the workflow every run in this module executes.
+
+    Each run is `target_root`'s default configured workflow under the
+    `harness_root` fixture, which is this repository's own definition, so the
+    stage names, their order and the records each declares are read off it
+    rather than written here. Where a test needs one stage it picks it by the
+    record it declares, by the names `context_assembler` reads those records
+    by, rather than by a stage name.
+    """
+    stages = conftest.shipped_workflow()["stages"]
+    assert stages, "the workflow this module runs declares no stage"
+    return stages
+
+
+def stage_names(stages: list[dict]) -> list[str]:
+    return [stage["name"] for stage in stages]
+
+
+def stage_recording(stages: list[dict], record: str) -> dict:
+    """The first stage, in workflow order, whose changed-files record is
+    `record`."""
+    found = [stage for stage in stages if stage.get("changed_files") == record]
+    assert found, f"no stage declares {record} as its changed_files"
+    return found[0]
+
+
+def names_through(stages: list[dict], stage: dict) -> list[str]:
+    """The stage names in order, up to and including `stage`."""
+    names = stage_names(stages)
+    return names[:names.index(stage["name"]) + 1]
+
+
+#: What every stage that is not the verifying one writes beside its
+#: changed-files record, keyed by the names the harness reads them by.
+OTHER_OUTPUTS = {
+    conftest.IMPLEMENTATION_SUMMARY: lambda path: path.write_text("done\n"),
+    conftest.TEST_RESULTS: lambda path: _write(path, {
+        "status": "passed", "tests_written": 1, "tests_run": 1,
+        "tests_passed": 1, "tests_failed": 0, "failures": [],
+    }),
+    conftest.DOCUMENTATION_REPORT: lambda path: path.write_text("n/a\n"),
+}
+
+
 class StageRunner:
-    """Minimal fake runner: every stage succeeds and writes its artifacts."""
+    """Minimal fake runner: every stage succeeds and writes its artifacts.
+
+    What a stage writes is what its declaration in the workflow the run
+    executes asks for: its changed-files record and its other outputs, and the
+    verdict for the verifying stage. The tester's and the documenter's records
+    are the ones a case varies, and they are told apart by the record a stage
+    declares rather than by its name.
+    """
 
     def __init__(self, target_root: Path, story_id: str = "story-001",
                  tester_record: dict | None = None,
@@ -27,6 +81,7 @@ class StageRunner:
                  documenter_record: dict | None = None,
                  write_documenter_record: bool = True):
         self.run_dir = conftest.run_dir_for(target_root, story_id)
+        self.declarations = {stage["name"]: stage for stage in shipped_stages()}
         self.tester_record = tester_record or {
             "modified": [], "created": ["tests/test_app.py"], "deleted": []
         }
@@ -40,50 +95,43 @@ class StageRunner:
                  model, allowed_tools=None, max_budget_usd=None,
                  suite_command=None, run_dir=None, effort=None):
         self.calls.append(stage)
-        if stage == "implementer":
-            _write(self.run_dir / "changed-files.json",
-                   {"modified": ["src/app.py"], "created": [], "deleted": []})
-            (self.run_dir / "implementation-summary.md").write_text("done\n")
-        elif stage == "tester":
-            _write(self.run_dir / "test-results.json", {
-                "status": "passed", "tests_written": 1, "tests_run": 1,
-                "tests_passed": 1, "tests_failed": 0, "failures": [],
-            })
-            if self.write_tester_record:
-                _write(self.run_dir / "tester-changed-files.json", self.tester_record)
-        elif stage == "verifier":
-            _write(self.run_dir / "verification-result.json", {
+        declaration = self.declarations[stage]
+        record = declaration.get("changed_files")
+        for output in declaration.get("outputs", []):
+            if output in OTHER_OUTPUTS:
+                OTHER_OUTPUTS[output](self.run_dir / output)
+        if stage == conftest.VERIFYING_STAGE:
+            _write(self.run_dir / conftest.VERIFICATION_RESULT, {
                 "status": "passed", "blocking_issues": [],
                 "unverified": [], "retry_recommended": False,
             })
-        elif stage == "documenter":
-            (self.run_dir / "documentation-report.md").write_text("n/a\n")
+        if record == conftest.TESTER_CHANGED_FILES:
+            if self.write_tester_record:
+                _write(self.run_dir / record, self.tester_record)
+        elif record == conftest.DOCUMENTER_CHANGED_FILES:
             if self.write_documenter_record:
-                _write(self.run_dir / "documenter-changed-files.json",
-                       self.documenter_record)
+                _write(self.run_dir / record, self.documenter_record)
+        elif record is not None:
+            _write(self.run_dir / record,
+                   {"modified": ["src/app.py"], "created": [], "deleted": []})
         return AgentResult(ok=True, result_text=f"{stage} ok")
 
 
-def test_workflow_declares_per_stage_changed_files_records(harness_root):
-    workflow = json.loads(
-        (harness_root / "workflows" / "story-workflow.json").read_text()
-    )
-    stages = {s["name"]: s for s in workflow["stages"]}
-    assert "tester-changed-files.json" in stages["tester"]["outputs"]
-    assert stages["implementer"]["changed_files"] == "changed-files.json"
-    assert stages["tester"]["changed_files"] == "tester-changed-files.json"
-    assert "documenter-changed-files.json" in stages["documenter"]["outputs"]
-    assert stages["documenter"]["changed_files"] == "documenter-changed-files.json"
-    assert stages["documenter"]["schemas"] == {
-        "documenter-changed-files.json": "changed-files",
-    }
+def test_workflow_declares_per_stage_changed_files_records():
+    stages = shipped_stages()
+    for record in (conftest.CHANGED_FILES, conftest.TESTER_CHANGED_FILES,
+                   conftest.DOCUMENTER_CHANGED_FILES):
+        declaring = stage_recording(stages, record)
+        assert record in declaring["outputs"], (declaring["name"], record)
 
 
 def test_tester_prompt_requires_tester_changed_files_record(harness_root):
     prompt = (harness_root / "prompts" / "story-tester.md").read_text()
-    assert "tester-changed-files.json" in prompt
-    assert "same schema as changed-files.json" in prompt
-    for group in ("modified", "created", "deleted"):
+    assert conftest.TESTER_CHANGED_FILES in prompt
+    assert f"same schema as {conftest.CHANGED_FILES}" in prompt
+    required = _changed_files_required_fields(harness_root)
+    assert required, "the changed-files schema requires no field"
+    for group in required:
         assert f'"{group}"' in prompt
 
 
@@ -112,58 +160,74 @@ def test_blocked_violation_checks_only_the_named_record(tmp_path):
         tmp_path, "tester-changed-files.json", blocked) == "rules/execution-rules.json"
 
 
+def a_blocked_path(harness_root: Path) -> str:
+    """A path under a prefix the harness's rules block, read off those rules."""
+    blocked = harness_config.load_rules(harness_root)["blocked_paths"]
+    assert blocked, "the rules block no path, so no record can name one"
+    return posixpath.join(blocked[0], "a-path-the-rules-block")
+
+
+def blocked_record(harness_root: Path) -> dict:
+    """A record naming a path the rules block, used for both the tester's and
+    the documenter's blocked-path case so the two messages are comparable."""
+    return {"modified": [a_blocked_path(harness_root)],
+            "created": [], "deleted": []}
+
+
 def test_tester_deleting_blocked_path_escalates(target_root, harness_root):
+    stages = shipped_stages()
+    tester = stage_recording(stages, conftest.TESTER_CHANGED_FILES)
+    blocked = a_blocked_path(harness_root)
     runner = StageRunner(
         target_root,
-        tester_record={"modified": [], "created": [],
-                       "deleted": ["rules/execution-rules.json"]},
+        tester_record={"modified": [], "created": [], "deleted": [blocked]},
     )
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
-    assert runner.calls == ["implementer", "tester"]
+    assert runner.calls == names_through(stages, tester)
     summary = (runner.run_dir / "escalation-summary.md").read_text()
-    assert "tester modified blocked path: rules/execution-rules.json" in summary
+    assert f"{tester['name']} modified blocked path: {blocked}" in summary
 
 
-def _invocations_before_escalating(harness_root: Path, stage_name: str) -> int:
-    """How many times a stage runs before an unwritten required output escalates it.
+def _invocations_before_escalating(declaration: dict, failure: str) -> int:
+    """How many times a stage runs before a failure of `failure` escalates it.
 
     Its first invocation plus the budget that failure actually spends, read off
-    the stage's own declaration. Written out as a literal, this was
-    `["implementer", "tester"]` — a list that assumed the tester never runs
-    again in place, and that went red the moment story-047 granted it a budget
-    of two. What the assertions below claim is unchanged; only how they resolve
-    the number of calls is.
+    the stage's own declaration. Written out as a literal, this was a call
+    list that assumed the tester never runs again in place, and that went red
+    the moment story-047 granted it a budget. What the assertions below claim
+    is unchanged; only how they resolve the number of calls is.
 
-    Both call sites drive the same failure — a stage that did the work and did
-    not write a required output — which is one of the bookkeeping causes, so a
-    stage that splits its budget spends `max_bookkeeping_self_routes` and one
-    that declares no split spends `max_self_routes`, exactly as the coordinator
-    decides. Reading the failure budget unconditionally was right only while
-    the tester's two numbers happened to be the same, and went red in
-    story-137 when the failure budget dropped to one. Both keys come off the
-    coordinator's own constants, so neither is spelled here.
+    Which budget is spent is decided as the coordinator decides it, by the
+    cause as well as by the declaration: a stage that declares a bookkeeping
+    budget spends it on the causes the coordinator classifies as bookkeeping,
+    and spends `max_self_routes` on every other cause and wherever it declares
+    no split. Assuming the cause was bookkeeping held only while the call
+    sites happened to drive one. The keys and the classification come off the
+    coordinator's own constants, so none of them is spelled here.
     """
-    workflow = json.loads(
-        (harness_root / "workflows" / "story-workflow.json").read_text())
-    declaration = next(s for s in workflow["stages"] if s["name"] == stage_name)
     split = declaration.get(story_coordinator.BOOKKEEPING_SELF_ROUTE_BUDGET_KEY)
-    if split is None:
-        split = declaration.get(story_coordinator.SELF_ROUTE_BUDGET_KEY, 0)
-    return 1 + split
+    if split is not None and \
+            failure in story_coordinator.BOOKKEEPING_SELF_ROUTE_FAILURES:
+        return 1 + split
+    return 1 + declaration.get(story_coordinator.SELF_ROUTE_BUDGET_KEY, 0)
 
 
 def test_tester_without_record_escalates_before_verifier(target_root, harness_root):
+    stages = shipped_stages()
+    tester = stage_recording(stages, conftest.TESTER_CHANGED_FILES)
+    before = names_through(stages, tester)[:-1]
     runner = StageRunner(target_root, write_tester_record=False)
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
-    tries = _invocations_before_escalating(harness_root, "tester")
-    assert runner.calls == ["implementer"] + ["tester"] * tries
+    tries = _invocations_before_escalating(
+        tester, story_coordinator.MISSING_REQUIRED_ARTIFACTS)
+    assert runner.calls == before + [tester["name"]] * tries
     # The escalation is still before the verifier however many tries it took.
-    assert "verifier" not in runner.calls
+    assert conftest.VERIFYING_STAGE not in runner.calls
     summary = (runner.run_dir / "escalation-summary.md").read_text()
-    assert "tester did not produce required artifacts" in summary
-    assert "tester-changed-files.json" in summary
+    assert f"{tester['name']} did not produce required artifacts" in summary
+    assert conftest.TESTER_CHANGED_FILES in summary
 
 
 def test_enforcement_follows_declaration_not_stage_name(target_root, harness_root, tmp_path):
@@ -175,19 +239,15 @@ def test_enforcement_follows_declaration_not_stage_name(target_root, harness_roo
                         copy_function=story_coordinator.copy_with_current_access_time)
     workflow_path = harness_copy / "workflows" / "story-workflow.json"
     workflow = json.loads(workflow_path.read_text())
-    for stage in workflow["stages"]:
-        if stage["name"] == "tester":
-            del stage["changed_files"]
+    del stage_recording(workflow["stages"],
+                        conftest.TESTER_CHANGED_FILES)["changed_files"]
     _write(workflow_path, workflow)
 
-    runner = StageRunner(
-        target_root,
-        tester_record={"modified": ["rules/execution-rules.json"],
-                       "created": [], "deleted": []},
-    )
+    runner = StageRunner(target_root,
+                         tester_record=blocked_record(harness_root))
     code = story_coordinator.run_story("story-001", harness_copy, target_root, runner)
     assert code == 0
-    assert runner.calls == ["implementer", "tester", "documenter", "verifier"]
+    assert runner.calls == stage_names(workflow["stages"])
 
 
 # --------------------------------------------------------------------------
@@ -202,18 +262,19 @@ def test_enforcement_follows_declaration_not_stage_name(target_root, harness_roo
 # --------------------------------------------------------------------------
 
 
-ALL_STAGES = ["implementer", "tester", "documenter", "verifier"]
+def documenter_stage() -> dict:
+    """The stage whose record is the documenter's, picked by that record."""
+    return stage_recording(shipped_stages(), conftest.DOCUMENTER_CHANGED_FILES)
 
-#: Where a run ends when the documenter's own record is what escalates it.
-#: Since story-045 the documenter runs before the verifier, so an escalation
-#: at that stage leaves the stage after it uninvoked. Derived from the list
-#: above rather than written out, so the two cannot disagree.
-THROUGH_DOCUMENTER = ALL_STAGES[:ALL_STAGES.index("documenter") + 1]
 
-#: A record naming a path the rules block, used for both the tester's and the
-#: documenter's blocked-path case so the two messages are comparable.
-BLOCKED_RECORD = {"modified": ["rules/execution-rules.json"],
-                  "created": [], "deleted": []}
+def through_documenter() -> list[str]:
+    """Where a run ends when the documenter's own record is what escalates it.
+
+    Since story-045 the documenter runs before the verifier, so an escalation
+    at that stage leaves the stage after it uninvoked. Cut from the stage
+    names in order rather than written out, so the two cannot disagree.
+    """
+    return names_through(shipped_stages(), documenter_stage())
 
 
 def _changed_files_fields(harness_root: Path) -> list[str]:
@@ -262,18 +323,17 @@ def _harness_without_documenter_declaration(harness_root: Path,
                         copy_function=story_coordinator.copy_with_current_access_time)
     workflow_path = harness_copy / "workflows" / "story-workflow.json"
     workflow = json.loads(workflow_path.read_text())
-    for stage in workflow["stages"]:
-        if stage["name"] == "documenter":
-            record = stage.pop("changed_files")
-            stage["outputs"] = [o for o in stage["outputs"] if o != record]
-            stage.pop("schemas", None)
+    stage = stage_recording(workflow["stages"], conftest.DOCUMENTER_CHANGED_FILES)
+    record = stage.pop("changed_files")
+    stage["outputs"] = [o for o in stage["outputs"] if o != record]
+    stage.pop("schemas", None)
     _write(workflow_path, workflow)
     return harness_copy
 
 
 def test_documenter_prompt_requires_the_record_with_the_schema_injected(harness_root):
     prompt = (harness_root / "prompts" / "documenter.md").read_text()
-    assert "documenter-changed-files.json" in prompt
+    assert conftest.DOCUMENTER_CHANGED_FILES in prompt
     assert "{{changed_files_schema}}" in prompt
 
     fields = _changed_files_fields(harness_root)
@@ -310,7 +370,7 @@ def test_documenter_prompt_separates_the_record_it_writes_from_the_one_injected(
     prompt = (harness_root / "prompts" / "documenter.md").read_text()
     assert "{{changed_files}}" in prompt
 
-    request = prompt[prompt.index("documenter-changed-files.json"):
+    request = prompt[prompt.index(conftest.DOCUMENTER_CHANGED_FILES):
                      prompt.index("{{changed_files_schema}}")]
     assert "outward" in request
     assert "not the injected" in request
@@ -321,24 +381,25 @@ def test_documenter_prompt_separates_the_record_it_writes_from_the_one_injected(
 
 
 def test_documenter_record_reuses_the_one_changed_files_schema(harness_root):
-    """One definition of the record's shape, validated the same way for all
-    three stages that write one."""
-    workflow = json.loads(
-        (harness_root / "workflows" / "story-workflow.json").read_text()
-    )
-    stages = {s["name"]: s for s in workflow["stages"]}
-    documenter_schema = stages["documenter"]["schemas"]["documenter-changed-files.json"]
-    assert documenter_schema == stages["implementer"]["schemas"]["changed-files.json"]
-    assert documenter_schema == stages["tester"]["schemas"]["tester-changed-files.json"]
+    """One definition of the record's shape, validated the same way for every
+    stage that writes one."""
+    recording = [stage for stage in shipped_stages()
+                 if stage.get("changed_files")]
+    assert len(recording) >= 2, "fewer than two stages write a record to compare"
+    validated_by = {stage["name"]: stage["schemas"][stage["changed_files"]]
+                    for stage in recording}
+    assert len(set(validated_by.values())) == 1, validated_by
 
     # The absence: no schema file was added for the documenter's record. The
     # control is a copy of schemas/ with exactly such a file planted, which
     # the same scan must report.
-    def documenter_schemas(directory: Path) -> list[str]:
-        return sorted(p.name for p in directory.glob("*.schema.json")
-                      if "documenter" in p.name)
+    assert _schema_files_naming(harness_root / "schemas",
+                                documenter_stage()["name"]) == []
 
-    assert documenter_schemas(harness_root / "schemas") == []
+
+def _schema_files_naming(directory: Path, name: str) -> list[str]:
+    return sorted(p.name for p in directory.glob("*.schema.json")
+                  if name in p.name)
 
 
 def test_documenter_schema_scan_reports_a_planted_schema_file(harness_root, tmp_path):
@@ -346,10 +407,10 @@ def test_documenter_schema_scan_reports_a_planted_schema_file(harness_root, tmp_
     copy = tmp_path / "schemas"
     shutil.copytree(harness_root / "schemas", copy,
                     copy_function=story_coordinator.copy_with_current_access_time)
-    (copy / "documenter-changed-files.schema.json").write_text("{}\n")
-    planted = sorted(p.name for p in copy.glob("*.schema.json")
-                     if "documenter" in p.name)
-    assert planted == ["documenter-changed-files.schema.json"]
+    documenter = documenter_stage()["name"]
+    planted_name = f"{documenter}-record.schema.json"
+    (copy / planted_name).write_text("{}\n")
+    assert _schema_files_naming(copy, documenter) == [planted_name]
 
 
 def _sources_naming(directory: Path, name: str) -> list[str]:
@@ -375,21 +436,22 @@ def test_no_orchestration_source_names_the_documenters_record(harness_root, tmp_
     exempt module named above; the control is a copy of orchestration/ with the
     name planted in one module, which the same scan reports.
     """
+    record = conftest.DOCUMENTER_CHANGED_FILES
     orchestration = harness_root / "orchestration"
-    naming = _sources_naming(orchestration, "documenter-changed-files.json")
+    naming = _sources_naming(orchestration, record)
     assert naming == [NAMES_THE_RECORD_FOR_INJECTION]
     # Held shut from the other side: the coordinator, which is what enforces
     # the record, still spells neither the record nor the stage's own name for
     # it, so the exemption cannot quietly widen into the routing code.
-    assert "documenter-changed-files.json" not in (
+    assert record not in (
         orchestration / "story_coordinator.py").read_text(encoding="utf-8")
 
     planted = tmp_path / "orchestration-with-the-name"
     shutil.copytree(orchestration, planted,
                     copy_function=story_coordinator.copy_with_current_access_time)
     (planted / "planted.py").write_text(
-        'RECORD = "documenter-changed-files.json"\n', encoding="utf-8")
-    assert _sources_naming(planted, "documenter-changed-files.json") == [
+        f'RECORD = "{record}"\n', encoding="utf-8")
+    assert _sources_naming(planted, record) == [
         NAMES_THE_RECORD_FOR_INJECTION, "planted.py"]
 
 
@@ -401,7 +463,7 @@ def test_documenter_writing_a_clean_record_completes_the_run(target_root, harnes
     )
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 0
-    assert runner.calls == ALL_STAGES
+    assert runner.calls == stage_names(shipped_stages())
     assert (runner.run_dir / "completion-report.md").is_file()
     assert json.loads((runner.run_dir / "state.json").read_text())["status"] == "completed"
 
@@ -414,9 +476,10 @@ def test_documenter_without_a_record_escalates_as_a_missing_artifact(
 
     A missing required output is a mechanical failure, so the documenter runs
     again in place while it has budget. The call list is resolved off its
-    declaration for the reason the tester's is: written out as the literal
-    `THROUGH_DOCUMENTER`, it assumed the documenter never runs again in place,
-    and it went red the moment story-060 granted it a budget. The claim is
+    declaration and the cause for the reason the tester's is: written out as
+    the stages through the documenter, it assumed the documenter never runs
+    again in place, and it went red the moment story-060 granted it a budget.
+    The claim is
     unchanged — the escalation is still at the documenter, however many tries
     it took.
 
@@ -425,27 +488,32 @@ def test_documenter_without_a_record_escalates_as_a_missing_artifact(
     has spent its budget. Both halves are still asserted exactly, so a reason
     that stopped naming the missing artifact still goes red.
     """
+    documenter = documenter_stage()
+    name = documenter["name"]
     runner = StageRunner(target_root, write_documenter_record=False)
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
-    budget = _invocations_before_escalating(harness_root, "documenter") - 1
-    assert runner.calls == THROUGH_DOCUMENTER[:-1] + ["documenter"] * (budget + 1)
-    assert "verifier" not in runner.calls
+    budget = _invocations_before_escalating(
+        documenter, story_coordinator.MISSING_REQUIRED_ARTIFACTS) - 1
+    assert runner.calls == through_documenter()[:-1] + [name] * (budget + 1)
+    assert conftest.VERIFYING_STAGE not in runner.calls
     reason = story_coordinator.escalation_reason(runner.run_dir)
-    assert reason == ("documenter did not produce required artifacts: "
-                      "documenter-changed-files.json"
-                      f"; documenter has exhausted its self-route budget of "
+    assert reason == (f"{name} did not produce required artifacts: "
+                      f"{conftest.DOCUMENTER_CHANGED_FILES}"
+                      f"; {name} has exhausted its self-route budget of "
                       f"{budget}")
     assert not (runner.run_dir / "completion-report.md").is_file()
 
 
 def test_documenter_naming_a_blocked_path_escalates(target_root, harness_root):
-    runner = StageRunner(target_root, documenter_record=BLOCKED_RECORD)
+    runner = StageRunner(target_root,
+                         documenter_record=blocked_record(harness_root))
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
-    assert runner.calls == THROUGH_DOCUMENTER
+    assert runner.calls == through_documenter()
     reason = story_coordinator.escalation_reason(runner.run_dir)
-    assert reason == "documenter modified blocked path: rules/execution-rules.json"
+    assert reason == (f"{documenter_stage()['name']} modified blocked path: "
+                      f"{a_blocked_path(harness_root)}")
 
 
 def test_documenter_blocked_path_message_has_the_shape_the_tester_produces(
@@ -459,17 +527,20 @@ def test_documenter_blocked_path_message_has_the_shape_the_tester_produces(
     shutil.copytree(target_root, second_target,
                     copy_function=story_coordinator.copy_with_current_access_time)
 
-    documenter_runner = StageRunner(target_root, documenter_record=BLOCKED_RECORD)
+    record = blocked_record(harness_root)
+    documenter_runner = StageRunner(target_root, documenter_record=record)
     assert story_coordinator.run_story(
         "story-001", harness_root, target_root, documenter_runner) == 2
     documenter_reason = story_coordinator.escalation_reason(documenter_runner.run_dir)
 
-    tester_runner = StageRunner(second_target, tester_record=BLOCKED_RECORD)
+    tester_runner = StageRunner(second_target, tester_record=record)
     assert story_coordinator.run_story(
         "story-001", harness_root, second_target, tester_runner) == 2
     tester_reason = story_coordinator.escalation_reason(tester_runner.run_dir)
 
-    assert documenter_reason == tester_reason.replace("tester", "documenter", 1)
+    tester = stage_recording(shipped_stages(), conftest.TESTER_CHANGED_FILES)
+    assert documenter_reason == tester_reason.replace(
+        tester["name"], documenter_stage()["name"], 1)
 
 
 def test_documenter_record_failing_the_schema_escalates_as_invalid(
@@ -480,11 +551,13 @@ def test_documenter_record_failing_the_schema_escalates_as_invalid(
     )
     code = story_coordinator.run_story("story-001", harness_root, target_root, runner)
     assert code == 2
-    assert runner.calls == THROUGH_DOCUMENTER
+    assert runner.calls == through_documenter()
     reason = story_coordinator.escalation_reason(runner.run_dir)
+    documenter = documenter_stage()
+    record = documenter["changed_files"]
     assert reason.startswith(
-        "documenter wrote an invalid artifact: documenter-changed-files.json "
-        "does not match the changed-files schema"
+        f"{documenter['name']} wrote an invalid artifact: {record} "
+        f"does not match the {documenter['schemas'][record]} schema"
     )
 
 
@@ -503,12 +576,14 @@ def test_documenter_enforcement_comes_from_the_declaration(
     shutil.copytree(target_root, second_target,
                     copy_function=story_coordinator.copy_with_current_access_time)
 
-    blocked_runner = StageRunner(target_root, documenter_record=BLOCKED_RECORD)
+    all_stages = stage_names(shipped_stages())
+    blocked_runner = StageRunner(target_root,
+                                 documenter_record=blocked_record(harness_root))
     assert story_coordinator.run_story(
         "story-001", harness_copy, target_root, blocked_runner) == 0
-    assert blocked_runner.calls == ALL_STAGES
+    assert blocked_runner.calls == all_stages
 
     silent_runner = StageRunner(second_target, write_documenter_record=False)
     assert story_coordinator.run_story(
         "story-001", harness_copy, second_target, silent_runner) == 0
-    assert silent_runner.calls == ALL_STAGES
+    assert silent_runner.calls == all_stages
