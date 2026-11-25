@@ -43,8 +43,12 @@ file it happens to touch.
   fetching a brief, offering the run.
 - **agent-invocation** — what a stage's agent is given and how it is actually
   run: the prompts stages are given, the partials they share and how context
-  is resolved into them; the model and effort it runs under, its permission
-  mode, how many agents a stage is, and what comes back from a turn.
+  is resolved into them; its permission mode, how many agents a stage is, and
+  what comes back from a turn.
+- **model-accounts** — which account, runtime and model an invocation runs
+  under: the account registry and its logins, model policy and effort per
+  role, the usage ledger and caps, choosing and switching accounts, and the
+  runtime adapters with their capabilities.
 - **artifact-schemas** — the schemas artifacts are held to, the validator that
   holds them, the inventory that keeps the set honest, and the parsing that
   reads an artifact against its schema.
