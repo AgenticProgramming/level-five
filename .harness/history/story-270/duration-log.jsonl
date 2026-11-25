@@ -16,3 +16,7 @@
 {"story_id": "story-270", "operation": "documenter", "duration_seconds": 56.19, "timestamp": "2026-11-22 14:33:38"}
 {"story_id": "story-270", "operation": "verifier", "duration_seconds": 779.324, "timestamp": "2026-11-22 14:46:37"}
 {"story_id": "story-270", "operation": "documenter", "duration_seconds": 65.704, "timestamp": "2026-11-22 14:47:43"}
+{"story_id": "story-270", "operation": "verifier", "duration_seconds": 1265.961, "timestamp": "2026-11-25 00:21:35"}
+{"story_id": "story-270", "operation": "documenter", "duration_seconds": 56.231, "timestamp": "2026-11-25 00:22:32"}
+{"story_id": "story-270", "operation": "verifier", "duration_seconds": 739.726, "timestamp": "2026-11-25 00:34:51"}
+{"story_id": "story-270", "operation": "clean-clone", "duration_seconds": 7962.804, "timestamp": "2026-11-25 02:47:34"}

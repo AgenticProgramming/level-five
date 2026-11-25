@@ -1,3 +1,5 @@
 {"story_id": "story-270", "status": "capacity-paused", "retry_count": 0, "timestamp": "2026-11-22 15:10:10"}
 {"story_id": "story-270", "status": "resumed", "retry_count": 0, "timestamp": "2026-11-24 20:10:55"}
 {"story_id": "story-270", "status": "capacity-paused", "retry_count": 0, "timestamp": "2026-11-24 20:10:57"}
+{"story_id": "story-270", "status": "resumed", "retry_count": 0, "timestamp": "2026-11-25 00:00:30"}
+{"story_id": "story-270", "status": "completed", "retry_count": 0, "timestamp": "2026-11-25 02:47:35"}

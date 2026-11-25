@@ -24,7 +24,14 @@ turn's work, a correction an earlier pass's grant allowed and another stage's
 work in the file are neither judged again nor undone. A forced repair one
 turn made therefore stays, and only a later turn's unneeded addition to that
 file is refused; within one turn the limit above still holds, since one
-turn's governed paths are reverted together and decided on one run.
+turn's governed paths are reverted together and decided on one run. Another
+stage's work is judged where a turn stopped before the coordinator finished
+its checks is reached again only after other stages have taken turns, as when
+a resume enters at an earlier stage: the stopped turn stays open whatever runs
+in between, so their work in a governed file the stopped stage's record names
+is judged against the reference the stopped turn began with, and a refusal or
+a routing puts the file back to that reference, undoing their work. That gap
+is left open.
 
 Its refusal does not stop the run, and that is not leniency: reaching a
 refusal means the check built a clone with exactly those paths restored to
