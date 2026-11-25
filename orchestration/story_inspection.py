@@ -6186,8 +6186,9 @@ def judgement_passage(entry) -> str:
     """The passage closing every brief filed for a finding a verification of
     the run was given: what that verification made of it.
 
-    The one wording, shared by the brief for a routed finding and `own_brief`,
-    so the two cannot come to say a left finding's ground two ways. It carries
+    The one wording, shared by the brief for a routed finding and
+    `own_left_brief`, so the two cannot come to say a left finding's ground
+    two ways. It carries
     the ground the accounting recorded — the latest declining verdict's own
     words, or the coordinator's ground for an abandonment, a refusal, a
     rejected decision, a fix never started, a decisions record that could not
@@ -6257,7 +6258,7 @@ def as_judged(finding, entry) -> dict:
     return judged
 
 
-def own_brief(entry, story_id: str, workflow: str) -> dict:
+def own_left_brief(entry, story_id: str, workflow: str) -> dict:
     """The brief a left finding of the checking stage's own is filed as,
     built from what the checking stage wrote: its classification, the
     finding and the correction it describes, its path, and the run's
@@ -7203,7 +7204,7 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
                 drops.append(inspection.Drop(
                     UNCLASSIFIED_OWN_FINDING, f"{left.slug}: {left.problem}"))
                 continue
-            assembled.append(own_brief(left.entry, story_id, workflow))
+            assembled.append(own_left_brief(left.entry, story_id, workflow))
         assembled = _deduped(assembled)
     # A run whose whole remainder was dropped has nothing to assemble and
     # something to say, so the event is written on what there is to report

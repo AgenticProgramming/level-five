@@ -811,7 +811,8 @@ def test_the_same_postponed_repair_of_its_own_left_unanswered_is_sent_back(
     own = own_left(run)[OWN_SLUG]
     assert own["reason_given"] is False
     assert filed_once(filings, OWN_SLUG) == 1
-    assert own_brief_in_the_queue(run)["title"] == OWN_CLASSIFICATION["title"]
+    assert own_left_brief_in_the_queue(run)["title"] == \
+        OWN_CLASSIFICATION["title"]
 
 
 # ==========================================================================
@@ -1076,7 +1077,7 @@ def test_a_rejection_beside_a_spent_allowance_is_answered_only_under_a_decision(
 # ==========================================================================
 
 
-def own_brief_in_the_queue(run) -> dict:
+def own_left_brief_in_the_queue(run) -> dict:
     (entry,) = [one["payload"] for one in run.queue
                 if one["payload"].get("slug") == OWN_SLUG]
     return entry
@@ -1101,7 +1102,7 @@ def test_an_abandoned_finding_of_its_own_is_filed_from_its_classification(
     assert accounting(run)["abandoned_slugs"] == []
 
     assert filed_once(filings, OWN_SLUG) == 1
-    brief = own_brief_in_the_queue(run)
+    brief = own_left_brief_in_the_queue(run)
     for field in ("title", "slug", "category", "severity", "confidence",
                   "effort"):
         assert brief[field] == OWN_CLASSIFICATION[field], field
@@ -1164,7 +1165,7 @@ def test_a_rejected_decision_on_a_finding_of_its_own_is_filed_like_a_routed_one(
     assert own["decision_rejected"] is True
     assert REJECTION_REASON in own["reason"]
     assert filed_once(filings, OWN_SLUG) == 1
-    assert own["reason"] in own_brief_in_the_queue(run)["body"]
+    assert own["reason"] in own_left_brief_in_the_queue(run)["body"]
     assert named(run, "backlog") == {OWN_SLUG: own["reason"]}
 
     unmatched = run_of(tmp_path, "own-rejected-by-path", [
