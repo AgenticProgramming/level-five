@@ -135,6 +135,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import harness_config
 import story_coordinator
 
 # The workflow declaring a suite run, the target whose suite a stage can leave
@@ -158,8 +159,8 @@ from test_coordinator_runs_the_suite import (  # noqa: F401
     Runner,
     all_three_run,
     carry_forward_lines,
+    PROMPTS,
     drive,
-    harness_root,
     history_of,
     make_target,
     materialize,
@@ -182,6 +183,23 @@ FIELD = "unshadowed_suite_failure"
 ORCHESTRATION_DIR = Path(story_coordinator.__file__).resolve().parent
 ORCHESTRATION_MODULES = sorted(ORCHESTRATION_DIR.glob("*.py"))
 COORDINATOR_SOURCE = Path(story_coordinator.__file__).read_text(encoding="utf-8")
+
+#: The retry ceiling this module's harness carries: its own, set above the
+#: retries any verdict plan below spends short of exhausting them, so those
+#: plans run whatever ceiling the shipped rules set, and below
+#: MORE_THAN_ANY_RUN_TAKES, so a run spending every retry still ends on the
+#: ceiling rather than on its plan running out.
+RETRY_CEILING = 3
+
+
+@pytest.fixture
+def harness_root(tmp_path: Path) -> Path:
+    """A harness root carrying the built definition and rules of this module's
+    own, whose retry ceiling is the one set above."""
+    rules = {**harness_config.load_rules(conftest.HARNESS_ROOT),
+             "max_retries": RETRY_CEILING}
+    return conftest.materialize_workflow(
+        WORKFLOW, tmp_path / "suite-run-harness", prompts=PROMPTS, rules=rules)
 
 
 # --------------------------------------------------------------------------

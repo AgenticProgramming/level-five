@@ -87,11 +87,12 @@ THE_DERIVATION_BEFORE_THIS_STORY = (
 #: one, which is the situation the story describes.
 LINKED_STORY_ID = "story-118"
 
-#: The suffix the fixture repository's worktree directory is named with. Stated
-#: here beside the fixture that builds the repository rather than read off the
-#: module under test, so the expected directory is named by the fixture and not
-#: recomputed by the implementation being asked about itself.
-WORKTREE_SUFFIX = "-worktrees"
+#: The suffix a repository's worktree directory is named with, read off the
+#: constant the module under test declares it in. Only the suffix is read: the
+#: tree it is appended to is named by the fixture, so the expected directory
+#: still says which tree the derivation is anchored to, and a renamed suffix
+#: moves the expectation with it.
+WORKTREE_SUFFIX = worktrees.DEFAULT_SUFFIX
 
 UNCONFIGURED: dict = {}
 

@@ -272,6 +272,32 @@ class Fixture:
         return "not-a-" + "-or-".join(self.categories)
 
 
+#: The retry ceiling the probe harness runs under: the module's own, written
+#: into the harness in place of the shipped rules. The runs below spend a
+#: second retry and hold a single one below the ceiling, which needs a ceiling
+#: of at least two; stating it here keeps those runs off whatever ceiling this
+#: repository happens to ship.
+MAX_RETRIES = 2
+RULES = {**harness_config.load_rules(conftest.HARNESS_ROOT),
+         "max_retries": MAX_RETRIES}
+
+
+def with_rules_of_its_own(harness: Path, rules: dict) -> None:
+    """Replace the link to the shipped rules a probe harness carries.
+
+    `probe_harness` links `rules/` at this repository's own directory, so the
+    link is removed before anything is written: writing through it would
+    rewrite the shipped file.
+    """
+    linked = harness / "rules"
+    assert linked.is_symlink(), (
+        f"{linked} is not the link to the shipped rules a probe harness carries")
+    linked.unlink()
+    linked.mkdir()
+    (linked / "execution-rules.json").write_text(
+        json.dumps(rules, indent=2) + "\n", encoding="utf-8")
+
+
 @pytest.fixture
 def fixture(tmp_path: Path) -> Fixture:
     """A harness root carrying a workflow this repository does not ship, and a
@@ -282,13 +308,15 @@ def fixture(tmp_path: Path) -> Fixture:
     on the verifying stage, which is what a defective-guidance finding spends.
     Stated here rather than inherited, because a module whose subject is "a
     self-route the verifier takes on its own declared budget" must not depend on
-    some other definition happening to grant one.
+    some other definition happening to grant one. The retry ceiling is the
+    module's own for the same reason.
     """
     def grant_the_verifying_stage_a_budget(workflow: dict) -> None:
         verifier_stage_of(workflow)["max_self_routes"] = 1
 
     harness = probe_harness(tmp_path, PROBE_WORKFLOW,
                             grant_the_verifying_stage_a_budget)
+    with_rules_of_its_own(harness, RULES)
 
     def build(label: str, **kwargs) -> Path:
         return build_target(tmp_path / f"target-{label}",
@@ -353,7 +381,7 @@ class Runner:
         path = self.run_dir / artifact
         if verdict is not None and artifact == self.fixture.verdict_artifact:
             write_json(path, verdict)
-        elif artifact.endswith("changed-files.json"):
+        elif artifact == self._declaration(stage).get("changed_files"):
             write_json(path, {"modified": ["src/app.py"], "created": [],
                               "deleted": []})
         elif artifact.endswith(".json"):
@@ -2062,14 +2090,47 @@ def current_focus_items(schema: dict) -> dict:
     return schema["properties"]["current_focus"]["items"]
 
 
+#: One value of each JSON type, so a field can be given a value of a type
+#: other than the one its schema declares without that type being typed here.
+ONE_OF_EACH_TYPE = {"string": "text", "integer": 1, "number": 1.5,
+                    "boolean": True, "array": [], "object": {}, "null": None}
+
+
+def a_value_not_of_type(declared: str):
+    """A value of a JSON type other than `declared`, which accepts none of it.
+
+    An integer is a number, so it is never offered against a declared number.
+    """
+    assert declared in ONE_OF_EACH_TYPE, (
+        f"the schema declares a type no value here is built for: {declared!r}")
+    return next(value for name, value in ONE_OF_EACH_TYPE.items()
+                if name != declared
+                and not (declared == "number" and name == "integer"))
+
+
 def test_the_guidance_schema_declares_current_focus_as_objects(fixture):
+    """Each current-focus entry is held to what the loaded schema declares of
+    it, asked of the validator rather than of the declaration's words: the
+    guidance this module plants is accepted, an entry missing any one name the
+    schema requires is refused, and a condition of a type other than the one
+    declared is refused."""
     schema = schema_validator.load_schema("retry-guidance")
     items = current_focus_items(schema)
+    document = GUIDANCE.document
 
-    assert items["type"] == "object"
-    assert sorted(items["required"]) == ["focus", "satisfied_when"]
-    assert items["properties"]["satisfied_when"]["type"] == "string"
-    assert items["properties"]["satisfied_when"]["description"].strip()
+    assert schema_validator.validate(document, schema) == []
+    required = items["required"]
+    assert required, "the guidance schema requires nothing of a focus entry"
+    for name in required:
+        without = json.loads(json.dumps(document))
+        without["current_focus"][0].pop(name)
+        assert schema_validator.validate(without, schema) != [], name
+    condition = items["properties"]["satisfied_when"]
+    mistyped = json.loads(json.dumps(document))
+    mistyped["current_focus"][0]["satisfied_when"] = a_value_not_of_type(
+        condition["type"])
+    assert schema_validator.validate(mistyped, schema) != []
+    assert condition["description"].strip()
 
 
 def test_the_validator_accepts_the_new_shape_and_rejects_the_old_one():
@@ -2125,15 +2186,37 @@ def test_a_recorded_retry_carries_the_new_guidance_shape_and_validates(fixture):
 
 
 def test_the_verdict_schema_declares_guidance_outcomes_optional():
+    """Neither the field nor an outcome's `unmet` is required, and what the
+    loaded schema does declare of them is enforced, asked of the validator
+    beside the echoes the next test accepts: an outcome missing any one name
+    the schema requires is refused, and a field or an `unmet` of a type other
+    than the one declared is refused."""
     schema = schema_validator.load_schema("verification-result")
     declaration = schema["properties"]["guidance_outcomes"]
     items = declaration["items"]
 
     assert "guidance_outcomes" not in schema["required"]
-    assert declaration["type"] == "array"
-    assert items["required"] == ["guidance"]
     assert "unmet" not in items["required"]
-    assert items["properties"]["unmet"]["type"] == "string"
+
+    base = failing()
+    outcomes = conftest.echo_guidance(GUIDANCE.entries, unmet=UNMET)
+    assert schema_validator.validate(
+        dict(base, guidance_outcomes=outcomes), schema) == []
+    required = items["required"]
+    assert required, "the verdict schema requires nothing of an outcome"
+    for name in required:
+        without = json.loads(json.dumps(outcomes))
+        without[0].pop(name)
+        assert schema_validator.validate(
+            dict(base, guidance_outcomes=without), schema) != [], name
+    assert schema_validator.validate(
+        dict(base, guidance_outcomes=a_value_not_of_type(declaration["type"])),
+        schema) != []
+    mistyped = json.loads(json.dumps(outcomes))
+    mistyped[0]["unmet"] = a_value_not_of_type(
+        items["properties"]["unmet"]["type"])
+    assert schema_validator.validate(
+        dict(base, guidance_outcomes=mistyped), schema) != []
     # The record of why presence is the signal rather than a boolean with a
     # sibling reason, asserted as the reason being stated rather than as prose.
     assert "presence" in items["properties"]["unmet"]["description"]

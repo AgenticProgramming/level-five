@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "changed-files",
-  "description": "A writing stage's record of the repository files it touched. Shared verbatim by the implementer's changed-files.json and the tester's tester-changed-files.json.",
+  "description": "A writing stage's record of the repository files it touched. Shared verbatim by every record a writing stage declares in the workflow — the implementer's changed-files.json, the tester's tester-changed-files.json and the documenter's documenter-changed-files.json among them — rather than copied per stage. A record names every repository file the stage changed in the attempt, not only in its latest turn: a correction or repair pass makes no new attempt, so a stage a pass re-enters keeps naming what it changed on an earlier turn of the attempt beside what this turn changes, and the coordinator reports a file the stage changed in the attempt that the record leaves out. The checks that decide whether an edit was permitted judge only the paths the record names that the stage's current turn changed, so naming an earlier turn's file does not put it to them again.",
   "type": "object",
   "required": ["modified", "created", "deleted"],
   "properties": {

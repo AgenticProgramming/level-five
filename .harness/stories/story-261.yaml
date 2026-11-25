@@ -1,0 +1,348 @@
+story:
+  id: story-261
+  title: A story planned from typed text files a brief for itself and carries its key, recorded when its plan is approved or, where the tracker could not be reached then, when its run completes
+  description: |
+    A story planned from a brief that was already filed has a tracker item
+    behind it for its whole life: the plan is posted onto the item, the item
+    moves to Planned, In progress and Ready to merge as the work does, and it
+    closes when the story merges. A story planned from typed text has no item
+    at all, so it is invisible on the board from plan to merge.
+
+    Now, when the developer approves a plan that was planned from typed text,
+    the harness files a brief for the story, built from the plan itself - its
+    title, its plain-English opening, its workflow and the files it changes -
+    plus a few lines of classification the planner writes into the plan during
+    the interview: what kind of work it is, how much it matters, how sure that
+    judgement is, its size, the area of the system, and the short name it is
+    filed under. It sends that one brief to the tracker straight away, asks the
+    tracker for its number, and writes the number onto the plan before
+    committing it, so from then on the story behaves exactly like one planned
+    from a filed brief. If the tracker cannot be reached at that moment, the
+    plan is committed and pushed anyway, and l5-run tries again when the
+    story's run completes: it files or finds the same brief, records its number
+    on the plan in a commit of its own, puts the plan on the item and moves it
+    to Ready to merge.
+
+    It leaves alone everything about stories planned from a filed brief, the
+    set of moments an item is moved at, and every command a target configures.
+    What the design costs: approving such a plan takes a few seconds longer; a
+    story whose number could only be recorded at completion shows nothing on
+    the board while it runs, and its extra commit means CI runs the suite once
+    more instead of trusting the run's own pass; and if the tracker is
+    unreachable both when the plan is approved and when its run completes, the
+    story stays unlinked and its brief later lands as an item that nothing
+    moves or closes.
+
+    This story was planned from the brief filed under 54. That brief names
+    orchestration/brief_status.py, which never existed: story-115 planned it,
+    and story-127 superseded that plan, putting the status moves in
+    orchestration/item_update.py and the recorded key in
+    orchestration/brief_key.py.
+
+    Decisions made in planning, each put to the developer before the draft they
+    approved:
+
+    - When the key is recorded. At approval: once the plan has passed every
+      plan-time check, the brief is filed through brief_filing's one filing
+      path, that one outbox entry is offered to the configured sync command at
+      once, the reference it lands under is resolved through
+      brief_fetch.resolve to the tracker's canonical key and label, and both
+      are recorded before the commit, so the publish planning already makes
+      after the push carries the projection and planned, unchanged. Rejected:
+      recording the harness's own sync key as brief_key, which this
+      repository's merge step cannot read as an issue number and which
+      l5-run <number> could not find; and waiting for a later sweep to land the
+      entry, which would have a run edit the plan that governs it and leave the
+      item blank until then.
+    - The unreachable tracker is recovered in this story, at the developer's
+      decision. The second attempt is l5-run's, after the run it drove ends
+      completed, outside run_story, so the run never edits its plan and never
+      asks the tracker for a key. It is not made before a resume, because a
+      resume compares the plan with the digest its run recorded
+      (orchestration/story_coordinator.py:12703 and :12816), and a changed plan
+      would turn a re-run check into a stage re-entry and lift the
+      nothing-changed refusal; nor before a fresh run, which in the usual flow
+      starts seconds after approval while the tracker is most likely still
+      down. Its costs are the three the opening states, accepted with the
+      draft.
+    - Who supplies the brief's fields. The planner writes six into a
+      classification block in the plan - slug, category, severity, confidence,
+      effort and, where one fits, area - by the brief schema and the
+      file-a-brief skill's rules for each; the harness composes the title, the
+      body, the workflow and the paths (the plan's scope.modify entries, bare)
+      from the plan; nothing is defaulted, and an absent area is an answer. The
+      block lives in the plan rather than in a document parked beside it
+      because the completion attempt must rebuild the same brief from the
+      committed plan on whichever clone runs the story: the same identity gives
+      the same sync key, and the sync command, idempotent on that key, lands
+      the item already filed under it rather than filing a second.
+    - Resolution, and what is absent. A configured filed-query command that
+      cannot resolve the landed reference leaves the key unrecorded and says
+      why, so the completion attempt can try again; a target configuring no
+      filed-query command records the reference itself as the key, as a typed
+      key is recorded where nothing resolves it. A target configuring no sync
+      command files nothing for a story and is told nothing, as a target that
+      files nothing always has been. A plan planned from text that carries no
+      block is reported at approval rather than refused: refusing would refuse
+      plans written before this story and approved later through l5-run, and
+      every plan on a target that files nothing.
+
+    The sweep. The rule this story changes is that a story planned from typed
+    text carries no brief key, publishes nothing and moves no item. It is
+    stated or consumed in schemas/story.schema.json (brief_key's description:
+    "Its absence is ordinary: a story planned from typed request text carries
+    none", and who records it); orchestration/plan_approval.py:432
+    (record_keys: "A plan planned from request text has no key"), its module
+    docstring and approve_waiting_plan's list of acts;
+    orchestration/story_coordinator.py:13793 (announce_item_status: "which is
+    every story planned from typed request text"); orchestration/brief_key.py:1-12
+    (who writes the field); orchestration/item_update.py:1 and 21-27 (what
+    reaches the seam, and "the tracker item a brief was planned from");
+    orchestration/brief_filing.py:1-10, orchestration/story_brief.py:1-7 and
+    orchestration/inspection.py:28-32, which count the producers of briefs as
+    the Inspector and an assist session, a count already short of a planning
+    session's gap briefs; schemas/harness-config.schema.json (item_update_command:
+    who publishes with which status and "the tracker item it was planned from";
+    filed_query_command: "is what planning records on the story");
+    scripts/l5-plan's and scripts/l5-run's docstrings (l5-run: "one call into
+    the run-time approval ... before the run"); README.md:32, the Planning
+    paragraph; and .harness/docs/ARCHITECTURE.md:3083 ("a session planned from
+    request text publishes nothing, because nothing records a key on its
+    artifacts"), :3101 ("Its absence is ordinary rather than an omission"),
+    :3103 ("l5-plan writes it, not the planner") and the sweep sections ("One
+    drain, three call sites"). Each is in scope.modify. The files read and left
+    alone are in do_not_modify, each with what leaving it alone protects.
+
+    What the change would break, by the questions planning asks:
+
+    - A second implementation. The design reuses existing code: filing through
+      brief_filing.file_brief; the queue drained through outbox_sweep.drain
+      into outbox.sync, asked for one key; the key resolved through
+      brief_fetch.resolve; the key recorded through brief_key.record by way of
+      plan_approval.record_keys; commit, push and publish through
+      plan_approval's wrappers; the description's opening read by
+      story_coordinator.opening_paragraphs; bare paths from
+      story_brief.bare_paths. It adds code only where none exists: the composer
+      of a brief from a plan, the one-key filter on the drain, a reader of a
+      landed entry's reference - which must share local_state's lookup of the
+      three places a key is held rather than repeat it - and the plan-time
+      block check, which reaches the brief's rules through brief_filing rather
+      than restating them. In the validation machinery, the planning fixtures
+      (plan_session, a_publishing_target, the stub session that writes
+      artifacts), the fake filed-query and item-update commands and the fake
+      sync commands of tests/test_command_transport.py and
+      tests/test_opportunistic_sweep.py are to be reused rather than built
+      again.
+    - Another path doing the same job. Both approval places - l5-plan's report
+      and plan_approval.approve_waiting_plan - call the one link function; the
+      --brief path records through the same record_keys; the completion attempt
+      sends ready_to_merge only where its own push landed, as the run's own
+      completion does since story-226; and the planner must not also file the
+      story's own brief through the file-a-brief skill, which would file it
+      under another identity. Looked beyond the sweep in the installed
+      .harness/scripts/github.sh, whose fetch branch answers an item's address
+      with its number and label (.harness/scripts/github.sh:1168);
+      .harness/scripts/close-brief.sh and its workflow; templates/config.yaml
+      and .harness/config.yaml; plugin/skills/file-a-brief/SKILL.md; and the
+      sibling plans story-258 and story-262, which touch scripts/l5-plan,
+      orchestration/plan_approval.py and README.md.
+    - The second time through. An artifact already carrying a key is never
+      filed for again. A plan approved after a failure that came before its key
+      was recorded files under the same identity, which dedupe reports as
+      queued or already filed by this harness, and that one entry's key is
+      resolved, so no second item is made. The completion attempt on another
+      clone files the same identity, and the sync command lands it on the
+      existing item. Nothing is attempted before a resume, at an escalation or
+      at a pause. A plan the plan-time checks refuse files nothing, so
+      repairing its scope cannot orphan a first brief.
+    - Whether the validation can fail. The existing test that a session planned
+      from request text publishes nothing passes either way, because its stub
+      session writes no block, and a target configuring no sync command files
+      nothing whatever the code does; so the new assertions plant the block and
+      configure a fake sync command that records what it was asked, each beside
+      a control.
+    - What is absent, unwritable or unreadable, and who is told. No block on a
+      text plan is said; no sync command is silent; a sync that fails, hangs or
+      names no reference is one line, with the plan committed and pushed
+      unlinked and the exit status unchanged; an unreadable reference is one
+      line; a resolution that fails is one line and records no key; a key
+      already present is reported by record_keys; at completion a commit that
+      fails leaves the tree as it found it, and a push that fails withholds the
+      status and the publish, said. Every word goes to the developer on
+      l5-plan's or l5-run's stdout, and nothing is written into a run directory
+      after its completion commit.
+    - What written statement it makes untrue: those the sweep above lists.
+
+    Merge note: story-258 edits the same README.md paragraph, scripts/l5-plan
+    and orchestration/plan_approval.py, and story-262 (#506, being planned)
+    changes the approval screen in the same two code files; they are different
+    functions, so whichever merges second needs an ordinary merge.
+  workflow: story-workflow
+
+tasks:
+  - Declare in schemas/story.schema.json an optional top-level classification block that the planner writes on a session given request text, carrying slug, category, severity written as its digit, confidence, effort and an optional area, its description saying what writes it, what reads it and that no stage or run decision does; and rewrite brief_key's description so it says a story planned from typed text carries the key of the brief the harness filed for it once that brief has reached the tracker, recorded at approval or after the story's run completes.
+  - Compose a story's own brief from a parsed plan in one function - the story's title; the description's plain-English opening followed by a sentence naming the story it was filed for; the workflow the story names, or the configured workflow where it names none; the plan's scope.modify entries as bare paths; and the block's slug, category, severity as an integer, confidence, effort and area - for the plan-time check, both approvals and the completion attempt to call.
+  - Factor the checks file_brief makes of a brief before dedupe - its shape held to the target's list of kinds, a kind the list records as replaced, a workflow the harness defines - into a function brief_filing exposes and file_brief calls; and add to the plan-time validation a check that refuses an artifact whose block, composed with its plan, fails those checks, naming the field.
+  - Let the queue's drain be asked about one key, through outbox.sync and the total sweep in outbox_sweep, attempting that entry and leaving every other entry unread and unattempted; and add to outbox.py a reader of the reference a landed entry recorded that finds a key wherever local_state finds it, through a lookup the two share.
+  - Give brief_filing a function that files one brief through file_brief and offers that one entry to the sync command at once, answering with the reference the entry is landed under - whether this filing landed it or an earlier one had - or with the reason there is none.
+  - Write the link function - compose the story's brief, file and send it, resolve the reference through brief_fetch.resolve, and record the canonical key and label through record_keys - and call it at both approval places on a plan carrying no brief key, after the plan has passed every plan-time check and before the conferring record and the commit, holding the keyed artifact to the checks again; l5-plan says it is filing before it asks the tracker anything, and names the story by its new brief in every line after the key is recorded, the run offer included.
+  - Write the completion attempt and call it from scripts/l5-run after a run the script drove ends completed - for an artifact carrying the block and no brief key, in the tree the run worked in - recording the key, committing that change alone under a subject of its own, pushing the story branch, and publishing the committed plan onto the item with ready_to_merge, or, where the push did not land, publishing nothing, sending no status and saying so.
+  - Let plan_approval.publish take the status it sends, planning's call passing planned as today.
+  - Tell the planner in prompts/planner.md that on a session given request text it writes the classification block by the brief schema and the file-a-brief skill's rules for each field, proposing an area only from the target's own vocabulary or none, shows it to the developer in the draft, and does not file the story's own brief through the skill; and that a session given a brief writes none.
+  - Rewrite the statements the sweep found made untrue - in schemas/story.schema.json, schemas/harness-config.schema.json, orchestration/plan_approval.py, orchestration/story_coordinator.py, orchestration/brief_key.py, orchestration/item_update.py, orchestration/brief_filing.py, orchestration/story_brief.py, orchestration/inspection.py, scripts/l5-plan, scripts/l5-run and README.md - so each says what holds.
+  - Write the validation in a new module named for the behaviour, on the planning fixtures and fake commands the suite already has, and widen each standing declaration of callers the change moves - the fetch's importers, and the modules that may name the queue where that moves - by the module that joins it, held shut from both sides.
+  - Record the design in .harness/docs/ARCHITECTURE.md - a section for it, giving the timing choice and the costs this description states, and corrections to the sentences that say a story planned from request text carries no key or publishes nothing.
+
+acceptance_criteria:
+  - When a planning session given request text ends with a plan the developer approves that carries the classification block, a brief for the story is filed through brief_filing's filing path once the plan has passed every plan-time check, that one outbox entry is offered to the configured sync command at once, and the artifact committed and pushed carries the canonical key and label the target's filed-query command answers for the reference the entry landed under.
+  - The brief filed for a story is composed from its plan - its title is the story's title; its body opens with the description's plain-English opening and names the story it was filed for; its workflow is the one the story names, or the target's configured workflow where it names none; its paths are the plan's scope.modify entries as bare paths; and its slug, category, severity, confidence, effort and area are the block's - and it is held to the same shape, list of kinds and workflow check every brief filed by hand is held to.
+  - Once the push has landed, the publish planning already makes puts the committed plan onto the item that key names and moves it to planned in the one invocation it makes today, as for a plan planned from a filed brief.
+  - A plan planning left unapproved, planned from request text and carrying the block, is filed for and linked the same way when l5-run approves it, before it is committed.
+  - No brief is filed for a session planned from a brief, however the brief was named; for an artifact that already carries a brief key; for a plan carrying no classification block, which a session given request text is told about in one line; for a plan the developer rejects; for a plan the plan-time checks refuse; or for any plan on a target that configures no sync command, which is told nothing.
+  - Every way the filing can fail - the dedupe query or the sync command failing, running past its bound or naming no reference; the landed reference unreadable; the configured filed-query command unable to resolve it; the key not recordable - is said in one line naming the story and the reason, and the plan is still checked, committed, pushed and offered, with the exit status the session would have had had the filing succeeded; a configured filed-query command that cannot resolve the reference leaves the plan carrying no key, and a target configuring no filed-query command records the reference itself as the key.
+  - Sending a story's brief to the tracker attempts that one entry alone - every other entry in the queue is left exactly as it was and unattempted.
+  - When a run l5-run drove ends completed and the story's artifact carries the block and no brief key, l5-run composes the same brief from the committed plan, files it or finds it already filed, sends it, resolves its canonical key and label, records them on the artifact in the tree the run worked in, commits that change alone, pushes the story branch and publishes the committed plan onto the item with ready_to_merge; where its push did not land it publishes nothing, sends no status and says so; and it writes nothing into the run directory.
+  - The brief composed for a story when its run completes has the same identity, and so the same sync key, as the one composed for it at approval, whichever clone composes it.
+  - No link is attempted before a run resumes, at an escalation or at a pause, and a run reads its plan, makes its resume decisions and announces its moments exactly as it did before.
+  - The plan-time checks, at the end of a planning session and when l5-run approves a waiting plan, refuse an artifact whose classification block, composed with its plan into a brief, fails the brief's shape, names a kind the list of kinds records as replaced, or names a workflow the harness does not define, naming the field; and l5-run's pre-flight refuses no artifact for its block.
+  - The planner is told that on a session given request text it writes the classification block, following the brief schema and the file-a-brief skill's rules for each field and proposing an area only from the target's own vocabulary or none, shows it to the developer in the draft, and does not file the story's own brief through the skill; and that a session given a brief writes none.
+  - l5-plan says it is filing a story's brief before it asks the tracker anything, and every line l5-plan and l5-run print about a story after its key is recorded names it by that brief first.
+  - No coordinator, run, resume or sweep path reaches the fetch question - a story's key is resolved only by orchestration the two entry points call outside run_story.
+  - The statements the sweep found made untrue are rewritten to say what holds, and the architecture document records the timing choice and the costs the description states.
+
+technical_plan:
+  implementation_steps:
+    - Declare the block in schemas/story.schema.json as an optional top-level object of string properties - the story parser coerces nothing, so severity is its digit - and rewrite brief_key's description; a suggested name is own_brief, spelled once beside brief_key's name in orchestration/brief_key.py where that reads naturally.
+    - Give the composer, the block check and the link function a home both plan_validation and plan_approval can import without a cycle - a new module such as orchestration/own_brief.py is the suggested shape - reading the opening through story_coordinator.opening_paragraphs and bare paths through story_brief.bare_paths.
+    - In brief_filing, lift the pre-dedupe checks out of file_brief into a function it calls, and add the file-and-send function on top of file_brief; in outbox.py add a keyword-only key filter to sync, applied to the listing before any entry is read, and the landed-reference reader sharing local_state's lookup; in outbox_sweep pass the filter through drain and sweep.
+    - Insert the link at both approval places after validate and before record_conferrals, re-validating where a key was recorded, and refresh the plans' names with with_brief so the lines after it, the run offer among them, name the story by its brief; let publish take a status.
+    - In scripts/l5-run, after run_story returns, find whether the run ended completed from its recorded status, and where it did call the completion attempt, which resolves the run's tree through story_coordinator.resolve_run_root and commits only the artifact; restore the artifact where that commit fails.
+    - Write the prompt instruction, the docstrings, the schema descriptions and the README passage last, from the change as made.
+  likely_file_changes:
+    - file: schemas/story.schema.json
+      stage: implementer
+      reason: The classification block's declaration, and brief_key's description rewritten for a key recorded from a brief the harness filed.
+    - file: orchestration/own_brief.py
+      stage: implementer
+      reason: New, if the composer, the block check, the link and the completion attempt are given a module of their own.
+    - file: orchestration/brief_filing.py
+      stage: implementer
+      reason: The pre-dedupe checks lifted into a function of their own, the file-and-send function, and the docstring's count of what files through it.
+    - file: orchestration/outbox.py
+      stage: implementer
+      reason: The one-key filter on sync and the reader of a landed entry's reference.
+    - file: orchestration/outbox_sweep.py
+      stage: implementer
+      reason: The key filter passed through drain and the total sweep.
+    - file: orchestration/plan_validation.py
+      stage: implementer
+      reason: The plan-time check of the block.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: The link at both approval places, publish taking a status, the names refreshed after linking, and the docstrings.
+    - file: orchestration/plan_commit.py
+      stage: implementer
+      reason: A commit of the artifact alone under a subject of its own, if the completion attempt needs one.
+    - file: orchestration/brief_key.py
+      stage: implementer
+      reason: The docstring's account of what writes the key, and the block's name if it is spelled here.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: The module docstring's account of what reaches the seam; nothing else.
+    - file: orchestration/story_brief.py
+      stage: implementer
+      reason: The docstring's count of the producers of briefs, and the composer if it is placed here.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: The docstring's count of the producers of briefs; nothing else.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: announce_item_status's docstring sentence that a story planned from typed text carries no brief key; nothing else.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The item_update_command and filed_query_command descriptions.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The link at approval, its announcement and the naming after it, and the docstring.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: The completion attempt after a completed run, and the docstring.
+    - file: prompts/planner.md
+      stage: implementer
+      reason: The instruction to write the classification block on a session given request text.
+    - file: README.md
+      stage: implementer
+      reason: The Planning paragraph says a story planned from typed text files a brief for itself.
+    - file: tests/test_a_story_planned_from_text_files_a_brief_for_itself.py
+      stage: tester
+      reason: New - the composed brief, the approval-time link at both places, every absence and failure, the one-entry send, the completion attempt with its pushed and unpushed outcomes, identity across moments and clones, and the plan-time block check.
+    - file: tests/test_brief_fetch.py
+      stage: tester
+      reason: The fetch's declared importers widened by the module that resolves a story's key, held shut from both sides.
+    - file: tests/test_outbox.py
+      stage: tester
+      reason: The modules that may name the queue, where that set moves, and the one-key drain.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: A section for the design, and corrections to the sentences that say a story planned from request text carries no key or publishes nothing.
+
+scope:
+  modify:
+    - schemas/story.schema.json
+    - schemas/harness-config.schema.json
+    - orchestration/own_brief.py
+    - orchestration/brief_filing.py
+    - orchestration/outbox.py
+    - orchestration/outbox_sweep.py
+    - orchestration/plan_validation.py
+    - orchestration/plan_approval.py
+    - orchestration/plan_commit.py
+    - orchestration/brief_key.py
+    - orchestration/item_update.py
+    - orchestration/story_brief.py
+    - orchestration/inspection.py
+    - orchestration/story_coordinator.py
+    - scripts/l5-plan
+    - scripts/l5-run
+    - prompts/planner.md
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - orchestration/brief_fetch.py (the fetch question, its envelope, the brief's validation and resolve's contract - the canonical key and label a configured command answers, or the key as typed with the reason where it cannot - are reused exactly as they stand, and its statement that nothing in it decides anything from a key's form must stay true)
+    - templates/scripts/github.sh and .harness/scripts/github.sh (the sync job filing idempotently on the key it is handed and the fetch branch answering an item's address with its number and label are what this story relies on, so the sync, query and item contracts must not move, and the installed copy must stay identical to its template outside the constant assignments)
+    - .harness/scripts/close-brief.sh and .github/workflows/close-brief-on-merge.yml (they read brief_key at column zero as the issue number to close at merge, and a self-filed key is that same canonical number, so how they read and close must stay as it is)
+    - schemas/story-brief.schema.json (what a brief is, which fields it requires and how each filing path treats an absent workflow stay true for a brief composed from a plan, which names every required field; its shape and identity must not change, and the brief this story was planned from asks that no status field be added to it)
+    - schemas/fetched-brief.schema.json (the optional key and label a fetch answer carries are what resolving a landed reference reads, and what each buys must stay as it is)
+    - schemas/planning-record.schema.json (the record holds the key --brief named and says it is absent for a session planned from request text, which stays true because a self-filed key is recorded on the artifact and never on the record)
+    - plugin/skills/file-a-brief/SKILL.md (its rules for a brief's slug, title, area and body are what the planner follows when it writes the classification block, and filing through it stays the route a gap's brief takes; they must stay as they are)
+    - templates/config.yaml and .harness/config.yaml (their comments on the tracker commands describe moments and contracts that stay true, and nothing a target configures changes)
+
+verification_requirements:
+  - Each behaviour criterion is held by assertions that reach no model and no network, driving the real scripts/l5-plan, and l5-run's completion attempt, against throwaway targets with fake sync, filed-query and item-update commands that record what they were asked, built on the planning fixtures the suite already has.
+  - Each new assertion of changed behaviour fails on the code at the story's base, and each asserted absence sits beside a control in which the same observation finds what it looks for - a session given request text that files beside one given a brief that files nothing, a linked artifact beside one whose sync failed, a status sent beside one withheld for a push that did not land, a malformed block refused beside a well-formed one accepted, and the one entry attempted beside the queue's other entries left alone.
+  - No test holds a declared value to a typed copy - status tokens, field names, configuration keys and the block's fields are read from where they are declared or supplied by the test's own fixture.
+  - The docstrings, schema descriptions, planner instruction, README passage and architecture text are judged by reading the diff; no test is written for their wording.
+  - The suite is judged from the coordinator's recorded suite run and clean-clone check.
+
+constraints:
+  - A story's own brief is filed through brief_filing's one filing path, sent through outbox_sweep's drain of outbox.sync, resolved through brief_fetch.resolve, recorded through brief_key, and committed, pushed and published through plan_approval's wrappers; no second copy of any of them is written.
+  - One function composes a story's brief from a parsed plan, and the plan-time check, both approvals and the completion attempt all call it.
+  - The plan-time check reaches the brief's rules through brief_filing rather than restating them, and no module gains a call to the schema validator of its own.
+  - The reader of a landed entry's reference finds a key wherever local_state finds it, through a lookup the two share.
+  - The coordinator's run_story, its routing, its resume decisions, its announcements and its completion are unchanged; its one edit is the docstring sentence that a story planned from typed text carries no brief key.
+  - How a brief's identity is derived, the outbox entry's shape, the status tokens, the item command's question, the sync, query and item contracts, and the reference scripts are unchanged.
+  - The --brief path, and the one-word key form a later story may add, are unchanged by this story.
+  - A filing that fails never refuses, unwinds or changes the exit status of a planning session or of a run.
+  - Nothing is written into a run directory after its completion commit, and the completion attempt's commit carries a subject none of the coordinator's readers takes for a completion, escalation or pause commit.
+  - The reference a filing lands with is recorded and passed on unparsed, and nothing decides anything from its form.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-20 22:52:21
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 54
+brief_label: #54

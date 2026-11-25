@@ -498,10 +498,12 @@ def test_the_revert_check_passage_presents_permitted_as_a_fact_to_judge():
     assert "`permitted` of true means the tree needed the edits" in passage
     assert "does not say they stand" in passage
     # The routed case is spelled out: needed, undone anyway, and the tree
-    # being judged lacks that work.
+    # being judged lacks that work — since story-270, that turn's work, the
+    # revert having put the paths back to how the stage's latest turn found
+    # them.
     assert "`routed`" in passage
     assert "belong to another stage" in passage
-    assert "lacks that work" in passage
+    assert "lacks that turn's work" in passage
     # The verdict and its category are the verifier's, off the injected table.
     assert "routing table" in passage
     assert "yours to decide" in passage

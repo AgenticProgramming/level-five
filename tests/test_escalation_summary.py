@@ -399,14 +399,16 @@ def issue_fields(issue: dict) -> list[str]:
 
 @pytest.fixture
 def escalated_at_the_ceiling(target, harness_root) -> Path:
-    """Two failing verdicts, two retries taken, then the ceiling.
+    """A failing verdict for every retry the ceiling allows, then one more,
+    which escalates.
 
     The shape carrying both conditional sections at once: a failing verdict
-    stands behind the escalation and the run has retries to report.
+    stands behind the escalation and the run has retries to report. Each
+    attempt's verdict is distinct, so the retry blocks can be told apart.
     """
     escalate(target, harness_root,
-             verdicts=[failing(1, retry=True), failing(2, retry=True),
-                       failing(3, retry=True)])
+             verdicts=[failing(attempt, retry=True)
+                       for attempt in range(1, MAX_RETRIES + 2)])
     assert state_of(target)["retry_count"] == MAX_RETRIES
     return target
 
@@ -423,7 +425,7 @@ def escalated_at_once(target, harness_root) -> Path:
 def escalated_with_no_verdict(target, harness_root) -> Path:
     """The implementer writes nothing, so the run never reaches the verifier."""
     escalate(target, harness_root, silent=(WRITING,))
-    assert not (run_dir_of(target) / "verification-result.json").exists()
+    assert not (run_dir_of(target) / conftest.VERIFICATION_RESULT).exists()
     return target
 
 
@@ -432,13 +434,14 @@ def escalated_after_a_passing_verdict(tmp_path, harness_root) -> Path:
     """The clean-clone path: every verification passes and the suite fails
     where the code ships, until the retries are exhausted.
 
-    A real escalation whose `verification-result.json` records `passed`,
-    rather than one assembled by hand — the artifact is written by the run.
+    A real escalation whose verdict artifact records `passed`, rather than
+    one assembled by hand — the artifact is written by the run.
     """
     target = build_target(tmp_path / "clean-clone-target", test_command="false")
     escalate(target, harness_root, verdicts=[PASS])
     verdict = json.loads(
-        (run_dir_of(target) / "verification-result.json").read_text(encoding="utf-8"))
+        (run_dir_of(target) / conftest.VERIFICATION_RESULT).read_text(
+            encoding="utf-8"))
     assert verdict["status"] == "passed"
     return target
 
@@ -498,12 +501,12 @@ def test_a_failed_verdicts_blocking_issues_are_rendered_field_for_field(
 
     Every field of every blocking issue the verdict recorded appears in the
     section, verbatim — which is the difference between a developer being able
-    to act on the escalation and having to know `verification-result.json`
-    exists.
+    to act on the escalation and having to know the verdict artifact exists.
     """
     target = request.getfixturevalue(shape)
     verdict = json.loads(
-        (run_dir_of(target) / "verification-result.json").read_text(encoding="utf-8"))
+        (run_dir_of(target) / conftest.VERIFICATION_RESULT).read_text(
+            encoding="utf-8"))
     assert verdict["status"] == "failed"
     outstanding = section(summary_of(target), "Outstanding Issues")
 
@@ -522,7 +525,7 @@ def test_the_outstanding_issues_section_names_the_verdict_it_came_from(
     iterations = state_of(target)["verification_iterations"]
     outstanding = section(summary_of(target), "Outstanding Issues")
 
-    assert "verification-result.json" in outstanding
+    assert conftest.VERIFICATION_RESULT in outstanding
     assert f"verification/iteration-{iterations}.json" in outstanding
     assert (run_dir_of(target) / f"verification/iteration-{iterations}.json").is_file()
 
@@ -542,7 +545,7 @@ def test_an_escalation_with_no_verdict_emits_no_outstanding_issues_heading(
     assert "## Outstanding Issues" not in summary_of(target)
 
     state = story_coordinator.RunState(**state_of(target))
-    write_json(run_dir / "verification-result.json", failing(1, retry=False))
+    write_json(run_dir / conftest.VERIFICATION_RESULT, failing(1, retry=False))
     recomposed = story_coordinator.escalation_summary(run_dir, state, "any reason")
     assert "## Outstanding Issues" in recomposed
     for value in issue_fields(failing(1, retry=False)["blocking_issues"][0]):
@@ -565,8 +568,8 @@ def test_a_passing_verdict_emits_no_outstanding_issues_heading(
 
     state = story_coordinator.RunState(**state_of(target))
     verdict = json.loads(
-        (run_dir / "verification-result.json").read_text(encoding="utf-8"))
-    write_json(run_dir / "verification-result.json",
+        (run_dir / conftest.VERIFICATION_RESULT).read_text(encoding="utf-8"))
+    write_json(run_dir / conftest.VERIFICATION_RESULT,
                verdict | {"status": "failed"} | failing(9, retry=False))
     recomposed = story_coordinator.escalation_summary(run_dir, state, "any reason")
     assert "## Outstanding Issues" in recomposed
@@ -582,7 +585,8 @@ def test_an_unreadable_verdict_omits_the_section_rather_than_failing_the_report(
     intact = story_coordinator.escalation_summary(run_dir, state, "any reason")
     assert "## Outstanding Issues" in intact
 
-    (run_dir / "verification-result.json").write_text("{not json", encoding="utf-8")
+    (run_dir / conftest.VERIFICATION_RESULT).write_text("{not json",
+                                                        encoding="utf-8")
     text = story_coordinator.escalation_summary(run_dir, state, "any reason")
     assert "## Outstanding Issues" not in text
     assert "## Recommended Investigation" in text
@@ -621,11 +625,16 @@ def test_the_retry_blocks_carry_each_attempts_own_issues_not_the_last_ones(
     """The verdicts differ per attempt, so a section rendering the final
     verdict twice — or the artifact's first entry twice — is distinguishable
     from one rendering what each entry recorded."""
+    assert MAX_RETRIES >= 1, "the ceiling allows no retry to render"
     history = section(summary_of(escalated_at_the_ceiling), "Retry History")
-    assert "attempt 1 left the sample behavior unimplemented" in history
-    assert "attempt 2 left the sample behavior unimplemented" in history
+
+    def issue_of(attempt: int) -> str:
+        return failing(attempt, retry=True)["blocking_issues"][0]["issue"]
+
+    for attempt in range(1, MAX_RETRIES + 1):
+        assert issue_of(attempt) in history, attempt
     # The verdict that escalated the run took no retry and is not an entry.
-    assert "attempt 3 left the sample behavior unimplemented" not in history
+    assert issue_of(MAX_RETRIES + 1) not in history
 
 
 def test_a_run_that_never_retried_emits_no_retry_history_heading(
@@ -860,7 +869,7 @@ def test_the_summary_is_composable_against_a_hand_built_run_directory(tmp_path):
     RunState and a reason: no run, no coordinator loop, no repository."""
     run_dir = tmp_path / "hand-built"
     run_dir.mkdir()
-    write_json(run_dir / "verification-result.json", failing(7, retry=False))
+    write_json(run_dir / conftest.VERIFICATION_RESULT, failing(7, retry=False))
     write_json(run_dir / "retry-history.json", [{
         "attempt": 1,
         "blocking_issues": failing(7, retry=False)["blocking_issues"],
@@ -1081,19 +1090,18 @@ def test_escalation_reason_returns_the_string_it_returned_before(
 
 
 #: The files an escalation at the retry ceiling leaves at the run-directory
-#: root. Every one of them predates this story: each section the story added
-#: renders an artifact that already existed, so the story added no file to
-#: this list and none of these names is one it introduced. The documenter's
-#: two artifacts joined the set in story-045, which introduced neither: the
-#: documenter now runs before the verifier, so a run escalating at the retry
-#: ceiling has already written them.
+#: root: every artifact a stage of the workflow declares, as an output or as
+#: an artifact its schemas name, taken from the definition this module runs,
+#: and the coordinator's own files beside them. Every one of them predates
+#: this story: each section the story added renders an artifact that already
+#: existed, so the story added no file to this set. Every stage runs before
+#: the run escalates at the verifier, so each has already written its
+#: artifacts.
 ESCALATION_RUN_DIRECTORY = {
-    "changed-files.json", "escalation-summary.md", "events.log",
-    "execution-history.json", "implementation-summary.md",
-    "retry-history.json", "state.json", "test-results.json",
-    "tester-changed-files.json", "verification-result.json",
-    "retry-guidance.json",
-    "documentation-report.md", "documenter-changed-files.json",
+    *(artifact for stage in WORKFLOW["stages"]
+      for artifact in (*stage.get("outputs", ()), *stage.get("schemas", {}))),
+    "escalation-summary.md", "events.log", "execution-history.json",
+    "retry-history.json", "state.json",
 }
 
 #: The rendered prompts, one per stage and attempt. Named by shape rather than
@@ -1115,6 +1123,14 @@ TREE_SIGNATURE = story_coordinator.stage_signature_file("").partition(".")[0]
 #: outputs introduced it rather than the story this module is about.
 OUTPUT_BASELINE = story_coordinator.OUTPUT_BASELINE
 
+#: The reference each turn of a stage is judged against, which the coordinator
+#: writes before a turn's first invocation for every stage declaring a
+#: changed-files record. Named by shape and derived from the function that
+#: writes the name, for the reason the tree signature is: how many there are is
+#: a property of how many stages declare a record, and story-270 introduced it
+#: rather than the story this module is about.
+TURN_REFERENCE = story_coordinator.turn_reference_file("").partition(".")[0]
+
 
 def test_an_escalation_writes_no_new_file_to_the_run_directory(
     exhausted_escalation,
@@ -1123,8 +1139,8 @@ def test_an_escalation_writes_no_new_file_to_the_run_directory(
     the run directory's own contents rather than as equality with a directory
     a recovered module produced.
 
-    The set is named, and every name in it predates this story, as its
-    definition says.
+    The set is the workflow's stage artifacts and the coordinator's own
+    files, and every name in it predates this story, as its definition says.
 
     The controls: the directory is populated rather than empty, and a file
     added to it is reported — so "no new file" is a reading that can see one.
@@ -1133,6 +1149,7 @@ def test_an_escalation_writes_no_new_file_to_the_run_directory(
     present = {path.name for path in run_dir.iterdir() if path.is_file()
                and not path.name.startswith(RENDERED_PROMPT)
                and not path.name.startswith(TREE_SIGNATURE)
+               and not path.name.startswith(TURN_REFERENCE)
                and path.name != OUTPUT_BASELINE}
 
     assert present <= ESCALATION_RUN_DIRECTORY, present - ESCALATION_RUN_DIRECTORY
@@ -1160,7 +1177,7 @@ def test_every_shape_satisfies_the_standing_contract(shape, request):
     target = request.getfixturevalue(shape)
     run_dir = run_dir_of(target)
     state = state_of(target)
-    verdict_path = run_dir / "verification-result.json"
+    verdict_path = run_dir / conftest.VERIFICATION_RESULT
     verdict = (json.loads(verdict_path.read_text(encoding="utf-8"))
                if verdict_path.is_file() else {})
 
@@ -1229,9 +1246,12 @@ def test_every_escalation_says_what_a_resume_does_to_the_allowance(shape, reques
 
     Since story-250 there are two such facts, chosen by what the run recorded
     rather than by why it says it stopped. A stop that recorded a check it
-    could not run resumes by running that check again in the same entry, so
-    its section says the retry count and the spending allowance stay where
-    they are and never that the count goes back to zero; every other shape
+    could not run may be resumed by running that check again in the same
+    entry, so its section says the retry count and the spending allowance stay
+    where they are for that resume, and never says in every other shape's
+    words that the retry count goes back to zero. It says too that a resume
+    re-entering the stage instead restores them, which is how such a stop is
+    resumed where it could not commit what the run left. Every other shape
     says a resume restores the allowance. Each branch is the other's control:
     the phrase one shape must not carry is shown carried by the rest.
     """

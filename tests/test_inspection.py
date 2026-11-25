@@ -2300,8 +2300,8 @@ def test_each_way_of_malforming_a_brief_is_refused(field_name, value):
 def test_the_workflow_field_is_a_plain_string_rather_than_an_enum():
     """The acceptable names are the definitions the harness holds, so a third
     workflow becomes selectable by shipping one — which the drop above shows
-    the module deciding, and which this shows the schema declining to."""
-    assert BRIEF_SCHEMA["properties"]["workflow"]["type"] == "string"
+    the module deciding, and which this shows the schema declining to. What
+    its type refuses is asserted where a malformed brief is refused."""
     assert "enum" not in BRIEF_SCHEMA["properties"]["workflow"]
 
 
@@ -2347,10 +2347,11 @@ def test_a_finding_that_is_not_an_object_passes_the_envelope_and_fails_the_brief
 
 
 def test_the_envelope_holds_the_findings_to_an_array_and_nothing_more():
-    """No item declaration, an array, and required: which is what lets one
-    malformed finding — an object missing a field, or no object at all — be
-    dropped without costing the rest, and what keeps the brief's shape
-    defined once.
+    """No item declaration, and required: which is what lets one malformed
+    finding — an object missing a field, or no object at all — be dropped
+    without costing the rest, and what keeps the brief's shape defined once.
+    That the findings must be an array is asserted where a malformed envelope
+    is refused.
 
     The absence of the item declaration is controlled by splicing one back
     onto the shipped declaration, where the identical validator refuses the
@@ -2359,7 +2360,6 @@ def test_the_envelope_holds_the_findings_to_an_array_and_nothing_more():
     """
     declared = FINDINGS_SCHEMA["properties"]["findings"]
     assert "items" not in declared, declared
-    assert declared["type"] == "array"
     assert "findings" in FINDINGS_SCHEMA["required"]
     assert schema_validator.validate(envelope({"anything": True}),
                                      FINDINGS_SCHEMA) == []

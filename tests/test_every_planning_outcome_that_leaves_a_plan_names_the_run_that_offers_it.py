@@ -51,6 +51,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import harness_config
 import plan_approval
 import plan_mandate
 
@@ -120,6 +121,16 @@ def writing(planning, text: str, *more: tuple[str, str],
             story_id: str = CARRIED) -> str:
     """What the stub session writes: the plan under `story_id`, and `more`."""
     return writes((stories_relative(planning, story_id), text), *more)
+
+
+def history_relative(planning) -> str:
+    """Where the conferring record goes in the planning target: the history
+    directory its configuration resolves, read through the coordinator's own
+    reader and relative to the target's root, so a file planted there stands
+    in the record's way whatever directory the harness names."""
+    resolved = harness_config.history_dir(
+        planning.root, harness_config.load_config(planning.root))
+    return resolved.relative_to(planning.root).as_posix()
 
 
 def lines_of(result: subprocess.CompletedProcess) -> list[str]:
@@ -237,7 +248,7 @@ def test_a_conferring_record_that_cannot_be_written_names_the_run_and_what_stand
     conferring record cannot be written; that file is changed in the worktree
     beside the plan, and it is named beneath the sentence."""
     planning, _ = a_carrying_target(tmp_path)
-    in_the_way = ".harness/history"
+    in_the_way = history_relative(planning)
     result = plan(planning,
                   writing(planning, artifact(CARRIED),
                           (in_the_way, "a file where a directory goes\n")),
@@ -365,7 +376,8 @@ def a_validation_refusal_with_no_terminal(planning, tmp_path, first, reserved):
 def a_conferring_record_that_cannot_be_written(planning, tmp_path, first, reserved):
     return plan(planning,
                 two_plans(planning, first, reserved, None,
-                          (".harness/history", "a file where a directory goes\n")),
+                          (history_relative(planning),
+                           "a file where a directory goes\n")),
                 reply=conftest.APPROVES)
 
 

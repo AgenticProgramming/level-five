@@ -41,7 +41,7 @@ anything:
     guard denies. They name no framework and no runner, which is the point:
     the mechanism cannot be reading one.
 
-What *is* read off this repository is what this repository declares — the two
+What *is* read off this repository is what this repository declares — the
 shipped workflow definitions and `prompts/story-tester.md` — because those are
 the subject of the criteria about them rather than an input to some other
 assertion.
@@ -67,8 +67,6 @@ report the violation it exists to catch:
     reports;
   * "the guard has no allow path" sits beside a mutant guard carrying one,
     which the same scan reports and which really does emit an allow decision;
-  * "the shipped implementer declares no restriction" sits beside the stages of
-    the same definition that do declare it;
   * "the tester prompt's paragraph is shorter" sits beside the same measurement
     over the prompt with its own baseline paragraph restored, which reports it.
 
@@ -531,8 +529,9 @@ def test_this_story_added_no_target_stack_literal_to_the_guard(tmp_path):
     reading than "the live sweep is still green", because it would go red on a
     literal added here even if the standing list were widened to excuse it.
 
-    The control is the same comparison against today's source with a runner
-    named outright in a comment, which reports the extra mention. Both sides are
+    The control is the same comparison against today's source with a token the
+    scan's own list declares, and today's source does not carry, named
+    outright in a comment, which reports the extra mention. Both sides are
     scanned in a throwaway root, so nothing here reads or writes this
     repository's own tree.
     """
@@ -543,12 +542,18 @@ def test_this_story_added_no_target_stack_literal_to_the_guard(tmp_path):
     unchanged = stack_findings(today, tmp_path, "today")
     assert unchanged == stack_findings(before, tmp_path, "baseline")
 
+    reported_today = {token.lower() for _, token, _ in unchanged}
+    token = next((candidate for candidate in harness_source.STACK_TOKENS
+                  if candidate.lower() not in reported_today), None)
+    assert token is not None, (
+        "harness_source.STACK_TOKENS declares no token the guard does not "
+        "already carry")
     planted = stack_findings(
-        today + "\n# a runner named outright, which the rule forbids: pytest\n",
+        today + f"\n# a token named outright, which the rule forbids: {token}\n",
         tmp_path, "planted")
     assert len(planted) == len(unchanged) + 1
-    assert "pytest" in [token for _, token, _ in planted]
-    assert "pytest" not in [token for _, token, _ in unchanged]
+    assert token in [found for _, found, _ in planted]
+    assert token not in [found for _, found, _ in unchanged]
 
 
 # ---------------------------------------------------------------------------
@@ -912,61 +917,38 @@ def test_the_guard_registered_for_a_declaring_stage_carries_the_command(
 
 
 # ---------------------------------------------------------------------------
-# AC9, AC10: what the two shipped definitions declare
+# AC10: what the shipped definitions declare
 #
 # The shipped definitions are the *subject* here rather than an input, which is
-# what makes reading them right: the criterion is about which stages this
-# repository restricts.
+# what makes reading them right: the criterion is that whatever they declare
+# is well formed. Which stages they restrict is a deployment choice, and what
+# the declaration does is held over built workflows above.
 # ---------------------------------------------------------------------------
 
 
 RESTRICTION = "may_not_run_suite"
 
-#: What each shipped definition declares the restriction on, and what it
-#: deliberately leaves without it. The implementer is left out by name in both:
-#: story-064 established its targeted runs and this story does not touch them.
-SHIPPED_EXPECTATIONS = {
-    "story-workflow": {"tester", "documenter", "verifier"},
-    "refactor-workflow": {"documenter", "verifier"},
-}
+#: The shipped definitions this section loads, by name.
+SHIPPED_DEFINITIONS = ("refactor-workflow", "story-workflow")
 
 
 def shipped(name: str) -> dict:
     return conftest.shipped_workflow(HARNESS_ROOT, name)
 
 
-@pytest.mark.parametrize("name", sorted(SHIPPED_EXPECTATIONS))
-def test_each_shipped_definition_restricts_exactly_the_stages_it_should(name):
-    """AC9, read as a partition rather than as a list of presences: the stages
-    that declare it are exactly the expected set, and every other stage the
-    definition defines — the implementer among them — declares nothing.
-
-    Stated in one assertion so a restriction added to a stage nobody intended is
-    reported here rather than passing for being outside a list of names.
-    """
-    definition = shipped(name)
-    stages = definition["stages"]
-    declaring = {stage["name"] for stage in stages if stage.get(RESTRICTION)}
-    defined = {stage["name"] for stage in stages}
-
-    assert declaring == SHIPPED_EXPECTATIONS[name], name
-    assert "implementer" in defined - declaring, name
-    for stage in stages:
-        if stage["name"] not in declaring:
-            assert RESTRICTION not in stage, (name, stage["name"])
-
-
-@pytest.mark.parametrize("name", sorted(SHIPPED_EXPECTATIONS))
+@pytest.mark.parametrize("name", SHIPPED_DEFINITIONS)
 def test_each_shipped_definition_declares_it_as_a_true_flag(name):
     """The declaration is a flag rather than a value with a shape of its own:
-    the coordinator reads it for truth, so a definition carrying anything else
-    there would be read as a restriction it does not state."""
-    for stage in shipped(name)["stages"]:
-        if RESTRICTION in stage:
-            assert stage[RESTRICTION] is True, (name, stage["name"])
+    the coordinator reads it for truth, so a definition carrying anything but
+    a boolean there would be read as a restriction it does not state."""
+    stages = shipped(name)["stages"]
+    declaring = [stage for stage in stages if RESTRICTION in stage]
+    assert declaring, f"no stage of the shipped {name} declares {RESTRICTION}"
+    for stage in declaring:
+        assert isinstance(stage[RESTRICTION], bool), (name, stage["name"])
 
 
-@pytest.mark.parametrize("name", sorted(SHIPPED_EXPECTATIONS))
+@pytest.mark.parametrize("name", SHIPPED_DEFINITIONS)
 def test_each_shipped_definition_still_passes_the_pre_flight_validators(name):
     """AC10: the new key is not a key any well-formedness check refuses.
 

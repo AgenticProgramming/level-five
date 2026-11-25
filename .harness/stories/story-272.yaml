@@ -1,0 +1,348 @@
+story:
+  id: story-272
+  title: A resume refused over work its own stop could not commit names that work as the run's, as the refusal for a run whose process died does, and nothing that describes that stop says the work was committed
+  description: |
+    When a run stops — it escalates, or it pauses because capacity ran out or
+    its agent could not log in — it commits what it left in the working tree,
+    so the work survives a checkout and a wait. Sometimes git refuses that
+    commit: a pre-commit hook rejects it, another process holds git's lock, or
+    the disk is too full for git to write. The run reports the refusal and
+    stops anyway, with the stage's work left uncommitted, and nothing it keeps
+    says so. The next time the developer runs the story, the harness rightly
+    refuses to start over uncommitted changes, but it refuses in the words
+    written for changes the developer made by hand: it says it could not
+    establish that what it commits is what it produced, offers stashing as
+    freely as committing, and lists the harness's own record folders with
+    everything else. A developer who stashes sets aside the run's own work and
+    its history before the resume goes back into the stage. The run's other
+    accounts of that stop are wrong in the same case. When git takes the run's
+    bookkeeping commit but refuses the commit of the work — which a pre-commit
+    hook that checks staged code will do — the escalation summary says the
+    work is committed and names an undo command that goes one commit too far;
+    the check that refuses a resume when nothing has changed since the stop
+    takes the developer's commit of the leftover work for the stop's own; and
+    the note a resumed stage is given says no commit was made since the stop,
+    or lists the developer's commit of the leftover work as though it were a
+    fix.
+
+    This story has the run write down, in its state file, when a stop could
+    not commit what it left. Every escalation and every pause writes that
+    record afresh, and everything that describes or decides about the stop
+    reads it. The next run's refusal then says the changes are the work the
+    stop could not commit, together with anything changed since; says that
+    committing what the resumed run should start from is what clears it;
+    offers no stash; and leaves out the harness's record folders, as the
+    refusal for a run whose process died already does. The escalation summary
+    stops claiming the work was committed and says it must be committed before
+    the resume. The nothing-has-changed check stops mistaking the developer's
+    commit for the stop's own. The note given to a resumed stage names the
+    commit it counts from, says when there is none, and says when the stop's
+    leftover work was committed by the developer.
+
+    A resume over uncommitted work is still refused, for every kind of run.
+    The refusal for changes the developer made by hand, and the refusal for a
+    run whose process died, keep their words. Stops whose commits went through
+    are reported as they are today, except for wording this story corrects
+    where it was already wrong for some of them.
+
+    This story was planned from the brief filed under 511 (#511).
+
+    What the developer decided in planning. The record is one field on the
+    run's state file, written by every stop, which ends the capacity-pause
+    design's statement that a pause adds nothing to the state file but its
+    status; the alternative, rewording today's refusal to hedge for every
+    escalated run, would have changed the refusal for a tree the developer
+    changed by hand, which the brief keeps. The new refusal leaves out the
+    harness's record directories, as the crashed-run refusal does, accepting
+    the trade story-256 accepted there: a hand edit inside those directories
+    is not named and rides into the run's next commit. The note a re-entered
+    stage is given is folded in. Folded in as well, as found in planning: the
+    escalation summary's claims in this case; the pause's commit of what it
+    writes after its pause commit, which sets the same record; the branch
+    comparison behind the nothing-has-changed guard and the re-run of a check
+    that could not run; and the could-not-run summary's statement, made of
+    every resume, that the attempt allowance and the entry's spend stay where
+    they are.
+
+    How it works today. Every stop commits through `commit_escalated_work` and
+    `commit_escalated_tree` in orchestration/story_coordinator.py: first the
+    run's own record of the stop, then the work on top of it. `_escalate`
+    (:14085) attempts the record commit inside a `StopRecording` (:16692),
+    assigns what it returns to `state.escalation_commit` (:14151), saves the
+    state again only when that is not empty (:14156) and writes
+    escalation-summary.md (:14157-14163); the decorator
+    `_commits_the_tree_it_ends_on` (:14041) then attempts the commit of the
+    work (:14073-14077). A commit git refuses is collected and reported on
+    stderr and in events.log, and nothing on the state records it: a refused
+    record commit leaves `escalation_commit` empty in memory, which is what a
+    clean tree leaves, while the saved state keeps whatever an earlier stop of
+    the run recorded. `_pause` (:14613) makes the same two commits and records
+    nothing about them, and `_commit_pause_records` (:14300), which commits
+    what a pause writes after its pause commit where the run directory is
+    tracked, prints a commit it could not make and records nothing either.
+
+    On the next run, the clean-tree check in `run_story` (:17329-17356) sends
+    an escalated or paused state — `CONTINUED_RUN_STATUSES` (:1581) — to
+    `_refuse_dirty_tree` (:13866), which names every dirty path and says
+    "Commit or stash them, then run the story again.", while a state recorded
+    as running leaves out `suite_pass.record_directories` and refuses through
+    `_refuse_dead_run_tree` (:13880), or `_refuse_unknown_run_tree` where the
+    run lock could not be taken. README.md:40, scripts/l5-run:104-111 and
+    `FAILED_WRITE_STOP_RESUMES_UNCHANGED` (:12849) each tell the developer to
+    commit the work a stop could not commit; the refusal does not.
+
+    The stop's other readers. `_recommended_investigation_section` (:12677)
+    says the escalated work is committed and names `ESCALATION_UNDO_COMMAND`
+    whenever `escalation_commit` is set (:12713-12719). The summary is written
+    before the commit of the work is attempted, so a refused commit of the
+    work leaves it claiming the work committed at the record commit, with an
+    undo that counts two commits back from a tip holding one. Its
+    could-not-run form says the stop "had nothing to commit"
+    (`UNRUN_STOP_COMMITTED_NOTHING`, :12862) whenever `escalation_commit` is
+    empty, which a refused record commit also leaves, and says of every
+    resume that the attempt allowance and the entry's spend stay where they
+    are, though a resume that re-enters the stage restores both.
+    `branch_moved_since_escalation` (:13038), the comparison the
+    nothing-has-changed guard (:13518) and the decision to re-run a check
+    that could not run (:13368) both make, takes the tip for the escalation's
+    own commit from the tip's parent and the branch's two latest moves, so
+    after a refused commit of the work the developer's commit of the leftover
+    work, sitting exactly there, is taken for the escalation's. `resume_record`
+    (:14791) lists the commits `_commits_since_escalation` (:14771) finds
+    after `escalation_commit`, and where it finds none — including where the
+    run has made no escalation commit at all — says "No commit was made on
+    the branch since the escalation commit, or none could be read." (:14887).
+
+    What changes. `RunState` gains one defaulted field recording whether the
+    run's latest stop could not commit what it left (the technical plan
+    suggests `stop_could_not_commit`). `_escalate` and `_pause` clear it in
+    the first save each makes and set it, with a save made as a part of the
+    same recording, where a commit they make of what the run left — the record
+    commit or the commit of the work — is not made; `_commit_pause_records`
+    sets it where its commit is not made and never clears it, because it
+    stages the run directory alone. Which attempt failed decides it, never
+    git's words. The clean-tree check refuses an escalated or paused state
+    carrying it through a new thin caller of `refuse`, over the dirty paths
+    outside `suite_pass.record_directories`, read through one helper the
+    crashed-run branch also calls; a state carrying none keeps
+    `_refuse_dirty_tree`. The summary reads it: no commit or undo claimed, the
+    work said to be uncommitted and the resume refused until it is committed;
+    where the commit of the work is refused after the summary was written, the
+    summary is rewritten, composed afresh, as a part of the same recording;
+    the could-not-run form says the stop could not commit and that its resume
+    re-enters the stage, and states that the allowance and the entry's spend
+    stay where they are only of a resume that runs the check again.
+    `branch_moved_since_escalation` answers a reason while the record is set.
+    `resume_record` names the escalation commit it lists from as the last one
+    the run made, says when the run has made none, and, where the record is
+    set, says the stop's leftover work was committed or discarded before the
+    resume.
+
+    What the change could break. A second implementation: the record
+    directories the new refusal leaves out are the crashed-run refusal's, read
+    through one helper both branches call rather than a second filter; the
+    refusal is one more thin caller of `refuse`, as every refusal is, sharing
+    the crashed-run refusal's guidance rather than wording its own; and the
+    record duplicates no existing field — `escalation_commit` is empty for a
+    clean tree and a refused commit alike, and `stopped_on_failed_write` marks
+    an exemption from the guard, set for a failed write or a refused
+    completion but not for a hook refusing an ordinary escalation's commits.
+    In the machinery that validates the system, the tests reuse
+    `refusing_commits`, `run`, `Runner`, `state_of` and `events_of` from
+    tests/test_a_run_that_cannot_write_stops_with_the_reason.py and the
+    record-directory helpers from
+    tests/test_a_run_whose_process_died_resumes_only_over_a_committed_tree.py,
+    extending `refusing_commits` where a test needs a hook that refuses only
+    the commit of the work, rather than adding a third hook helper beside it
+    and tests/test_a_record_commit_that_fails_is_reported.py's
+    `rejecting_hook`.
+
+    Another path doing the same job: the crashed-run refusal moves with the
+    new one through the shared helper; the escalation summary, the resume
+    record and the branch comparison each describe or decide from the stop's
+    commit, and each reads the record; `_complete`'s refused commit ends
+    through `_escalate`, so it writes the record there; the list l5-run offers
+    (`story_picker`) and l5-status offer and label escalated and paused runs
+    and say nothing about a stop's commits, so nothing there moves; the one
+    path this story does not move is recorded in gaps_left. The places looked
+    were those the sweep covered — the declared source directories,
+    .harness/docs/ARCHITECTURE.md and tests/ — and beyond them README.md, the
+    harness plugin's file-a-brief skill, the tracker script l5-init installs
+    (.harness/scripts/github.sh) and the open briefs on the tracker.
+
+    The second time through: every stop writes the record afresh, so a later
+    stop whose commits are made leaves none, and only a stop writes it; the
+    pause's commit of what it writes after its pause commit only ever sets it,
+    because its success says nothing about the work outside the run
+    directory; a run continued in place after a pause carries the record
+    until its next stop rewrites it; the pre-flight reads it only for an
+    escalated or paused state, and the resume record reads it once, at the
+    re-entry that follows the stop; and the summary rewritten after a refused
+    commit of the work is composed from the same record.
+
+    Validation that can fail: the refusal, the summary, the branch comparison
+    and the resume record are asserted on runs whose commits a hook actually
+    refused, each beside the same run with the record taken off its state,
+    which meets today's behaviour, so a coordinator that never wrote the
+    record, or decided from the tree's shape, fails; and each absence — no
+    stash offered, no record-folder path named, no commit or undo claimed, no
+    "nothing to commit", no sameness — sits beside a control where the same
+    reading finds it.
+
+    A value absent, unwritable or unreadable: a state file written before the
+    record loads as carrying none and is treated exactly as today; a save of
+    the record, and the summary's rewrite, are parts of the stop's recording,
+    so one that fails is reported with its cause on stderr and in events.log
+    where that is writable, and the next run then meets today's refusal, or
+    the crashed-run refusal where no save of the stop landed; a state that
+    cannot be read fails as it does today; and the record directories come
+    from the configuration the pre-flight has already loaded.
+
+    Written statements the change makes untrue: README.md:40 and
+    scripts/l5-run:104-111. In .harness/docs/ARCHITECTURE.md: the account of
+    the tree a run starts from — its escalated bullet, the sentence that the
+    escalated and paused refusal is unchanged, and the "Commit or stash them"
+    sentence; the pause's "`state.json` gains no field" paragraph, its
+    sentence that the pause commit's sha is not recorded, and its paragraph on
+    the commit of what a pause writes after its pause commit; the escalation
+    commit's account of a refused commit and its paragraph on the branch
+    comparison; the summary's account — its ordering, when it claims a
+    commit, and the could-not-run form; the resume record's account; the
+    re-run conditions; "Recording a stop never raises"; and the list of
+    `refuse`'s thin callers, which already omits the crashed-run refusals. In
+    the coordinator: the comment above the clean-tree check and the
+    docstrings or comments of `_pause`, `escalation_commit`,
+    `branch_moved_since_escalation` and its call in the guard,
+    `_recommended_investigation_section` and `_commits_the_tree_it_ends_on`.
+    In tests: the docstrings of `test_state_json_gains_no_field_and_holds_no_reset_time`
+    in tests/test_capacity_pause.py, of
+    tests/test_a_run_whose_process_died_resumes_only_over_a_committed_tree.py
+    and its every-other-entry test, of
+    `test_a_resume_of_an_escalated_run_with_a_dirty_tree_refuses` in
+    tests/test_foreign_work_refusal.py, and of
+    `test_every_escalation_says_what_a_resume_does_to_the_allowance` in
+    tests/test_escalation_summary.py. `FAILED_WRITE_STOP_RESUMES_UNCHANGED`
+    stays true. Other test modules carry `escalation_commit` in their fixtures
+    only, and that field is unchanged.
+  workflow: story-workflow
+
+tasks:
+  - In orchestration/story_coordinator.py, add to RunState a field, defaulted so a state file written before it loads as carrying none, recording whether the run's latest stop could not commit what it left. Have _escalate and _pause clear it in the first save each makes and set it, with a save made as a part of the stop's recording, where a commit they make of what the run left is not made, deciding from which attempt failed and never from git's words; have _commit_pause_records set it, with a save, where its commit is not made, never clearing it.
+  - Where the commit of the work on top of an escalation's record commit is not made, set the record, save the state and rewrite escalation-summary.md composed afresh, each as a part of the same recording, since the summary is written before that commit is attempted.
+  - In the clean-tree check in run_story, refuse an escalated or paused state carrying the record through a new thin caller of refuse over the uncommitted paths outside the harness's record directories, naming them as the work the stop could not commit together with anything changed since and saying that committing what the resumed run should start from clears it, with no stash offered; read those paths through one helper the crashed-run branch also calls; leave a state carrying none to _refuse_dirty_tree as today.
+  - Have _recommended_investigation_section read the record. Where it is set, claim no commit of the work and name no undo, and say the work is uncommitted and the resume refused until it is committed; in the could-not-run form, say the stop could not commit and that its resume re-enters the stage, in place of the nothing-to-commit sentence. In every could-not-run form, state that the attempt allowance and the entry's spend stay where they are only of a resume that runs the check again.
+  - Have branch_moved_since_escalation answer a reason, never sameness, while the state records that the latest stop could not commit, so neither the nothing-has-changed guard nor the decision to re-run a check that could not run takes a developer's commit of the leftover work for the escalation's own.
+  - Have resume_record name the escalation commit it lists commits from as the last one the run made, say so where the run has made none rather than that no commit was made since, and, where the record is set, say that what the stop left was committed or discarded before this resume, so a commit it lists may hold the run's own earlier work rather than a fix.
+  - Correct README.md's and scripts/l5-run's account of resuming after a stop that could not commit, and the coordinator comments and docstrings the change makes untrue: the comment above the clean-tree check, escalation_commit's comment, the docstrings of _pause, _commits_the_tree_it_ends_on, branch_moved_since_escalation and _recommended_investigation_section, and the comment at the branch comparison's call in the guard.
+  - Write a validation module named for the behaviour it validates, holding the criteria about the record, the refusal, the summary, the branch comparison and the resume record on runs whose commits a hook in the target refused, each absence beside a control; reuse the helpers the description names, extending refusing_commits in tests/test_a_run_that_cannot_write_stops_with_the_reason.py where a test needs a hook that refuses only the commit of the work.
+  - Correct the test docstrings the change makes untrue, in tests/test_capacity_pause.py, tests/test_a_run_whose_process_died_resumes_only_over_a_committed_tree.py, tests/test_foreign_work_refusal.py and tests/test_escalation_summary.py as the description names them, changing no assertion.
+  - Record in .harness/docs/ARCHITECTURE.md the record, who writes and who reads it, the new refusal beside the crashed-run ones, and what the summary, the resume record and the branch comparison now say or decide after a stop that could not commit, correcting the passages the description lists; where the document lists refuse's thin callers, name the new refusal and do not present a partial list as complete.
+
+acceptance_criteria:
+  - When git refuses a commit an escalation makes of what the run left — the commit of the run's record of the stop, or the commit of the work on top of it — the state file the stop leaves records that the stop could not commit what the run left; an escalation whose commits are made, or that had nothing to commit, leaves a state file recording that it could.
+  - The same holds for a pause; and, where the run directory is tracked, a pause whose commit of what it wrote after its pause commit is not made leaves the record set, while that commit being made leaves standing a record the pause's own commits set.
+  - Running the story again after such a stop, over uncommitted changes outside the harness's record directories, is refused before any act — no agent invoked, the state file and the run directory as they were — with a refusal that names every such path, says they are the work the run's stop could not commit together with anything changed since, says that committing what the resumed run should start from is what clears it, and does not offer stashing; it names no path inside the record directories.
+  - Uncommitted changes only inside the record directories do not refuse such a run, and once the paths the refusal named are committed, running the story again resumes it — an escalated run re-entering, a paused one continuing — and the run can complete.
+  - An escalated or paused run whose state carries no such record — its stop's commits were made, or its state file predates the record — over the same uncommitted changes is refused exactly as today, every path named, those inside the record directories included, in today's words.
+  - The refusal is chosen by the record and nothing else. A stopped run whose stop could not commit, with the record taken off its state, is refused exactly as today over the same uncommitted changes; and a run whose earlier stop could not commit, resumed once its leftover work was committed, that stops again with its commits made, is refused exactly as today over a change then made by hand.
+  - The escalation summary of a stop that could not commit what the run left — whether git refused the record commit or only the commit of the work on top of it — claims no commit of the work and names no undo command, and says the work the run left is uncommitted and that the resume is refused until it is committed. Where the stop also recorded a check that could not run, the summary does not say the stop had nothing to commit, and says the resume re-enters the stage rather than running the check again.
+  - In the could-not-run form of the summary, that the attempt allowance and the entry's spend stay where they are is stated only of a resume that runs the check again, never of every resume of the stop.
+  - After a stop that could not commit what the run left, a developer's commit of that work is never taken for the stop's own. An ordinary escalation resumed over that commit is not refused for nothing having changed, and a stop that recorded a check that could not run is re-entered, the resumed line saying why, rather than having the check re-run. With the record taken off the same state, both decide as today.
+  - The note a re-entered stage is given names the escalation commit its list of commits made since counts from, as the last one the run made; where the run has made none, it says so rather than that no commit was made since; and after a stop that could not commit, it says what that stop left was committed or discarded before the resume, so a commit it lists may hold the run's own earlier work. After a stop whose commits were made, it lists the same commits as today.
+  - Whether the clean-tree check applies is still decided from the run's state alone, with no flag, environment variable or configuration key deciding it, and the standing scan in tests/test_foreign_work_refusal.py that holds this passes, with its planted controls, without being edited.
+  - The paths the new refusal leaves out and the paths the crashed-run refusal leaves out are decided by one piece of code, so the two cannot come to disagree.
+  - README.md, scripts/l5-run's help, the coordinator's comments and docstrings and .harness/docs/ARCHITECTURE.md describe the record, the refusal it brings and what the summary, the resume record and the branch comparison do after a stop that could not commit; none of them still says that a resume over that work is refused as for any escalated run, that only the crashed-run refusal leaves out the record directories, that a pause adds nothing to the state file but its status, or that the summary says the work is committed whenever an escalation commit is recorded.
+  - Every test the suite held before the story passes beside the new ones, none weakened, skipped or removed, and the test docstrings the change makes untrue are corrected with no assertion changed.
+
+technical_plan:
+  implementation_steps:
+    - Add stop_could_not_commit, a bool defaulted to False, to RunState, or a name the implementer prefers, with a comment saying what it records, who writes it, who reads it, and that it is defaulted so older state files load as carrying none.
+    - Tell a commit attempt that failed from one that returned an empty string for a clean tree without reading the failure's words, through a sentinel default for StopRecording.attempt or the count of its failures around the attempt.
+    - In _escalate, clear the record before its first save; after the record commit's attempt, set it where that attempt failed; save where escalation_commit or the record is set; the summary, composed after, reads it.
+    - In _commits_the_tree_it_ends_on, where the commit of the work fails, set the record, save the state and rewrite the summary, each through recording.attempt.
+    - In _pause, clear the record before the first save and set and save it where either commit's attempt fails. In _commit_pause_records, set and save it where the commit raised or was not made, saying a failed save on stderr as that function already says its failures.
+    - Move the crashed-run branch's record-directory filtering into one helper. In the guard, inside the existing condition, branch on the record — carrying it, the new refusal over that helper's paths; carrying none, dirty_paths and _refuse_dirty_tree as today — keeping the condition reading the state and CONTINUED_RUN_STATUSES and keeping the direct dirty_paths read the no-bypass scan finds. The new refusal shares _refuse_dead_run_tree's guidance, through a constant where that is plainest, with its words unchanged.
+    - In _recommended_investigation_section, where the record is set put a could-not-commit block in place of the committed block, and in the could-not-run form a could-not-commit sentence and the re-entry statement in place of UNRUN_STOP_COMMITTED_NOTHING; tie the allowance and spend statements of the could-not-run form to the resume that runs the check again.
+    - In branch_moved_since_escalation, where the record is set, return a reason saying the stop could not commit what it left, ahead of every other comparison.
+    - In resume_record, name the last escalation commit by its abbreviated sha, say when there is none, and add the could-not-commit sentence where the record is set.
+    - Rewrite README.md:40 and scripts/l5-run:104-111 to describe the refusal a resume over such work meets.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The record and its writes in the stops, the refusal and its shared helper, the summary and its rewrite, the branch comparison, the resume record, and the comments and docstrings the change makes untrue.
+    - file: README.md
+      stage: implementer
+      reason: Its account of resuming after a stop that could not commit says the resume is refused as for any escalated run.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Its help says the same as README.md.
+    - file: tests/test_a_resume_names_the_work_its_stop_could_not_commit_as_the_runs.py
+      stage: tester
+      reason: The new validation module holding the criteria about the record, the refusal, the summary, the branch comparison and the resume record.
+    - file: tests/test_a_run_that_cannot_write_stops_with_the_reason.py
+      stage: tester
+      reason: refusing_commits is extended so a test can have git refuse only the commit of the work.
+    - file: tests/test_capacity_pause.py
+      stage: tester
+      reason: The docstring saying the pause is expressed by the status value alone.
+    - file: tests/test_a_run_whose_process_died_resumes_only_over_a_committed_tree.py
+      stage: tester
+      reason: The docstrings saying only the dead run's resume leaves out the record directories.
+    - file: tests/test_foreign_work_refusal.py
+      stage: tester
+      reason: The docstring saying anything uncommitted at an escalated resume is the developer's own work.
+    - file: tests/test_escalation_summary.py
+      stage: tester
+      reason: The docstring saying a stop that recorded a check it could not run resumes by running that check again in the same entry.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The passages the description lists, and the record, the refusal and what the summary, the resume record and the branch comparison do after a stop that could not commit.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - README.md
+    - scripts/l5-run
+    - .harness/docs/ARCHITECTURE.md
+    - tests/test_a_resume_names_the_work_its_stop_could_not_commit_as_the_runs.py
+    - tests/test_a_run_that_cannot_write_stops_with_the_reason.py
+    - tests/test_capacity_pause.py
+    - tests/test_a_run_whose_process_died_resumes_only_over_a_committed_tree.py
+    - tests/test_foreign_work_refusal.py
+    - tests/test_escalation_summary.py
+  do_not_modify:
+    - orchestration/suite_pass.py (record_directories is the one list of the harness's record folders, which the suite pass's fingerprint and both resume refusals must read alike; this story reads it as it stands)
+    - orchestration/story_picker.py (it offers escalated and paused runs from the one declaration of the continued run statuses that the clean-tree check also reads, and says nothing about what a stop committed; that single declaration is what leaving it alone protects)
+    - prompts/ (each stage prompt carries the resume record through its heading and placeholder and says nothing about a stop's commits, so what the record means stays written once, in the coordinator)
+    - schemas/execution-history.schema.json and schemas/cross-run-history.schema.json (the kinds of event a run records, to which this story adds none, since a stop's refused commit is still reported as the note it is today)
+    - escalation_commit_message, pause_commit_message, ESCALATION_UNDO_COMMAND and PAUSE_UNDO_COMMAND, and what commit_escalated_work and commit_escalated_tree stage and in what order, in orchestration/story_coordinator.py (the two-commit shape and the subject and message every escalation and pause commit carries, which the readers that recognise a stop by its subject, the undo the tests run and the completion's amend over an escalation all read)
+    - tests/test_resume_guard.py, tests/test_escalation_resume.py, tests/test_a_resumed_stage_is_told_why_it_is_running_again.py and tests/test_coordinator_contract.py (they hold what the nothing-has-changed guard decides, the escalation's commits and their undo, which commits the resume record lists, and state.json's fields read off RunState, all of which this story keeps for stops whose commits were made; the new module imports their helpers rather than editing them, and the contract test holds the new field to being written and to its declared type without an edit)
+
+verification_requirements:
+  - Each criterion about the record, the refusal, the summary, the branch comparison and the resume record is held by an assertion that reaches no model, on a run whose stop's commit git actually refused through a hook in the target — one refusing every commit, and one refusing only the commit of the work — rather than on a state edited to carry the record, except where a control takes the record off a state such a stop wrote.
+  - Each absence the criteria state sits beside a control in which the same reading finds what it is there to catch — no stash offered and no record-folder path named beside today's refusal of the same tree, no commit or undo claimed beside the same stop with its commits allowed, no sameness beside the record taken off.
+  - Confirm from the diff that _refuse_dirty_tree, _refuse_dead_run_tree and _refuse_unknown_run_tree print the words they print today, and that one helper decides the paths both the new refusal and the crashed-run refusal leave out.
+  - Confirm that the no-bypass scan and its planted controls in tests/test_foreign_work_refusal.py are unedited and pass, and that the existing tests holding today's refusals, summaries, resume record and branch comparison pass with no assertion changed.
+  - Confirm from the diff that README.md, scripts/l5-run's help, the coordinator's comments and docstrings and the architecture document make the statements the criterion about them asks for and no longer make the ones it lists, and that none of those statements is given a standing test.
+  - Confirm that the new validation module is named for the behaviour it validates, not for a story number.
+
+constraints:
+  - A resume over uncommitted work outside the harness's record directories stays refused for every entry — fresh, escalated, paused, or recorded as running — and no flag, environment variable or configuration key skips the check.
+  - Every refusal stays above every act — no run directory created, no state rewritten, nothing archived, no branch moved and no agent invoked.
+  - The record is decided from which of a stop's commit attempts failed, never from git's words, an error's text or the escalation's reason, and only a stop writes it — an escalation, a pause, or the commit of what a pause writes after its pause commit.
+  - A state file written before the record loads and is treated exactly as today, and no history schema gains an event kind.
+  - Apart from what the criteria change, the summary and the resume record of a stop whose commits were made, or that had nothing to commit, are today's, including the summary's sentence that a stop with nothing to commit leaves the resume the last escalation commit the run made to compare against.
+  - Standard library only.
+
+gaps_left:
+  - Every escalation and pause commit names its undo by counting two commits back from the branch tip, so where git takes a stop's record commit and refuses the commit of the work on top of it, that record commit's message says it holds the work and names an undo that reaches one commit past the commit it was made on, until the developer commits what the stop left (left because it waits on a decision the developer chose not to make now, whether stop commits name their undo by the commit they were made on as the pause's commit of what it writes after its pause commit already does, which changes a message format several stories built on and tests read; carried by brief #554, filed during this planning under key 1538538d40717585f13418aba9ad70f888b5fdc7e40efc5a2b5676af2037d0e9 and marked as blocked by #511)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-22 13:43:46
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 511
+brief_label: #511

@@ -470,17 +470,10 @@ DECLINED_ITEM = VERDICT_SCHEMA["properties"][DECLINED]["items"]
 
 
 def test_the_verdict_schema_offers_the_drop_as_wrong_and_the_restatement():
-    """A declined entry still requires exactly a slug and a reason; beside
-    them the drop story-202 added and the drop this story adds are optional
-    strings, and the restatement an optional object whose body and title are
-    strings. A verdict carrying each validates."""
-    assert set(DECLINED_ITEM["required"]) == {SLUG_FIELD, REASON}
-    fields = DECLINED_ITEM["properties"]
-    for field in DROP_FIELDS:
-        assert fields[field]["type"] == "string", field
-    assert fields[RESTATEMENT]["type"] == "object"
-    for part in (BODY, TITLE):
-        assert fields[RESTATEMENT]["properties"][part]["type"] == "string"
+    """Beside a declined entry's slug and reason, the drop story-202 added,
+    the drop this story adds and the restatement are optional: a verdict
+    carrying each validates, with every one of them left out of some entry.
+    Which shapes they take is what the refusals below show."""
     carrying = verdict(decline=[
         declining(SLUG, wrong=EVIDENCE),
         declining(OTHER_SLUG, restatement=RESTATEMENTS["body and title"]),
@@ -516,7 +509,7 @@ def test_the_judgement_log_is_declared_and_routed_by_a_kind_no_other_log_names()
     declared = set(HISTORY_SCHEMA["items"]["properties"])
     carried = set(DECLARATIONS[JUDGEMENT_LOG]["properties"]) - {EVENT}
     derived = {"story_id", "timestamp"}
-    assert derived <= carried
+    assert carried - derived, carried
     for field in carried - derived:
         assert field in accepted, field
         assert field in declared, field

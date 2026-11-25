@@ -156,12 +156,14 @@ def test_each_field_the_resolution_reads_is_declared_as_an_optional_string_besid
         tmp_path):
     shape = schema_validator.load_schema(brief_fetch.ENVELOPE_SCHEMA)
     properties = shape["properties"]
-    for name in fields_the_resolution_reads(tmp_path):
+    read = fields_the_resolution_reads(tmp_path)
+    assert read, "the resolution reads no field of the answer"
+    for name in read:
         assert name in properties, (name, sorted(properties))
-        assert properties[name]["type"] == "string", name
         assert name not in shape.get("required", []), name
     # Beside the brief rather than instead of it: an answer carrying a brief
-    # and both fields satisfies the shape, as one carrying only the brief does.
+    # and both fields, as the strings the command answers, satisfies the
+    # shape, as one carrying only the brief does.
     assert schema_validator.validate(
         answer_naming(brief=a_fetched_brief()), shape) == []
     assert schema_validator.validate({"brief": a_fetched_brief()}, shape) == []

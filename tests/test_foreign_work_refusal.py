@@ -222,7 +222,40 @@ def harness_root() -> Path:
 # — as the real runner does, which is what makes "no log" an observable
 # consequence of no agent having been invoked rather than of this fake being
 # quiet.
+#
+# Every run here executes the shipped workflow, so which stage the runner is
+# acting as is decided by what that definition declares rather than by a
+# stage name written here: the stage named as the verifying stage writes the
+# verdict, the one declaring the test results writes tests, the one declaring
+# the documentation report edits the document, and the one declaring the
+# implementation summary edits the source.
 # --------------------------------------------------------------------------
+
+
+#: The workflow every run in this module executes.
+WORKFLOW = conftest.shipped_workflow()
+STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]
+
+
+def stage_declaring_output(artifact: str) -> dict:
+    """The first stage of the shipped workflow, in its order, whose outputs
+    include `artifact`."""
+    found = [stage for stage in WORKFLOW["stages"]
+             if artifact in stage.get("outputs", [])]
+    assert found, f"no stage of the shipped workflow declares {artifact}"
+    return found[0]
+
+
+def stage_named(name: str) -> dict:
+    found = [stage for stage in WORKFLOW["stages"] if stage["name"] == name]
+    assert found, f"the shipped workflow has no stage named {name}: {STAGE_NAMES}"
+    return found[0]
+
+
+WRITING = stage_declaring_output(conftest.IMPLEMENTATION_SUMMARY)["name"]
+VALIDATING = stage_declaring_output(conftest.TEST_RESULTS)["name"]
+DOCUMENTING = stage_declaring_output(conftest.DOCUMENTATION_REPORT)["name"]
+VERIFYING = stage_named(conftest.VERIFYING_STAGE)["name"]
 
 
 class Runner:
@@ -251,40 +284,45 @@ class Runner:
             with log.open("a", encoding="utf-8") as handle:
                 handle.write(f"{stage} ran\n")
             self.logs.append(log)
-        attempt = max(1, self.calls.count("implementer"))
+        attempt = max(1, self.calls.count(WRITING))
 
-        if stage == "implementer":
+        def record() -> str:
+            """The record of what this stage changed, as its declaration
+            names it."""
+            return stage_named(stage)["changed_files"]
+
+        if stage == WRITING:
             write(tree /"src" / "app.py",
                   APP_AT_HEAD + f"print('attempt {attempt}')\n")
             write(tree /"src" / f"attempt_{attempt}.py",
                   f"value = {attempt}\n")
-            write_json(self.run_dir / "changed-files.json", {
+            write_json(self.run_dir / record(), {
                 "modified": ["src/app.py"],
                 "created": [f"src/attempt_{attempt}.py"],
                 "deleted": [],
             })
-            write(self.run_dir / "implementation-summary.md",
+            write(self.run_dir / conftest.IMPLEMENTATION_SUMMARY,
                   f"Implemented on attempt {attempt}.\n")
-        elif stage == "tester":
+        elif stage == VALIDATING:
             write(tree /"tests" / f"test_attempt_{attempt}.py",
                   "def test_attempt():\n    assert True\n")
-            write_json(self.run_dir / "test-results.json", {
+            write_json(self.run_dir / conftest.TEST_RESULTS, {
                 "status": "passed", "tests_written": 1, "tests_run": 1,
                 "tests_passed": 1, "tests_failed": 0, "failures": [],
             })
-            write_json(self.run_dir / "tester-changed-files.json", {
+            write_json(self.run_dir / record(), {
                 "modified": [],
                 "created": [f"tests/test_attempt_{attempt}.py"],
                 "deleted": [],
             })
-        elif stage == "verifier":
+        elif stage == VERIFYING:
             verdict = self._nth(self.verdicts, self.calls.count(stage) - 1)
-            write_json(self.run_dir / "verification-result.json", verdict)
-        elif stage == "documenter":
+            write_json(self.run_dir / conftest.VERIFICATION_RESULT, verdict)
+        elif stage == DOCUMENTING:
             write(tree /DOC_OUTPUT,
                   f"# Architecture\n\nDocumented on attempt {attempt}.\n")
-            write(self.run_dir / "documentation-report.md", "Documented.\n")
-            write_json(self.run_dir / "documenter-changed-files.json",
+            write(self.run_dir / conftest.DOCUMENTATION_REPORT, "Documented.\n")
+            write_json(self.run_dir / record(),
                        {"modified": [DOC_OUTPUT], "created": [], "deleted": []})
         return AgentResult(ok=True, result_text=f"{stage} done")
 
@@ -430,11 +468,12 @@ def commit(target_root: Path, message: str = "the developer's own work") -> str:
     return git(target_root, "rev-parse", "HEAD").stdout.strip()
 
 
-def crashed_run(target_root: Path, stage: str = "tester") -> None:
+def crashed_run(target_root: Path, stage: str = VALIDATING) -> None:
     """Leave the run directory as a process that died mid-run would leave it.
 
     Nothing commits when a process dies, so the state says `running` and the
-    working tree is whatever that run had got to.
+    working tree is whatever that run had got to. Unless told otherwise, the
+    run died in the stage that writes the tests.
     """
     # The tree that run was working in, and its run directory inside it: since
     # story-117 a run works in a worktree of its own, so a run that died
@@ -605,54 +644,76 @@ def test_a_gitignored_path_is_not_what_the_check_is_about(
 # --------------------------------------------------------------------------
 
 
-#: What a clean fresh run of the sample story produces, named rather than
-#: recovered: the stages it invokes in order, the run-directory artifacts it
-#: leaves, the events it logs, the state keys it records, and the commit it
-#: ends on. Every entry is something the pre-story coordinator produced and
-#: this one still produces; the point of the check this story adds is that it
-#: changes none of them when the tree is clean.
-CLEAN_RUN_STAGES = ["implementer", "tester", "documenter", "verifier"]
+#: What a clean fresh run of the sample story produces, taken from the
+#: shipped workflow rather than recovered: the stages it invokes in order, the
+#: run-directory artifacts it leaves, the events it logs, the state keys it
+#: records, and the commit it ends on. Every entry is something the pre-story
+#: coordinator produced and this one still produces; the point of the check
+#: this story adds is that it changes none of them when the tree is clean.
+#: A clean run invokes every declared stage, in the declared order.
+CLEAN_RUN_STAGES = list(STAGE_NAMES)
+#: The workflow-declared artifacts are spelled through the names the harness
+#: reads them by; the rest are the coordinator's own files.
 CLEAN_RUN_ARTIFACTS = [
-    "changed-files.json", "clean-clone-result.json", "escalation-summary.md",
-    "events.log", "execution-history.json", "implementation-summary.md",
-    "state.json", "test-results.json", "tester-changed-files.json",
-    "verification-result.json",
+    conftest.CHANGED_FILES, conftest.CLEAN_CLONE_RESULT, "escalation-summary.md",
+    "events.log", "execution-history.json", conftest.IMPLEMENTATION_SUMMARY,
+    "state.json", conftest.TEST_RESULTS, conftest.TESTER_CHANGED_FILES,
+    conftest.VERIFICATION_RESULT,
 ]
-CLEAN_RUN_EVENTS = [
-    # story-072: a fresh run's first line names the definition it is executing
-    # as well as the story, because two definitions differing in their stage
-    # list make the stages below ambiguous on their own. The name is the one
-    # `conftest.configured_workflow` configures this target to run.
-    # story-097: it also names the story's title after the id, because a number
-    # is not what a developer recognises. The title is this fixture's own.
-    "workflow story-workflow started for story-001: "
-    "Sample story for coordinator tests",
-    # story-087: the second thing a run says is what its pre-flight mandate
-    # walk resolved, recorded now that there is a run directory to record it
-    # in. Listed rather than dropped, for the reason the claim-support note
-    # below is listed: this stays an exact equality on the whole stream.
-    conftest.MANDATE_NOTE,
-    "implementer stage started", "implementer stage completed",
-    "tester stage started",
-    # story-173: the suite the tester declares now says it finished, with its
-    # exit code, so how long it took is an observation the cross-run duration
-    # log records. It sits after the announcement `stage_stream` drops and
-    # before the stage completes, and is listed rather than dropped for the
-    # reason the claim-support line below is.
-    "the suite the tester stage declares finished with exit code 0",
-    "tester stage completed",
-    "documenter stage started",
-    # story-051: the shipped workflow declares a claim-support check on the
-    # documenter, so a run that reaches that stage records what the check saw
-    # before the stage completes. Listed rather than dropped from the
-    # comparison: this stays an exact equality on the whole stream, which is
-    # what makes it able to report an event that should not be there.
-    "claim support check on documenter's documents reports nothing",
-    "documenter stage completed",
-    "verifier stage started", "verification passed",
-    "clean-clone suite passed with the story committed",
-    "story completed on branch story/story-001",
-]
+
+
+def clean_run_events(workflow: dict) -> list[str]:
+    """The stage-event stream a clean fresh run of `workflow` logs, built from
+    its stages in their declared order. The wording is the coordinator's; where
+    each line falls is what the stage declares."""
+    events = [
+        # story-072: a fresh run's first line names the definition it is
+        # executing as well as the story, because two definitions differing in
+        # their stage list make the stages below ambiguous on their own. The
+        # name is the one this target's configuration chooses.
+        # story-097: it also names the story's title after the id, because a
+        # number is not what a developer recognises. The title is this
+        # fixture's own.
+        "workflow story-workflow started for story-001: "
+        "Sample story for coordinator tests",
+        # story-087: the second thing a run says is what its pre-flight
+        # mandate walk resolved, recorded now that there is a run directory to
+        # record it in. Listed rather than dropped, for the reason the
+        # claim-support note below is listed: this stays an exact equality on
+        # the whole stream.
+        conftest.MANDATE_NOTE,
+    ]
+    for stage in workflow["stages"]:
+        name = stage["name"]
+        events.append(f"{name} stage started")
+        if "suite_run" in stage:
+            # story-173: the suite a stage declares says it finished, with its
+            # exit code, so how long it took is an observation the cross-run
+            # duration log records. It sits after the announcement
+            # `stage_stream` drops and before the stage completes, and is
+            # listed rather than dropped for the reason the claim-support line
+            # below is.
+            events.append(
+                f"the suite the {name} stage declares finished with exit code 0")
+        if "claim_support" in stage:
+            # story-051: a stage declaring a claim-support check records what
+            # the check saw before the stage completes. Listed rather than
+            # dropped from the comparison: this stays an exact equality on the
+            # whole stream, which is what makes it able to report an event
+            # that should not be there.
+            events.append(
+                f"claim support check on {name}'s documents reports nothing")
+        if name == VERIFYING:
+            events.append("verification passed")
+        else:
+            events.append(f"{name} stage completed")
+        if "clean_clone" in stage:
+            events.append("clean-clone suite passed with the story committed")
+    events.append("story completed on branch story/story-001")
+    return events
+
+
+CLEAN_RUN_EVENTS = clean_run_events(WORKFLOW)
 
 
 def test_a_clean_fresh_run_is_what_it_was_before_the_check_existed(target,
@@ -698,9 +759,10 @@ def test_a_clean_fresh_run_is_what_it_was_before_the_check_existed(target,
 
 
 def test_each_clean_run_expectation_above_can_fail(target, harness_root):
-    """The control for the assertion above, which names its subjects rather
-    than deriving them: a named subject that no run could violate would be
-    indistinguishable from one no run does.
+    """The control for the assertion above, which states its subjects as
+    expectations built before the run rather than reading them off it: an
+    expectation that no run could violate would be indistinguishable from one
+    no run does.
 
     So each list is checked against a run that did *not* happen — the same
     repository refused for a dirty tree — and every one of them differs.
@@ -722,8 +784,12 @@ def test_each_clean_run_expectation_above_can_fail(target, harness_root):
 def test_a_resume_of_an_escalated_run_with_a_dirty_tree_refuses(
     target, harness_root, capsys,
 ):
-    """story-020 leaves the tree clean when a run escalates, so anything
-    uncommitted at the resume is the developer's own work.
+    """story-020 leaves the tree clean when a run escalates and its commits are
+    made, as they are here, so anything uncommitted at the resume is the
+    developer's own work. A stop whose commit git refused records that on its
+    state and is refused in words naming the uncommitted work as the stop's
+    own, which tests/test_a_resume_names_the_work_its_stop_could_not_commit_as_the_runs.py
+    holds; this state carries no such record.
 
     The refusal is checked for leaving the escalated run exactly as it was, not
     only for its exit code: a resume that had begun would have archived the
@@ -976,9 +1042,13 @@ def test_a_story_artifact_no_longer_reaches_a_story_commit(
 
 
 def recorded_paths(target_root: Path, story_id: str = STORY_ID) -> set[str]:
-    """What the run's own records name, read off the run directory."""
+    """What the run's own records name, read off the run directory: every
+    record a stage of the shipped workflow declares."""
+    names = [stage["changed_files"] for stage in WORKFLOW["stages"]
+             if "changed_files" in stage]
+    assert names, "no stage of the shipped workflow declares a record"
     named = set()
-    for name in ("changed-files.json", "tester-changed-files.json"):
+    for name in names:
         record = json.loads(
             (run_dir_of(target_root, story_id) / name).read_text())
         named |= set(record["modified"]) | set(record["created"])
@@ -1110,7 +1180,7 @@ def test_a_resumed_crashed_run_commits_nothing_that_predated_it(
     commit either.
     """
     target = make_target("limit-target")
-    crashed_run(target, stage="implementer")
+    crashed_run(target, stage=WRITING)
     write(working_tree(target) / STRAY,
           "the crashed run's own unfinished work\n")
 

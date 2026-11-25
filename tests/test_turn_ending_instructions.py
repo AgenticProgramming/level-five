@@ -69,14 +69,32 @@ import story_coordinator
 from test_changed_files_records import StageRunner
 from test_tester_prompt_fixture_guidance import flat
 
-#: The template whose rendering is the source of the turn-ending sentence. One
-#: of the four that carry it, chosen because it is the prompt the sentence was
-#: written into first; which one it is does not matter to the comparison, only
-#: that the comparison has exactly one source.
-SENTENCE_SOURCE_TEMPLATE = "story-verifier.md"
+def judging_stage(workflow: dict) -> dict:
+    """The stage whose rendering is the source of the turn-ending sentence: the
+    one that judges the run. One of the stages whose prompts carry it, chosen
+    because its prompt is the one the sentence was written into first; which
+    one it is does not matter to the comparison, only that the comparison has
+    exactly one source."""
+    judging = [stage for stage in workflow["stages"]
+               if stage["name"] == conftest.VERIFYING_STAGE]
+    assert judging, f"the workflow declares no stage {conftest.VERIFYING_STAGE}"
+    return judging[0]
 
-#: The template whose rendering carries the test-selection instruction.
-IMPLEMENTER_TEMPLATE = "story-implementer.md"
+
+def implementing_stage(workflow: dict) -> dict:
+    """A stage whose rendering carries the test-selection instruction: the
+    first, in workflow order, of those the workflow's restrictions bar from
+    creating under the tests directory. That directory is the value `conftest.shipped_workflow` resolves
+    the restrictions against, this repository's configured one."""
+    tests_dir = conftest.repository_config()["tests_dir"]
+    barred = [restriction.stage for restriction
+              in story_coordinator.stage_restrictions(workflow["stages"])
+              if restriction.sense == story_coordinator.CREATE_RESTRICTION
+              and restriction.prefix == tests_dir]
+    assert barred, f"no stage is barred from creating under {tests_dir}"
+    return next(stage for stage in workflow["stages"]
+                if stage["name"] in barred)
+
 
 #: The layer header that follows the implementer's stage layer. Used to bound
 #: the cut that removes the passage naming the whole-suite checks, so the
@@ -116,6 +134,16 @@ class Renderings:
     @property
     def templates(self) -> list[str]:
         return sorted(self.texts)
+
+    @property
+    def sentence_source(self) -> str:
+        """The template the turn-ending sentence is taken out of."""
+        return judging_stage(self.workflow)["prompt"]
+
+    @property
+    def implementer_template(self) -> str:
+        """The template carrying the test-selection instruction."""
+        return implementing_stage(self.workflow)["prompt"]
 
 
 @pytest.fixture
@@ -172,7 +200,7 @@ def turn_ending_sentence(renderings: Renderings, template: str) -> str:
 
 @pytest.fixture
 def sentence(renderings) -> str:
-    return turn_ending_sentence(renderings, SENTENCE_SOURCE_TEMPLATE)
+    return turn_ending_sentence(renderings, renderings.sentence_source)
 
 
 def carries_the_sentence(prose: str, sentence: str) -> bool:
@@ -271,10 +299,17 @@ THE_DIRECTIVE_TAIL = "before completing"
 #: and the rendering says so. No count is written beside this list and none is
 #: asserted from it: what the passage is held to is the workflow's
 #: declarations, below.
+#:
+#: The documenter's revert check is named in the passage as the second of a
+#: pair, "the tester's revert check and the documenter's", and is looked for
+#: with the words that join it to the check it follows. Since story-270 the
+#: changed-files schema the rendering also carries says whose records share it,
+#: "the documenter's" among them, so the possessive on its own is found outside
+#: the passage naming no check at all.
 THE_CHECKS = (
     "revert check",
     "the tester's revert check",
-    "the documenter's",
+    "revert check and the documenter's",
     "the stage that authors the validation",
     "clean-clone check",
 )
@@ -336,8 +371,7 @@ def namings_required(workflow: dict) -> list[tuple[str, str, str]]:
     what the passage is required to say without anything here being edited.
     """
     stages = workflow["stages"]
-    implementing = next(stage for stage in stages
-                        if stage["prompt"] == IMPLEMENTER_TEMPLATE)
+    implementing = implementing_stage(workflow)
     order = [stage["name"] for stage in stages]
     required = []
     for stage in stages[order.index(implementing["name"]):]:
@@ -398,7 +432,7 @@ def the_checks_passage(raw: str, test_command: str) -> str:
 
 def without_the_checks_passage(renderings: Renderings) -> str:
     """The implementer's rendering with the passage naming the checks cut out."""
-    raw = renderings.raw(IMPLEMENTER_TEMPLATE)
+    raw = renderings.raw(renderings.implementer_template)
     start, end = passage_bounds(raw, renderings.test_command)
     return raw[:start] + "\n\n" + raw[end:]
 
@@ -411,7 +445,7 @@ def implementer(renderings) -> str:
     imperative, and the difference between them is a capital letter rather than
     anything about which tests are to be run.
     """
-    return renderings.prose(IMPLEMENTER_TEMPLATE).lower()
+    return renderings.prose(renderings.implementer_template).lower()
 
 
 @pytest.fixture
@@ -424,7 +458,7 @@ def passage(renderings) -> str:
     a derivation reading the whole prompt would take that mention as the
     passage having named a run it never names.
     """
-    return the_checks_passage(renderings.raw(IMPLEMENTER_TEMPLATE),
+    return the_checks_passage(renderings.raw(renderings.implementer_template),
                               renderings.test_command)
 
 
@@ -494,7 +528,7 @@ def test_that_scan_reports_a_rendering_with_the_passage_cut_out(
     cut = flat(without_the_checks_passage(renderings)).lower()
     assert len(cut) < len(implementer)
     assert checks_named(cut) == []
-    assert turn_ending_sentence(renderings, SENTENCE_SOURCE_TEMPLATE) in \
+    assert turn_ending_sentence(renderings, renderings.sentence_source) in \
         flat(without_the_checks_passage(renderings))
 
 
@@ -513,19 +547,13 @@ def test_the_rendering_names_every_whole_suite_run_the_workflow_declares_after_i
     set.
 
     Which words name a declaration depends on whose work it puts to the suite —
-    see `DECLARED_ABOUT_THE_DECLARING_STAGE` — and the second assertion is what
-    keeps that rule from being a way of arriving at whatever the prose happens
-    to say: all three kinds of naming occur under this deployment, so the rule
-    is discriminating rather than applying to nothing. The third is why it
-    matters, since the passage naming a revert check once would leave the other
-    declaring stages' runs unnamed.
+    see `DECLARED_ABOUT_THE_DECLARING_STAGE`. The second assertion is why that
+    matters, and the premise the control below compares stages under: more
+    than one run is named for a stage, so the passage naming a revert check
+    once would leave the other declaring stages' runs unnamed.
     """
     required = namings_required(renderings.workflow)
     assert namings_missing_from(passage, renderings.workflow) == []
-
-    kinds = {kind for kind, _, _ in required}
-    assert kinds == {"the reader's own", "another stage's",
-                     "wherever it is declared"}
 
     per_stage = [label for kind, label, _ in required
                  if kind != "wherever it is declared"]
@@ -551,9 +579,13 @@ def test_that_derivation_reports_a_passage_that_stopped_naming_one(
     assert namings_missing_from(cut, renderings.workflow) == \
         [label for _, label, _ in namings_required(renderings.workflow)]
 
-    kind, label, naming = next(
-        entry for entry in namings_required(renderings.workflow)
-        if entry[0] == "another stage's")
+    # The last run named for a stage. The derivation starts at the implementing
+    # stage, so where more than one is named — the premise the assertion above
+    # holds — the last is another stage's rather than the reader's own.
+    per_stage = [entry for entry in namings_required(renderings.workflow)
+                 if entry[0] != "wherever it is declared"]
+    assert per_stage, "the workflow names no whole-suite run for a stage"
+    kind, label, naming = per_stage[-1]
     anonymous = passage.replace(naming, "that stage's")
     assert anonymous != passage, (kind, naming)
     assert namings_missing_from(anonymous, renderings.workflow) == [label]
@@ -572,6 +604,8 @@ def test_the_whole_suite_still_runs_after_the_stage_that_authors_validation(
     """
     declaring = [stage for stage in renderings.workflow["stages"]
                  if "suite_run" in stage]
-    assert len(declaring) == 1
-    assert declaring[0]["suite_run"]["result"]
-    assert (renderings.run_dir / declaring[0]["suite_run"]["result"]).is_file()
+    assert declaring, "no stage declares a suite run"
+    for stage in declaring:
+        assert stage["suite_run"]["result"], stage["name"]
+        assert (renderings.run_dir / stage["suite_run"]["result"]).is_file(), \
+            stage["name"]

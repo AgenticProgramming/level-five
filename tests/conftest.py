@@ -1344,10 +1344,12 @@ def log_path_for(root: Path, story_id: str = SAMPLE_STORY_ID) -> Path:
     The run root's, for `run_dir_for`'s reason: the log is written in the tree
     the run works in. A refused run has no such tree, so the same expression
     says both "the log a run wrote" and "the log a refusal did not write".
+    The path is the coordinator's own derivation, so an unset `logs_dir`
+    falls back exactly where the coordinator's does.
     """
     config = harness_config.load_config(root)
-    logs_dir = config.get("logs_dir", ".harness/logs")
-    return run_root_for(root, story_id) / logs_dir / f"{story_id}.log"
+    return harness_config.run_log_path(run_root_for(root, story_id), config,
+                                       story_id)
 
 
 # --------------------------------------------------------------------------
@@ -1569,7 +1571,7 @@ CONSTRUCTED_WORK_REL = "work.py"
 def story_branch_on_trunk(tmp_path: Path, *, shape: str,
                           story_id: str = CONSTRUCTED_STORY_ID,
                           title: str = CONSTRUCTED_STORY_TITLE,
-                          stage: str = "verifier",
+                          stage: str | None = None,
                           name: str | None = None) -> Path:
     """A repository with a moved-on trunk and a story branch of `shape`.
 
@@ -1580,10 +1582,13 @@ def story_branch_on_trunk(tmp_path: Path, *, shape: str,
 
     Every shape leaves the same tree on the branch. What differs is the commits
     the trunk is asked to take, which is the whole subject of a merge-method
-    assertion.
+    assertion. The escalation commit names `stage`, which defaults to the
+    coordinator's verifying stage.
     """
     if shape not in BRANCH_SHAPES:
         raise ValueError(f"shape must be one of {BRANCH_SHAPES}, not {shape!r}")
+    if stage is None:
+        stage = VERIFYING_STAGE
     root = Path(tmp_path) / (name or f"{shape}-branch")
     root.mkdir(parents=True)
     _run_git(root, "init", "-q")
@@ -1918,15 +1923,17 @@ VERIFYING_STAGE = story_coordinator.VERIFYING_STAGE
 #: built workflow whose run must reach those code paths has to call its
 #: artifacts these. They are facts about the harness rather than about what this
 #: repository deploys — changing the shipped workflow does not change one of
-#: them — and they are written here, once, for the reason `VERIFYING_STAGE` is:
-#: a module that needs one derives it from the fixture rather than spelling it
-#: at a call site. `tests/test_shipped_workflow_is_valid.py` holds the harness
-#: to them.
+#: them — and they are held here, once, so that a module that needs one derives
+#: it from the fixture rather than spelling it at a call site. The one of them
+#: orchestration declares as a named constant, the tester's results record, is
+#: read from that constant as `VERIFYING_STAGE` is. The others are written here
+#: because the harness reads each by a literal no named constant holds.
+#: `tests/test_shipped_workflow_is_valid.py` holds the harness to them.
 CHANGED_FILES = "changed-files.json"
 TESTER_CHANGED_FILES = "tester-changed-files.json"
 DOCUMENTER_CHANGED_FILES = "documenter-changed-files.json"
 IMPLEMENTATION_SUMMARY = "implementation-summary.md"
-TEST_RESULTS = "test-results.json"
+TEST_RESULTS = story_coordinator.TEST_RESULTS_RECORD
 DOCUMENTATION_REPORT = "documentation-report.md"
 VERIFICATION_RESULT = "verification-result.json"
 RETRY_GUIDANCE = "retry-guidance.json"

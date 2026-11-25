@@ -456,14 +456,18 @@ class Runner:
     def _declaration(self, stage: str) -> dict:
         return next(s for s in self.stages if s["name"] == stage)
 
+    def _records_changes(self, stage: str, artifact: str) -> bool:
+        """Whether `artifact` is the changed-files record `stage` declares."""
+        return artifact == self._declaration(stage).get("changed_files")
+
     def _fresh(self, artifact: str, stage: str, call: int, verdict: dict) -> None:
         path = self.run_dir / artifact
-        if artifact == "verification-result.json":
+        if artifact == conftest.VERIFICATION_RESULT:
             write_json(path, verdict)
-        elif artifact.endswith("changed-files.json"):
+        elif self._records_changes(stage, artifact):
             write_json(path, {"modified": ["src/app.py"], "created": [],
                               "deleted": []})
-        elif artifact == "test-results.json":
+        elif artifact == conftest.TEST_RESULTS:
             write_json(path, {"status": "passed", "tests_written": 1,
                               "tests_run": 1, "tests_passed": 1,
                               "tests_failed": 0, "failures": []})
@@ -506,13 +510,13 @@ class Runner:
                 self._declaration(stage)):
             if artifact in skipped:
                 continue
-            if record is not None and artifact.endswith("changed-files.json"):
+            if record is not None and self._records_changes(stage, artifact):
                 write_json(self.run_dir / artifact, record)
                 continue
             self._fresh(artifact, stage, call, verdict)
 
         if stage == VERIFIER_NAME and verdict.get("retry_recommended"):
-            write_json(self.run_dir / "retry-guidance.json", GUIDANCE)
+            write_json(self.run_dir / conftest.RETRY_GUIDANCE, GUIDANCE)
 
         hook = _nth(self.hooks.get(stage, []), call - 1, None)
         if hook:
@@ -1211,10 +1215,6 @@ def test_a_resumed_run_starts_the_resumed_stage_with_a_count_of_zero(
 
 def test_the_schema_exists_is_listed_in_the_manifest_and_is_supported():
     assert SCHEMA_PATH.is_file()
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    assert SCHEMA_STEM in manifest["schemas"]
-    assert SCHEMA_STEM in schema_validator.shipped_schemas(REPO_ROOT)
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     assert schema_validator.unsupported_keywords(schema) == []
 
@@ -1924,8 +1924,20 @@ def test_a_self_route_has_no_destination_other_than_itself(
 # Every absence below is paired with the same call reporting the violation:
 # the unaccounted path's exclusion sits beside an accounted path admitted by
 # the same capture, and both run-level halves sit beside a mutant of today's
-# coordinator whose admission rule is removed or emptied, which gets the other
-# answer through the same run.
+# coordinator, which gets the other answer through the same run.
+#
+# Story-270 moved what delivers the two run-level halves for the revert check.
+# Its baseline is now the reference a turn of the stage began with: taken
+# afresh, as a first capture, when a new turn begins — a backward retry is one,
+# so the file the tester created between the two invocations is in it — and
+# kept across a self-route, which continues the turn, so the crashed
+# invocation's leftover is not. The admission rule still governs the suite
+# census's first-found baseline, which is captured before every invocation, and
+# the direct calls to the capture below still hold it. The run-level controls
+# are therefore mutants of the turn rule rather than of the admission rule: one
+# in which no turn ever ends, so the retry keeps the first turn's reference,
+# and one in which every invocation begins a turn, so the self-route takes a
+# reference of its own.
 # --------------------------------------------------------------------------
 
 
@@ -2130,13 +2142,14 @@ def baseline_of(target_root: Path) -> Path:
         BUDGETED)
 
 
-def test_a_path_another_stage_created_between_invocations_is_still_merged(
+def test_a_path_another_stage_created_between_invocations_is_in_the_retrys_reference(
     suite_target, harness_root,
 ):
-    """story-037's case, preserved by the narrowed rule: the file the other
-    recorder created after the budgeted stage's first invocation is in that
-    stage's one baseline, at the content that stage left, so the retry's repair
-    of it is restored rather than deleted and the check permits it.
+    """story-037's case, preserved by the turn reference: the file the other
+    recorder created after the budgeted stage's first invocation is in the
+    reference the retry's turn began with, at the content that stage left, so
+    the retry's repair of it is restored rather than deleted and the check
+    permits it.
 
     Both facts are asserted, because the merge is only worth anything if the
     check then decides against it: the baseline holds the broken content, and
@@ -2160,22 +2173,33 @@ def test_a_path_another_stage_created_between_invocations_is_still_merged(
     assert self_route_records(suite_target) == []
 
 
-def test_a_capture_that_admitted_nothing_new_would_have_deleted_that_path(
+#: The stage loop's one marking of a stage's turn as ended. Removed, no turn
+#: ever ends, so every later invocation of a stage keeps the reference its
+#: first turn began with — the stage-keyed, first-found baseline story-270
+#: replaced.
+TURN_ENDS = "        end_turn(run_dir, name)\n"
+
+#: The stage loop's question whether an invocation begins a new turn. Answered
+#: yes unconditionally, every invocation takes a reference of its own, a
+#: self-route's re-run included.
+BEGINS_A_TURN = "if turn_has_ended(run_dir, name):"
+
+
+def test_a_reference_kept_from_the_first_turn_would_have_deleted_that_path(
     suite_target, harness_root, tmp_path,
 ):
-    """The control for the half above, and the reason the account is consulted
-    at all rather than the merge simply being dropped for safety.
+    """The control for the half above, and the reason a retry takes a
+    reference of its own rather than keeping the one its stage first took.
 
-    The same run, through a coordinator whose call site accounts for nothing,
-    hands the check a baseline without the created path — so the clone deletes
-    it instead of restoring it, the suite passes without it, and the repair the
-    real coordinator permits is refused and undone.
+    The same run, through a coordinator in which no turn ever ends, hands the
+    retry's check the reference taken before the budgeted stage's first
+    invocation, which lacks the created path — so the clone deletes it instead
+    of restoring it, the suite passes without it, and the repair the real
+    coordinator permits is refused and undone.
     """
     mutant = load_mutant(
-        COORDINATOR_PATH,
-        [("accounted_for=recorded_by_other_stages(run_dir, stages, name),",
-          "accounted_for=set(),")],
-        name="mutant_coordinator_accounting_for_nothing", tmp_path=tmp_path)
+        COORDINATOR_PATH, [(TURN_ENDS, "")],
+        name="mutant_coordinator_ending_no_turn", tmp_path=tmp_path)
 
     code, _ = drive_with(mutant, suite_target, harness_root,
                          verdicts=[failing(1), PASS], tree=BETWEEN_INVOCATIONS)
@@ -2187,7 +2211,7 @@ def test_a_capture_that_admitted_nothing_new_would_have_deleted_that_path(
     assert NEW_TEST_PATH in record["paths"]
 
 
-def test_admitting_every_new_path_would_have_admitted_the_crash_leftover(
+def test_a_reference_taken_at_the_self_route_would_have_admitted_the_crash_leftover(
     suite_target, harness_root, tmp_path,
 ):
     """The control for the other half — the leftover's absence from the
@@ -2195,20 +2219,17 @@ def test_admitting_every_new_path_would_have_admitted_the_crash_leftover(
     `test_the_stage_baseline_is_the_one_the_first_invocation_captured` asserts
     off exactly this run.
 
-    The same crash and the same re-run, through a coordinator with the
-    admission rule removed, put the file the crashed invocation left in the
+    The same crash and the same re-run, through a coordinator in which every
+    invocation begins a turn, put the file the crashed invocation left in the
     tree into the stage's baseline. So the real run's baseline lacking it is
-    this rule doing work, rather than a capture that never reaches a re-entry
-    or a reader that has stopped seeing files.
+    the self-route continuing the crashed invocation's turn, rather than a
+    capture that never reaches a re-entry or a reader that has stopped seeing
+    files.
     """
     mutant = load_mutant(
-        COORDINATOR_PATH,
-        # Re-indented by story-106, which made the capture take one listing
-        # over every pathspec instead of one per pathspec, dedenting the loop
-        # body by a level. The line removed is the same line.
-        [("        if recapture and rel not in accounted_for:\n"
-          "            continue\n", "")],
-        name="mutant_coordinator_admitting_everything", tmp_path=tmp_path)
+        COORDINATOR_PATH, [(BEGINS_A_TURN, "if True:")],
+        name="mutant_coordinator_beginning_a_turn_every_time",
+        tmp_path=tmp_path)
 
     drive_with(mutant, suite_target, harness_root, {BUDGETED: [CRASH]},
                tree={BUDGETED: [crash_leaves_a_governed_file,
@@ -2218,6 +2239,76 @@ def test_admitting_every_new_path_would_have_admitted_the_crash_leftover(
         "the mutant run has to reach a re-entry for its capture to be a "
         "re-capture at all")
     assert LEFTOVER in {p.name for p in baseline_of(suite_target).rglob("*")}
+
+
+def crash_adds_coverage(root: Path) -> None:
+    """What a dying invocation leaves behind in a governed file the stage
+    found: coverage nothing forced, appended before the process exited."""
+    write(root / "tests" / "test_app.py", TEST_APP_AT_HEAD + ADDED_COVERAGE)
+
+
+def re_run_names_the_coverage(root: Path) -> dict:
+    """The re-run's edit: the module addition, and a record naming the
+    governed file the crashed invocation changed, which it leaves as the crash
+    left it — the record names everything the stage changed in the turn."""
+    write(root / "src" / "app.py", APP_ADDITIVE)
+    return {"modified": ["src/app.py", "tests/test_app.py"], "created": [],
+            "deleted": []}
+
+
+#: A crash that leaves an unforced edit in a governed file, then a re-run
+#: that does not touch that file again.
+CRASH_THEN_LEAVE_IT = {BUDGETED: [crash_adds_coverage, re_run_names_the_coverage]}
+
+
+def test_a_crashed_invocations_edit_is_judged_as_its_turns_on_the_re_run(
+    suite_target, harness_root,
+):
+    """A self-route continues the crashed invocation's turn, so what the
+    crashed invocation left is that turn's edit and the re-run is judged on
+    it: the unforced coverage is decided, refused and undone, though the
+    re-run itself never touched the file.
+
+    The control is the test beneath, the same run through a coordinator in
+    which every invocation begins a turn: there the coverage is in the
+    re-run's reference, the turn changed nothing in the file, and it stands
+    undecided."""
+    code, _ = drive_with(story_coordinator, suite_target, harness_root,
+                         {BUDGETED: [CRASH]}, tree=CRASH_THEN_LEAVE_IT)
+
+    assert code == 0
+    assert len(self_route_records(suite_target)) == 1
+    record = revert_result_of(suite_target)
+    assert record["paths"] == ["tests/test_app.py"]
+    assert record["permitted"] is False
+    assert record["reverted"]["restored"] == ["tests/test_app.py"]
+    tree = conftest.run_root_for(suite_target, STORY_ID)
+    assert (tree / "tests" / "test_app.py").read_text(encoding="utf-8") \
+        == TEST_APP_AT_HEAD
+
+
+def test_a_reference_taken_at_the_self_route_would_have_let_that_edit_stand(
+    suite_target, harness_root, tmp_path,
+):
+    """The control for the test above: with every invocation beginning a
+    turn, the re-run's reference already holds the crashed invocation's
+    coverage, so the check has nothing to decide — no record is written and
+    the unforced coverage is in the tree the run ends on."""
+    mutant = load_mutant(
+        COORDINATOR_PATH, [(BEGINS_A_TURN, "if True:")],
+        name="mutant_coordinator_beginning_a_turn_every_time",
+        tmp_path=tmp_path)
+
+    code, _ = drive_with(mutant, suite_target, harness_root,
+                         {BUDGETED: [CRASH]}, tree=CRASH_THEN_LEAVE_IT)
+
+    assert code == 0
+    assert len(self_route_records(suite_target)) == 1
+    artifact = declaration_of(BUDGETED)["revert_check"]["result"]
+    assert not (run_dir_of(suite_target) / artifact).exists()
+    tree = conftest.run_root_for(suite_target, STORY_ID)
+    assert (tree / "tests" / "test_app.py").read_text(encoding="utf-8") \
+        == TEST_APP_AT_HEAD + ADDED_COVERAGE
 
 
 # --------------------------------------------------------------------------

@@ -254,7 +254,8 @@ def standing_on(tmp_path: Path, tip_message: str, *, name: str) -> Path:
     return root
 
 
-def escalation_message(story_id: str, stage: str = "verifier") -> str:
+def escalation_message(story_id: str,
+                       stage: str = conftest.VERIFYING_STAGE) -> str:
     """The message the coordinator writes when a run of `story_id` escalates.
 
     Through the coordinator's own composer, so what makes a commit *read* as an
@@ -740,7 +741,7 @@ def land_escalated_story(root: Path, method) -> None:
     """
     state = story_coordinator.RunState(story_id=SAMPLE_ID,
                                        branch=SAMPLE_BRANCH,
-                                       current_stage="verifier")
+                                       current_stage=conftest.VERIFYING_STAGE)
     git(root, "checkout", "-q", "-b", SAMPLE_BRANCH)
     (root / "src" / "app.py").write_text("print('the story')\n",
                                          encoding="utf-8")

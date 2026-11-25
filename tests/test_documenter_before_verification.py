@@ -37,11 +37,10 @@ What is *not* an input, and so still reads what this repository ships, is
 listed in `tests/test_baseline_honesty.py` beside this module's name and
 restated at each assertion below:
 
-  * that this deployment's routing table offers a documentation category, what
-    that category's `when` clause distinguishes, and that the two categories
-    story-045 inherited are still declared — the subject is this deployment's
-    configuration, and a built table would assert the builder's arguments back
-    to itself;
+  * what the `when` clause distinguishes on the route this deployment's
+    routing table sends back to its documenting stage — the subject is this
+    deployment's own wording, and a built table would assert the builder's
+    arguments back to itself;
   * that `prompts/story-verifier.md` — the template this repository ships — declares
     both documenter placeholders, says in its role layer that the documenter's
     output is part of the verifier's subject, and restates no category,
@@ -193,18 +192,6 @@ PREVIOUS_WITH_ROUTE = reordered(WORKFLOW, PREVIOUS_ORDER,
 SHIPPED = conftest.shipped_workflow(REPO_ROOT, "story-workflow")
 SHIPPED_VERIFIER = next(s for s in SHIPPED["stages"] if "on_failure" in s)
 ROUTES = SHIPPED_VERIFIER["on_failure"]["retry_routing"]
-
-#: This deployment's own three categories and the stage its documentation
-#: category routes to, named outright because they are what is being asserted.
-#: `tests/test_retry_routing.py` deliberately writes none of them, and the
-#: difference is the subject: that module validates *routing whatever a
-#: workflow declares*, where a name written into it would let a coordinator
-#: that routes to a constant pass. These three assertions validate story-045's
-#: own acceptance criteria, which name the categories, so a deployment that
-#: quietly declared something else is exactly what they must report.
-EXPECTED_CATEGORIES = ["documentation", "implementation", "validation"]
-DOCUMENTATION = "documentation"
-DOCUMENTER = "documenter"
 
 # The template comes off the stage's own `prompt` declaration rather than off
 # its stage name. The two coincided until story-071 renamed the prompts a
@@ -536,20 +523,29 @@ def test_a_run_under_the_previous_order_invokes_them_in_the_previous_order(
 # --------------------------------------------------------------------------
 
 
-def test_the_verifier_declares_exactly_the_three_categories():
-    """A shipped-artifact reading: story-045's acceptance criterion is that
-    *this deployment* offers the verifier a documentation category, which only
-    the deployed table can answer."""
-    assert sorted(ROUTES) == EXPECTED_CATEGORIES
-    assert ROUTES[DOCUMENTATION]["stage"] == DOCUMENTER
-    assert ROUTES[DOCUMENTATION]["when"].strip()
+def shipped_documentation_route() -> dict:
+    """The shipped route that re-enters at the shipped documenting stage.
+
+    The documenting stage is the one whose outputs carry the report the
+    harness reads by a fixed name, and the route is found by the stage it
+    enters rather than by a category name typed here, so a deployment that
+    renames the category or the stage moves nothing. Either one missing fails
+    naming what was looked for.
+    """
+    documenting = [stage["name"] for stage in SHIPPED["stages"]
+                   if conftest.DOCUMENTATION_REPORT in stage.get("outputs", ())]
+    assert documenting, (
+        f"no shipped stage declares {conftest.DOCUMENTATION_REPORT} among its outputs")
+    routes = [route for route in ROUTES.values() if route["stage"] in documenting]
+    assert routes, f"no shipped retry route enters the documenting stage {documenting}"
+    return routes[0]
 
 
 def test_the_documentation_when_tells_the_document_from_the_code_it_describes():
     """The `when` is what the verifier chooses by, so what it distinguishes
     is a property of this story rather than of any code path — and of this
     deployment's own wording, which is why the shipped table is read."""
-    when = ROUTES[DOCUMENTATION]["when"].lower()
+    when = shipped_documentation_route()["when"].lower()
     # A defect in the document itself is the subject.
     assert "in the documentation itself" in when
     # And the case that belongs to the other category is stated outright,
@@ -557,13 +553,6 @@ def test_the_documentation_when_tells_the_document_from_the_code_it_describes():
     assert "accurately describes wrong behaviour" in when
     assert "implementation defect" in when
     assert "not a documentation one" in when
-
-
-def test_the_two_existing_routes_are_preserved():
-    """Shipped again, and for the same reason: what story-045 must not have
-    disturbed is what this deployment declared before it."""
-    assert ROUTES["implementation"]["stage"] == "implementer"
-    assert ROUTES["validation"]["stage"] == "tester"
 
 
 def test_the_reordered_workflow_declares_no_routing_problem():

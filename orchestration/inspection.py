@@ -27,9 +27,10 @@ owes the queue, and this module owes it because it is the first one.
 
 **What a brief is filed under is `orchestration/story_brief.py`'s and not this
 module's.** The kind, the bare-path rule, the identity and the payload live
-there because there are two producers of briefs — this one and an assist
-session filing one a developer asked for — and an identity derived twice is a
-duplicate filed on every inspection. The names below are that module's, reached
+there because there are several producers of briefs — this one, an assist
+session filing one a developer asked for, a planning session filing a gap its
+plan leaves, and the harness filing a story's own brief composed from its plan
+— and an identity derived twice is a duplicate filed on every inspection. The names below are that module's, reached
 through here so every existing reader of `inspection.identity` goes on reading
 the same values. The outbox computes the key from that identity: this module
 hashes nothing, derives no digest of its own, and reaches the queue only

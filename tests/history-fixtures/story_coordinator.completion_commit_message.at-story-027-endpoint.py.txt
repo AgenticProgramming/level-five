@@ -1,0 +1,27 @@
+COMPLETION_COMMIT_MARKER = "Implemented by the l5 harness story workflow."
+
+
+def completion_commit_subject(story_id: str, title: str) -> str:
+    """The completion commit's subject line.
+
+    Extracted so the composition and the pre-flight that recognizes it are one
+    fact: `completion_commits` matches on the prefix this builds, rather than
+    on a second spelling of the same shape.
+    """
+    return f"{story_id}: {title}"
+
+
+def completion_commit_message(state: RunState, title: str) -> str:
+    """The completion commit's message: the story it finished, and by what.
+
+    Byte for byte what `_complete` composed inline before it was extracted.
+    The subject names the story as a reader scanning the branch would want it
+    named; the body is the single marker sentence, which is what makes the
+    commit recognizable as a finished run's rather than as anyone's commit
+    about the story.
+    """
+    return (
+        f"{completion_commit_subject(state.story_id, title)}\n"
+        f"\n"
+        f"{COMPLETION_COMMIT_MARKER}"
+    )

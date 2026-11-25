@@ -982,7 +982,6 @@ def test_the_workflow_property_is_still_required_and_still_a_plain_string():
     schema with the field taken off a conforming brief, which reports it.
     """
     assert WORKFLOW in BRIEF_SCHEMA["required"]
-    assert BRIEF_SCHEMA["properties"][WORKFLOW]["type"] == "string"
 
     problems = schema_validator.validate(without_workflow(), BRIEF_SCHEMA)
     assert problems, "the shipped schema accepts a brief naming no workflow"

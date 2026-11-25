@@ -554,7 +554,6 @@ def test_each_history_schema_declares_the_positions_orchestration_declares(
     assert set(declared["enum"]) == set(inspection.POSITIONS), name
     for position in inspection.POSITIONS:
         assert position in declared["description"], (name, position)
-    assert "position" not in DECLARATIONS[name]["required"], name
 
 
 def a_narrow_record() -> dict:

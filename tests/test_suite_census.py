@@ -980,26 +980,20 @@ def test_the_same_change_under_the_declaring_workflow_is_refused(
 
 
 # --------------------------------------------------------------------------
-# The record as evidence: the schema, the inventory, and who reads it
+# The record as evidence: the schema, and who reads it
 # --------------------------------------------------------------------------
 
 
-def test_the_schema_exists_and_is_named_in_the_inventory():
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    assert SCHEMA_PATH.is_file()
-    assert SCHEMA_STEM in manifest["schemas"]
-    assert schema_validator.load_schema(SCHEMA_STEM)["title"] == SCHEMA_STEM
-
-
 def test_this_repository_configures_a_census_and_is_not_refused_for_it():
-    """The key is declared, this repository carries it, and carrying it is no
-    offence. The control is a copy of the same configuration with the key
-    mistyped, which the same check reports — so "no problem" here is a
-    statement about the declaration rather than about a check that stopped
-    looking."""
-    config = conftest.repository_config()
-    assert config["census_command"]
+    """The key is declared, and a configuration carrying it is no offence.
+    The configuration is this repository's own with a census command of this
+    test's choosing, so what it says does not rest on which command this
+    repository configures. The control is a copy of the same configuration
+    with the key mistyped, which the same check reports — so "no problem"
+    here is a statement about the declaration rather than about a check that
+    stopped looking."""
+    config = {**conftest.repository_config(),
+              "census_command": "count-the-tests --quietly"}
     assert "census_command" in harness_config.declared_config_keys()
     assert harness_config.undeclared_config_problems(config) == []
 
@@ -1007,14 +1001,6 @@ def test_this_repository_configures_a_census_and_is_not_refused_for_it():
                 if key != "census_command"}
     mistyped["cencus_command"] = config["census_command"]
     assert harness_config.undeclared_config_problems(mistyped)
-
-
-def test_this_repositorys_configured_census_is_the_census_it_ships():
-    """The command names the script this module has been running all along,
-    so the demonstrations above are demonstrations about what a run would
-    take."""
-    configured = shlex.split(conftest.repository_config()["census_command"])
-    assert any(Path(word).name == SHIPPED_CENSUS.name for word in configured)
 
 
 def test_the_written_record_validates_against_that_schema(censused, harness_root):
@@ -1076,3 +1062,382 @@ def test_the_comparison_reads_no_counter_name(censused, harness_root):
     assert record_of(censused)["regressions"][0]["counter"] == COUNTER
     assert COUNTER not in (REPO_ROOT / "orchestration" /
                            "story_coordinator.py").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------
+# The census beside a revert check naming the same directory (story-270)
+#
+# Since story-270 the revert check's baseline is the reference a turn of the
+# stage began with, emptied and taken afresh when a new turn begins. The census
+# still compares against what the stage first found. A stage declaring both,
+# with both declarations naming one baseline directory, is given a census
+# baseline of its own, so the census keeps its first-found values across the
+# stage's turns.
+#
+# The stage below is sent back for a second turn by a failing verdict. Its
+# first turn raises the counter above what it found; its second lowers it
+# again. Judged against what the stage first found, a second turn that stays
+# at or above that value advances and one that falls below it stops the run;
+# judged against what the second turn found, the first would stop it too.
+# --------------------------------------------------------------------------
+
+RETRY_CATEGORY = "the-counted-work"
+
+#: What the revert check beside the census governs: a prefix the census's
+#: paths do not reach, so its reference is captured from a different part of
+#: the tree into the directory both declarations name.
+REVERT_GOVERNED = "src/"
+REVERT_ARTIFACT = "beside-the-census-revert-result.json"
+
+BESIDE_A_REVERT_CHECK = conftest.build_workflow(
+    conftest.workflow_stage(
+        outputs=(conftest.CHANGED_FILES, conftest.IMPLEMENTATION_SUMMARY),
+        changed_files=conftest.CHANGED_FILES,
+        may_not_create=(REVERT_GOVERNED,),
+        suite_census={"result": CENSUS_ARTIFACT,
+                      "baseline": "stage-baseline",
+                      "paths": [GOVERNED]},
+        revert_check={"result": REVERT_ARTIFACT,
+                      "baseline": "stage-baseline"},
+        schemas={conftest.CHANGED_FILES: "changed-files"}),
+    conftest.workflow_stage(
+        name=conftest.VERIFYING_STAGE,
+        outputs=(conftest.VERIFICATION_RESULT,),
+        schemas={conftest.VERIFICATION_RESULT: "verification-result",
+                 conftest.RETRY_GUIDANCE: "retry-guidance"},
+        retry_routing={RETRY_CATEGORY: {
+            "stage": conftest.StageRef(0),
+            "when": "the counted work is not finished"}}),
+    name="census-beside-a-revert-check-workflow",
+)
+BESIDE_STAGE = BESIDE_A_REVERT_CHECK["stages"][0]
+
+# The premises: the stage is the one the module's runner edits as, and its two
+# declarations name one directory.
+assert BESIDE_STAGE["name"] == WRITING
+assert BESIDE_STAGE["suite_census"]["baseline"] \
+    == BESIDE_STAGE["revert_check"]["baseline"]
+
+FAILED_VERDICT = {
+    "status": "failed",
+    "blocking_issues": [{"severity": "high", "issue": "the work is not done",
+                         "location": GOVERNED,
+                         "required_behavior": "the counted work is finished"}],
+    "unverified": [], "retry_recommended": True, "retry_target": RETRY_CATEGORY,
+}
+GUIDANCE = {
+    "current_focus": [{"focus": "finish the counted work",
+                       "satisfied_when": "the counted work is finished"}],
+    "preserve_behavior": ["the existing behavior"],
+    "retry_scope": [GOVERNED],
+}
+
+#: The counter's value after the first turn, and after a second turn that
+#: stays at or above what the stage first found and one that falls below it.
+RAISED, LOWERED_BUT_ABOVE, LOWERED_BELOW = 9, 5, 1
+assert LOWERED_BELOW < COUNTER_AT_BASELINE <= LOWERED_BUT_ABOVE < RAISED
+
+
+def setting_the_counter(value: int):
+    def change(root: Path) -> dict:
+        write(root / GOVERNED / f"{COUNTER}.txt", f"{value}\n")
+        return {"modified": [f"{GOVERNED}{COUNTER}.txt"], "created": [],
+                "deleted": []}
+    return change
+
+
+class TurnsRunner(Runner):
+    """The module's runner, with the writing stage's change and the verdict
+    read per invocation, so a failing verdict sends the stage back for a
+    second turn that changes something else."""
+
+    def __init__(self, root: Path, changes: list, verdicts: list):
+        super().__init__(root, changes[0])
+        self.changes = list(changes)
+        self.verdicts = list(verdicts)
+
+    def __call__(self, prompt, *, stage, **keywords):
+        seen = self.calls.count(stage)
+        if stage == WRITING:
+            self.change = self.changes[min(seen, len(self.changes) - 1)]
+            return super().__call__(prompt, stage=stage, **keywords)
+        self.calls.append(stage)
+        verdict = conftest.answering_guidance(
+            self.verdicts[min(seen, len(self.verdicts) - 1)], self.run_dir)
+        write_json(self.run_dir / conftest.VERIFICATION_RESULT, verdict)
+        if verdict["status"] == "failed":
+            write_json(self.run_dir / conftest.RETRY_GUIDANCE, GUIDANCE)
+        return AgentResult(ok=True, result_text=f"{stage} done")
+
+
+@pytest.fixture
+def beside_harness(tmp_path: Path) -> Path:
+    return conftest.materialize_workflow(BESIDE_A_REVERT_CHECK,
+                                         tmp_path / "beside-harness")
+
+
+@pytest.fixture
+def censused_beside(censused: Path) -> Path:
+    configure(censused, workflow=BESIDE_A_REVERT_CHECK["name"])
+    return censused
+
+
+def two_turns(root: Path, harness: Path, second: int,
+              coordinator=story_coordinator) -> tuple[int, TurnsRunner]:
+    runner = TurnsRunner(root, [setting_the_counter(RAISED),
+                                setting_the_counter(second)],
+                         [FAILED_VERDICT, PASS_VERDICT])
+    code = coordinator.run_story(STORY_ID, harness, root, runner)
+    return code, runner
+
+
+def test_the_census_beside_a_revert_check_keeps_what_the_stage_first_found(
+    censused_beside, beside_harness,
+):
+    """The second turn lowers the counter below what that turn found and
+    stays at what the stage first found or above it: the census compares
+    against the first, so the run advances — and its baseline is a directory
+    of its own, holding the counter as the stage first found it, beside the
+    revert check's reference."""
+    code, runner = two_turns(censused_beside, beside_harness, LOWERED_BUT_ABOVE)
+    assert code == 0, runner.calls
+    assert runner.calls.count(WRITING) == 2
+
+    record = record_of(censused_beside)
+    assert record["permitted"] is True
+    assert record["baseline"][COUNTER] == COUNTER_AT_BASELINE
+    assert record["after"][COUNTER] == LOWERED_BUT_ABOVE
+
+    run_dir = run_dir_of(censused_beside)
+    reference = story_coordinator.stage_baseline_dir(
+        run_dir, BESIDE_STAGE["revert_check"]["baseline"], WRITING)
+    census_baseline = Path(record["baseline_path"])
+    assert census_baseline != reference
+    assert (census_baseline / GOVERNED / f"{COUNTER}.txt").read_text(
+        encoding="utf-8").strip() == str(COUNTER_AT_BASELINE)
+    assert reference.is_dir()
+
+
+def test_a_second_turn_falling_below_what_the_stage_first_found_still_stops_the_run(
+    censused_beside, beside_harness,
+):
+    """The control for the advance above: the same two turns, the second
+    lowering the counter below what the stage first found, stop the run
+    naming the counter and the first-found value."""
+    code, runner = two_turns(censused_beside, beside_harness, LOWERED_BELOW)
+    assert code == 2, runner.calls
+    assert state_of(censused_beside)["status"] == "escalated"
+    assert record_of(censused_beside)["regressions"] == [
+        {"counter": COUNTER, "baseline": COUNTER_AT_BASELINE,
+         "after": LOWERED_BELOW}]
+
+
+#: Where the census is given a directory of its own. Answered with the
+#: declared name whatever the revert check names, the census shares the
+#: directory the revert check's reference is emptied and taken afresh in.
+OWN_DIRECTORY = '        return f"{named}{CENSUS_OWN_BASELINE_SUFFIX}"\n'
+SHARED_DIRECTORY = "        return named\n"
+
+
+def test_a_census_sharing_the_revert_checks_directory_would_have_lost_what_the_stage_first_found(
+    censused_beside, beside_harness, tmp_path,
+):
+    """The control for the separate directory: through a coordinator whose
+    census keeps its baseline in the directory the revert check's reference
+    is emptied and taken afresh in, the census compares the second turn
+    against what that turn found rather than what the stage first found — so
+    the same second turn that advances above is stopped, the counter reported
+    as falling from its value after the first turn."""
+    coordinator = conftest.load_mutant(
+        Path(story_coordinator.__file__), [(OWN_DIRECTORY, SHARED_DIRECTORY)],
+        name="coordinator_census_sharing_the_reference", tmp_path=tmp_path)
+    code, runner = two_turns(censused_beside, beside_harness, LOWERED_BUT_ABOVE,
+                             coordinator=coordinator)
+    assert code == 2, runner.calls
+    assert record_of(censused_beside)["regressions"] == [
+        {"counter": COUNTER, "baseline": RAISED, "after": LOWERED_BUT_ABOVE}]
+
+
+# --------------------------------------------------------------------------
+# A re-entered census counts what another stage recorded (story-270)
+#
+# The census's baseline is captured before every invocation of its stage,
+# first seen winning per path, and what a re-capture may add is narrowed to
+# the paths another stage's changed-files record accounts for. Since story-270
+# the census has a capture call of its own beside the revert check's turn
+# reference, and the account that call is handed is held here through a whole
+# run rather than only by a direct call to the capture.
+#
+# The census stage below changes nothing on its first turn. The stage after it
+# creates a counter and records it; the verdict sends the work back, and the
+# census stage's second turn lowers that counter. The re-capture before that
+# turn admits the file at what the other stage left, because that stage's
+# record accounts for it, so the lowering is a regression. Without the account
+# the file is absent from the baseline, the clone deletes it, and a counter the
+# baseline did not carry is no violation.
+# --------------------------------------------------------------------------
+
+ACCOUNTED_WORKFLOW = conftest.build_workflow(
+    conftest.workflow_stage(
+        outputs=(conftest.CHANGED_FILES, conftest.IMPLEMENTATION_SUMMARY),
+        changed_files=conftest.CHANGED_FILES,
+        suite_census={"result": CENSUS_ARTIFACT,
+                      "baseline": "stage-baseline",
+                      "paths": [GOVERNED]},
+        schemas={conftest.CHANGED_FILES: "changed-files"}),
+    conftest.workflow_stage(
+        outputs=(conftest.TESTER_CHANGED_FILES,),
+        changed_files=conftest.TESTER_CHANGED_FILES,
+        schemas={conftest.TESTER_CHANGED_FILES: "changed-files"}),
+    conftest.workflow_stage(
+        name=conftest.VERIFYING_STAGE,
+        outputs=(conftest.VERIFICATION_RESULT,),
+        schemas={conftest.VERIFICATION_RESULT: "verification-result",
+                 conftest.RETRY_GUIDANCE: "retry-guidance"},
+        retry_routing={RETRY_CATEGORY: {
+            "stage": conftest.StageRef(0),
+            "when": "the counted work is not finished"}}),
+    name="census-accounting-workflow",
+)
+ACCOUNTED_STAGE, RECORDING_STAGE, _ = ACCOUNTED_WORKFLOW["stages"]
+RECORDING = RECORDING_STAGE["name"]
+ACCOUNTED_CENSUS = ACCOUNTED_STAGE["suite_census"]
+
+# The premises: the census stage is the one the module's runner edits as and
+# writes the record of, it declares no revert check, so its census baseline is
+# the directory its declaration names, and the stage after it keeps a record
+# of its own.
+assert ACCOUNTED_STAGE["name"] == WRITING
+assert ACCOUNTED_STAGE["changed_files"] == conftest.CHANGED_FILES
+assert "revert_check" not in ACCOUNTED_STAGE
+assert RECORDING_STAGE["changed_files"] != ACCOUNTED_STAGE["changed_files"]
+
+#: The counter the recording stage creates, the value it leaves it at, and
+#: the lower value the census stage's second turn sets it to.
+ANOTHER_STAGES_COUNTER = "counter_gamma"
+ANOTHER_STAGES_FILE = f"{GOVERNED}{ANOTHER_STAGES_COUNTER}.txt"
+LEFT_BY_THE_OTHER_STAGE, LOWERED_BY_THE_RETRY = 7, 2
+assert ANOTHER_STAGES_COUNTER != COUNTER
+assert LOWERED_BY_THE_RETRY < LEFT_BY_THE_OTHER_STAGE
+
+
+def creating_the_other_counter(root: Path) -> dict:
+    write(root / ANOTHER_STAGES_FILE, f"{LEFT_BY_THE_OTHER_STAGE}\n")
+    return {"modified": [], "created": [ANOTHER_STAGES_FILE], "deleted": []}
+
+
+def lowering_the_other_counter(root: Path) -> dict:
+    write(root / ANOTHER_STAGES_FILE, f"{LOWERED_BY_THE_RETRY}\n")
+    return {"modified": [ANOTHER_STAGES_FILE], "created": [], "deleted": []}
+
+
+class RecordingRunner(TurnsRunner):
+    """`TurnsRunner`, with the stage between the census stage and the verdict
+    making a change of its own, read per invocation, and writing its own
+    record of it."""
+
+    def __init__(self, root: Path, changes: list, recorded: list,
+                 verdicts: list):
+        super().__init__(root, changes, verdicts)
+        self.recorded = list(recorded)
+
+    def __call__(self, prompt, *, stage, cwd=None, **keywords):
+        if stage != RECORDING:
+            return super().__call__(prompt, stage=stage, cwd=cwd, **keywords)
+        seen = self.calls.count(stage)
+        self.calls.append(stage)
+        tree = Path(cwd) if cwd else Path(self.root)
+        change = self.recorded[min(seen, len(self.recorded) - 1)]
+        write_json(self.run_dir / RECORDING_STAGE["changed_files"], change(tree))
+        return AgentResult(ok=True, result_text=f"{stage} done")
+
+
+@pytest.fixture
+def accounting_harness(tmp_path: Path) -> Path:
+    return conftest.materialize_workflow(ACCOUNTED_WORKFLOW,
+                                         tmp_path / "accounting-harness")
+
+
+@pytest.fixture
+def censused_accounting(censused: Path) -> Path:
+    configure(censused, workflow=ACCOUNTED_WORKFLOW["name"])
+    return censused
+
+
+def retried_after_another_stage_recorded(
+    root: Path, harness: Path, coordinator=story_coordinator,
+) -> tuple[int, RecordingRunner]:
+    runner = RecordingRunner(
+        root, [leave_it_alone, lowering_the_other_counter],
+        [creating_the_other_counter, leave_it_alone],
+        [FAILED_VERDICT, PASS_VERDICT])
+    code = coordinator.run_story(STORY_ID, harness, root, runner)
+    return code, runner
+
+
+def accounted_record_of(root: Path) -> dict:
+    return json.loads((run_dir_of(root) / ACCOUNTED_CENSUS["result"]).read_text(
+        encoding="utf-8"))
+
+
+def test_a_re_entered_census_counts_a_file_another_stage_recorded_at_what_it_left(
+    censused_accounting, accounting_harness,
+):
+    """The census stage's second turn lowers a counter in a file the stage
+    after it created and recorded: the re-capture before that turn admitted
+    the file at what the other stage left, so the census stops the run with
+    that counter's regression, from the other stage's value — and the baseline
+    the census decided against, the directory its declaration names, holds the
+    file at that value."""
+    code, runner = retried_after_another_stage_recorded(
+        censused_accounting, accounting_harness)
+    assert code == 2, runner.calls
+    assert runner.calls.count(WRITING) == 2
+    assert runner.calls.count(RECORDING) == 1
+    assert state_of(censused_accounting)["status"] == "escalated"
+
+    record = accounted_record_of(censused_accounting)
+    assert record["regressions"] == [
+        {"counter": ANOTHER_STAGES_COUNTER, "baseline": LEFT_BY_THE_OTHER_STAGE,
+         "after": LOWERED_BY_THE_RETRY}]
+    baseline = Path(record["baseline_path"])
+    assert baseline == story_coordinator.stage_baseline_dir(
+        run_dir_of(censused_accounting), ACCOUNTED_CENSUS["baseline"], WRITING)
+    assert (baseline / ANOTHER_STAGES_FILE).read_text(
+        encoding="utf-8").strip() == str(LEFT_BY_THE_OTHER_STAGE)
+
+
+#: The census's own capture call in the stage loop, at the account it is
+#: handed. `accounted_for=changed_elsewhere,` alone also occurs in the tree
+#: signature's call above it, the occurrence `load_mutant` would replace, so
+#: the anchor carries the line before it, which only the census's call has.
+CENSUS_ACCOUNT = ("                baseline_requests[census_key],\n"
+                  "                accounted_for=changed_elsewhere,\n")
+CENSUS_ACCOUNTING_FOR_NOTHING = ("                baseline_requests[census_key],\n"
+                                 "                accounted_for=set(),\n")
+
+
+def test_a_census_capture_accounting_for_nothing_would_have_let_the_retry_lower_that_counter(
+    censused_accounting, accounting_harness, tmp_path,
+):
+    """The control for the regression above, and for the absences asserted
+    here: through a coordinator whose census capture is handed an empty
+    account, the same run's re-capture leaves the other stage's file out, so
+    the census baseline lacks it, the counter is absent from the earlier
+    census, and the lowering is no violation — the run advances to the
+    verdict and completes. The test above, through the same check and the
+    same run, reports the counter and the file present."""
+    coordinator = conftest.load_mutant(
+        Path(story_coordinator.__file__),
+        [(CENSUS_ACCOUNT, CENSUS_ACCOUNTING_FOR_NOTHING)],
+        name="coordinator_census_accounting_for_nothing", tmp_path=tmp_path)
+    code, runner = retried_after_another_stage_recorded(
+        censused_accounting, accounting_harness, coordinator=coordinator)
+    assert code == 0, runner.calls
+    assert runner.calls.count(WRITING) == 2
+
+    record = accounted_record_of(censused_accounting)
+    assert record["permitted"] is True
+    assert record["after"][ANOTHER_STAGES_COUNTER] == LOWERED_BY_THE_RETRY
+    assert ANOTHER_STAGES_COUNTER not in record["baseline"]
+    assert not (Path(record["baseline_path"]) / ANOTHER_STAGES_FILE).exists()

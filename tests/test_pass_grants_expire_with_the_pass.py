@@ -77,6 +77,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import harness_config
 import schema_validator
 import story_coordinator
 from agent_runner import AgentResult
@@ -151,7 +152,6 @@ from test_repair_pass import (  # noqa: F401 - the fixtures the runs configure
     failing_into,
     governed_target,
     grants_per_invocation,
-    harness_root,
     history_of,
     read_json,
     read_state,
@@ -194,6 +194,24 @@ SLOT_OPENING = "Repair pass — present only"
 #: say when none did.
 CHECK_PASSED = "clean-clone check on that verdict passed"
 CHECK_AGAIN = "runs the clean-clone check again"
+
+#: The retry allowance the runs below are driven under. The module's own: the
+#: runs that route a retry route exactly one, so what they need is an
+#: allowance of at least one, whatever ceiling the shipped rules declare.
+RETRIES_ALLOWED = 1
+
+
+@pytest.fixture
+def harness_root(tmp_path: Path) -> Path:
+    """test_repair_pass's definition and prompts, materialized under rules
+    this module supplies: the rules that harness would link, with the retry
+    allowance above in place of the shipped one, so a run routing a retry is
+    within its allowance by this module's choice rather than by the shipped
+    ceiling's."""
+    return conftest.materialize_workflow(
+        WORKFLOW, tmp_path / "repair-pass-harness", prompts=PROMPTS,
+        rules={**harness_config.load_rules(conftest.HARNESS_ROOT),
+               "max_retries": RETRIES_ALLOWED})
 
 
 def both_kinds(*correctable: dict, repairable: tuple[dict, ...]) -> dict:
@@ -928,9 +946,13 @@ def test_a_correction_grant_ends_when_a_repair_pass_routes(correction_then_repai
     assert [len(one) for one in reverted] == [0, 0, 1]
     assert NOTES in reverted[2][0]
     # The later edit's words are under the discarded directory and not in
-    # the tree: the revert restores what the stage originally found, which
-    # is the baseline's first-seen rule and not this story's subject.
+    # the tree. Since story-270 the revert puts the file back to how the
+    # documenter's repair-pass turn found it, which is the text the
+    # correction pass's grant let stand — so the grant ending is the later
+    # edit being decided, and the granted text surviving that decision is
+    # the turn's reference rather than this story's subject.
     assert content(run_dir, NOTES) != NOTES_REWORDED_AGAIN
+    assert content(run_dir, NOTES) == NOTES_REPAIRED
     assert (run_dir / "documenter-discarded" / NOTES).read_text(
         encoding="utf-8") == NOTES_REWORDED_AGAIN
     assert schema_validator.validate(history_of(run_dir), HISTORY_SCHEMA) == []
@@ -978,6 +1000,9 @@ def test_a_repair_grant_ends_when_a_correction_pass_routes(repair_then_correctio
     assert [len(one) for one in reverted] == [0, 0, 1]
     assert NOTES in reverted[2][0]
     assert content(run_dir, NOTES) != NOTES_REWORDED_AGAIN
+    # Put back to how the documenter's correction-pass turn found it: the
+    # text the repair pass's grant let stand.
+    assert content(run_dir, NOTES) == NOTES_REPAIRED
     assert (run_dir / "documenter-discarded" / NOTES).read_text(
         encoding="utf-8") == NOTES_REWORDED_AGAIN
 

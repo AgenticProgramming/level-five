@@ -126,6 +126,11 @@ BOOKKEEPING_BUDGET = 2
 #: is the only budget a stage that never opted into the split has.
 UNSPLIT_BUDGET = 1
 
+#: The retry ceiling this module's harness declares: the one backward retry
+#: the attribution case below drives. The module's own, so that case does not
+#: rest on whatever ceiling the shipped rules set.
+MAX_RETRIES = 1
+
 
 def split_stage(**extra) -> dict:
     """The stage that declares a record and opts into the bookkeeping split."""
@@ -330,9 +335,16 @@ def target_root(make_target) -> Path:
 @pytest.fixture
 def harness_root(tmp_path: Path) -> Path:
     """A harness root carrying both definitions, so a run under either loads a
-    real file out of the same root and they differ in what they declare."""
-    root = conftest.materialize_workflow(WORKFLOW, tmp_path / "records-harness")
-    return conftest.materialize_workflow(GOVERNING, root)
+    real file out of the same root and they differ in what they declare.
+
+    Its rules are the shipped ones with the module's own retry ceiling: the
+    blocked paths the tests below read stay the harness's, and the backward
+    retry the attribution case drives is allowed by the ceiling set here."""
+    rules = {**harness_config.load_rules(conftest.HARNESS_ROOT),
+             "max_retries": MAX_RETRIES}
+    root = conftest.materialize_workflow(WORKFLOW, tmp_path / "records-harness",
+                                         rules=rules)
+    return conftest.materialize_workflow(GOVERNING, root, rules=rules)
 
 
 # --------------------------------------------------------------------------

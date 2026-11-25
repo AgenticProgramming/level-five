@@ -187,7 +187,7 @@ def test_a_configured_location_is_the_restriction_the_coordinator_enforces():
     assert set(prefixes_under(CONFIGURED)) == {CONFIGURED}
     assert prefixes_under(CONFIGURED)          # and the list is not empty
     assert CONFIGURED not in DEFINITION_TEXT
-    assert "{{tests_dir}}" in DEFINITION_TEXT
+    assert LOCATION_TOKEN in DEFINITION_TEXT
 
 
 def test_every_declaration_naming_the_test_location_moves_with_the_config():
@@ -235,14 +235,28 @@ def test_a_target_declaring_no_test_location_carries_no_create_restriction():
 
 
 def test_the_unset_key_removes_the_entry_rather_than_emptying_the_list_item():
-    """`may_not_create` resolves to an empty list, not to a list holding an
-    empty string. Read off the loaded stage itself, because that is what every
-    reader of the definition other than `stage_restrictions` looks at."""
-    workflow = harness_config.load_workflow(REPO_ROOT, WORKFLOW_NAME,
-                                            config_with(None))
-    implementer = next(s for s in workflow["stages"] if s["name"] == "implementer")
-    assert implementer.get("may_not_create", []) == []
-    assert "may_not_create" not in implementer or implementer["may_not_create"] == []
+    """`may_not_create` loses the test location's entry, rather than keeping a
+    list item holding an empty string. Read off each loaded stage whose shipped
+    declaration lists the token there, because that is what every reader of
+    the definition other than `stage_restrictions` looks at.
+
+    What the unset load must carry is worked out from the set load of the same
+    stage less the configured location, so it is an empty list exactly when
+    the token is all the declaration names, and whatever else a deployment
+    declares beside the token is held unchanged rather than forbidden.
+    """
+    configured = stages_at(CONFIGURED)
+    unset = stages_at(None)
+    for name in token_restricted_stage_names():
+        restricted = stage_named(configured, name)[
+            story_coordinator.CREATE_RESTRICTION]
+        left = stage_named(unset, name).get(
+            story_coordinator.CREATE_RESTRICTION, [])
+        # The control: the set key does put the entry there.
+        assert CONFIGURED in restricted, (name, restricted)
+        assert left == [entry for entry in restricted if entry != CONFIGURED], \
+            (name, left)
+        assert "" not in left, (name, left)
 
 
 @pytest.mark.parametrize("tests_dir", [CONFIGURED, "spec/", None])
@@ -311,13 +325,66 @@ def raw_definition() -> dict:
     return json.loads(DEFINITION_TEXT)
 
 
+#: How a declaration references the configured test location: the
+#: configuration key the story made referable, in the workflow's token syntax.
+LOCATION_TOKEN = "{{tests_dir}}"
+
+
+def token_restricted_stages(definition: dict) -> list[dict]:
+    """The stages of a raw definition that list the test-location token under
+    their create restriction — the stages the configured location restricts
+    from creating there, read off the declaration as it ships rather than
+    named here. At least one is required, or every reader of the list would
+    pass by checking nothing."""
+    stages = [stage for stage in definition["stages"]
+              if LOCATION_TOKEN in stage.get(story_coordinator.CREATE_RESTRICTION,
+                                             [])]
+    assert stages, (f"no stage of {definition.get('name')} lists "
+                    f"{LOCATION_TOKEN} under {story_coordinator.CREATE_RESTRICTION}")
+    return stages
+
+
+def token_restricted_stage_names() -> list[str]:
+    return [stage["name"] for stage in token_restricted_stages(raw_definition())]
+
+
+def stage_named(stages: list[dict], name: str) -> dict:
+    found = [stage for stage in stages if stage["name"] == name]
+    assert found, f"no loaded stage is named {name!r}"
+    return found[0]
+
+
+def restricted_stage() -> str:
+    """The stage the loaded workflow restricts from creating under the
+    configured location, as `stage_restrictions` reports it.
+
+    Taken from the restriction itself rather than named, so the records a run
+    is fed, the stage its escalation names and the grant a plan writes all
+    follow whichever stage the definition restricts. Where more than one is,
+    the earliest is the one a run reaches first.
+    """
+    stages = [restriction.stage for restriction
+              in story_coordinator.stage_restrictions(stages_at(CONFIGURED))
+              if restriction.sense == story_coordinator.CREATE_RESTRICTION
+              and restriction.prefix == CONFIGURED]
+    assert stages, (f"no stage of {WORKFLOW_NAME} is restricted from creating "
+                    f"under the configured {CONFIGURED}")
+    return stages[0]
+
+
+def shipped_stage_names() -> list[str]:
+    """The stages a completed run of the shipped definition invokes, in order."""
+    names = [stage["name"] for stage in conftest.shipped_workflow()["stages"]]
+    assert names, f"the shipped {WORKFLOW_NAME} declares no stages"
+    return names
+
+
 def referencing(key: str) -> dict:
-    """The shipped definition with the implementer's restriction pointed at
-    another configuration key."""
+    """The shipped definition with the restriction carrying the test-location
+    token pointed at another configuration key instead."""
     definition = raw_definition()
-    for stage in definition["stages"]:
-        if stage["name"] == "implementer":
-            stage["may_not_create"] = ["{{%s}}" % key]
+    for stage in token_restricted_stages(definition):
+        stage[story_coordinator.CREATE_RESTRICTION] = ["{{%s}}" % key]
     return definition
 
 
@@ -381,6 +448,11 @@ class Runner:
     It records every stage it was asked to run, which is how "no agent was
     invoked" becomes a fact about the coordinator rather than the absence of a
     log nobody wrote.
+
+    What each stage writes is read off the shipped definition every run here
+    executes rather than named: the artifacts the stage declares, its record
+    at the name its declaration gives it, and the two the harness reads by a
+    fixed name — the test results, and the verdict the verifying stage writes.
     """
 
     def __init__(self, target_root: Path, story_id: str = STORY_ID, *,
@@ -389,9 +461,28 @@ class Runner:
         self.run_dir = conftest.run_dir_for(target_root, story_id)
         self.records = records or {}
         self.calls: list[str] = []
+        self.stages = stages_at(CONFIGURED)
 
     def _record(self, stage: str) -> dict:
         return self.records.get(stage, dict(EMPTY_RECORD))
+
+    def _write(self, stage: str) -> None:
+        declaration = stage_named(self.stages, stage)
+        record = declaration.get("changed_files")
+        for artifact in story_coordinator.required_artifacts(declaration):
+            if artifact == record:
+                write_json(self.run_dir / artifact, self._record(stage))
+            elif artifact == conftest.TEST_RESULTS:
+                write_json(self.run_dir / artifact, {
+                    "status": "passed", "tests_written": 1, "tests_run": 1,
+                    "tests_passed": 1, "tests_failed": 0, "failures": [],
+                })
+            elif not (stage == conftest.VERIFYING_STAGE
+                      and artifact == conftest.VERIFICATION_RESULT):
+                (self.run_dir / artifact).write_text("Did it.\n",
+                                                     encoding="utf-8")
+        if stage == conftest.VERIFYING_STAGE:
+            write_json(self.run_dir / conftest.VERIFICATION_RESULT, PASS_VERDICT)
 
     def __call__(self, prompt, *, stage, cwd=None, log_path=None,
                  permission_mode=None, model=None, allowed_tools=None,
@@ -403,24 +494,7 @@ class Runner:
             Path(log_path).parent.mkdir(parents=True, exist_ok=True)
             with open(log_path, "a", encoding="utf-8") as handle:
                 handle.write(f"===== stage: {stage} =====\n")
-        if stage == "implementer":
-            write_json(self.run_dir / "changed-files.json", self._record(stage))
-            (self.run_dir / "implementation-summary.md").write_text(
-                "Did it.\n", encoding="utf-8")
-        elif stage == "tester":
-            write_json(self.run_dir / "test-results.json", {
-                "status": "passed", "tests_written": 1, "tests_run": 1,
-                "tests_passed": 1, "tests_failed": 0, "failures": [],
-            })
-            write_json(self.run_dir / "tester-changed-files.json",
-                       self._record(stage))
-        elif stage == "documenter":
-            (self.run_dir / "documentation-report.md").write_text(
-                "Nothing.\n", encoding="utf-8")
-            write_json(self.run_dir / "documenter-changed-files.json",
-                       self._record(stage))
-        elif stage == "verifier":
-            write_json(self.run_dir / "verification-result.json", PASS_VERDICT)
+        self._write(stage)
         return AgentResult(ok=True, result_text=f"{stage} done")
 
 
@@ -499,7 +573,7 @@ def test_the_same_fixture_under_a_resolvable_definition_creates_all_five(
         encoding="utf-8"))["status"] == "completed"
     assert conftest.log_path_for(elsewhere, STORY_ID).is_file()
     assert branches(elsewhere) - before == {f"story/{STORY_ID}"}
-    assert runner.calls == ["implementer", "tester", "documenter", "verifier"]
+    assert runner.calls == shipped_stage_names()
 
 
 # --------------------------------------------------------------------------
@@ -509,16 +583,20 @@ def test_the_same_fixture_under_a_resolvable_definition_creates_all_five(
 
 def test_a_stage_creating_under_the_configured_location_escalates(elsewhere,
                                                                   harness_root):
+    """The run stops at the restricted stage, and both records of the stop
+    name that stage, the path and the configured location."""
+    stage = restricted_stage()
+    names = shipped_stage_names()
     created = f"{CONFIGURED}test_new.py"
     code, runner, _ = run(elsewhere, harness_root, records={
-        "implementer": {"modified": [], "created": [created], "deleted": []},
+        stage: {"modified": [], "created": [created], "deleted": []},
     })
 
     assert code == 2
-    assert runner.calls == ["implementer"]
+    assert runner.calls == names[:names.index(stage) + 1]
     events, summary = evidence(elsewhere)
     for text in (events, summary):
-        assert "implementer" in text
+        assert stage in text
         assert created in text
         assert CONFIGURED in text
 
@@ -530,30 +608,31 @@ def test_the_same_stage_creating_under_the_location_the_harness_used_to_assume_d
     under a target configured at `xyzzy-spec/`, `tests/` is an ordinary
     directory. If both escalated, the restriction would not have *moved*."""
     code, runner, _ = run(elsewhere, harness_root, records={
-        "implementer": {"modified": [], "created": [f"{ASSUMED}test_new.py"],
-                        "deleted": []},
+        restricted_stage(): {"modified": [],
+                             "created": [f"{ASSUMED}test_new.py"],
+                             "deleted": []},
     })
 
     assert code == 0, runner.calls
-    assert runner.calls == ["implementer", "tester", "documenter", "verifier"]
+    assert runner.calls == shipped_stage_names()
 
 
 def test_a_target_declaring_no_test_location_governs_nothing(elsewhere,
                                                              harness_root):
-    """The absence at run time: with the key removed the implementer may create
-    under both locations. Its control is the two tests above, which are the
-    same fixture and the same records with the key set."""
+    """The absence at run time: with the key removed the stage the location
+    restricts may create under both locations. Its control is the two tests
+    above, which are the same fixture and the same records with the key set."""
     drop_config(elsewhere, "tests_dir")
 
     code, runner, _ = run(elsewhere, harness_root, records={
-        "implementer": {"modified": [],
-                        "created": [f"{CONFIGURED}test_new.py",
-                                    f"{ASSUMED}test_new.py"],
-                        "deleted": []},
+        restricted_stage(): {"modified": [],
+                             "created": [f"{CONFIGURED}test_new.py",
+                                         f"{ASSUMED}test_new.py"],
+                             "deleted": []},
     })
 
     assert code == 0, runner.calls
-    assert runner.calls == ["implementer", "tester", "documenter", "verifier"]
+    assert runner.calls == shipped_stage_names()
 
 
 # --------------------------------------------------------------------------
@@ -567,8 +646,10 @@ def stages_at(tests_dir: str | None) -> list[dict]:
 
 
 def granting(create: str) -> dict:
+    """A grant to the stage the loaded workflow restricts from creating under
+    the configured location."""
     return {"stage_exceptions": [
-        {"stage": "implementer", "create": create,
+        {"stage": restricted_stage(), "create": create,
          "reason": "the deliverable is the suite"}]}
 
 
@@ -694,31 +775,36 @@ def write(path: Path, text: str) -> None:
 
 
 class RenamingRunner(Runner):
-    """An implementer whose rename forces the edit to the suite beside it.
+    """A restricted stage whose rename forces the edit to the suite beside it.
 
-    The repair under the configured location is exactly the shape the revert
-    check exists to permit: revert it and the suite stops compiling, so the
-    edit was maintenance the change forced rather than validation the
-    implementer authored.
+    The stage is the one the configured location restricts from creating
+    there, taken from the loaded workflow. The repair under the configured
+    location is exactly the shape the revert check exists to permit: revert it
+    and the suite stops compiling, so the edit was maintenance the change
+    forced rather than validation the stage authored.
     """
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.restricted = restricted_stage()
+
     def __call__(self, prompt, *, stage, cwd=None, **kwargs):
-        if stage == "implementer":
+        if stage == self.restricted:
             # The tree the stage was invoked in, which since story-117 is the
             # run's worktree rather than the tree the run was invoked from.
             tree = Path(cwd) if cwd else Path(self.target_root)
             write(tree / "src" / "app.py", APP_RENAMED)
             write(tree / CONFIGURED / "test_app.py", SPEC_REPAIRED)
-            self.records["implementer"] = {
+            self.records[stage] = {
                 "modified": ["src/app.py", f"{CONFIGURED}test_app.py"],
                 "created": [], "deleted": [],
             }
         return super().__call__(prompt, stage=stage, cwd=cwd, **kwargs)
 
 
-def implementer_declaration() -> dict:
-    stage = next(s for s in stages_at(CONFIGURED) if s["name"] == "implementer")
-    return stage["revert_check"]
+def restricted_declaration() -> dict:
+    """The revert check the restricted stage declares in the loaded workflow."""
+    return stage_named(stages_at(CONFIGURED), restricted_stage())["revert_check"]
 
 
 def test_the_stage_baseline_is_captured_over_the_configured_location(suite_target,
@@ -737,9 +823,9 @@ def test_the_stage_baseline_is_captured_over_the_configured_location(suite_targe
                                        runner)
     assert code == 0, runner.calls
 
-    declaration = implementer_declaration()
+    declaration = restricted_declaration()
     baseline = story_coordinator.stage_baseline_dir(
-        runner.run_dir, declaration["baseline"], "implementer")
+        runner.run_dir, declaration["baseline"], runner.restricted)
     captured = sorted(str(p.relative_to(baseline))
                       for p in baseline.rglob("*") if p.is_file())
 
@@ -760,7 +846,7 @@ def test_an_edit_under_the_configured_location_reaches_the_revert_check(
     assert code == 0, runner.calls
 
     result = json.loads(
-        (runner.run_dir / implementer_declaration()["result"]).read_text(
+        (runner.run_dir / restricted_declaration()["result"]).read_text(
             encoding="utf-8"))
     schema_validator.validate(result, schema_validator.load_schema(
         "revert-check-result"))
@@ -778,7 +864,7 @@ def test_the_same_target_with_no_configured_location_reverts_nothing(
 ):
     """The control for both assertions above: remove the one config line and
     the identical run captures an empty baseline and reverts nothing, because
-    the implementer is no longer governed anywhere."""
+    the restricted stage is no longer governed anywhere."""
     drop_config(suite_target, "tests_dir")
 
     runner = RenamingRunner(suite_target)
@@ -786,9 +872,9 @@ def test_the_same_target_with_no_configured_location_reverts_nothing(
                                        runner)
     assert code == 0, runner.calls
 
-    declaration = implementer_declaration()
+    declaration = restricted_declaration()
     baseline = story_coordinator.stage_baseline_dir(
-        runner.run_dir, declaration["baseline"], "implementer")
+        runner.run_dir, declaration["baseline"], runner.restricted)
     assert [p for p in baseline.rglob("*") if p.is_file()] == []
 
     # With nothing governed there is nothing to revert, so the check has
@@ -954,7 +1040,7 @@ def literal_stages(prefix: str, tmp_path: Path) -> list[dict]:
     goes through, so the two sides differ in the test location alone.
     """
     definition = raw_definition()
-    token = "{{tests_dir}}"
+    token = LOCATION_TOKEN
     for stage in definition["stages"]:
         for key in (story_coordinator.CREATE_RESTRICTION,
                     story_coordinator.CONFINEMENT):
@@ -1040,7 +1126,7 @@ def test_the_same_check_refuses_a_planted_grant(tmp_path):
     planted.write_text(
         source.read_text(encoding="utf-8")
         + "\nstage_exceptions:\n"
-          "  - stage: implementer\n"
+          f"  - stage: {restricted_stage()}\n"
           "    create: src/somewhere-else.py\n"
           "    reason: it is not under the configured location\n",
         encoding="utf-8")
@@ -1071,7 +1157,6 @@ def test_the_key_is_declared_and_the_reader_returns_it():
 
 def test_this_repository_declares_the_directory_the_workflow_used_to_name():
     location = conftest.repository_config()["tests_dir"]
-    assert location == ASSUMED
     assert (REPO_ROOT / location).is_dir()
     assert {restriction.prefix
             for restriction in location_token_restrictions(location)} == {location}

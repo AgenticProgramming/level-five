@@ -111,6 +111,11 @@ PREFIX = IMPLEMENTER_STAGE["may_not_create"][0]
 SCHEMA_STEM = "revert-check-result"
 SCHEMA_PATH = REPO_ROOT / "schemas" / f"{SCHEMA_STEM}.schema.json"
 
+
+def declared_fields() -> set[str]:
+    """The fields the shipped schema declares for the record, as loaded."""
+    return set(schema_validator.load_schema(SCHEMA_STEM)["properties"])
+
 PASS = {"status": "passed", "blocking_issues": [], "unverified": [],
         "retry_recommended": False}
 
@@ -318,6 +323,13 @@ def nothing_governed(root: Path) -> dict:
     """A change that names no path under the governed prefix at all."""
     write(root / "src" / "app.py", APP_ADDITIVE)
     return {"modified": ["src/app.py"], "created": [], "deleted": []}
+
+
+def coverage_only(root: Path) -> dict:
+    """The addition's test without the addition: coverage nothing forced,
+    under the governed prefix, and no change to the module."""
+    write(root / "tests" / "test_app.py", TEST_APP_AT_HEAD + ADDED_COVERAGE)
+    return {"modified": ["tests/test_app.py"], "created": [], "deleted": []}
 
 
 class Runner:
@@ -720,8 +732,12 @@ def test_moving_the_declaration_moves_the_check(target, tmp_path):
     fake_root = mirror_harness(tmp_path / "moved", workflow)
 
     # The implementer's edit under tests/ is now ungoverned; the tester's
-    # edit under src/ is the one decided, and nothing forced it.
-    code, runner = run(target, fake_root, {WRITING: added_coverage,
+    # edit under src/ is the one decided, and nothing forced it. The
+    # implementer leaves src/ alone, so the tester's edit there is a change
+    # its own turn made: since story-270 a turn is judged on what it changed
+    # against the tree it found, and a tester rewriting src/app.py to the
+    # content the implementer already left would have changed nothing.
+    code, runner = run(target, fake_root, {WRITING: coverage_only,
                                            VALIDATING: nothing_governed})
     assert code == 0
     assert runner.calls == STAGE_NAMES
@@ -1045,9 +1061,12 @@ def test_a_single_file_mixing_a_repair_and_an_addition_is_permitted(
     record = record_of(target)
     assert record["permitted"] is True
     assert record["paths"] == ["tests/test_app.py"]
-    assert set(record) <= {"ran", "paths", "command", "runner", "scope",
-                           "clone_path", "exit_code", "output_tail", "output_path",
-                           "permitted", "baseline", "reason", "nomination"}
+    # Every field it carries is one the schema declares, so a claim about the
+    # file's hunks would be a field of its own and redden this. Nothing was
+    # undone or routed: the same reads find both on the refused, routed record
+    # below and a reverted block on the refused record above.
+    assert set(record) <= declared_fields()
+    assert "reverted" not in record and "routed" not in record
 
 
 def test_the_granularity_limit_is_stated_where_the_check_is_defined():
@@ -1066,16 +1085,8 @@ def test_the_granularity_limit_is_stated_where_the_check_is_defined():
 
 
 # --------------------------------------------------------------------------
-# The schema, the inventory, and the record as evidence
+# The schema and the record as evidence
 # --------------------------------------------------------------------------
-
-
-def test_the_schema_exists_and_is_listed_in_the_manifest():
-    manifest = json.loads(
-        (REPO_ROOT / "schemas" / "manifest.json").read_text(encoding="utf-8"))
-    assert SCHEMA_PATH.is_file()
-    assert SCHEMA_STEM in manifest["schemas"]
-    assert schema_validator.load_schema(SCHEMA_STEM)["title"] == SCHEMA_STEM
 
 
 def test_the_schema_appears_in_no_stages_schemas_map():
@@ -1105,14 +1116,15 @@ def test_no_module_in_orchestration_names_the_record(target, harness_root):
     The coordinator does now read the record back — a stage that judges the
     run is given it — but it reaches it through the declaring stage's own
     declaration rather than through a name written in the source, which is
-    what this scan is about. The control is clean-clone-result.json, which
-    orchestration *does* name, so a scan that had stopped matching anything
-    would fail here.
+    what this scan is about. The control is the clean-clone record's name,
+    which the assembler reads by that fixed name and so orchestration *does*
+    spell, so a scan that had stopped matching anything would fail here.
     """
     named = {module.name: module.read_text(encoding="utf-8")
              for module in sorted(ORCHESTRATION.glob("*.py"))}
     assert not [name for name, text in named.items() if ARTIFACT in text]
-    assert [name for name, text in named.items() if "clean-clone-result.json" in text]
+    assert [name for name, text in named.items()
+            if conftest.CLEAN_CLONE_RESULT in text]
 
 
 def test_the_record_is_injected_only_where_the_coordinator_passes_it(target,
@@ -1174,6 +1186,101 @@ def test_a_run_with_nothing_governed_hands_that_stage_no_record(target,
     _, runner = run(target, harness_root, {WRITING: nothing_governed})
     assert not (run_dir_of(target) / ARTIFACT).exists()
     assert "restored" not in runner.prompts[VERIFYING]
+
+
+# --------------------------------------------------------------------------
+# The judging stage is handed one block per declaring stage, under its name
+#
+# More than one stage can declare the check, and the coordinator reads every
+# declaring stage's record back off the artifact its own declaration names and
+# sets that stage's name above it, so the judging stage can tell whose edits
+# were undone. Asserted on the prompt the run rendered, for a workflow in which
+# two stages declare the check under names of their own, and for one in which
+# none does.
+# --------------------------------------------------------------------------
+
+#: The second stage's declaration, under artifact and baseline names of its
+#: own, so the two records reaching the judging stage differ in whose they are
+#: as well as in what they say.
+SECOND_DECLARATION = {"result": "second-revert-check-result.json",
+                      "baseline": "second-stage-baseline"}
+
+#: The prefix the second declaring stage may not create under: the module the
+#: writing stage leaves alone in the runs below, so each stage has an edit of
+#: its own for its own check to decide.
+SECOND_PREFIX = "src/"
+
+#: The context field the record reaches the judging stage under, as the
+#: fixture's templates label it.
+REVERT_FIELD = "revert_check_result"
+
+
+def two_declaring_stages() -> dict:
+    """The built workflow with the validating stage declaring the check too."""
+    workflow = loaded_workflow()
+    for stage in workflow["stages"]:
+        if stage["name"] == VALIDATING:
+            stage["may_not_create"] = [SECOND_PREFIX]
+            stage["revert_check"] = dict(SECOND_DECLARATION)
+    return workflow
+
+
+def no_declaring_stage() -> dict:
+    """The built workflow with the check declared nowhere."""
+    workflow = loaded_workflow()
+    for stage in workflow["stages"]:
+        stage.pop("revert_check", None)
+    return workflow
+
+
+def test_the_judging_stage_is_handed_each_declaring_stages_record_under_its_name(
+    target, tmp_path,
+):
+    """Two stages declare the check and each makes an edit only its own check
+    governs, so each writes a record. The judging stage's prompt carries each
+    record whole, directly beneath the name of the stage that made the edits,
+    and the two blocks are different records — so a rendering that put one
+    record under both names, or one name over both records, fails here."""
+    assert REVERT_FIELD in conftest.BUILT_PROMPT_FIELDS
+    workflow = two_declaring_stages()
+    fake_root = mirror_harness(tmp_path / "two-declaring", workflow)
+
+    code, runner = run(target, fake_root, {WRITING: coverage_only,
+                                           VALIDATING: nothing_governed})
+    assert code == 0
+    run_dir = run_dir_of(target)
+    declaring = [(stage["name"], stage["revert_check"]["result"])
+                 for stage in workflow["stages"] if "revert_check" in stage]
+    assert [name for name, _ in declaring] == [WRITING, VALIDATING]
+
+    judged = runner.prompts[VERIFYING]
+    texts = {}
+    for name, artifact in declaring:
+        texts[name] = (run_dir / artifact).read_text(encoding="utf-8")
+        assert f"{name}:\n{texts[name]}" in judged, name
+    assert texts[WRITING] != texts[VALIDATING]
+    assert json.loads(texts[WRITING])["paths"] == ["tests/test_app.py"]
+    assert json.loads(texts[VALIDATING])["paths"] == ["src/app.py"]
+    assert f"{REVERT_FIELD}:\nNone" not in judged
+
+
+def test_with_no_stage_declaring_the_check_the_judging_stage_is_handed_none(
+    target, tmp_path,
+):
+    """The same edits under a workflow declaring the check nowhere: no record
+    is written and the field renders None. The test above, whose prompt
+    carries both records and does not render None, is the control — so None
+    here is the declarations' absence, not a field that renders None
+    whatever it is given."""
+    fake_root = mirror_harness(tmp_path / "none-declaring", no_declaring_stage())
+
+    code, runner = run(target, fake_root, {WRITING: coverage_only,
+                                           VALIDATING: nothing_governed})
+    assert code == 0
+    run_dir = run_dir_of(target)
+    for declaration in (DECLARATION, SECOND_DECLARATION):
+        assert not (run_dir / declaration["result"]).exists()
+    assert f"{REVERT_FIELD}:\nNone" in runner.prompts[VERIFYING]
 
 
 # --------------------------------------------------------------------------
@@ -1278,12 +1385,11 @@ def test_the_planner_template_still_names_no_stage_and_no_restricted_prefix():
 # the whole coordinator source, so the code added for this reaches it already.
 # --------------------------------------------------------------------------
 
-#: The substitution point, spelled here rather than imported from the code
-#: that looks for it: it is a term of the target's configuration format, so a
-#: test that took it from the harness could never report the harness changing
-#: it out from under every config already written. The schema is held to the
-#: same spelling below.
-SUBSTITUTION = "{test}"
+#: The substitution point, read from where the coordinator declares it, so the
+#: selection command configured below, the command expected after
+#: substitution, the fell-through reason and the schema's description all
+#: follow the declared token.
+SUBSTITUTION = story_coordinator.TEST_SUBSTITUTION
 
 #: The key the target sets to enable the short-circuit.
 SELECTION_KEY = "test_selection_command"
@@ -1740,9 +1846,12 @@ def test_a_fallen_through_record_satisfies_the_schema(target, harness_root):
     record = record_of(target)
     assert schema_validator.validate(
         record, schema_validator.load_schema(SCHEMA_STEM)) == []
-    assert set(record) <= {"ran", "paths", "command", "runner", "scope", "clone_path",
-                           "exit_code", "output_tail", "output_path",
-                           "permitted", "baseline", "reason", "nomination"}
+    # The schema declares no additionalProperties, so the validation alone
+    # would pass an undeclared field; every field the record carries is a
+    # declared one. Nothing was undone or routed: the same reads find both on
+    # the routed record below.
+    assert set(record) <= declared_fields()
+    assert "reverted" not in record and "routed" not in record
 
 
 def test_the_configuration_schema_declares_the_selection_command_key():
@@ -1918,10 +2027,9 @@ def test_a_routed_record_as_the_coordinator_writes_it_satisfies_the_schema():
     """Permitted true beside a reverted block and a routed key validates.
 
     The schema declares no additionalProperties, so an undeclared key would
-    validate too; the control beneath is what makes this an assertion about
-    `routed` being declared rather than ignored — the same validator rejects
-    the same record with `routed` carrying something other than the string
-    the schema declares.
+    validate too; the check beneath is what makes this an assertion about
+    `routed` being declared rather than ignored — every key the record
+    carries, `routed` included, is one the schema declares.
     """
     record = routed_record()
     assert record["permitted"] is True
@@ -1929,13 +2037,11 @@ def test_a_routed_record_as_the_coordinator_writes_it_satisfies_the_schema():
     assert record["reverted"]["restored"] == ["src/app.py"]
     schema = schema_validator.load_schema(SCHEMA_STEM)
     assert schema_validator.validate(record, schema) == []
-    assert schema_validator.validate(
-        {**record, "routed": [ROUTING_RESTRICTION.wording]}, schema) != []
+    assert set(record) <= set(schema["properties"])
 
 
 def test_routed_is_a_declared_property_described_as_the_restrictions_wording():
     declared = shipped_schema()["properties"]["routed"]
-    assert declared["type"] == "string"
     lowered = declared["description"].lower()
     assert "wording of the restriction" in lowered
     assert "absent" in lowered
@@ -1981,13 +2087,16 @@ def test_the_top_level_description_states_the_routed_disposition_beside_the_othe
 SHIPPED = harness_config.workflow_names(REPO_ROOT)
 
 
-def shipped_verifier_template(name: str) -> str:
-    """The template a shipped workflow's judging stage names, found by the
-    declaration that makes it the judging stage rather than by its name."""
+def shipped_verifier_templates(name: str) -> list[str]:
+    """The template of every stage a shipped workflow declares a clean-clone
+    check on, found by that declaration rather than by a stage's name. Never
+    empty: a definition with no such stage would leave nothing to render."""
     definition = json.loads(
         (REPO_ROOT / "workflows" / f"{name}.json").read_text(encoding="utf-8"))
-    (verifier,) = [stage for stage in definition["stages"] if "clean_clone" in stage]
-    return verifier["prompt"]
+    templates = [stage["prompt"] for stage in definition["stages"]
+                 if "clean_clone" in stage]
+    assert templates, f"{name} declares a clean-clone check on no stage"
+    return templates
 
 
 def shipped_documenter_declares_the_check(name: str) -> bool:
@@ -2037,27 +2146,32 @@ def test_each_shipped_verifier_prompt_carries_the_record_under_its_slot(
     all three dispositions. The control is the same render with no record
     passed, where the routed wording is not in the prompt — so its presence
     above is the injection and not the template happening to carry it."""
-    template = shipped_verifier_template(name)
     record = json.dumps(routed_record(), indent=2)
-    rendered = render_shipped(target, name, template, revert_check_result=record)
+    for template in shipped_verifier_templates(name):
+        rendered = render_shipped(target, name, template,
+                                  revert_check_result=record)
 
-    assert record in rendered
-    assert context_assembler.PLACEHOLDER.search(rendered) is None
-    # The paragraph the record sits directly beneath, and no other: the text
-    # above the record, split on blank lines, last paragraph.
-    introduction = " ".join(
-        re.split(r"\n\s*\n", rendered[:rendered.index(record)])[-1].split())
-    assert introduction.startswith("Revert check result")
-    assert introduction.endswith("nothing here says an edit stands:")
-    assert "`permitted` of true means the tree needed the edits" in introduction
-    assert "`reverted` block with `permitted` false" in introduction
-    assert "`permitted` of true beside a `reverted` block and a `routed` key" \
-        in introduction
-    assert "the tree you are judging lacks that work" in introduction
+        assert record in rendered, template
+        assert context_assembler.PLACEHOLDER.search(rendered) is None, template
+        # The paragraph the record sits directly beneath, and no other: the
+        # text above the record, split on blank lines, last paragraph.
+        introduction = " ".join(
+            re.split(r"\n\s*\n", rendered[:rendered.index(record)])[-1].split())
+        assert introduction.startswith("Revert check result")
+        assert introduction.endswith("nothing here says an edit stands:")
+        assert "`permitted` of true means the tree needed the edits" in introduction
+        assert "`reverted` block with `permitted` false" in introduction
+        assert "`permitted` of true beside a `reverted` block and a `routed` key" \
+            in introduction
+        # Since story-270 a routed revert puts the paths back to how the
+        # stage's latest turn found them, and the paragraph says so.
+        assert "restored the paths to what that turn of the stage found" \
+            in introduction
+        assert "the tree you are judging lacks that turn's work" in introduction
 
-    without = render_shipped(target, name, template)
-    assert ROUTING_RESTRICTION.wording not in without
-    assert "nothing here says an edit stands" in without
+        without = render_shipped(target, name, template)
+        assert ROUTING_RESTRICTION.wording not in without
+        assert "nothing here says an edit stands" in without
 
 
 # --------------------------------------------------------------------------

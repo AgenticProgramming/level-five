@@ -29,14 +29,16 @@ reasons:
     suite with nothing broken.
   * **the declarations.** `scripts/l5-plan` is parsed, and every module-level
     constant whose value is a level the CLI accepts is read out with the comment
-    block written immediately above it. The names are not written here: what a
-    declaration *is* — module level, a level in the CLI's own vocabulary, a
-    reason beside it — is the property, and the two names are whatever the
-    script declares.
+    block written immediately above it. The names are not written into that
+    reading: what a declaration *is* — module level, a level in the CLI's own
+    vocabulary, a reason beside it — is the property, and the names are
+    whatever the script declares.
   * **the vocabulary.** Every level that reaches either command line is held to
     `agent_runner.EFFORT_LEVELS`, read off the one module that talks to the CLI
-    rather than restated here, and the interview's is held to the ceiling of
-    that tuple rather than to a word.
+    rather than restated here. The level each invocation is expected to carry
+    is read off the constant the script declares it under, as the classifying
+    turn's permission mode is, and the classifying turn's is held below the
+    interview's in that tuple rather than either being held to a word.
   * **what nothing reads.** Neither level is read back out to decide anything:
     each is loaded exactly once, at the argument list it is passed on, and no
     branch or comparison in the script mentions either.
@@ -134,18 +136,15 @@ SCRIPT_PATH = HARNESS_ROOT / SCRIPTS_DIR / SCRIPT_NAME
 #: need a second edit here.
 LEVELS = agent_runner.EFFORT_LEVELS
 
-#: What the interview is asked to think at, derived from the vocabulary rather
-#: than written as a word: "the maximum" is a position in that tuple, and the
-#: story's judgement is that planning belongs at whatever the top of it is.
-THE_CEILING = LEVELS[-1]
-
-#: What the classifying turn is asked to think at. This one *is* written down,
-#: because it is a judgement rather than a position: the turn chooses from a
-#: small bounded set and its mistake is reviewed by a human before anything
-#: happens, which buys it less than the ceiling but more than the floor. Written
-#: here so that moving it is an edit somebody reviews rather than a drift, and
-#: asserted below to be a level the CLI accepts.
-THE_CLASSIFYING_LEVEL = "medium"
+#: The names `scripts/l5-plan` declares the interview's and the classifying
+#: turn's levels under. The names are written here and the levels are not: each
+#: level is read off its declaration in the shipped script by `declared_string`
+#: below, as the classifying turn's permission mode is, so choosing another
+#: level is a change to the script alone. What is held of the two is that each
+#: is a level the CLI accepts and that the classifying turn's is below the
+#: interview's.
+INTERVIEW_LEVEL_DECLARATION = "PLANNING_INTERVIEW_EFFORT"
+CLASSIFYING_LEVEL_DECLARATION = "WORKFLOW_SELECTION_EFFORT"
 
 
 # --------------------------------------------------------------------------
@@ -220,6 +219,18 @@ def declared_string(source: str, name: str) -> str:
                 and isinstance(node.value.value, str):
             return node.value.value
     raise AssertionError(f"{name} is not declared at module level as a string")
+
+
+#: What the interview and the classifying turn are expected to be launched at:
+#: the levels the shipped script declares under the names above, read when this
+#: module loads, so a script that stopped declaring either is reported naming
+#: the declaration. `THE_CEILING` keeps the name of the position story-210 chose
+#: for the interview; what is held of it is that it is a level the CLI accepts
+#: and above the classifying turn's, not which level it is.
+THE_CEILING = declared_string(SCRIPT_PATH.read_text(encoding="utf-8"),
+                              INTERVIEW_LEVEL_DECLARATION)
+THE_CLASSIFYING_LEVEL = declared_string(SCRIPT_PATH.read_text(encoding="utf-8"),
+                                        CLASSIFYING_LEVEL_DECLARATION)
 
 
 def interview_arguments(mode: str, level: str, prompt: str, *,
@@ -620,17 +631,16 @@ def a_module(*declarations: str) -> str:
 
 
 def test_the_two_levels_this_story_chose_are_levels_the_cli_accepts():
-    """The vocabulary is the CLI's, and the two chosen levels are members of it
-    rather than words that happen to look like levels.
+    """The vocabulary is the CLI's, and the two levels the script declares are
+    members of it rather than words that happen to look like levels.
 
     The ordering premise is asserted too: the story's judgement is that the
-    interview thinks harder than the turn classifying for it, which is only
-    readable if the vocabulary really is ordered and the ceiling really is its
-    last entry.
+    interview thinks harder than the turn classifying for it, which is read as
+    the interview's level standing later than the classifying turn's in the
+    CLI's increasing vocabulary.
     """
     assert THE_CEILING in LEVELS
     assert THE_CLASSIFYING_LEVEL in LEVELS
-    assert THE_CEILING == LEVELS[-1]
     assert THE_CLASSIFYING_LEVEL != THE_CEILING
     assert LEVELS.index(THE_CLASSIFYING_LEVEL) < LEVELS.index(THE_CEILING)
     # And the two levels the constructed sources declare are distinct, so a
@@ -671,7 +681,7 @@ def test_the_session_makes_one_classifying_turn_and_one_interview(session):
 
 def test_the_planning_interview_is_launched_at_the_ceiling(session):
     """The story's central claim for the long session: the argument immediately
-    after the flag is the maximum the CLI accepts.
+    after the flag is the level the script declares for the interview.
 
     Asserted as the whole argument list and not only as the flag's neighbour, so
     the same assertion says that every other argument of that invocation is what

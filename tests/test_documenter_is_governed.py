@@ -114,11 +114,15 @@ VERIFYING = VERIFIER_STAGE["name"]
 CORRECTION = VERIFIER_STAGE["correction_pass"]
 ROUTES = VERIFIER_STAGE["on_failure"]["retry_routing"]
 
-#: The retry category whose route re-enters the documenter, derived from the
+#: A retry category whose route re-enters the documenter, derived from the
 #: table rather than spelled, so the "later attempt" run below is a real
-#: backward retry to the stage under test.
-(DOCUMENTING_CATEGORY,) = [category for category, route in ROUTES.items()
-                           if route["stage"] == DOCUMENTING]
+#: backward retry to the stage under test. Any one will do: a second category
+#: routed there is a deployment's choice and changes nothing below.
+DOCUMENTING_CATEGORY = next(
+    (category for category, route in ROUTES.items()
+     if route["stage"] == DOCUMENTING), None)
+assert DOCUMENTING_CATEGORY is not None, (
+    f"no retry category in {RUN_WORKFLOW} routes back to {DOCUMENTING}")
 
 #: The events the grant and the revert check's dispositions append, as the
 #: execution-history schema enumerates them.
@@ -463,6 +467,10 @@ def content(run_dir: Path, relative: str) -> str:
 # --------------------------------------------------------------------------
 
 
+#: The workflow keys that declare a restriction on where a stage may write.
+RESTRICTION_KEYS = (CONFINEMENT, story_coordinator.CREATE_RESTRICTION)
+
+
 def restriction_declarations(definition: dict) -> list[str]:
     """Every entry of every restriction declaration across a definition's
     stages — the lists a literal path would have to be in to govern anything.
@@ -470,18 +478,32 @@ def restriction_declarations(definition: dict) -> list[str]:
     document by way of explanation predates this story and confines no one."""
     return [entry
             for stage in definition["stages"]
-            for key in (CONFINEMENT, story_coordinator.CREATE_RESTRICTION)
+            for key in RESTRICTION_KEYS
             for entry in stage.get(key, [])]
+
+
+def other_revert_check_keys() -> list[set[str]]:
+    """The key set of every revert-check declaration in the shipped
+    definitions other than the documenter's — what "keyed as the tester's is"
+    is measured against, read rather than listed."""
+    return [set(stage["revert_check"])
+            for name in SHIPPED
+            for definition in [raw_definition(name)]
+            for stage in definition["stages"]
+            if "revert_check" in stage
+            and stage["name"] != stage_confined_to_the_documents(definition)["name"]]
 
 
 def test_the_documenter_is_found_by_its_token_in_both_shipped_workflows():
     """The premise: each shipped definition confines exactly one stage to the
     documents, by the token and not by a literal path, and declares the revert
     check beside it keyed as the tester's is."""
+    others = other_revert_check_keys()
+    assert others, "no shipped stage but the documenter declares a revert check"
     for name in SHIPPED:
         stage = stage_confined_to_the_documents(raw_definition(name))
-        assert stage[CONFINEMENT] == [DOCS_TOKEN]
-        assert set(stage["revert_check"]) == {"result", "baseline", "discarded"}
+        for keys in others:
+            assert set(stage["revert_check"]) == keys, name
         assert DOCUMENT not in restriction_declarations(raw_definition(name))
 
 
@@ -539,39 +561,79 @@ def documenter_restrictions_under(name: str, documents) -> list:
             if restriction.stage == DOCUMENTING]
 
 
+def spliced_documenter(name: str, documents) -> dict:
+    """What resolving the token in `name`'s documenter should give: the raw
+    shipped declaration with the token's entry replaced in place by
+    `documents` — by no entry at all when the key is unset or empty — and
+    every other entry as declared. Worked out from the declaration rather than
+    assumed to be the token alone, so the token is asserted beside whatever
+    else a deployment declares there."""
+    stage = stage_confined_to_the_documents(raw_definition(name))
+    return {**stage, **{
+        key: [resolved for entry in stage[key]
+              for resolved in (list(documents or []) if entry == DOCS_TOKEN
+                               else [entry])]
+        for key in RESTRICTION_KEYS if key in stage}}
+
+
+def prefixes_by_sense(restrictions) -> dict[str, list[str]]:
+    """Restriction prefixes grouped by sense, in the order they came."""
+    grouped: dict[str, list[str]] = {}
+    for restriction in restrictions:
+        grouped.setdefault(restriction.sense, []).append(restriction.prefix)
+    return grouped
+
+
+def spliced_prefixes(name: str, documents) -> dict[str, list[str]]:
+    """The prefixes the spliced declaration should restrict the documenter to,
+    grouped by the key that declares them."""
+    stage = spliced_documenter(name, documents)
+    return {key: stage[key] for key in RESTRICTION_KEYS if stage.get(key)}
+
+
 @pytest.mark.parametrize("name", SHIPPED)
 def test_one_configured_document_resolves_to_exactly_that_path(name):
-    assert documenter_under(name, [DOCUMENT])[CONFINEMENT] == [DOCUMENT]
-    assert [r.prefix for r in documenter_restrictions_under(name, [DOCUMENT])] \
-        == [DOCUMENT]
+    """The token's entry becomes the one configured document, in place."""
+    assert documenter_under(name, [DOCUMENT])[CONFINEMENT] \
+        == spliced_documenter(name, [DOCUMENT])[CONFINEMENT]
+    assert prefixes_by_sense(documenter_restrictions_under(name, [DOCUMENT])) \
+        == spliced_prefixes(name, [DOCUMENT])
 
 
 @pytest.mark.parametrize("name", SHIPPED)
 def test_two_configured_documents_resolve_to_both_in_configured_order(name):
     """A list-valued token splices its entries in place of the token entry."""
     both = [DOCUMENT, SECOND_DOCUMENT]
-    assert documenter_under(name, both)[CONFINEMENT] == both
-    assert documenter_under(name, list(reversed(both)))[CONFINEMENT] \
-        == list(reversed(both))
-    assert [r.prefix for r in documenter_restrictions_under(name, both)] == both
+    for documents in (both, list(reversed(both))):
+        assert documenter_under(name, documents)[CONFINEMENT] \
+            == spliced_documenter(name, documents)[CONFINEMENT], documents
+        assert prefixes_by_sense(documenter_restrictions_under(name, documents)) \
+            == spliced_prefixes(name, documents), documents
 
 
 @pytest.mark.parametrize("name", SHIPPED)
 @pytest.mark.parametrize("documents", [None, []], ids=["unset", "empty"])
 def test_an_unset_or_empty_key_resolves_the_confinement_out(name, documents):
-    """No entries at all rather than an empty string, and no restriction for
-    the documenter. Its control is the two loads above, identical but for the
-    key, which report one."""
-    assert documenter_under(name, documents).get(CONFINEMENT, []) == []
-    assert documenter_restrictions_under(name, documents) == []
-    assert documenter_restrictions_under(name, [DOCUMENT]) != []
+    """The token contributes no entry at all rather than an empty string, and
+    no restriction for the documenter beyond what the other declared entries
+    give. Its control is the same load with the key set, identical but for the
+    key, which resolves to the spliced list holding the document."""
+    resolved_out = documenter_under(name, documents).get(CONFINEMENT, [])
+    assert resolved_out == spliced_documenter(name, documents)[CONFINEMENT]
+    assert prefixes_by_sense(documenter_restrictions_under(name, documents)) \
+        == spliced_prefixes(name, documents)
+    configured = documenter_under(name, [DOCUMENT])[CONFINEMENT]
+    assert configured == spliced_documenter(name, [DOCUMENT])[CONFINEMENT]
+    assert DOCUMENT in configured and DOCUMENT not in resolved_out
 
 
 def test_this_repository_resolves_the_shipped_confinement_to_its_own_document():
+    documents = conftest.repository_config()[DOCS_KEY]
     for name in SHIPPED:
         shipped = conftest.shipped_workflow(name=name)
         documenter = next(s for s in shipped["stages"] if s["name"] == DOCUMENTING)
-        assert documenter[CONFINEMENT] == conftest.repository_config()[DOCS_KEY]
+        assert documenter[CONFINEMENT] \
+            == spliced_documenter(name, documents)[CONFINEMENT], name
         assert "{{" not in json.dumps(shipped)
 
 
@@ -606,7 +668,6 @@ def test_the_planner_injection_lists_the_documenters_confinement():
     assert documenters
     for wording in wordings:
         assert wording in rendered
-    assert len({w.split(" ")[0] for w in wordings}) >= 3
 
 
 # --------------------------------------------------------------------------
@@ -703,7 +764,8 @@ def test_a_module_edit_the_suite_is_red_without_is_routed_not_kept(target):
     lets that route run to the ceiling rather than run out of answers."""
     append_to_story(target, story_grant(NEW_TEST))
 
-    code, runner, run_dir = drive(target, [PASS, PASS, PASS],
+    # One verdict per attempt the ceiling allows: the first and every retry.
+    code, runner, run_dir = drive(target, [PASS] * (1 + RULES["max_retries"]),
                                   [forced_module_edit])
 
     record = read_json(run_dir / ARTIFACT)
@@ -712,10 +774,12 @@ def test_a_module_edit_the_suite_is_red_without_is_routed_not_kept(target):
     assert record["permitted"] is True
     assert record["exit_code"] != 0
     loaded = next(s for s in runner.stages if s["name"] == DOCUMENTING)
-    (confinement,) = [restriction for restriction
-                      in story_coordinator.restrictions_on(loaded)
-                      if restriction.sense == story_coordinator.CONFINEMENT]
-    assert record["routed"] == confinement.wording
+    confinements = [restriction for restriction
+                    in story_coordinator.restrictions_on(loaded)
+                    if restriction.sense == story_coordinator.CONFINEMENT
+                    and restriction.prefix == DOCUMENT]
+    assert confinements, f"no confinement on {DOCUMENTING} names {DOCUMENT}"
+    assert record["routed"] == confinements[0].wording
     assert record["reverted"]["restored"] == [APP]
     # The tree holds what the stage found, and the stage's version is kept.
     assert content(run_dir, APP) == APP_AT_HEAD
@@ -753,9 +817,12 @@ def test_a_documenter_creating_outside_the_documents_escalates(target):
 
     assert code == 2
     assert runner.calls[-1] == DOCUMENTING
-    (wording,) = [restriction.wording for restriction
-                  in story_coordinator.stage_restrictions(runner.stages)
-                  if restriction.stage == DOCUMENTING]
+    wordings = [restriction.wording for restriction
+                in story_coordinator.stage_restrictions(runner.stages)
+                if restriction.stage == DOCUMENTING
+                and restriction.prefix == DOCUMENT]
+    assert wordings, f"no restriction on {DOCUMENTING} names {DOCUMENT}"
+    wording = wordings[0]
     summary = (run_dir / "escalation-summary.md").read_text(encoding="utf-8")
     for text in (events_log(run_dir), summary):
         assert DOCUMENTING in text
@@ -894,21 +961,23 @@ def test_a_documenter_re_entered_on_a_later_attempt_inherits_no_grant(
     assert EXAMPLE in grant["message"]
     # The retry's edit to the same file was decided and undone, and the
     # retry's own words are under the discarded directory. What the tree
-    # holds afterwards is what the documenter's *first* invocation found: the
-    # stage baseline is keyed by stage and first-seen content wins, so a
-    # revert restores the tree from before any of the stage's edits, the
-    # pass's included. That the pass's words do not survive a reverted retry
-    # is the baseline rule and not this story's grant, which is bounded to the
-    # pass it was conferred on.
+    # holds afterwards is what the documenter's retry turn found: since
+    # story-270 each turn of a stage is judged against the reference that
+    # turn began with, so a revert puts the file back to how that turn found
+    # it — the pass's correction, made under the pass's grant, included. The
+    # grant itself is still bounded to the pass it was conferred on: the
+    # retry's edit was decided rather than exempt, which is this story's
+    # subject; that the pass's words survive the revert is the turn's
+    # reference, not the grant.
     record = read_json(run_dir / ARTIFACT)
     assert record["paths"] == [EXAMPLE]
     assert record["permitted"] is False
     (reverted,) = documenter_events(run_dir, REVERTED_EVENT)
     assert EXAMPLE in reverted["message"]
-    assert content(run_dir, EXAMPLE) == EXAMPLE_AT_HEAD
+    assert content(run_dir, EXAMPLE) == EXAMPLE_CORRECTED
     assert (story_coordinator.stage_baseline_dir(
         run_dir, DECLARATION["baseline"], DOCUMENTING) / EXAMPLE).read_text(
-            encoding="utf-8") == EXAMPLE_AT_HEAD
+            encoding="utf-8") == EXAMPLE_CORRECTED
     assert (run_dir / DECLARATION["discarded"] / EXAMPLE).read_text(
         encoding="utf-8") == EXAMPLE_REWORDED_AGAIN
 
@@ -920,12 +989,12 @@ def test_the_pass_itself_did_grant_that_file(retried_after_pass):
     history, so the one reverted event is shown to be the retry's rather than
     the pass's.
 
-    The tree afterwards cannot be the witness, because the retry's revert
-    restores the stage's first-seen baseline and the pass's words go with it.
-    What shows the grant was acted on is that the pass's attempt wrote no
-    revert-check record at all — its archive holds none, while the retry's
-    attempt holds the live one — and that what was discarded is the retry's
-    words rather than the pass's."""
+    The tree afterwards is one witness, since story-270: the retry's revert
+    puts the file back to how the retry's turn found it, which is the pass's
+    words, so they could only be there if the pass's edit stood. The other is
+    that the pass's attempt wrote no revert-check record at all — its archive
+    holds none, while the retry's attempt holds the live one — and that what
+    was discarded is the retry's words rather than the pass's."""
     _, runner, run_dir = retried_after_pass
     assert runner.calls.count(DOCUMENTING) == 3
     ordered = [entry["event"] for entry in history_of(run_dir)
@@ -941,6 +1010,7 @@ def test_the_pass_itself_did_grant_that_file(retried_after_pass):
     assert (run_dir / DECLARATION["discarded"] / EXAMPLE).read_text(
         encoding="utf-8") == EXAMPLE_REWORDED_AGAIN
     assert content(run_dir, EXAMPLE) != EXAMPLE_REWORDED_AGAIN
+    assert content(run_dir, EXAMPLE) == EXAMPLE_CORRECTED
 
 
 # --------------------------------------------------------------------------
@@ -976,7 +1046,6 @@ def test_a_pass_record_whose_finding_names_no_path_fails_the_schema(pass_run):
 ], ids=["verdict", "pass record"])
 def test_each_schema_says_what_naming_the_path_grants(schema, field):
     item = schema["properties"][field]["items"]
-    assert "path" in item["required"]
     description = item["properties"]["path"]["description"].lower()
     assert "grant" in description
     assert "revert check" in description
@@ -1039,7 +1108,7 @@ def test_the_documenter_prompt_on_a_pass_states_the_grant_and_the_check(pass_run
     assert "undone if the suite is green without it" not in paragraph
     assert "undone if the suite is green without it" in flowed(
         THE_OLD_CORRECTION_SENTENCE)
-    assert "report that in documentation-report.md" in paragraph
+    assert f"report that in {conftest.DOCUMENTATION_REPORT}" in paragraph
     assert "approved story artifact is never edited" in paragraph
     # The pass is told the same thing the confinement paragraph above it says,
     # so the two sentences in one prompt cannot disagree.

@@ -1,0 +1,247 @@
+story:
+  id: story-271
+  title: A damaged entry in a decisions record costs only the finding it was about, which is filed saying its decision could not be read, and a later verdict records every decision it makes
+  description: |
+    When a story's run finishes, it files the problems its checks left as briefs. To know what each check decided about each problem, it reads a decisions file that the run writes for each attempt and updates every time a check runs. If one entry in that file is damaged after it was written — replaced by something that is not an object, say, or a problem's name in one of its lists replaced by a number — the run reads the file as though the entry were not there, and says nothing. Depending on the entry, a problem the checks left goes unfiled, a fix the run never started is counted as made, a problem the checking stage raised itself is lost, or the brief filed for a problem says its check recorded no reason for leaving it when it did. A related loss happens when a check runs a second time in an attempt and the findings file has since lost one of its problems, or can no longer be read: the run throws away that second check's decisions about every problem, and says so for only some of them.
+
+    This story writes down the shape of the decisions file once, as a schema, and checks every entry against it. A damaged entry is left out and costs only the problem it was about. That problem is filed as a brief ending with a sentence saying what the checks decided about it could not be read — which is what the run already does for every problem of a decisions file it cannot read at all — unless another record of the run shows it was dropped or a later stretch of the run fixed it. The end-of-run line that names the files the filing could not read also names each damaged entry and what it cost, and a check that rewrites a decisions file holding a damaged entry says so when it does. A check that runs a second time now records its decision about every problem the attempt's first check was given, by the problem's name, whatever the findings file now holds.
+
+    It leaves alone what happens to a decisions file that cannot be read as a whole: it is set aside when a check meets it, and filed at completion as having decided nothing. It also leaves alone the rule #510 gave the findings and held files, under which a damaged problem there costs only itself; the first check's split of an attempt's problems; and everything the run does with records that are not damaged.
+
+    This story was planned from brief 518, and folds in brief 548, which is closed as superseded by it. Line numbers below are as of main at 8a9de87.
+
+    **Choices this plan makes.**
+
+    - **What a problem whose recorded decision cannot be read counts as** (the developer's decision). It is filed, with a ground saying what the verifications decided about it could not be read, as story-252 already files the routed findings of a decisions record that cannot be read as a whole — except one that another record of the run counts as dropped, or a later entry of the run counts as repaired. Nothing the damaged record says of it counts as a repair, a drop, an abandonment or a fix not started. A finding the checks did fix or drop can therefore come back as a brief to close; that is the price the harness already pays for a whole unreadable record.
+    - **Which problems a damaged entry costs.** An entry that still names its finding — by a slug or key that reads — costs that finding alone. One that names none costs the findings the record's readable entries leave unsettled: a routed finding no readable entry records as acted on or as left; a finding recorded as left that no readable left entry explains; and, for an entry among the fixes not yet started, every finding the attempt records as acted on, since any of them could be the one whose fix was never started. An entry of a list the record derives from its left entries, an entry of the routed list whose finding the other lists place, and one of the record's own counts and labels cost no finding.
+    - **Damage inside an entry is that entry's alone.** Today a left entry's `unreadable` or `refused_files` holding something other than a list makes the whole file unreadable. By parity with what story-267 did for findings, it is now that entry's damage. A file whose text cannot be read, that does not parse, that is not an object, or one of whose own list fields holds something that is not a list, is still unreadable as a whole, handled exactly as today.
+    - **The record's own counts and labels are checked too.** One holding the wrong kind of value is left out and named, and costs nothing: every write recounts the counts, `filed` and `dropped` are always written as zero, and nothing decides on `story_id`, `attempt` or `reason`. Today a count holding text makes the records of started fixes and of undone repairs raise, reporting that the record could not be written or amended.
+    - **Decided once, in the reading.** For a record it left entries out of, the reading of the decisions record answers the record as its writer would write it, with each finding whose decision cannot be read recorded as left on the new ground. So every reader — the filing, the report, the judgement log, a later verdict, the records of started fixes and undone repairs, the coordinator's slug readers — reads the same decision with no change of its own.
+    - **Written over, not set aside.** A later verdict, the record of started fixes or the record of undone repairs that writes over a decisions file holding a damaged entry says so then, naming each entry and what was wrong with it, and the file reads cleanly afterwards; one that writes nothing leaves it for the filing at completion to name. Unlike a file unreadable as a whole it is not moved aside first: what was damaged is named in full, and a write that fails then leaves the file where it was, rather than leaving the attempt with no decisions file at all.
+    - **#548, decided by the finding's slug.** #548 asked to keep what the first verdict recorded of a finding left out of the findings file and to say the later decision was not recorded, and it left alone the skip over a findings file that is missing or cannot be read as a whole, because no finding's text is at hand there. A verdict's decisions need only the slugs the decisions file already records, never the text. So this plan has a later verdict decide every finding the attempt routed by its slug, whatever the findings file holds — in both cases — and no later decision goes unrecorded. A verdict that says nothing about a finding keeps what was decided before, which is #548's keeping. The slugs the coordinator matches a verdict's entries against move with it, so an entry naming such a finding is matched to it rather than counted as one of the checking stage's own.
+    - **#299 is not folded.** Its schemas for the findings record and the repair-pass record change what the verifier is told and touch the repair pass, a different part of the system.
+    - **The schema** is `schemas/decisions-record.schema.json`, registered in the manifest.
+
+    **How it works today.** `read_decisions` (orchestration/story_inspection.py:3049) reads the record through `read_inspection_record` (:2944) with `ACCOUNTING_LIST_FIELDS` (:3247) and `ACCOUNTING_ENTRY_LIST_FIELDS` (:3262). It refuses the record whole where its text cannot be read, it does not parse, it is not an object, or a list field holds something else — the record's own, or a `declined` or `own_left` entry's `unreadable` or `refused_files` (:2994-3017). Nothing else is judged. An entry that is not an object is passed over (:3004), and each reader skips what it cannot use:
+
+    - `declined_grounds` (:3594) skips a `declined` entry that is not an object or carries no string slug (:3626-3631), so `as_judged` (:5745) is handed no entry and `judgement_passage` (:5703) closes the brief with "This run's verification was given this finding and recorded no reason for leaving it." `_gather_drops` (:3638) skips it too, through `dropped_findings` (:2625), so a finding its verdict dropped is filed.
+    - `_not_started` (:3536) reads through `_entries_by_slug` (:4496), which skips an entry that is not an object or carries no string slug, so `acted_on_slugs` (:3517) and `own_acted_on_keys` (:3548) count that fix as started and the filing treats the finding as repaired.
+    - `_left_by_the_record` (:5211) and `_accounting_slugs` (:3482) skip a slug that is not a string, so `remainder_findings` (:5172) does not return a left finding whose slug was replaced, and an acted-on one is counted as neither repaired nor left.
+    - `own_left_entries` (:5621) skips an `own_left` entry that is not an object or whose `finding` is not one.
+    - `_names_in_the_decisions` (:3111), which story-267's pairing of left-out findings reads, skips the same.
+
+    None of it reaches the terminal or events.log: `unreadable_records_note` (:6463) names only decisions records that cannot be read as a whole.
+
+    The three amendments meet the same entries. A later verdict (`_account_after_verdict`, :3886) reads the earlier decisions through the slug lists and `_entries_by_slug` (:3994-4006), skipping what it cannot use, and rewrites the record from what remains. So a left finding whose `declined` entry was damaged is rewritten as left with no reason, and one whose `declined` entry and remainder slug were both damaged is rewritten as acted on. Where `_record_started_fixes` (:4355) writes, it hands `write_accounting` (:3268) the `declined` list as it stands (:4385), and an entry that is not an object raises inside the writer. `_record_undone_repairs` (:4427) filters out what is not an object or not a string (:4442-4453, :4484-4485) and rewrites the record without it. Both raise on a count holding text, through `int(...)` (:4386-4387, :4489-4490). A raise is reported as a record that "could not be written" or "could not be amended", and a started fix is then read as never started.
+
+    Nothing states the record's shape: `_left_entry` (:2561) builds a left entry and `write_accounting` writes the record, and no schema under schemas/ describes it.
+
+    For #548: a later verdict takes the routed findings from the findings record (:3917-3922). Where that record now leaves out a routed finding, or is missing or cannot be read, the guard at :3943-3985 returns before any amendment, leaving the accounting as the first verdict wrote it for every finding. It writes an event only where a cause would move a finding recorded as acted on (`moved`, :3969), so a left finding the later verdict acts on or drops is silently kept as left. The coordinator reads the slugs it matches a verdict's entries against off the findings record through `findings_slugs` (:3389) — at orchestration/story_coordinator.py:19235 and :19464, and for earlier entries through `slugs_routed_before` (:3448), called at orchestration/story_coordinator.py:19805. So at a later verdict a routed finding the findings record now leaves out is not among them, and an entry naming it is keyed as a finding of the checking stage's own.
+
+    One docstring is already untrue: `dropped_slugs` (:3566) says the filing at completion reads it, but nothing in orchestration/ calls it; the filing reads drops off the `declined` entries through `dropped_findings`.
+
+    **What changes.**
+
+    *The shape, stated once.* `schemas/decisions-record.schema.json`, registered in `schemas/manifest.json`, states every field `write_accounting` writes, with its JSON type and a description, and the shape of an entry of each list: the left entry `_left_entry` builds, under `declined` and again under `own_left` with the finding as written; the `not_started` entry; and the `own_acted_on` entry. It requires of an entry what a reader needs to tell which finding it is about and to act on it — its slug, and for an `own_left` entry the finding as written — and types every other field without requiring it, so a record written before a field existed reads as it does today. It uses only the keywords `schema_validator` checks and restates no vocabulary the module declares.
+
+    *The reading.* `read_decisions` loads the schema through `schema_validator` and keeps the whole-record refusals, the record's own list fields read off the schema. `ACCOUNTING_ENTRY_LIST_FIELDS` goes, and `ACCOUNTING_LIST_FIELDS` is read off the schema rather than typed. Each own field and each entry is then judged on its own with `schema_validator.validate`, the validator story-267's `_judged` already calls. Whatever fails is left out and carried in the reading's `left_out`, with what failed and the findings it costs. A schema that cannot be loaded makes the record one that cannot be read, naming the file.
+
+    *What a finding whose decision cannot be read counts as.* The reading derives those findings as the criteria state and answers the record as its writer would write it. It is built through the writer's own derivation, which `write_accounting` is factored to expose. Each such finding is recorded as left, on a new ground beside `UNREADABLE_DECISIONS_GROUND` and `NOT_STARTED_GROUND` saying what the verifications decided about it could not be read. It is removed from what the record says was acted on, started, or acted on of the checking stage's own. A finding of the checking stage's own is carried as left with that ground wherever its words read, under its own key, or under the key `own_finding_key` derives from its words where its key failed. Every reader reads that record.
+
+    *Said where it is written over, otherwise at completion.* A later verdict's accounting, `_record_started_fixes` and `_record_undone_repairs` amend that record as they amend any readable one. One that writes over a record whose reading left entries out says so after the write, on stderr and in the run's own events.log. At completion, `_assemble` carries each decisions record, of every attempt of every entry it reads, that still left entries out, with what each entry cost, resolved as story-267's costs are. `unreadable_records_note` gives each such record a clause in the one line, and `_file_at_completion` counts the final attempt's affected findings apart.
+
+    *#548.* On a later verdict, `_account_after_verdict` takes the routed findings from the accounting's own routed slugs — as `_record_started_fixes` already rebuilds them — and decides each by `_decide`, so the guard and its "not amended" event go. The first verdict's split still takes them from the findings record. `findings_slugs` adds, where the attempt's decisions record exists, the slugs it records as routed, so the coordinator's readers, and `slugs_routed_before` through it, match a verdict's entry to such a finding.
+
+    **What the change would break, question by question.**
+
+    *A second implementation.* The schema replaces `ACCOUNTING_ENTRY_LIST_FIELDS` and becomes the source of `ACCOUNTING_LIST_FIELDS`. The per-entry check calls `schema_validator.validate`. The record answered for a damaged file is built by the writer's own derivation, not by a second construction of it. The new ground sits beside the two grounds already declared. A key is re-derived with `own_finding_key`. The line extends `unreadable_records_note` and the `COST_*` sayings. #548's later verdict decides by `_decide` and rebuilds the routed findings as `_record_started_fixes` already does. One copy is accepted: the validator supports no references, so the left entry's shape is stated under both `declined` and `own_left` in the schema, and the test that every field the writer writes is declared holds both copies to the writer.
+
+    In the machinery that validates the system:
+
+    - tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py — its `KINDS` table, damage helpers, `damaged_after_the_last_verdict` and whole-run drivers.
+    - tests/test_a_damaged_finding_costs_only_itself.py — damage read off a schema as loaded, `with_list`, `damage_in_place` and `said_in`.
+    - tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py — the whole-record drivers.
+    - tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py — `accounting_dir`, `account` and `verdict`.
+    - tests/test_what_became_of_a_finding_is_true_on_every_path.py and tests/test_inspection_findings_reach_the_story.py — whole runs.
+
+    The new tests build on those. Searched: orchestration/ and tests/, for every reader and writer of the decisions record and every helper that writes or damages one.
+
+    *Another path doing the same job.* Every reader of the decisions record reads through `read_decisions`: `_accounting_slugs`, `routed_slugs`, `acted_on_slugs`, `dropped_slugs`, `abandoned_slugs`, `_not_started`, `own_acted_on_keys`, `fixes_never_started`, `declined_grounds`, `_gather_drops`, `remainder_findings`, `own_left_entries`, `_records_not_read`, `_records_left_out`, `_unreadable_decisions`, `_account_after_verdict`, `_record_started_fixes`, `_record_undone_repairs` and `_assemble`. The coordinator reads it only through `routed_slugs` and `fixes_never_started`, and by presence alone on a paused resume. `_attempts_holding` finds attempts by name. The three amendments write through `write_accounting`, and all of them move together because they read one answered record. The coordinator's routed-slug readers move with #548's later verdict. The post-story inspection and l5-inspect file straight from the Inspector's output and never read the record. Looked in: the configured source directories (orchestration/, scripts/, prompts/, schemas/, workflows/, hooks/, templates/), plus .harness/docs/ARCHITECTURE.md, README.md, plugin/ and tests/.
+
+    *The second time through.* Once an amendment writes over a damaged record, the record is well formed and every later reading reads it with nothing left out, so the damage is said once. An amendment that writes nothing leaves the damaged record for every later reading, which answers it the same way, and the filing says it once at completion. A later verdict over the answered record decides each affected finding by the one rule, on every verdict and not only the first one after the damage. A retried attempt's records are its own. An earlier entry's records are read from that entry's own directory. `record_started_fixes` for an earlier entry's moved record writes there and says so in the run's own events.log. #548's change holds on every later verdict of an attempt.
+
+    *Whether the validation can fail.* Each case plants a damaged entry beside readable ones. Today's code skips such an entry silently: no line names it, the finding goes unfiled or is reported repaired, and the brief says no reason was recorded. So every case fails against the code as it stands, and each damaged run sits beside the same run without the damage. The damage is read off the decisions schema as loaded — each declared field given a value of each other JSON type, each required field left out, each entry replaced by each JSON value that is not an object — so a field the schema gains is covered without a test edit. #548's cases have a later verdict act on, decline and drop a finding beside one left out, and over a findings record that is missing or cannot be read, each beside the readable control. Today the accounting stays as written in all of them, so they fail too.
+
+    *Absent, unwritable or unreadable values.* A decisions schema that cannot be loaded makes a record unreadable as a whole, naming the file, and story-252's handling applies; nothing stops the run. An amendment's write that fails raises into the guard as a failed write does today. The atomic write leaves the damaged record where it was, no note says it was written over, and the filing at completion names its entries. A finding of the checking stage's own whose words do not read is lost with its entry, and the line says so. A findings record missing at a later verdict no longer stops its decisions from being recorded.
+
+    *Written statements the change makes untrue.*
+
+    - **orchestration/story_inspection.py**
+      - the docstrings of `RecordReading`, `read_inspection_record`, `read_decisions`, `accounting_artifact_file`, `write_accounting`, `_entries_by_slug`, `_accounting_slugs`, `acted_on_slugs`, `_not_started`, `own_acted_on_keys`, `dropped_slugs` (already untrue), `abandoned_slugs`, `declined_grounds`, `_gather_drops`, `remainder_findings`, `_left_by_the_record`, `own_left_entries`, `fixes_never_started`, `record_started_fixes`, `record_undone_repairs`, `findings_slugs`, `slugs_routed_before`, `UnreadableDecisions`, `_records_not_read`, `_records_left_out`, `unreadable_records_note`, `judgement_passage`, `AccountedFinding`, `left_findings` and `judgement_records`;
+      - the comments on `ACCOUNTING_LIST_FIELDS` and `ACCOUNTING_ENTRY_LIST_FIELDS` (the second goes), on `UNREADABLE_DECISIONS_GROUND`, and on the `COST_*` sayings;
+      - `account_after_verdict`'s docstring — its paragraphs on a decisions record that cannot be read and on a findings record a later verdict cannot rebuild from — and the comments at the guard in `_account_after_verdict`;
+      - `file_at_completion`'s docstring, its paragraph on records it cannot read;
+      - `_Assembly`'s comments on the counts, `unreadable` and `left_out`.
+    - **schemas/cross-run-history.schema.json** and **schemas/execution-history.schema.json**: each `judgement_words` description, which lists the coordinator's grounds and names neither the unreadable-record ground story-252 added nor this one.
+    - **.harness/docs/ARCHITECTURE.md**
+      - "Once per attempt, decided by a second file", on what makes a decisions record unreadable and on `ACCOUNTING_ENTRY_LIST_FIELDS`;
+      - "A later verdict writes only what moved, and says so", whose last sentences keep story-194's guard on an unreadable findings record;
+      - in "A record the filing at completion cannot read is said with what it cost": "One reading, three records", "Said once, by the filing", "The verdict path and the stage loop" and "Where it is held";
+      - in "A damaged finding in a findings or held record costs only itself": "One judgement per entry, read off the brief schema as loaded" (its closing sentence on the decisions record), "The verdict path" and "What it leaves";
+      - the run-directory anatomy entry for `accounting-of-story-inspection-findings-N.json`;
+      - and a section for this story.
+    - **tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py**: the module docstring's bullets on a list inside an entry, on a decisions record's left entry and on a later verdict that cannot rebuild, and the `KINDS` table. The tests holding behaviour this story changes are rewritten to the new rule:
+      - `test_a_field_inside_an_entry_read_as_a_list_holding_anything_else_makes_the_record_unreadable_and_names_the_entry`, every case of which is the decisions record's;
+      - the decisions-record case of `test_a_number_inside_an_entry_stops_neither_the_accounting_nor_the_filing_nor_the_report_nor_the_judgement_log`;
+      - the decisions-record case of `test_each_kind_of_record_declares_as_lists_exactly_the_fields_its_writer_writes_as_lists`, which is now held against the schema;
+      - `test_a_later_verdict_that_cannot_rebuild_from_the_findings_record_says_whether_it_is_missing_or_what_was_wrong`.
+    - **tests/test_a_damaged_finding_costs_only_itself.py**: `test_a_later_verdict_leaves_the_accounting_as_written_where_the_record_now_leaves_out_a_routed_finding` and its module docstring's paragraph on the later verdict, rewritten to the new rule.
+    - **tests/test_the_extension_bounds_account_and_walk_agree_with_the_coordinator.py**: `test_an_unreadable_findings_record_amends_nothing_and_says_so`, rewritten to the new rule.
+    - **tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py**: the comment on `UNREADABLE`, which says a field read as a list holding something else makes a record unreadable. Only a field of the record's own now does.
+
+    **Left alone, each correct as it stands:**
+
+    - orchestration/story_coordinator.py, which reads the record only through story_inspection's readers, and by presence on a paused resume;
+    - orchestration/schema_validator.py, orchestration/atomic_write.py and orchestration/inspection.py;
+    - schemas/story-brief.schema.json;
+    - the two verifier prompts, which tell the verifier what its own decline puts in a brief;
+    - README.md, whose account that no routed finding goes quiet is made truer and whose list of ways a finding reaches the backlog is open;
+    - tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py.
+
+    **Sweep.** Every file that states or consumes the rule, and where it lands:
+
+    - orchestration/story_inspection.py — modify: the reading, the answered record and the ground, the amendments' note, the assembly and the line, #548's later verdict and `findings_slugs`, and the docstrings.
+    - schemas/decisions-record.schema.json — modify (new): the shape.
+    - schemas/manifest.json — modify: registering it.
+    - schemas/cross-run-history.schema.json and schemas/execution-history.schema.json — modify: the `judgement_words` descriptions.
+    - .harness/docs/ARCHITECTURE.md — modify: the sections listed, and a new one.
+    - tests/ — modify: a new module, and the rewrites and comment listed.
+    - orchestration/story_coordinator.py, orchestration/schema_validator.py, orchestration/atomic_write.py, orchestration/inspection.py, schemas/story-brief.schema.json, prompts/story-verifier.md, prompts/refactor-verifier.md, README.md and tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py — do_not_modify, each for the reason given there.
+
+    scripts/, hooks/, templates/, workflows/ and plugin/ were searched and say nothing about the decisions record.
+  workflow: story-workflow
+
+tasks:
+  - Write `schemas/decisions-record.schema.json`, stating every field the decisions record's writer writes and the shape of an entry of each of its lists, and register it in `schemas/manifest.json`.
+  - In the one reading of the decisions record, keep the whole-record refusals with the record's own list fields read off the schema. Judge each of the record's own fields and each entry of each list on its own against the schema, through `schema_validator`. Leave out whatever fails, carrying with the reading each entry left out, what failed and the findings it costs. Remove `ACCOUNTING_ENTRY_LIST_FIELDS`, and read the list fields off the schema. Have a schema that cannot be loaded make the record one that cannot be read, naming the file.
+  - Derive the findings whose recorded decision cannot be read, and answer the record as its writer would write it — through the writer's own derivation — with each recorded as left on a new ground saying what the verifications decided about it could not be read, and a finding of the checking stage's own carried with its words wherever they read.
+  - Have a later verdict's accounting, the record of started fixes and the record of undone repairs each say so, after the write, on stderr and in the run's own events.log, where they write over a decisions record whose reading left entries out.
+  - Have the assembly at completion carry each decisions record of every attempt of every entry that left entries out, with what each cost. Have the filing name them in the line it writes about the records it could not read, and count the final attempt's affected findings apart.
+  - Have a later verdict decide every finding its attempt's decisions record records as routed, by its slug, whatever the findings record holds, removing the guard that leaves the accounting as written. Have `findings_slugs` add the slugs the attempt's decisions record records as routed, where one exists.
+  - Correct the docstrings, comments and schema descriptions the description lists.
+  - Write the tests the criteria name, and rewrite to the new rule the tests, docstrings and comment the description lists.
+  - Correct the statements in .harness/docs/ARCHITECTURE.md the description lists, and describe the change.
+
+acceptance_criteria:
+  - The decisions record's shape — every field its writer writes, the JSON type of each, and the shape of an entry of each of its lists — is stated in one schema the harness ships and its manifest registers. Which of the record's own fields are read as lists, and what an entry of each list must carry, are read off that schema as it is loaded and stated nowhere else in the reading, so a field the schema adds, removes or retypes changes what the reading leaves out with no other edit.
+  - Every decisions record the writer writes, with every optional list and every optional field of an entry written, satisfies that schema, and every field it writes, at every level, is one the schema declares. A record lacking fields that records written by earlier versions of the writer lack — a left entry carrying only its slug and whether a reason was given, say — reads exactly as it reads today.
+  - Each of the decisions record's own fields, and each entry of each of its lists, is judged on its own against that schema. Whatever fails, in whatever field, is left out of the record the reading answers and named with what failed: by the slug or key it carries where that reads, and otherwise by its list and position. The record still reads. A record whose text cannot be read, that does not parse, that is not an object, or one of whose own list fields holds something that is not a list, is still one that cannot be read as a whole, and everything done with such a record is unchanged. A field inside an entry holding the wrong kind of value, a left entry's two lists included, is that entry's damage alone.
+  - A finding the decisions record names is one whose recorded decision cannot be read exactly where an entry left out could have been part of that finding's decision and the record's readable entries do not settle it. An entry left out that names its finding costs that finding alone. One that names none costs each finding its list could have been about that the readable entries leave unsettled: a routed finding no readable entry records as acted on or as left; a finding recorded as left that no readable left entry explains; and, for an entry among the fixes not yet started, every finding the record records as acted on. An entry of the routed list whose finding the other entries place, an entry of a list the record derives from its left entries, and the record's own counts and labels cost no finding. Every finding no left-out entry costs is read exactly as it would be were the left-out entries not there.
+  - What a finding whose recorded decision cannot be read counts as is decided in one place, which every reader of the decisions record reads through. It is recorded as left, with a ground saying what the verifications decided about it could not be read, and nothing the record says of it counts as a repair, a drop, an abandonment or a fix not started. At completion, from an attempt the filing files from, it is filed with that ground closing its brief, unless another record of the run counts it as dropped or a later entry of the run counts it as repaired. The completion report names it among the findings sent to the backlog with that ground, and the judgement log keeps it as left to be filed, in those words. Where its text is not at hand — its findings record cannot be read, or left its entry out — it is named, counted, reported and kept as a finding the filing could not file is today, with that ground.
+  - A finding of the checking stage's own whose entry was left out — one the run left, one a verdict acted on, or one named for a fix not yet started — is filed from its words with that ground, classified and dropped as one of its own left findings is, wherever its words read. It is followed by its own key where that reads, and otherwise by the key its words derive by the rule its keys are derived by. Where its words do not read, it is lost with the entry, and the line says so, naming it by key or position.
+  - The filing at completion names, once, on stderr and in events.log, in the one line it writes about the records it could not read, each decisions record of every attempt of every entry it read from which the reading left entries out. For each it names the record, each entry left out with what failed, and what that entry cost — each finding it cost, by slug or key, as filed as though the verifications decided nothing about it; one another record of the run counts as dropped, or a later entry as repaired, as costing nothing; one filed from another entry's record, as filed from there; one of an attempt the filing files nothing from, as filed from nowhere for that reason; one whose text is not at hand, as one that could not be filed; a finding of the checking stage's own lost with its entry, as lost; and an entry that cost no finding, as costing nothing. A run whose decisions records all read and leave nothing out writes exactly the lines it wrote before.
+  - Where the final attempt's decisions record left entries out, the completion line counts apart, in a clause of its own, the routed findings of that attempt whose recorded decision could not be read, and does not count them among those the verdict left.
+  - A later verdict's accounting, the record of started fixes and the record of undone repairs each read a decisions record from which the reading left entries out as every reader does, and amend it as they amend one that left nothing out. One that writes over such a record says so once, on stderr and in the run's own events.log, after the write — the record, each entry left out with what failed, the findings it now records as left because what the verifications decided about them could not be read, and any finding of the checking stage's own lost with an entry — and the record then reads with nothing left out. One that writes nothing leaves the record as it is and says nothing of it, and none of them sets the record aside. A write that fails raises into the guard as a failed write does today and leaves the record as it was, and nothing says it was written over. Neither the record of started fixes nor the record of undone repairs raises over a record holding an entry that is not an object, or a count holding text.
+  - A later verdict of an attempt decides every finding the attempt's decisions record records as routed, by its slug and by the one rule every verdict is decided by, whatever the attempt's findings record now holds — whether it leaves that finding out, cannot be read, or is missing. A finding the verdict names in an accepted entry is acted on, one it declines is left in its words, one it drops is dropped, and one it says nothing about keeps what was decided before. No later verdict's decision about a routed finding goes unrecorded, and none leaves the accounting as the first verdict wrote it because of what the findings record holds. The amendment event names each finding that moved, in either direction, as it does over a findings record that reads. The first verdict's split is unchanged.
+  - Where an attempt's decisions record already records findings as routed, the slugs read off that attempt for the coordinator — for a scope extension, a postponed repair, a repair resting on the story's own code and a finding of the checking stage's own, in the current entry and in every earlier entry of a resumed run — are the slugs of the findings the findings record's reading kept and, beside them, every slug the decisions record records as routed. So a verdict entry naming a routed finding whose findings-record entry was since left out, or whose findings record cannot be read, is matched to that finding and never counted as one of the checking stage's own. Where no decisions record exists, they are exactly what they are today.
+  - Every criterion above holds for an earlier entry of a resumed run, whose records are read from that entry's own directory. The one line names the entries left out of every entry's decisions records, and an amendment of an earlier entry's decisions record says so in the run's own events.log.
+  - Where the decisions schema cannot be loaded, a decisions record reads as one that cannot be read as a whole, its problem naming the schema's file, and every reader handles it as such a record. No reader reads it unjudged, and nothing stops the run.
+  - Every text the description lists as made untrue says what the code now does, and every text it lists as left alone still reads true.
+
+technical_plan:
+  implementation_steps:
+    - Write schemas/decisions-record.schema.json. Declare every top-level field write_accounting writes, with its type and a description, requiring none of them; declare each list's entry shape — the left entry _left_entry builds under declined, the same under own_left with the finding as written, the not_started entry and the own_acted_on entry — requiring of an entry only its slug, and of an own_left entry its finding too. Use only the keywords schema_validator checks; type the strings unreadable lists as strings. Register the schema in schemas/manifest.json.
+    - Factor write_accounting into the derivation that builds the record from its inputs and the write that follows, leaving what it writes unchanged, so the reading can build the record it answers through the same derivation.
+    - In read_decisions, load the schema through schema_validator, reading a harness root that holds no schemas/ as the shipped schemas as brief_shape does; a load that fails makes the record unreadable, naming the file. Keep the whole-record refusals, taking the record's own list fields from the schema's array-typed properties. Remove ACCOUNTING_ENTRY_LIST_FIELDS, and read the record's list fields off the schema wherever ACCOUNTING_LIST_FIELDS is read. Then validate each own field and each entry on its own with schema_validator.validate, leaving out what fails and carrying each in left_out with its list, its position, its slug or key, the problem and the findings it costs.
+    - Derive the findings whose recorded decision cannot be read from the readable entries, as the criteria state, and answer the record built by the derivation above. Keep the routed slugs as recorded, adding any the other entries place. Record each affected routed finding in remainder_slugs with a left entry from _left_entry carrying the new ground as its reason, and take it out of acted_on_slugs and not_started. Record each affected finding of the checking stage's own in own_left with its words and that ground, under its own key or the key own_finding_key derives from its words; recompute the derived lists and counts. Declare the ground beside UNREADABLE_DECISIONS_GROUND.
+    - In _account_after_verdict, _record_started_fixes and _record_undone_repairs, where the reading left entries out and the call writes, say so after the write, on stderr and through _note in the run's own events.log. The two record bodies hand what to say back to the guard that holds the run directory.
+    - In _account_after_verdict, on a later verdict build the routed findings from the accounting's routed slugs as {"slug": ...} entries, as _record_started_fixes already does, and decide each with _decide; remove the guard at :3943-3985 and its event. In findings_slugs, where read_decisions answers a record, add its routed slugs after the kept findings' slugs, each once.
+    - In _assemble, carry each decisions record whose reading left entries out, over every attempt of every entry, with each entry's costs resolved against dropped_why, repaired, the slugs the filing files and whether the attempt is one the filing files from, as story-267's left_out costs are resolved. Count the final attempt's affected routed findings apart from remainder_count. Extend unreadable_records_note with a clause per such record, and _file_at_completion with the count clause.
+    - Correct the docstrings, comments and schema descriptions the description lists.
+  likely_file_changes:
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The reading and the record it answers, the new ground, the amendments' note, the assembly, the line and the count, #548's later verdict and findings_slugs, write_accounting factored, and the docstrings and comments the description lists.
+    - file: schemas/decisions-record.schema.json
+      stage: implementer
+      reason: New. The decisions record's shape, stated once.
+    - file: schemas/manifest.json
+      stage: implementer
+      reason: Registers the new schema.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The judgement log's judgement_words description, description text only.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: The judgement_words description, description text only.
+    - file: tests/test_a_damaged_decisions_entry_costs_only_the_finding_it_was_about.py
+      stage: tester
+      reason: New module holding the criteria, each damaged case beside its control, built on the drivers the description names.
+    - file: tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py
+      stage: tester
+      reason: The tests, module docstring and KINDS table the description lists, rewritten to the new rule.
+    - file: tests/test_a_damaged_finding_costs_only_itself.py
+      stage: tester
+      reason: Its later-verdict test and module docstring paragraph, rewritten to the new rule, with #548's cases of a later verdict acting on, declining and dropping findings beside one left out.
+    - file: tests/test_the_extension_bounds_account_and_walk_agree_with_the_coordinator.py
+      stage: tester
+      reason: test_an_unreadable_findings_record_amends_nothing_and_says_so, rewritten to the new rule.
+    - file: tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py
+      stage: tester
+      reason: The comment on UNREADABLE, which only a field of the record's own now makes true.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections the description lists, and a section for this story.
+
+scope:
+  modify:
+    - orchestration/story_inspection.py
+    - schemas/decisions-record.schema.json
+    - schemas/manifest.json
+    - schemas/cross-run-history.schema.json
+    - schemas/execution-history.schema.json
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/story_coordinator.py (it reads the decisions record only through story_inspection's readers, and by its presence alone on a paused resume. The set-aside directory it names still holds only a paused resume's records and a decisions record that cannot be read as a whole, so nothing it does or says may change.)
+    - orchestration/schema_validator.py (its loader, its validator and the words it reports a problem in are shared by every schema check in the harness, and the reading calls them as they are.)
+    - orchestration/atomic_write.py (it is the one write of the decisions, findings and held records. This story amends the decisions record through write_accounting and must not change how any record is written.)
+    - orchestration/inspection.py (the Inspector's judge and the filing call every producer files through, neither of whose behaviour may change.)
+    - schemas/story-brief.schema.json (the shape every finding is held to. This story holds decisions entries to a schema of their own and must not change what a brief requires.)
+    - prompts/story-verifier.md (it tells the verifier what its own decline puts in a brief, its reason or that it recorded none. What the coordinator puts there for a damaged decisions record is not the verifier's to act on, and the passage names none of the coordinator's grounds, so nothing it tells the verifier may change.)
+    - prompts/refactor-verifier.md (the same passage, for the refactor workflow's verifier, which the parity tests hold equal to the story verifier's.)
+    - README.md (its account that every routed finding is fixed, filed or named, so none can go quiet, stays true and is made truer, and its list of the ways a finding reaches the backlog is open, saying among other ways, so it needs no change.)
+    - tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py (it holds that a paused resume keeps an attempt's records by the decisions record's name without opening it. This story keeps that rule, so its assertions must pass as they stand.)
+
+verification_requirements:
+  - Confirm each criterion is held by a test that fails when the behaviour is wrong, and name the test. Confirm each new assertion of an absence carries a control showing the same check reporting what it exists to catch.
+  - Confirm by reading that the tests planting a damaged decisions entry beside readable ones, and the tests of a later verdict over a findings record that leaves a routed finding out, cannot be read or is missing, would fail against the code before the change.
+  - Confirm the damage cases are read off the decisions schema as loaded — its declared fields and their types, its required fields and its lists' entry shapes — and not from a list of fields or values typed into the test.
+  - Confirm by reading that every reader of the decisions record in orchestration/story_inspection.py, and through them the coordinator, reads it through the one reading, and that what a finding whose recorded decision cannot be read counts as is decided in one place.
+  - Confirm by reading that nothing in orchestration/ states the decisions record's fields or their types besides the schema.
+  - Confirm by reading that each text the description lists as made untrue was corrected, and each it lists as left alone still reads true.
+  - Confirm the suite passes in a clean clone.
+
+constraints:
+  - The whole-record refusal of a decisions record — text that cannot be read, that does not parse, a JSON value that is not an object, or one of its own list fields holding something that is not a list — and story-252's handling of one are unchanged: set aside at a verdict, refused by the record of started fixes and the record of undone repairs, and filed at completion as having decided nothing.
+  - Story-267's per-entry judgement of the findings and held records, and what an entry left out of them costs, are unchanged.
+  - Where every decisions, findings and held record of a run reads and leaves nothing out, everything the run writes, files, says, hands over and keeps is unchanged byte for byte.
+  - The decisions record's writer writes exactly the fields it writes today, through write_accounting and atomic_write.write_json. The record gains no field, and state.json gains no field.
+  - Every reader keeps its parameters, and answers what it answered for a record that leaves nothing out. Anything a reader gains is optional and keyword-only.
+  - The entry points of the accounting, of the record of started fixes, of the record of undone repairs and of the filing stay total. They return nothing, raise on no path, and change no routing, status or exit code.
+  - No judgement value, drop reason, event kind or completion report sentence is added.
+  - Each entry of a run still files from its last attempt only.
+  - A paused resume still decides by the decisions record's name alone, and _attempts_holding still finds an attempt by its records' names.
+  - The schema uses only the keywords the harness's validator checks, and restates no vocabulary the module declares. A field whose values are names the module declares — the optional fields of a left entry that unreadable lists — is typed as a string.
+  - No test pins a configurable value or a shipped vocabulary, the decisions schema's fields and types among them, and none bounds wall-clock time. Tests read stage names, artifact names and ordinals off the workflow they build.
+  - New test modules are named for the behaviour they validate.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-22 13:23:09
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 518
+brief_label: #518

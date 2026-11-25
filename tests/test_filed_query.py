@@ -73,7 +73,8 @@ implementation. The subjects are kept apart deliberately:
     values with nothing in its environment, and `templates/scripts/github.sh`
     handed exactly the two values the installed copy sets. An entry reaches
     the board in the configured column; every failure below the issue's
-    creation exits 75 with the issue still filed; an entry whose board call
+    creation exits with the code the transport reads as transient, with the
+    issue still filed; an entry whose board call
     failed reaches the board on the next sweep with no second issue created;
     an item the board already reports a Status for is left where it is; and
     an item the listing did not return at all is answered transiently rather
@@ -143,7 +144,8 @@ Every absence asserted here carries a demonstration that it can fail:
   * "the template names no project, no column and no field" sits beside the
     same extraction over the installed copy, which names all of them;
   * "the template names neither column the routing chooses between" sits
-    beside the same search over the installed copy, which names both;
+    beside the same search over a copy of the template with both names
+    planted in it, which reports each;
   * "a payload carrying no category adds no label and creates none" sits beside
     the same filing of a brief, which does both;
   * "the field the board already reports is not edited" sits beside a field
@@ -310,6 +312,19 @@ THIS_TARGETS_PROJECT_OWNER = this_targets(PROJECT_OWNER_CONSTANT)
 THIS_TARGETS_STATUS_FIELD = this_targets(STATUS_FIELD_CONSTANT)
 THIS_TARGETS_STATUS_OPTION = this_targets(STATUS_OPTION_CONSTANT)
 
+
+def gh_column_key(field_name: str) -> str:
+    """The key gh gives a field's column on an item `item-list` reports.
+
+    The field's name with its spaces removed and its case lowered. This is the
+    one place the suite outside the stub spells that keying, so a read of a
+    board column — the Status field this target declares included — goes
+    through here rather than typing the key; the stub's own `board_key` stays
+    as the fake's statement of how it keys.
+    """
+    return field_name.replace(" ", "").lower()
+
+
 #: A column nothing files into: what a human moved a landed item to, and what a
 #: later sweep must leave it at.
 A_COLUMN_A_HUMAN_MOVED_IT_TO = "In progress"
@@ -340,6 +355,16 @@ COLUMN_CONSTANTS = (STATUS_OPTION_CONSTANT, REVIEW_COLUMN_CONSTANT,
                     DEFERRED_COLUMN_CONSTANT)
 LIST_CONSTANTS = (DEFERRING_CATEGORIES_CONSTANT, OVERRIDING_PREFIXES_CONSTANT)
 
+#: The columns the item branch moves an item to, one for each status token, by
+#: the names the script declares them under. Bound apart from the columns
+#: above, which are the ones a filing's routing chooses between; these are
+#: board columns all the same, so they are read the way those are and the board
+#: the stub seeds offers them.
+IN_PROGRESS_OPTION_CONSTANT = "IN_PROGRESS_OPTION"
+ITEM_BRANCH_OPTION_CONSTANTS = ("PLANNING_OPTION", "PLANNED_OPTION",
+                                IN_PROGRESS_OPTION_CONSTANT,
+                                "READY_TO_MERGE_OPTION")
+
 #: The two lists as the script reads them: whitespace-separated data, split
 #: here rather than where they are bound.
 DEFERRING_CATEGORIES = tuple(THIS_TARGETS_DEFERRING_CATEGORIES.split())
@@ -351,14 +376,17 @@ class Axis(NamedTuple):
 
     `payload_field` is what the brief calls it, `constant` is what the
     tracker script names its board field with, `field_name` is what this deployment
-    calls that field on its board, and `values` is every value the field may
-    be written with.
+    calls that field on its board, `values` is every value the field may
+    be written with, as the board names the option it lands on, and `members`
+    is each of those values as it is declared — what a brief carries in its
+    payload, an integer for the severity — in the same order.
     """
 
     payload_field: str
     constant: str
     field_name: str
     values: tuple[str, ...]
+    members: tuple
 
 
 BRIEF_SHAPE = schema_validator.load_schema(brief_fetch.BRIEF_SCHEMA, REPO_ROOT)
@@ -373,6 +401,13 @@ def declared_enum(name: str) -> list:
     return BRIEF_SHAPE["properties"][name]["enum"]
 
 
+def option_name(member) -> str:
+    """The name of the board option a declared value lands on: the string the
+    value is written as, which is what turns the integer severity into an
+    option name."""
+    return str(member)
+
+
 def declared_values(name: str) -> tuple[str, ...]:
     """Every value the brief schema allows for one of its classifying fields.
 
@@ -381,38 +416,43 @@ def declared_values(name: str) -> tuple[str, ...]:
     case in the sweep below without this module being edited, and a field that
     stopped declaring an enum is a resolution that raises rather than a sweep
     that quietly drives nothing. Rendered as the strings a board option is
-    named with, which is what turns the integer severity into an option name.
+    named with, through `option_name`.
     """
-    return tuple(str(value) for value in declared_enum(name))
+    return tuple(option_name(value) for value in declared_enum(name))
 
 
-def axis(payload_field: str, constant: str, values: tuple[str, ...]) -> Axis:
+def axis(payload_field: str, constant: str, members) -> Axis:
     """One axis, its board field name read out of the installed copy.
 
     The field names are read for the reason the Status values above are: they
-    are what this target calls five columns, and a target that renamed one of
-    them would otherwise have to edit this module. The values are not written
-    here either, for a different reason: they are the schema's and the
-    harness's, and restating them would be a second list beside them.
+    are what this target calls the classification's columns, and a target that
+    renamed one of them would otherwise have to edit this module. The values
+    are not written here either, for a different reason: they are the schema's
+    and the harness's, and restating them would be a second list beside them.
+    `members` is that list as it is declared, so a brief can carry each one in
+    the type the schema gives it, and each is rendered to the option it lands
+    on beside it.
 
     Refused unless the values are at least two non-empty strings: the sweep
     over the classification drives each value, so an axis resolving to none
     drives nothing, and one resolving to a single value makes a filing that
     writes it no choice at all.
     """
-    assert len(values) >= 2 and all(
-        isinstance(value, str) and value for value in values), (
-        f"the {payload_field} axis resolves to {values!r}")
-    return Axis(payload_field, constant, this_targets(constant), values)
+    members = tuple(members)
+    values = tuple(option_name(member) for member in members)
+    assert len(values) >= 2 and all(values), (
+        f"the {payload_field} axis resolves to {members!r}")
+    return Axis(payload_field, constant, this_targets(constant), values,
+                members)
 
 
-#: The five fields a brief's classification is written into, under the names
+#: The fields a brief's classification is written into, under the names
 #: `.harness/scripts/github.sh` declares for them.
 CLASSIFICATION = (
-    axis("category", "CATEGORY_FIELD", declared_values("category")),
-    axis("severity", "SEVERITY_FIELD", declared_values("severity")),
-    axis("confidence", "CONFIDENCE_FIELD", declared_values("confidence")),
-    axis("effort", "EFFORT_FIELD", declared_values("effort")),
+    axis("category", "CATEGORY_FIELD", declared_enum("category")),
+    axis("severity", "SEVERITY_FIELD", declared_enum("severity")),
+    axis("confidence", "CONFIDENCE_FIELD", declared_enum("confidence")),
+    axis("effort", "EFFORT_FIELD", declared_enum("effort")),
     #: The workflow a brief is planned under is not an enum: the acceptable
     #: names are the definitions the harness holds, so they are read from the
     #: same listing the coordinator refuses an unknown name against.
@@ -424,6 +464,7 @@ CLASSIFICATION = (
 #: rather than about a second list beside it.
 BOARD_CONSTANTS = (PROJECT_CONSTANT, PROJECT_OWNER_CONSTANT,
                    STATUS_FIELD_CONSTANT) + COLUMN_CONSTANTS + LIST_CONSTANTS \
+    + ITEM_BRANCH_OPTION_CONSTANTS \
     + tuple(one.constant for one in CLASSIFICATION)
 
 #: A category the routing defers and one it does not, chosen out of the two
@@ -1246,18 +1287,68 @@ def test_a_conforming_document_is_accepted():
     assert schema_validator.validate({"items": []}, items_schema()) == []
 
 
+#: A value of each JSON type, for building a document the schema accepts out of
+#: the types it declares. The types are the schema's; these are only something
+#: of each type to put where it names one.
+A_VALUE_OF_EACH_TYPE = {"string": "s", "integer": 7, "number": 7.5,
+                        "boolean": True, "object": {}, "array": []}
+
+
+def a_conforming(schema: dict):
+    """The smallest instance `schema` accepts: every required property, built
+    the same way, and one member in an array, so what sits below it has a place
+    to be broken in."""
+    declared = schema["type"]
+    if declared == "object":
+        return {name: a_conforming(schema["properties"][name])
+                for name in schema.get("required", [])}
+    if declared == "array":
+        return [a_conforming(schema["items"])] if "items" in schema else []
+    return A_VALUE_OF_EACH_TYPE[declared]
+
+
+def of_another_type(declared: str):
+    """A value no schema declaring `declared` accepts."""
+    return 17 if declared == "string" else "a string"
+
+
+def ways_of_malforming(schema: dict, path: str, place):
+    """Every way of breaking a conforming document at or below one position,
+    with the path the refusal must name.
+
+    `place` puts a value at this position in an otherwise conforming document.
+    A required property left out is refused at its own path, and a value of
+    another type than a property or an array member declares is refused at
+    that member's path.
+    """
+    here = a_conforming(schema)
+    if schema["type"] == "object":
+        for name in schema.get("required", []):
+            yield (place({key: value for key, value in here.items()
+                          if key != name}), f"{path}.{name}")
+        for name, declared in schema.get("properties", {}).items():
+            def at(value, name=name):
+                return place({**here, name: value})
+            yield at(of_another_type(declared["type"])), f"{path}.{name}"
+            yield from ways_of_malforming(declared, f"{path}.{name}", at)
+    elif schema["type"] == "array" and "items" in schema:
+        member = schema["items"]
+        yield place([of_another_type(member["type"])]), f"{path}[0]"
+        yield from ways_of_malforming(member, f"{path}[0]",
+                                      lambda value: place([value]))
+
+
+#: The ways of malforming the document, built from the schema's own required
+#: lists and property types rather than listed here, so a field the schema adds
+#: or makes required is a case without this module being edited.
+MALFORMED = list(ways_of_malforming(items_schema(), "$", lambda value: value))
+# Refused when empty: the test below would otherwise sweep nothing.
+assert MALFORMED, "the filed-items schema declares nothing to break"
+
+
 @pytest.mark.parametrize("instance,path", [
-    pytest.param({}, "$.items", id="no-items"),
-    pytest.param({"items": "one"}, "$.items", id="items-not-an-array"),
-    pytest.param({"items": [{"title": "t"}]}, "$.items[0].key", id="no-key"),
-    pytest.param({"items": [{"key": "k"}]}, "$.items[0].title", id="no-title"),
-    pytest.param({"items": [{"key": 17, "title": "t"}]}, "$.items[0].key",
-                 id="key-not-a-string"),
-    pytest.param({"items": [{"key": "k", "title": "t", "paths": "src/app.py"}]},
-                 "$.items[0].paths", id="paths-not-an-array"),
-    pytest.param({"items": [{"key": "k", "title": "t", "paths": [7]}]},
-                 "$.items[0].paths[0]", id="path-not-a-string"),
-])
+    pytest.param(instance, path, id=f"{index}-{path}")
+    for index, (instance, path) in enumerate(MALFORMED)])
 def test_each_way_of_malforming_the_document_is_refused(instance, path):
     problems = schema_validator.validate(instance, items_schema())
     assert problems, instance
@@ -2352,17 +2443,24 @@ def status_options() -> list[dict]:
     """The columns the stub's Status field offers.
 
     Every column one of this target's constants names — the one a copy that
-    routes nothing files at, and the two the rule chooses between — and two
-    columns nothing files into beside them, so resolving an option by name is
-    a resolution rather than the only option there was. Built from the
-    constants rather than listed, and de-duplicated by name, because a target
-    whose review column *is* the column it filed into before this rule existed
-    declares one name twice and a board cannot offer one option twice.
+    routes nothing files at, the two the rule chooses between, and the ones the
+    item branch moves an item to — then the item branch's columns as the
+    template declares them, and two columns nothing files into beside them, so
+    resolving an option by name is a resolution rather than the only option
+    there was. Built from the constants rather than listed, and de-duplicated
+    by name, because a target whose review column *is* the column it filed
+    into before this rule existed declares one name twice and a board cannot
+    offer one option twice. A template column declared empty names no option
+    and is left out.
     """
+    names = [this_targets(constant)
+             for constant in COLUMN_CONSTANTS + ITEM_BRANCH_OPTION_CONSTANTS]
+    names += [TEMPLATE_CONSTANTS[constant][1]
+              for constant in ITEM_BRANCH_OPTION_CONSTANTS]
+    names += [A_COLUMN_A_HUMAN_MOVED_IT_TO, "Done"]
     options: list[dict] = []
-    for name in [this_targets(constant) for constant in COLUMN_CONSTANTS] + \
-            [A_COLUMN_A_HUMAN_MOVED_IT_TO, "Done"]:
-        if name not in [one["name"] for one in options]:
+    for name in names:
+        if name and name not in [one["name"] for one in options]:
             options.append({"id": f"opt-{len(options)}", "name": name})
     return options
 
@@ -2679,8 +2777,35 @@ assert PROJECT_SUBCOMMANDS, "the shipped template invokes no project subcommand"
 BOARD_CALLS = tuple(PROJECT_SUBCOMMANDS) + (GRAPHQL_CALL,)
 
 #: What the transport reads as "the entry stays pending and a later sweep
-#: retries it". Named rather than written as a bare 75 beside each assertion.
-TRANSIENT_EXIT = 75
+#: retries it", bound to the code the transport itself reads, so every
+#: transient assertion holds the script to what the transport does with it.
+TRANSIENT_EXIT = command_transport.TRANSIENT_EXIT_CODE
+
+
+def calls_below_the_issue(text: str) -> list[str]:
+    """Every call a script's sync branch makes against an issue or a label once
+    the issue exists, under the name the stub records it by (`<noun>-<verb>`):
+    each `gh issue` or `gh label` invocation below its `gh issue create` line,
+    comments left out."""
+    sync = branch_source(text, "do_sync")
+    creation = "gh issue create"
+    below = sync[sync.index(creation) + len(creation):]
+    return sorted({
+        f"{noun}-{verb}" for line in below.splitlines()
+        if not line.lstrip().startswith("#")
+        for noun, verb in re.findall(r"\bgh (issue|label) ([a-z-]+)", line)})
+
+
+#: Those calls in the shipped template, read off it rather than listed here,
+#: for the reason the project subcommands are: the claim is about *every* call
+#: made after the issue exists, and one added to the script is then a case
+#: without this module being edited.
+CALLS_BELOW_THE_ISSUE = calls_below_the_issue(
+    TEMPLATE_SCRIPT.read_text(encoding="utf-8"))
+# Refused when empty: the sweep over the label calls would then hold nothing.
+assert CALLS_BELOW_THE_ISSUE, \
+    "the shipped template's sync branch makes no issue or label call below " \
+    "the issue's creation"
 
 #: The payload the board tests file. Nothing about the board depends on its
 #: shape, so it is the smallest thing the sync script can file.
@@ -2728,14 +2853,15 @@ def board_environment_for(script: Path) -> dict:
     }
 
 
-def a_copy_declaring(values: dict[str, str]) -> str:
+def a_copy_declaring(values: dict[str, str], text: str | None = None) -> str:
     """The installed copy with the named constants' defaults rewritten.
 
     A rendering of the shipped file rather than a script written here, so the
     copy that is driven is the one this target runs in every respect except
     the values it declares. Used both for a copy declaring another board and
     for a copy declaring no deferred column, which is the target that has
-    configured none of the routing.
+    configured none of the routing. `text` is another copy's text to render
+    the same way, where the copy is not the installed one.
     """
     def rewrite(found) -> str:
         replacement = values.get(found.group("name"))
@@ -2745,7 +2871,8 @@ def a_copy_declaring(values: dict[str, str]) -> str:
                 f':-{replacement}}}"')
 
     return CONSTANT_ASSIGNMENT.sub(
-        rewrite, INSTALLED_SCRIPT.read_text(encoding="utf-8"))
+        rewrite, INSTALLED_SCRIPT.read_text(encoding="utf-8")
+        if text is None else text)
 
 
 def the_column_a_filing_lands_in(script: Path) -> str:
@@ -2799,7 +2926,8 @@ def test_an_entry_filed_with_a_project_configured_lands_on_the_board(
     items = board_items(ledger)
     assert len(items) == 1, items
     assert items[0]["url"] == url
-    assert items[0]["status"] == the_column_a_filing_lands_in(script)
+    assert items[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
+        the_column_a_filing_lands_in(script)
 
 
 @needs_jq
@@ -2811,9 +2939,9 @@ def test_every_failure_after_the_issue_exists_is_transient(
 
     Each board call the script makes is failed in turn — the project
     subcommands and the read of the item's own field values alike — and each
-    must exit 75 rather than 0 or 1: a zero would report an entry as landed
-    with the board call lost, and a non-zero that is not 75 would fail the
-    entry terminally and lose it. The issue is filed either way, which is what
+    must exit with the transport's transient code rather than 0 or 1: a zero
+    would report an entry as landed with the board call lost, and any other
+    non-zero would fail the entry terminally and lose it. The issue is filed either way, which is what
     makes the retry the next sweep performs find it rather than create a second
     one.
     """
@@ -2878,7 +3006,8 @@ def test_the_next_sweep_reaches_the_board_for_an_issue_already_created(
     items = board_items(ledger)
     assert len(items) == 1, items
     assert items[0]["url"] == created
-    assert items[0]["status"] == the_column_a_filing_lands_in(script)
+    assert items[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
+        the_column_a_filing_lands_in(script)
 
     other = sync_to_the_board(script, tmp_path, environment, key="k-a-different-one")
     assert other.returncode == 0, other.stderr
@@ -2901,20 +3030,22 @@ def test_an_item_whose_status_the_board_reports_is_left_where_it_is(
     environment, ledger = stub_tracker(tmp_path)
     first = sync_to_the_board(script, tmp_path, environment, key="k-settled")
     assert first.returncode == 0, first.stderr
-    assert board_items(ledger)[0]["status"] == \
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         the_column_a_filing_lands_in(script)
     assert len(project_calls(ledger, "item-edit")) == 1
 
     state = ledger_state(ledger)
     project = state["projects"][
         f"{THIS_TARGETS_PROJECT_OWNER}/{THIS_TARGETS_PROJECT}"]
-    project["items"][0]["status"] = A_COLUMN_A_HUMAN_MOVED_IT_TO
+    project["items"][0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] = \
+        A_COLUMN_A_HUMAN_MOVED_IT_TO
     state["calls"] = []
     ledger.write_text(json.dumps(state), encoding="utf-8")
 
     again = sync_to_the_board(script, tmp_path, environment, key="k-settled")
     assert again.returncode == 0, again.stderr
-    assert board_items(ledger)[0]["status"] == A_COLUMN_A_HUMAN_MOVED_IT_TO
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
+        A_COLUMN_A_HUMAN_MOVED_IT_TO
     assert project_calls(ledger, "item-edit") == []
 
 
@@ -2953,7 +3084,7 @@ def test_an_item_whose_field_values_were_not_obtained_is_a_failure_to_know(
     assert blind.returncode == TRANSIENT_EXIT, (blind.returncode, blind.stderr)
     items = board_items(ledger)
     assert len(items) == 1, items
-    assert "status" not in items[0], items[0]
+    assert gh_column_key(THIS_TARGETS_STATUS_FIELD) not in items[0], items[0]
     for axis in CLASSIFICATION:
         assert board_field_value(ledger, axis.field_name) == "", axis.field_name
     assert project_calls(ledger, "item-edit") == []
@@ -2961,7 +3092,8 @@ def test_an_item_whose_field_values_were_not_obtained_is_a_failure_to_know(
     seeing = sync_to_the_board(script, tmp_path, environment, key="k-unread",
                                payload=brief)
     assert seeing.returncode == 0, seeing.stderr
-    assert board_items(ledger)[0]["status"] == \
+    assert gh_column_key(THIS_TARGETS_STATUS_FIELD) in board_items(ledger)[0]
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         the_column_a_filing_lands_in(script)
     for axis in CLASSIFICATION:
         assert board_field_value(ledger, axis.field_name) == \
@@ -3051,7 +3183,8 @@ def test_the_installed_copy_files_to_this_targets_board_with_nothing_set(
     landed = projects[
         f"{THIS_TARGETS_PROJECT_OWNER}/{THIS_TARGETS_PROJECT}"]["items"]
     assert len(landed) == 1, landed
-    assert landed[0]["status"] == THIS_TARGETS_REVIEW_COLUMN
+    assert landed[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
+        THIS_TARGETS_REVIEW_COLUMN
 
 
 @needs_jq
@@ -3063,6 +3196,11 @@ def test_the_template_with_no_project_configured_files_exactly_as_before(
     until it edits its installed copy: the issue is filed, the reference is
     named, and the board is not touched at all. The control is the same
     template under the two values above, which does add an item.
+
+    Between the two, the template is given a project and a column declared
+    empty, which is the column it ships with: the item is added, and nothing
+    writes its Status. That absence is controlled by the configured drive after
+    it, whose item does carry a Status, written by an `item-edit`.
     """
     environment, ledger = stub_tracker(tmp_path)
     result = run_the_sync(TEMPLATE_SCRIPT, tmp_path, environment,
@@ -3075,10 +3213,27 @@ def test_the_template_with_no_project_configured_files_exactly_as_before(
     assert project_calls(ledger) == []
     assert board_items(ledger) == []
 
+    status_column = gh_column_key(THIS_TARGETS_STATUS_FIELD)
+    no_column = run_the_sync(
+        TEMPLATE_SCRIPT, tmp_path, environment, key="k-no-column",
+        payload=AN_ENTRY,
+        extra={TEMPLATE_CONSTANTS[PROJECT_CONSTANT][0]: THIS_TARGETS_PROJECT,
+               TEMPLATE_CONSTANTS[STATUS_OPTION_CONSTANT][0]: ""})
+    assert no_column.returncode == 0, no_column.stderr
+    added = board_items(ledger)
+    assert len(added) == 1, added
+    assert status_column not in added[0], added[0]
+    assert project_calls(ledger, "item-edit") == []
+
     configured = sync_to_the_board(TEMPLATE_SCRIPT, tmp_path, environment,
                                    key="k-with-a-project")
     assert configured.returncode == 0, configured.stderr
-    assert len(board_items(ledger)) == 1
+    assert len(board_items(ledger)) == 2
+    landed = [one for one in board_items(ledger)
+              if one["url"] == configured.stdout.strip().splitlines()[-1]]
+    assert len(landed) == 1, board_items(ledger)
+    assert status_column in landed[0], landed[0]
+    assert project_calls(ledger, "item-edit") != []
 
 
 # --------------------------------------------------------------------------
@@ -3116,12 +3271,11 @@ def stub_project(state: dict) -> dict:
 def board_field_value(ledger: Path, field_name: str) -> str:
     """What the board holds for one field of the item it carries.
 
-    Keyed the way gh keys an item's columns — the field's name with its spaces
-    removed and its case lowered — which is the same derivation the stub makes
-    and the sync script reads back through.
+    Keyed the way gh keys an item's columns, through `gh_column_key`, which is
+    the same derivation the stub makes and the sync script reads back through.
     """
     item = board_items(ledger)[0]
-    return item.get(field_name.replace(" ", "").lower(), "")
+    return item.get(gh_column_key(field_name), "")
 
 
 def rewrite_the_board(ledger: Path, change) -> None:
@@ -3298,15 +3452,18 @@ def test_a_second_brief_of_the_same_category_files_over_the_label_it_made(
 
 
 @needs_jq
-@pytest.mark.parametrize("call", [LABEL_CREATE_CALL, LABEL_ADD_CALL])
+@pytest.mark.parametrize("call", CALLS_BELOW_THE_ISSUE)
 @pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
 def test_a_label_call_that_fails_after_the_issue_exists_is_transient(
         call, script, tmp_path):
     """The label work sits below the issue's creation, so it answers as the
-    board work does: 75, the issue filed, the entry pending for a later sweep.
+    board work does: the transport's transient code, the issue filed, the entry
+    pending for a later sweep.
 
-    A zero would report an entry as landed with its label lost, and a non-zero
-    that is not 75 would fail the entry terminally and lose the entry.
+    A zero would report an entry as landed with its label lost, and any other
+    non-zero would fail the entry terminally and lose the entry. The calls are
+    every issue or label call the template's sync branch makes below the
+    issue's creation, read off it.
     """
     environment, ledger = stub_tracker(tmp_path)
     result = sync_to_the_board(script, tmp_path, environment, key="k-label-fails",
@@ -3341,7 +3498,7 @@ def test_a_filed_brief_carries_its_classification_on_the_board(
     for axis in CLASSIFICATION:
         assert board_field_value(ledger, axis.field_name) == \
             str(brief[axis.payload_field]), axis.field_name
-    assert board_items(ledger)[0]["status"] == \
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         the_column_a_filing_lands_in(script)
 
     # One edit per field written, the Status among them, and nothing repeated.
@@ -3349,11 +3506,12 @@ def test_a_filed_brief_carries_its_classification_on_the_board(
 
 
 @needs_jq
-@pytest.mark.parametrize("axis,value", [
-    pytest.param(axis, value, id=f"{axis.payload_field}-{value}")
-    for axis in CLASSIFICATION for value in axis.values])
+@pytest.mark.parametrize("axis,member,value", [
+    pytest.param(axis, member, value, id=f"{axis.payload_field}-{value}")
+    for axis in CLASSIFICATION
+    for member, value in zip(axis.members, axis.values)])
 def test_every_value_the_schema_and_the_harness_allow_reaches_the_board(
-        axis, value, tmp_path):
+        axis, member, value, tmp_path):
     """The sweep, over values this module does not name.
 
     Each case is one axis of the classification driven at one of its values,
@@ -3361,14 +3519,16 @@ def test_every_value_the_schema_and_the_harness_allow_reaches_the_board(
     only have come from the payload. The cases come from
     `schemas/story-brief.schema.json`'s enums and from the harness's own
     workflow listing, which is what makes a category added to the schema a case
-    here without this module being edited.
+    here without this module being edited. The payload carries each value as
+    it is declared — the severity an integer, as the schema types it — and the
+    board is compared with the option that value is named by.
 
     Driven through the installed copy, which is the one this deployment files
     with; that the template behaves identically is what the parametrization
     over both copies above holds.
     """
     environment, ledger = stub_tracker(tmp_path)
-    brief = a_brief_carrying(**{axis.payload_field: value})
+    brief = a_brief_carrying(**{axis.payload_field: member})
 
     result = sync_to_the_board(INSTALLED_SCRIPT, tmp_path, environment,
                                key=f"k-{axis.payload_field}-{value}",
@@ -3405,7 +3565,7 @@ def test_a_field_the_project_does_not_have_costs_that_field_alone(
     assert missing.field_name in result.stderr
     assert board_field_value(ledger, missing.field_name) == ""
     assert len(board_items(ledger)) == 1
-    assert board_items(ledger)[0]["status"] == \
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         the_column_a_filing_lands_in(script)
     for axis in CLASSIFICATION:
         if axis is not missing:
@@ -3566,7 +3726,7 @@ def test_a_status_field_configured_in_another_case_is_resolved_and_written(
 
     assert result.returncode == 0, result.stderr
     assert len(board_items(ledger)) == 1
-    assert board_items(ledger)[0]["status"] == \
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         the_column_a_filing_lands_in(script)
 
 
@@ -3595,7 +3755,7 @@ def test_a_classification_field_configured_in_another_case_reaches_the_board(
     assert result.returncode == 0, result.stderr
     assert board_field_value(ledger, axis.field_name) == \
         str(brief[axis.payload_field]), result.stderr
-    assert board_items(ledger)[0]["status"] == \
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
         the_column_a_filing_lands_in(script)
 
 
@@ -3612,9 +3772,9 @@ def test_a_status_option_configured_in_another_case_still_resolves_to_nothing(
     pending. The field name here is configured exactly as the board spells it,
     so the only thing differing is the option.
 
-    That the item's Status is left unwritten is controlled by the ordinary
-    filing above, where the same drive with the option spelled as the board
-    spells it writes it.
+    That the item's Status is left unwritten is controlled beside it: the same
+    entry swept again with the option spelled as the board spells it is
+    written, and the same read reports it.
 
     Every column a filing can be routed to is configured in that other case,
     rather than the one a copy that routes nothing files at: whichever of them
@@ -3632,7 +3792,14 @@ def test_a_status_option_configured_in_another_case_still_resolves_to_nothing(
 
     assert result.returncode == TRANSIENT_EXIT, result.stderr
     assert configured in result.stderr
-    assert board_items(ledger)[0].get("status", "") == ""
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == ""
+
+    spelled_as_the_board_does = sync_to_the_board(
+        script, tmp_path, environment, key="k-option-in-another-case")
+    assert spelled_as_the_board_does.returncode == 0, \
+        spelled_as_the_board_does.stderr
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
+        the_column_a_filing_lands_in(script)
 
 
 #: The three lookups that match a configured field name against the board's,
@@ -3812,9 +3979,10 @@ def test_a_board_larger_than_the_retired_bound_files_the_item_added_last(
     assert len(items) == A_BOARD_LARGER_THAN_THE_RETIRED_BOUND + 1
     filed = items[-1]
     assert filed["url"] == result.stdout.strip().splitlines()[-1]
-    assert filed["status"] == the_column_a_filing_lands_in(script)
+    assert filed[gh_column_key(THIS_TARGETS_STATUS_FIELD)] == \
+        the_column_a_filing_lands_in(script)
     for axis in CLASSIFICATION:
-        assert filed.get(axis.field_name.replace(" ", "").lower()) == \
+        assert filed.get(gh_column_key(axis.field_name)) == \
             str(a_filed_brief()[axis.payload_field]), axis.field_name
 
 
@@ -3841,8 +4009,8 @@ def test_a_field_the_board_already_reports_is_left_alone(script, tmp_path):
 
     def change(project):
         item = project["items"][0]
-        item[edited.field_name.replace(" ", "").lower()] = a_person_chose
-        item.pop(cleared.field_name.replace(" ", "").lower())
+        item[gh_column_key(edited.field_name)] = a_person_chose
+        item.pop(gh_column_key(cleared.field_name))
     rewrite_the_board(ledger, change)
     state = ledger_state(ledger)
     state["calls"] = []
@@ -3912,7 +4080,8 @@ def test_the_template_with_nothing_configured_writes_no_field(tmp_path):
                    THIS_TARGETS_STATUS_OPTION})
 
     assert result.returncode == 0, result.stderr
-    assert board_items(ledger)[0]["status"] == THIS_TARGETS_STATUS_OPTION
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
+        THIS_TARGETS_STATUS_OPTION
     assert len(project_calls(ledger, "item-edit")) == 1
     for axis in CLASSIFICATION:
         assert board_field_value(ledger, axis.field_name) == "", axis.field_name
@@ -3988,6 +4157,29 @@ assert {THIS_TARGETS_REVIEW_COLUMN, THIS_TARGETS_DEFERRED_COLUMN} <= {
 # everything would fail rather than satisfy every case.
 assert len({case.values[2] for case in ROUTED}) == 2
 
+#: A column the seeded board offers that none of this target's routing columns
+#: names: what a copy is given as its review column where the review column has
+#: to be told apart from the status option, which this target may declare as
+#: one column.
+A_REVIEW_COLUMN_APART = next(
+    (one["name"] for one in status_options()
+     if one["name"] not in [this_targets(constant)
+                            for constant in COLUMN_CONSTANTS]), None)
+
+#: The installed copy with the switch off — its deferred column emptied — and
+#: a review column of its own apart from its status option, so a copy that
+#: went on routing to review would land somewhere other than where one that
+#: routes nothing lands.
+ROUTING_NOTHING = a_copy_declaring({DEFERRED_COLUMN_CONSTANT: "",
+                                    REVIEW_COLUMN_CONSTANT: A_REVIEW_COLUMN_APART})
+ROUTING_NOTHING_CONSTANTS = sync_constants(ROUTING_NOTHING)
+assert A_REVIEW_COLUMN_APART, status_options()
+assert ROUTING_NOTHING_CONSTANTS[DEFERRED_COLUMN_CONSTANT][1] == ""
+assert this_targets(REVIEW_COLUMN_CONSTANT, ROUTING_NOTHING_CONSTANTS) != \
+    this_targets(STATUS_OPTION_CONSTANT, ROUTING_NOTHING_CONSTANTS), (
+    "the copy that routes nothing reviews in the column it files at, so a "
+    "filing routed to review would pass for one that was not")
+
 
 def a_brief_routed_by(category: str | None,
                       paths: tuple[str, ...]) -> dict:
@@ -4027,7 +4219,7 @@ def test_a_filed_brief_lands_in_the_column_its_classification_decides(
     assert result.returncode == 0, result.stderr
     items = board_items(ledger)
     assert len(items) == 1, items
-    assert items[0]["status"] == column
+    assert items[0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] == column
     if category is not None:
         assert board_field_value(ledger, CATEGORY_AXIS.field_name) == category
         _, prefix = label_constants(INSTALLED_SCRIPT)
@@ -4041,11 +4233,13 @@ def test_a_copy_declaring_no_deferred_column_files_where_it_always_did(
     """The switch: a target that has configured none of this inherits none of
     it.
 
-    A copy of the installed script differing in one value — the deferred column
-    emptied — is driven over the same cases the test above drives, and every
-    one of them files at that copy's `STATUS_OPTION`, whatever its category and
-    whatever its paths. That is what a template shipping four empty constants
-    gives every other deployment.
+    A copy of the installed script with the deferred column emptied is driven
+    over the same cases the test above drives, and every one of them files at
+    that copy's `STATUS_OPTION`, whatever its category and whatever its paths.
+    That is what a template shipping its routing constants empty gives every
+    other deployment. The copy declares a review column apart from that status
+    option, on a board offering both, so a copy that went on routing with the
+    switch off would land a reviewed brief in the review column and fail here.
 
     The contrast is the test above rather than a claim made here: the same
     table through the copy that does declare a deferred column reaches two
@@ -4054,14 +4248,15 @@ def test_a_copy_declaring_no_deferred_column_files_where_it_always_did(
     environment, ledger = stub_tracker(tmp_path)
     routing_nothing = fixture_file(
         tmp_path / "no-deferred-column", INSTALLED_SCRIPT.name,
-        a_copy_declaring({DEFERRED_COLUMN_CONSTANT: ""}))
+        ROUTING_NOTHING)
 
     result = run_the_sync(routing_nothing, tmp_path, environment,
                           key="k-routes-nothing",
                           payload=a_brief_routed_by(category, paths), extra={})
 
     assert result.returncode == 0, result.stderr
-    assert board_items(ledger)[0]["status"] == THIS_TARGETS_STATUS_OPTION
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
+        this_targets(STATUS_OPTION_CONSTANT, ROUTING_NOTHING_CONSTANTS)
 
 
 @needs_jq
@@ -4079,18 +4274,21 @@ def test_a_routed_item_the_board_already_reports_is_left_where_it_is(tmp_path):
     first = run_the_sync(INSTALLED_SCRIPT, tmp_path, environment,
                          key="k-routed-settled", payload=deferred, extra={})
     assert first.returncode == 0, first.stderr
-    assert board_items(ledger)[0]["status"] == THIS_TARGETS_DEFERRED_COLUMN
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
+        THIS_TARGETS_DEFERRED_COLUMN
     assert len(project_calls(ledger, "item-edit")) == 1 + len(CLASSIFICATION)
 
     state = ledger_state(ledger)
-    stub_project(state)["items"][0]["status"] = A_COLUMN_A_HUMAN_MOVED_IT_TO
+    stub_project(state)["items"][0][gh_column_key(THIS_TARGETS_STATUS_FIELD)] = \
+        A_COLUMN_A_HUMAN_MOVED_IT_TO
     state["calls"] = []
     ledger.write_text(json.dumps(state), encoding="utf-8")
 
     again = run_the_sync(INSTALLED_SCRIPT, tmp_path, environment,
                          key="k-routed-settled", payload=deferred, extra={})
     assert again.returncode == 0, again.stderr
-    assert board_items(ledger)[0]["status"] == A_COLUMN_A_HUMAN_MOVED_IT_TO
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
+        A_COLUMN_A_HUMAN_MOVED_IT_TO
     assert project_calls(ledger, "item-edit") == []
 
 
@@ -4154,13 +4352,13 @@ def test_the_template_names_neither_column_and_defers_no_category():
     without which a copy driven "with nothing set" would inherit whatever the
     suite was run under.
 
-    The two absences are controlled beside themselves: the same extraction and
-    the same search over the installed copy report all four declared and both
-    column names present, so silence here is the template rather than a parse
-    that stopped matching.
+    The absences are controlled beside themselves: the same extraction over
+    the installed copy reports all four declared, so silence here is the
+    template rather than a parse that stopped matching; and the same search
+    over a copy of the template with both column names planted in it reports
+    each of them, so a name missing from the template is the template's.
     """
     template = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    installed = INSTALLED_SCRIPT.read_text(encoding="utf-8")
     routing = COLUMN_CONSTANTS[1:] + LIST_CONSTANTS
 
     for constant in routing:
@@ -4172,8 +4370,13 @@ def test_the_template_names_neither_column_and_defers_no_category():
 
     assert THIS_TARGETS_REVIEW_COLUMN not in template
     assert THIS_TARGETS_DEFERRED_COLUMN not in template
-    assert THIS_TARGETS_REVIEW_COLUMN in installed
-    assert THIS_TARGETS_DEFERRED_COLUMN in installed
+
+    planted = a_copy_declaring(
+        {REVIEW_COLUMN_CONSTANT: THIS_TARGETS_REVIEW_COLUMN,
+         DEFERRED_COLUMN_CONSTANT: THIS_TARGETS_DEFERRED_COLUMN}, template)
+    assert planted != template
+    assert THIS_TARGETS_REVIEW_COLUMN in planted
+    assert THIS_TARGETS_DEFERRED_COLUMN in planted
 
 
 def lines_that_differ(left: str, right: str) -> list[str]:
@@ -4332,7 +4535,8 @@ def test_this_repositorys_own_pair_files_and_answers_through_its_configured_quer
     url = file_through_the_reference_sync(
         tmp_path, environment, key="k-this-repositorys-own", payload=brief,
         script=INSTALLED_SCRIPT)
-    assert board_items(ledger)[0]["status"] == THIS_TARGETS_REVIEW_COLUMN
+    assert board_field_value(ledger, THIS_TARGETS_STATUS_FIELD) == \
+        THIS_TARGETS_REVIEW_COLUMN
 
     previous = dict(os.environ)
     os.environ.update({name: environment[name] for name in STUB_ENVIRONMENT})
@@ -4371,22 +4575,18 @@ def test_this_repositorys_own_pair_files_and_answers_through_its_configured_quer
 def test_this_repository_configures_its_query_command_at_its_installed_script():
     """A shipped artifact and the subject: the one line of configuration.
 
-    The command the deployment actually files and asks through is the installed
-    script beside the installed sync one, and it is runnable. The key needed no
-    schema change — it was already declared — which is asserted here rather
-    than argued.
+    The command the deployment configures is a file it can run. The key needed
+    no schema change — it was already declared — which is asserted here rather
+    than argued. That the configured command answers for what the installed
+    sync filed is driven end to end above, through whatever command is
+    configured.
     """
     config = harness_config.load_config(REPO_ROOT)
-    configured = shlex.split(config[COMMAND_KEY])
-    # Two words now: the installed script, and the job it is being asked for.
     # The harness splits a configured command into words before running it, so
     # the first word is the path and the rest are the command's own arguments.
-    assert configured[1:] == [QUERY_JOB], configured
+    configured = shlex.split(config[COMMAND_KEY])
 
     command = (REPO_ROOT / configured[0]).resolve()
-    installed = (REPO_ROOT / ".harness" / SCRIPTS_DIR).resolve()
-    assert command.parent == installed, command
-    assert command.name in REFERENCE_SCRIPTS, command.name
     assert command.is_file()
     assert os.access(command, os.X_OK)
 
@@ -4483,9 +4683,9 @@ def test_the_dispatcher_refuses_an_argument_it_does_not_answer_to(
 def test_only_the_sync_branch_carries_a_transient_exit():
     """A shipped artifact and the subject: the failure vocabularies stay apart.
 
-    Exit 75 means "the entry stays pending and a later sweep tries again", and
-    nothing retries behind the query or the item branch — a 75 there would name
-    a mechanism that does not exist, and the merge is exactly where the three
+    The transport's transient code means "the entry stays pending and a later
+    sweep tries again", and nothing retries behind the query or the item
+    branch — that code there would name a mechanism that does not exist, and the merge is exactly where the three
     vocabularies could have been blended by accident. So the transient helper
     is declared once, the sync branch is the only branch that reaches it, and
     the transient code appears nowhere in the other two.

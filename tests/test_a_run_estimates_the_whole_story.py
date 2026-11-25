@@ -1239,11 +1239,10 @@ def estimate_keys_in(schema: dict) -> list[str]:
 
 
 def test_the_window_and_the_minimum_are_constants_and_not_configuration():
-    """The two figures, and the absence of a key for either in the target's
-    own configuration schema — with a copy of that schema carrying such a key
-    as the control for the absence."""
-    assert WINDOW == 20
-    assert MINIMUM == 3
+    """The absence of a key for either figure in the target's own
+    configuration schema — with a copy of that schema carrying such a key as
+    the control for the absence. What each figure governs is held by the
+    window and threshold tests above, which read it off its constant."""
     schema = schema_validator.load_schema("harness-config")
     assert estimate_keys_in(schema) == []
     planted = json.loads(json.dumps(schema))

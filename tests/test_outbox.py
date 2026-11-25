@@ -81,9 +81,11 @@ from pathlib import Path
 
 import pytest
 
+import brief_filing
 import conftest
 import outbox
 import outbox_sweep
+import own_brief
 import schema_validator
 import story_coordinator
 from agent_runner import AgentResult
@@ -495,6 +497,134 @@ def test_a_transport_offering_no_lookup_falls_through_to_filing(queue):
 
 
 # --------------------------------------------------------------------------
+# A drain asked about one key, and the reference a landed entry recorded
+#
+# Filing a story's own brief sends that one entry at once, so the drain can be
+# asked about a single key; and what the entry landed under is then read back
+# from wherever this harness holds it.
+# --------------------------------------------------------------------------
+
+
+THIRD_IDENTITY = {"kind": "sample", "subject": "story-003"}
+
+#: A moment later than any change time a file written here can carry, so every
+#: claim in the in-flight directory is past a one-second bound and a drain
+#: given it reclaims whatever it reads there.
+LATER = 4_000_000_000.0
+
+
+def a_queue_holding_more(queue: Path) -> tuple[str, str, str]:
+    """The entry a drain is asked about, another entry waiting beside it, a
+    third claimed in the in-flight directory, and a file no entry reads as."""
+    asked = seeded_pending(queue, IDENTITY)
+    waiting = seeded_pending(queue, OTHER_IDENTITY)
+    claimed = seeded_pending(queue, THIRD_IDENTITY)
+    in_flight = outbox.in_flight_beside(queue)
+    in_flight.mkdir(exist_ok=True)
+    outbox.entry_path(queue, claimed).rename(outbox.entry_path(in_flight, claimed))
+    (queue / MALFORMED_NAME).write_bytes(MALFORMED_BYTES)
+    return asked, waiting, claimed
+
+
+def test_a_drain_asked_about_one_key_attempts_that_entry_and_leaves_every_other(
+        queue):
+    """Only the entry asked about is filed. The waiting entry and the claimed
+    one are byte for byte what they were — the claim not reclaimed although it
+    is past its bound — and the file no entry reads as is not reported, because
+    nothing read it. The drain asked about no key, below, is the control."""
+    asked, waiting, claimed = a_queue_holding_more(queue)
+    in_flight = outbox.in_flight_beside(queue)
+    before = {"waiting": outbox.entry_path(queue, waiting).read_bytes(),
+              "claimed": outbox.entry_path(in_flight, claimed).read_bytes()}
+    transport = FakeTransport(answer=filing())
+
+    summary = outbox.sync(queue, transport, harness_root=REPO_ROOT, now=LATER,
+                          reclaim_after=1, key=asked)
+
+    assert transport.filed == [asked]
+    assert entry_of(queue, asked)["state"] == outbox.LANDED
+    assert outbox.entry_path(queue, waiting).read_bytes() == before["waiting"]
+    assert outbox.entry_path(in_flight, claimed).read_bytes() == before["claimed"]
+    assert summary.poisoned == 0
+
+
+def test_the_same_drain_asked_about_no_key_attempts_every_entry(queue):
+    """The control for the one above: the same queue drained whole files the
+    waiting entry, reclaims and files the claimed one, and reports the file it
+    could not read."""
+    asked, waiting, claimed = a_queue_holding_more(queue)
+    transport = FakeTransport(answer=filing())
+
+    summary = outbox.sync(queue, transport, harness_root=REPO_ROOT, now=LATER,
+                          reclaim_after=1)
+
+    assert sorted(transport.filed) == sorted([asked, waiting, claimed])
+    assert summary.poisoned == 1
+
+
+#: The places this harness holds a key, each as a function of the target:
+#: where `local_state` finds a key is where its reference is read.
+PLACES = {
+    "the receipt index": outbox.receipts_dir,
+    "the queue": outbox.queue_dir,
+    "the in-flight directory": lambda target: outbox.in_flight_beside(
+        outbox.queue_dir(target)),
+}
+
+
+def a_landed_entry(target: Path) -> tuple[str, Path]:
+    queue = outbox.queue_dir(target)
+    key = seeded_pending(queue)
+    outbox.sync(queue, FakeTransport(answer=filing()), harness_root=REPO_ROOT)
+    receipt = outbox.entry_path(outbox.receipts_dir(target), key)
+    assert receipt.is_file()
+    return key, receipt
+
+
+def held_in(target: Path, key: str, receipt: Path, directory: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    moved = outbox.entry_path(directory, key)
+    if moved != receipt:
+        receipt.rename(moved)
+
+
+@pytest.mark.parametrize("place", sorted(PLACES))
+def test_a_landed_entrys_reference_is_read_wherever_its_state_is_found(
+        place, tmp_path):
+    target = tmp_path / "a-target"
+    key, receipt = a_landed_entry(target)
+    held_in(target, key, receipt, PLACES[place](target))
+
+    assert outbox.local_state(target, key) == outbox.LANDED
+    assert outbox.landed_reference(target, key) == (REFERENCE, "")
+
+
+def test_an_entry_held_where_neither_looks_is_found_by_neither(tmp_path):
+    """The control for the places above: moved beside them rather than
+    into one of them, the entry has no state and no reference, and the reader
+    says there is none rather than answering with nothing."""
+    target = tmp_path / "a-target"
+    key, receipt = a_landed_entry(target)
+    held_in(target, key, receipt, target / "somewhere-else")
+
+    assert outbox.local_state(target, key) == ""
+    reference, problem = outbox.landed_reference(target, key)
+    assert reference == "" and key in problem
+
+
+def test_an_entry_not_landed_has_no_reference_and_says_why(tmp_path):
+    """A pending entry has a state and no reference; a key nothing holds has
+    neither. Each says so, naming the key."""
+    target = tmp_path / "a-target"
+    key = seeded_pending(outbox.queue_dir(target))
+    assert outbox.local_state(target, key) == outbox.PENDING
+
+    for asked in (key, outbox.identity_key(OTHER_IDENTITY)):
+        reference, problem = outbox.landed_reference(target, asked)
+        assert reference == "" and asked in problem, (asked, problem)
+
+
+# --------------------------------------------------------------------------
 # A poisoned file is named, counted, and otherwise untouched
 # --------------------------------------------------------------------------
 
@@ -709,6 +839,15 @@ def modules_reaching_the_outbox(sources: dict[str, str]) -> list[str]:
 #:                         once and never filed.
 #:   outbox_sweep.py       the seam itself: the one module that calls the
 #:                         queue's drain, and the only route a run has to it.
+#:   own_brief.py          files the brief a story planned from typed text
+#:                         files for itself, reached from the approval
+#:                         places and from l5-run after a completed run, and
+#:                         from nothing a run executes. It names the queue to
+#:                         derive the key a brief already filed is held under
+#:                         and to read back the reference its entry landed
+#:                         with; it files through brief_filing and sends
+#:                         through the seam, and calls neither of the queue's
+#:                         own operations, which the check below decides.
 #:   run_status.py         reads the queue as data for the l5-status listing,
 #:                         building no transport and filing nothing.
 #:   story_brief.py        names the queue in prose and reaches it not at all:
@@ -731,6 +870,7 @@ MODULES_THAT_MAY_NAME_THE_QUEUE = (
     "inspection.py",
     "item_update.py",
     f"{outbox_sweep.__name__}.py",
+    f"{own_brief.__name__}.py",
     "run_status.py",
     "story_brief.py",
     "story_coordinator.py",
@@ -820,6 +960,24 @@ def test_the_scan_reports_a_queue_operation_planted_in_the_coordinator(operation
     """Control: the empty list above is a fact about the coordinator's source
     rather than about a check that has stopped recognising a call."""
     planted = (orchestration_sources()["story_coordinator.py"]
+               + f"\n{outbox.__name__}.{operation}(queue)\n")
+    assert queue_operations_called_in(planted) == [operation]
+
+
+def test_a_storys_own_brief_is_filed_and_sent_only_through_the_filing_path_and_the_seam():
+    """What the own brief's exemption buys: it may name the queue, and it
+    neither enqueues nor drains for itself — it files through the one filing
+    path and sends through the sweep seam."""
+    source = orchestration_sources()[f"{own_brief.__name__}.py"]
+    assert queue_operations_called_in(source) == []
+    assert f"{brief_filing.__name__}.file_brief(" in source
+    assert f"{outbox_sweep.__name__}.sweep(" in source
+
+
+@pytest.mark.parametrize("operation", QUEUE_OPERATIONS)
+def test_the_scan_reports_a_queue_operation_planted_in_the_own_brief(operation):
+    """Control: the empty list above is a fact about the own brief's source."""
+    planted = (orchestration_sources()[f"{own_brief.__name__}.py"]
                + f"\n{outbox.__name__}.{operation}(queue)\n")
     assert queue_operations_called_in(planted) == [operation]
 

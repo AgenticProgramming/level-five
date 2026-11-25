@@ -76,6 +76,7 @@ import pytest
 
 import test_filed_query
 from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
+    A_REVIEW_COLUMN_APART,
     BOARD_CONSTANTS,
     CLASSIFICATION,
     COLUMN_CONSTANTS,
@@ -83,6 +84,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     DEFERRED_COLUMN_CONSTANT,
     DEFERRING_CATEGORIES_CONSTANT,
     INSTALLED_SCRIPT,
+    ITEM_BRANCH_OPTION_CONSTANTS,
     LIST_CONSTANTS,
     OVERRIDING_PREFIXES_CONSTANT,
     PROJECT_CONSTANT,
@@ -95,6 +97,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     a_filed_brief,
     declared_values,
     fixture_file,
+    gh_column_key,
     ledger_state,
     needs_jq,
     run_the_sync,
@@ -348,6 +351,8 @@ INVENTED = {
     OVERRIDING_PREFIXES_CONSTANT: f"{INVENTED_PREFIX} another-invented-one/",
     **{one.constant: f"An Invented {one.payload_field.title()}"
        for one in CLASSIFICATION},
+    **{constant: f"An Invented {constant.replace('_', ' ').title()}"
+       for constant in ITEM_BRANCH_OPTION_CONSTANTS},
 }
 
 # The drive of a copy declaring these is about the file only if they name a
@@ -362,9 +367,14 @@ assert not [constant for constant, invented in INVENTED.items()
 def a_board_named_by(ledger: Path, values: dict[str, str]) -> str:
     """Re-name the stub's board to the one a copy declaring `values` files onto.
 
-    The project, its owner, the Status field and every column a classification
-    reaches are renamed in place, so what the stub offers is the board the copy
-    declares and nothing else. Returned as the key it now answers to.
+    Renamed by role, so what the stub offers is the board the copy declares
+    and nothing else: the Status field and each classification field take the
+    name the copy declares for that field, the project and its owner re-key
+    the project, and the Status field's options are rebuilt from the columns
+    the copy declares. Every other option stays as the board had it, so a value
+    of one role never renames a name of another — a project number that
+    happens to spell a severity leaves that severity's option alone. Returned
+    as the key it now answers to.
 
     The Status field's own options are rebuilt rather than renamed. A rename
     is a map from the name the board spells to the name the copy declares, and
@@ -382,23 +392,21 @@ def a_board_named_by(ledger: Path, values: dict[str, str]) -> str:
     assert not [constant for constant in values if constant in LIST_CONSTANTS], \
         "a list the routing decides with is not the name of anything on a board"
     state = ledger_state(ledger)
-    renamed = {this_targets(constant): value
-               for constant, value in values.items()
-               if constant not in COLUMN_CONSTANTS}
+    field_names = {this_targets(constant): values[constant]
+                   for constant in (STATUS_FIELD_CONSTANT,) + tuple(
+                       one.constant for one in CLASSIFICATION)}
+    columns = dict.fromkeys(
+        values[constant]
+        for constant in COLUMN_CONSTANTS + ITEM_BRANCH_OPTION_CONSTANTS)
     board = state["projects"].pop(
         f"{this_targets(PROJECT_OWNER_CONSTANT)}/"
         f"{this_targets(PROJECT_CONSTANT)}")
     for field in board["fields"]:
-        was_the_status_field = field["name"] == \
-            this_targets(STATUS_FIELD_CONSTANT)
-        field["name"] = renamed.get(field["name"], field["name"])
-        if was_the_status_field:
+        if field["name"] == this_targets(STATUS_FIELD_CONSTANT):
             field["options"] = [
-                {"id": f"opt-invented-{index}", "name": values[constant]}
-                for index, constant in enumerate(COLUMN_CONSTANTS)]
-            continue
-        for option in field.get("options", []):
-            option["name"] = renamed.get(option["name"], option["name"])
+                {"id": f"opt-invented-{index}", "name": name}
+                for index, name in enumerate(columns)]
+        field["name"] = field_names.get(field["name"], field["name"])
     key = f"{values[PROJECT_OWNER_CONSTANT]}/{values[PROJECT_CONSTANT]}"
     state["projects"][key] = board
     ledger.write_text(json.dumps(state), encoding="utf-8")
@@ -410,11 +418,6 @@ def a_board_named_by(ledger: Path, values: dict[str, str]) -> str:
 #: invented copy's routing a property of that copy rather than of the stub.
 NAMES_ON_A_BOARD = {constant: value for constant, value in INVENTED.items()
                     if constant not in LIST_CONSTANTS}
-
-
-def column(name: str) -> str:
-    """How the board keys an item's value for the column called `name`."""
-    return name.replace(" ", "").lower()
 
 
 def the_item_filed_onto(ledger: Path, key: str) -> dict:
@@ -442,6 +445,9 @@ def test_the_installed_copy_files_onto_the_board_it_declares(tmp_path):
 
     The column is the one the routing reaches for a brief whose category no
     list defers and whose paths override nothing, which is what this brief is.
+    This target may declare that column as its status option, so that this
+    landing is the routing rather than the routing switched off is held by the
+    copy below, which declares a review column of its own.
     """
     environment, ledger = stub_tracker(tmp_path)
     brief = a_filed_brief()
@@ -453,11 +459,43 @@ def test_the_installed_copy_files_onto_the_board_it_declares(tmp_path):
     filed = the_item_filed_onto(
         ledger, f"{this_targets(PROJECT_OWNER_CONSTANT)}/"
                 f"{this_targets(PROJECT_CONSTANT)}")
-    assert filed[column(this_targets(STATUS_FIELD_CONSTANT))] == \
+    assert filed[gh_column_key(this_targets(STATUS_FIELD_CONSTANT))] == \
         this_targets(REVIEW_COLUMN_CONSTANT)
     for one in CLASSIFICATION:
-        assert filed.get(column(this_targets(one.constant))) == \
+        assert filed.get(gh_column_key(this_targets(one.constant))) == \
             str(brief[one.payload_field]), one.constant
+
+
+@needs_jq
+def test_a_copy_reviewing_apart_from_its_status_option_files_in_its_review_column(
+        tmp_path):
+    """The review column, told apart from the column a copy that routes
+    nothing files at.
+
+    A copy of the installed script differing only in a review column of its
+    own — one the board the stub seeds offers, beside the copy's status option
+    — is driven with nothing set over the same brief, whose category no list
+    defers. It must land in that review column: a copy whose routing had been
+    switched off would land at its status option, which here is another
+    column.
+    """
+    environment, ledger = stub_tracker(tmp_path)
+    copied = fixture_file(
+        tmp_path / "a-review-column-apart", INSTALLED_SCRIPT.name,
+        a_copy_declaring({REVIEW_COLUMN_CONSTANT: A_REVIEW_COLUMN_APART}))
+    declared = sync_constants(copied.read_text(encoding="utf-8"))
+    review = this_targets(REVIEW_COLUMN_CONSTANT, declared)
+    assert review != this_targets(STATUS_OPTION_CONSTANT, declared), declared
+
+    result = drive_with_nothing_set(copied, tmp_path, environment,
+                                    a_filed_brief())
+
+    assert result.returncode == 0, result.stderr
+    filed = the_item_filed_onto(
+        ledger, f"{this_targets(PROJECT_OWNER_CONSTANT, declared)}/"
+                f"{this_targets(PROJECT_CONSTANT, declared)}")
+    assert filed[gh_column_key(this_targets(STATUS_FIELD_CONSTANT,
+                                            declared))] == review
 
 
 @needs_jq
@@ -486,10 +524,10 @@ def test_a_copy_declaring_an_invented_board_files_onto_that_one(tmp_path):
 
     assert result.returncode == 0, result.stderr
     filed = the_item_filed_onto(ledger, key)
-    assert filed[column(INVENTED[STATUS_FIELD_CONSTANT])] == \
+    assert filed[gh_column_key(INVENTED[STATUS_FIELD_CONSTANT])] == \
         INVENTED[DEFERRED_COLUMN_CONSTANT]
     for one in CLASSIFICATION:
-        assert filed.get(column(INVENTED[one.constant])) == \
+        assert filed.get(gh_column_key(INVENTED[one.constant])) == \
             str(brief[one.payload_field]), one.constant
 
 
@@ -534,4 +572,5 @@ def test_a_copy_declaring_another_triage_routes_by_its_own(
 
     assert result.returncode == 0, result.stderr
     filed = the_item_filed_onto(ledger, key)
-    assert filed[column(INVENTED[STATUS_FIELD_CONSTANT])] == INVENTED[expected]
+    assert filed[gh_column_key(INVENTED[STATUS_FIELD_CONSTANT])] == \
+        INVENTED[expected]

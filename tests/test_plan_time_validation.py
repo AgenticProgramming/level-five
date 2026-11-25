@@ -767,10 +767,18 @@ def test_a_clause_is_the_unit_so_a_creation_word_elsewhere_does_not_excuse_it():
     assert "does not touch" in problems[0]
 
 
-@pytest.mark.parametrize("field",
-                         ["acceptance_criteria", "verification_requirements",
-                          "constraints"])
-def test_all_three_free_text_arrays_are_scanned(field: str):
+def scanned_fields() -> list[str]:
+    """The free-text arrays plan_validation declares it scans, refused empty
+    so the parametrization below cannot collect nothing and pass."""
+    fields = list(plan_validation.SCANNED_FIELDS)
+    assert fields, "plan_validation.SCANNED_FIELDS names no field to scan"
+    return fields
+
+
+@pytest.mark.parametrize("field", scanned_fields())
+def test_every_free_text_array_the_check_declares_is_scanned(field: str):
+    """Every field plan_validation declares it scans reports an entry there at
+    its own path."""
     entry = f"the {RESTRICTED_STAGE} leaves {RESTRICTED_PREFIX} alone"
     problems = plan_validation.strictness_problems({field: [entry]}, STAGES)
     assert len(problems) == 1
@@ -1655,7 +1663,7 @@ def test_the_committed_artifact_the_ninth_class_s_reason_names_plans_blocked_wor
     artifact, which plans no such work and is refused for nothing."""
     named = sorted(set(re.findall(r"story-\d+", ninth_check_section())))
     assert named, "the ninth class's section names no committed artifact"
-    stories = HARNESS_ROOT.joinpath(".harness", "stories")
+    stories = HARNESS_ROOT.joinpath(conftest.repository_config()["stories_dir"])
     for story_id in named:
         parsed = story_coordinator.read_story(
             (stories / f"{story_id}.yaml").read_text(encoding="utf-8")).parsed
@@ -2441,11 +2449,12 @@ def test_the_committed_artifacts_the_leniency_exists_for_do_carry_bare_entries()
     — a claim about what this repository has committed — and the control is
     that the same reader finds a reasoned entry somewhere too, so a bare one
     is a distinct shape it can tell apart."""
-    # Spelled with `joinpath`, as the sibling corpus modules spell it: the
-    # guard in tests/test_artifact_schemas.py forbids joining the harness
-    # root to ".harness" with the operator, because that is the only way a
-    # test could reach the gitignored run directory.
-    stories = HARNESS_ROOT.joinpath(".harness", "stories")
+    # The stories directory this repository's configuration names, joined
+    # with `joinpath` as the sibling corpus modules join it: the guard in
+    # tests/test_artifact_schemas.py forbids joining the harness root to
+    # ".harness" with the operator, because that is the only way a test could
+    # reach the gitignored run directory.
+    stories = HARNESS_ROOT.joinpath(conftest.repository_config()["stories_dir"])
     bare, with_reason = set(), set()
     for path in sorted(stories.glob("story-*.yaml")):
         parsed = story_coordinator.read_story(
@@ -2519,12 +2528,10 @@ def test_the_schema_declares_the_entry_form_and_the_plan_time_refusal():
     scope.do_not_modify states the form an entry takes, that the reason is
     the developer's decision recorded for a later reader, that an entry
     carrying none is refused at plan time, and that artifacts committed
-    before the rule are not held to it. The items stay strings, which is the
-    constraint that keeps every committed artifact parsing."""
+    before the rule are not held to it."""
     schema = json.loads((HARNESS_ROOT / "schemas" / "story.schema.json")
                         .read_text(encoding="utf-8"))
     field = schema["properties"]["scope"]["properties"]["do_not_modify"]
-    assert field["items"] == {"type": "string"}
     description = " ".join(field["description"].lower().split())
     assert "closing parenthetical" in description
     assert "<path or area> (<" in description

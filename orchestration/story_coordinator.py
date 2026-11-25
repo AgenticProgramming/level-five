@@ -15,9 +15,27 @@ paths that were reverted, so a reader can see exactly what the decision
 covered. Reading the diff remains the verifier's job; this check bounds a
 class of edit, it does not audit one.
 
+That set is one turn's. A turn is one invocation of a stage together with its
+self-routes, any stop and resume inside it, and any re-run of a check it
+could not finish. The check is decided against the reference that turn began
+with — what the governed paths held as it began — and judges only the paths
+the stage's record names that the turn changed against it, so an earlier
+turn's work, a correction an earlier pass's grant allowed and another stage's
+work in the file are neither judged again nor undone. A forced repair one
+turn made therefore stays, and only a later turn's unneeded addition to that
+file is refused; within one turn the limit above still holds, since one
+turn's governed paths are reverted together and decided on one run. Another
+stage's work is judged where a turn stopped before the coordinator finished
+its checks is reached again only after other stages have taken turns, as when
+a resume enters at an earlier stage: the stopped turn stays open whatever runs
+in between, so their work in a governed file the stopped stage's record names
+is judged against the reference the stopped turn began with, and a refusal or
+a routing puts the file back to that reference, undoing their work. That gap
+is left open.
+
 Its refusal does not stop the run, and that is not leniency: reaching a
 refusal means the check built a clone with exactly those paths restored to
-what the stage found and watched the suite pass in it, so undoing them in the
+what the turn found and watched the suite pass in it, so undoing them in the
 working tree reproduces a tree the harness has already proved good. The
 coordinator restores them, keeps the stage's own version of each in the run
 directory, records what it did, and the run continues. What still stops a run
@@ -91,7 +109,12 @@ class RunState:
     story_digest: str = ""
     #: The commit _escalate made on the story branch, empty when there was
     #: nothing to commit. Tells an escalation the harness committed from one a
-    #: developer committed from one where nothing was committed.
+    #: developer committed from one where nothing was committed. A stop whose
+    #: commit of its record git refused leaves it as the last escalation
+    #: commit an earlier stop of the run made, or empty where none did, and
+    #: says so in stop_could_not_commit: empty here alone does not tell a clean
+    #: tree from a refused commit, and a value here alone does not say the work
+    #: the latest stop left is committed.
     escalation_commit: str = ""
     #: The harness revision at the moment the run escalated.
     harness_revision: str = ""
@@ -247,6 +270,26 @@ class RunState:
     #: recorded stage. Defaulted, so an older state file loads as carrying no
     #: such stop.
     stopped_on_failed_write: bool = False
+    #: Whether the run's latest stop could not commit what the run left: git
+    #: refused one of the commits an escalation or a pause makes of it — the
+    #: commit of the run's record of the stop, or the commit of the work on top
+    #: of it — or the commit of what a pause wrote after its pause commit.
+    #: escalation_commit cannot say this — a refused record commit leaves it
+    #: empty, as a clean tree does, or as an earlier stop's, and a refused
+    #: commit of the work leaves it set — and stopped_on_failed_write marks an
+    #: exemption from the guard, so neither says it. Written only by a stop:
+    #: `_escalate` and `_pause` clear it in
+    #: the first save each makes and set it, with a save, where a commit they
+    #: make of what the run left is not made, decided from which attempt failed
+    #: and never from git's words; `_commit_pause_records` sets it where its
+    #: commit is not made and never clears it. Read by the clean-tree check for
+    #: an escalated or paused state, which names the uncommitted work as the
+    #: stop's; by the escalation summary, which then claims no commit and names
+    #: no undo; by `branch_moved_since_escalation`, which then answers a
+    #: reason; and by the resume record of the re-entry that follows the stop.
+    #: Defaulted, so a state file written before it existed loads as carrying
+    #: none and is treated exactly as before.
+    stop_could_not_commit: bool = False
     #: The stage a verdict judging the work unfinishable by retry named as
     #: where a resume should enter once its blocker is cleared, where the
     #: loaded workflow defines it; empty where no verdict named one, and where
@@ -1348,6 +1391,20 @@ def _remove_file(path: Path) -> None:
         raise failed_write("remove", path, error) from error
 
 
+def _remove_directory(path: Path) -> None:
+    """Remove a directory of the run and everything in it, where it exists.
+
+    A failure is raised naming the directory, as every other write of the run
+    is.
+    """
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise failed_write("remove", path, error) from error
+
+
 def _move_path(source: Path, destination: Path) -> None:
     """Move a path within the run, naming the destination where it fails."""
     try:
@@ -1569,7 +1626,9 @@ COMPLETED_EXECUTION_STATUS = "completed"
 #: The recorded run statuses `l5-run` continues when a developer runs the story
 #: again: an escalated run is re-entered and a paused one continued. Declared
 #: once, and read by `run_story`'s clean-tree check, which refuses a resume of
-#: a run in these statuses over any uncommitted work, and by `story_picker`,
+#: a run in these statuses over any uncommitted work — or, where the stop
+#: recorded that it could not commit what the run left, over any outside the
+#: harness's record directories, named as that work — and by `story_picker`,
 #: which offers exactly the stories in these statuses beside the ones waiting
 #: for approval or approved and not yet run. The resume decision itself spells
 #: the statuses it branches on and does not read this. A run recorded as
@@ -4156,6 +4215,8 @@ def _ownership_violation(
     record_name: str,
     restrictions: list[StageRestriction],
     granted: list[str],
+    *,
+    turn: TurnChanges | None = None,
 ) -> OwnershipViolation | None:
     """Hold a stage to the outputs it declared it does not own.
 
@@ -4164,6 +4225,17 @@ def _ownership_violation(
     implementer must be able to update an existing test whose call site its
     own signature change broke, but validation it authors itself checks what
     it built rather than what was asked.
+
+    `turn` is what this turn changed against the reference it began with.
+    Given it, a path the record names as created is passed over where the
+    reference holds it — it existed as this turn began — so a file an earlier
+    turn created under a pass's grant, which
+    the record still names because it is held to the whole attempt, does not
+    stop the run on a later turn; if this turn changed it, that is a
+    modification and the revert check decides it. A path the reference does
+    not hold is judged as before, whether this turn created it or the record
+    names it and the tree does not hold it. Without `turn` the record is
+    judged whole, as it was before turns were told apart.
 
     The stage's restrictions arrive whole; a path the story's grants cover is
     exempted rather than a restriction being dropped, so a grant naming one
@@ -4176,6 +4248,8 @@ def _ownership_violation(
     """
     changed = json.loads((run_dir / record_name).read_text(encoding="utf-8"))
     for path in changed.get("created", []):
+        if turn is not None and path in turn.held:
+            continue
         if grant_covers(granted, path):
             continue
         for restriction in restrictions:
@@ -5295,10 +5369,12 @@ def restore_from_baseline(
 
     The rule, written once: a path the baseline holds is restored to that
     content, and a governed path the baseline does not hold is removed, because
-    a path absent from the baseline did not exist when the stage started.
-    Nothing here reverts to HEAD — a file an earlier stage of the same run
-    created has no HEAD version and its pre-stage state is knowable all the
-    same.
+    a path absent from the baseline did not exist when the baseline was taken.
+    For the revert check that baseline is the turn's reference, taken as the
+    turn began, so a path is put back to how this turn found it; for the suite
+    census it is what the stage first found. Nothing here reverts to HEAD — a
+    file an earlier stage of the same run created has no HEAD version and its
+    state before the turn is knowable all the same.
 
     Two callers: the clone the revert check takes its proof on, and the working
     tree that proof licenses reverting. They must decide restore-or-remove
@@ -5309,8 +5385,8 @@ def restore_from_baseline(
     A restored file keeps the content, permission bits and modification time
     the baseline holds and takes the moment of restoring as its access time,
     through copy_with_current_access_time, for both callers. A baseline keeps
-    the times of its first capture, which on a re-entered stage, a resumed run
-    or a plan run days after it was made can be days old, and a clone built in
+    the times of its capture, which on a resumed run or a plan run days after
+    it was made can be days old, and a clone built in
     the temporary folder holding a file with both an old creation time and an
     old access time can lose it to macOS's daily cleaner before the suite
     reads it. The working tree takes the same copy so that it ends
@@ -6446,10 +6522,15 @@ def stage_baseline_dir(run_dir: Path, baseline: str, stage_name: str) -> Path:
     """Where one stage's pre-stage content is kept.
 
     The directory name comes off the loaded workflow declaration; only the
-    keying is written here, and it is by stage alone because the baseline is
-    what that stage first found. An attempt-keyed directory made the second
-    attempt of a stage decide against the first attempt's own edits, which is
-    not the question the revert check asks.
+    keying is written here, and it is by stage alone, never by a counter a
+    resume zeroes. For the revert check the directory holds the current turn's
+    reference — what the governed paths held as the stage's current turn
+    began, emptied and taken afresh by `begin_turn` at each new turn and kept
+    across a self-route, a resume continuing the turn and a re-run of a check
+    the turn could not finish. For the suite census it holds what the stage
+    first found, first seen wins; where one stage's census and revert check
+    name one directory, the census is kept under the name
+    `census_baseline_name` gives it.
     """
     return run_dir / baseline / stage_name
 
@@ -6555,16 +6636,23 @@ def capture_stage_baseline(
     """Record what the tree held under a stage's governed prefixes before it ran.
 
     The file set is `git ls-files --cached --others --exclude-standard` under
-    each prefix — the same tracked-plus-untracked set `_build_clone` carries
-    into a clone — so a file an earlier stage of this run created and never
-    committed is captured. Tracked files alone would miss exactly that file,
-    which is the whole reason this exists.
+    each group of pathspecs — the same tracked-plus-untracked set
+    `_build_clone` carries into a clone — so a file an earlier stage of this
+    run created and never committed is captured. Tracked files alone would
+    miss exactly that file, which is the whole reason this exists.
+
+    Two callers take it on different terms. The revert check's turn reference
+    is taken by `begin_turn` into a directory it has just emptied, so every
+    capture of it is a first capture and holds what the governed paths held as
+    the turn began; within the turn it is not taken again. The suite census
+    takes it before every invocation of its stage, and the rules below are
+    what keep the census's baseline what the stage first found.
 
     First seen wins, per path rather than per directory: a path the baseline
     already holds keeps the content it was first captured with, and a path new
     since the last capture is added at its current content. So a re-entered
-    stage is decided against what it originally found rather than against its
-    own completed edits.
+    stage's census is decided against what it originally found rather than
+    against its own completed edits.
 
     The merge is per path because reusing the earlier capture's directory whole
     would get the second half wrong. A governed path that first appears between
@@ -6600,8 +6688,10 @@ def capture_stage_baseline(
     re-capture, and the next capture is taken on the same terms, keeping every
     file already copied whole (each copy goes through the harness's one
     whole-file write, so none is part of a file) and adding the rest. A first
-    capture cut short is completed as a first capture, so the re-entered stage
-    is decided against everything the tree held before it first ran.
+    capture cut short is completed as a first capture, so the stage is decided
+    against everything the tree held before the capture began — before its
+    turn, for the revert check's reference, and before it first ran, for the
+    census's baseline.
 
     It names no stage and no prefix: both come from the loaded workflow. The
     result is evidence — nothing routes on it, and it is not in state.json.
@@ -6612,21 +6702,26 @@ def capture_stage_baseline(
     if not prefixes:
         _capture_ended(run_dir, baseline, stage_name)
         return directory
-    # One listing over every pathspec asked for, rather than one per pathspec
-    # whose results are unioned. For a set of plain prefixes the two are the
-    # same answer; for a confinement they are not, because its pathspecs are
-    # the whole tree and a subtraction from it, and a union would add back
-    # exactly what the subtraction removed.
-    listed = _git(
-        target_root,
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "-z",
-        "--",
-        *prefixes,
-    ).stdout
+    # One listing per group of pathspecs, whose results are unioned: a
+    # positive pathspec opens a group and the exclusions after it join it. For
+    # a set of plain prefixes that is the same answer as one listing; for a
+    # confinement the whole tree and its subtractions stay one group, because a
+    # union of them would add back exactly what the subtraction removed; and a
+    # create restriction beside a confinement on one stage is its own group, so
+    # the confinement's exclusion cannot subtract a prefix that lies inside it.
+    listed = "\0".join(
+        _git(
+            target_root,
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            *group,
+        ).stdout
+        for group in _pathspec_groups(prefixes)
+    )
     for rel in filter(None, listed.split("\0")):
         source = target_root / rel
         if not source.is_file():
@@ -6646,8 +6741,11 @@ def capture_stage_baseline(
 class GovernedEdits:
     """The stage's own modifications and deletions its restrictions govern.
 
-    `created` is not collected: the ownership check has already escalated on
-    it, so anything reaching here is an edit to something that already existed.
+    A path this turn created that the stage's record names as created is not
+    collected: the ownership check has already judged it. One this turn
+    created that the record names as modified or deleted is collected, as
+    `governed_edits` says, because putting it back to the turn's reference
+    removes it; every other path collected existed when the turn began.
 
     `wordings` states each restriction that matched in the workflow's own
     terms, so what the check reports about a confinement does not have to be
@@ -6664,7 +6762,6 @@ class GovernedEdits:
     """
 
     paths: tuple[str, ...]
-    prefixes: tuple[str, ...]
     wordings: tuple[str, ...] = ()
     routed: tuple[str, ...] = ()
 
@@ -6679,6 +6776,8 @@ def governed_edits(
     record_name: str,
     restrictions: list[StageRestriction],
     granted: list[str],
+    *,
+    turn: TurnChanges | None = None,
 ) -> GovernedEdits:
     """Read a stage's record for the edits the revert check decides on.
 
@@ -6692,20 +6791,48 @@ def governed_edits(
     what the check reports are deterministic. Whether a permission over the
     set is routed is the matched restrictions' answer, carried on the set, so
     the call site asks the edits rather than any restriction's sense.
+
+    `turn` is what this turn changed against the reference it began with, and
+    it narrows the check to this turn's own edits. A stage's record is held to
+    every file it changed in the
+    attempt, so on a later turn — a correction or repair pass — it still names
+    what an earlier turn changed, including a correction an earlier pass's
+    grant allowed; the record says what the attempt touched and the turn says
+    what this invocation did, and only a path both name is judged. Given it, a
+    path the record names in any group is collected where it was present when
+    the turn began and the turn modified or deleted it, and also where the
+    record names it as modified or deleted and the turn brought it back —
+    absent from the reference, present now — since that path is put back to
+    the reference by removing it. A path the turn left as it found it is not
+    collected, so a revert check with nothing changed runs no suite. Without
+    `turn` the record is read as it was before turns were told apart: its
+    modified and deleted paths, whole.
     """
     changed = json.loads((run_dir / record_name).read_text(encoding="utf-8"))
+    if turn is None:
+        candidates = [
+            path for group in ("modified", "deleted")
+            for path in changed.get(group, [])
+        ]
+    else:
+        present_before = turn.modified | turn.deleted
+        created_now = turn.created
+        candidates = [
+            path for group in CHANGED_FILE_GROUPS
+            for path in changed.get(group, [])
+            if path in present_before
+            or (path in created_now and group != "created")
+        ]
     paths, matched = set(), set()
-    for group in ("modified", "deleted"):
-        for path in changed.get(group, []):
-            if grant_covers(granted, path):
-                continue
-            for restriction in restrictions:
-                if restriction.governs(path):
-                    paths.add(path)
-                    matched.add(restriction)
+    for path in candidates:
+        if grant_covers(granted, path):
+            continue
+        for restriction in restrictions:
+            if restriction.governs(path):
+                paths.add(path)
+                matched.add(restriction)
     return GovernedEdits(
         tuple(sorted(paths)),
-        tuple(sorted(restriction.prefix for restriction in matched)),
         tuple(sorted(restriction.wording for restriction in matched)),
         tuple(sorted(restriction.wording for restriction in matched
                      if restriction.routes_necessary_edits)),
@@ -6808,19 +6935,20 @@ def capture_tree_signature(
     rule and for its reason: a signature re-taken at a self-route would hold
     the stage's own uncorrected edits, and the omission this exists to find
     would become invisible — a re-entered stage that ignores the report would
-    pass rather than being reported again.
+    pass rather than being reported again. A correction or repair pass makes
+    no new attempt, so it is not re-taken when a pass re-enters the stage
+    either, and the record is held to everything the stage changed in the
+    attempt.
 
-    A new attempt takes a fresh one, and that is where this parts company with
-    the baseline beside it, because the two answer different questions. The
-    baseline asks what the stage found, once, so the revert check decides an
-    attempt's edits against the tree before any of them; this asks whether the
+    That is where this parts company with the turn reference beside it,
+    because the two answer different questions. The turn reference, taken by
+    `begin_turn`, asks what one turn of the stage changed, so the ownership and
+    revert checks judge each turn on its own edits; this asks whether the
     record at the run directory root accounts for the attempt it describes,
-    and each attempt writes its own record and is decided on it. Carrying one
-    signature across a retry would make a retried stage re-declare edits an
-    earlier attempt already recorded and had adjudicated, which would widen
-    what the revert check governs on the later attempt — an edit already
-    decided being re-decided in company, and this check does not decide
-    whether an edit was permitted. A new entry of the run takes a fresh one for
+    and each attempt writes its own record and is decided on it. A new attempt
+    takes a fresh signature: carrying one across a retry would make a retried
+    stage re-declare edits an earlier attempt already recorded and had
+    adjudicated. A new entry of the run takes a fresh one for
     that reason and one of its own: a resume restores the attempt allowance, so
     the attempt number alone repeats, and the tree a resumed stage starts from
     is the tree the developer committed before deciding to resume — work nobody
@@ -6982,6 +7110,206 @@ def describe_unrecorded(omitted: dict[str, list[str]]) -> str:
     )
 
 
+# --------------------------------------------------------------------------
+# Each turn of a stage is judged on the edits that turn made
+#
+# A turn is one invocation of a stage together with its self-routes, any stop
+# and resume inside it, and any re-run of a check it could not finish; it ends
+# when the coordinator has finished its checks on what the stage left. A
+# correction or repair pass makes no new attempt, so a stage's changed-files
+# record — held to everything the stage changed in the attempt — still names
+# what an earlier turn changed when a pass re-enters the stage, a correction
+# an earlier pass's grant allowed among them. Judged against what the stage
+# first found, that earlier work read as this turn's and was put back the way
+# it was before the grant.
+#
+# So before a turn's first invocation the coordinator records what the files
+# hold — every path's digest, and the content of every path the stage's
+# restrictions govern in the revert check's baseline directory — and keeps
+# that record for the whole turn. The ownership and revert checks judge only
+# the paths the record names that the turn changed against it, and the
+# revert check's clone and the working-tree undo restore from it, so a later
+# turn's unneeded change is put back to how that turn found the file: an
+# earlier pass's correction and another stage's work in that file survive.
+#
+# The record lives under a name no counter shapes, as the tree signature's
+# does, so a resume's move of counter-keyed names leaves it in place and a
+# resume continuing a stopped turn judges against what that turn began with.
+# It is evidence in the run directory and never state: nothing routes on it.
+# --------------------------------------------------------------------------
+
+
+def turn_reference_file(stage_name: str) -> str:
+    """Where one stage's turn reference is written, keyed by stage alone."""
+    return f"turn-reference-{stage_name}.json"
+
+
+#: The field a turn reference carries saying the coordinator finished its
+#: checks on the turn it was taken for, so the stage's next invocation begins
+#: a new turn with a reference of its own.
+TURN_ENDED = "ended"
+
+
+def turn_has_ended(run_dir: Path, stage_name: str) -> bool:
+    """Whether the stage's next invocation begins a new turn.
+
+    True where no turn reference has been taken — the stage's first turn —
+    and where the last one says its turn ended. False where a turn is open:
+    a self-route, a resume of a stopped turn and a re-run of a check the turn
+    could not finish all continue it. The stage loop does not ask it on a
+    re-run, which always continues the turn the stop was made in, so a
+    reference missing there is reported rather than taken afresh. A
+    reference that cannot be read is kept rather than taken again: a
+    reference taken now would already hold the turn's edits and judge
+    nothing, so the check that needs it reports that it cannot be read
+    instead.
+    """
+    path = run_dir / turn_reference_file(stage_name)
+    if not path.is_file():
+        return True
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(held, dict) and held.get(TURN_ENDED) is True
+
+
+def begin_turn(
+    run_dir: Path,
+    target_root: Path,
+    stage_name: str,
+    baseline: str | None,
+    pathspecs: list[str],
+) -> None:
+    """Take the reference a new turn of a stage is judged against.
+
+    The revert check's baseline directory, where the stage declares one, is
+    emptied and captured afresh through `capture_stage_baseline`, so it holds
+    what the governed paths held as this turn began — a first capture, since
+    nothing in it is the stage's own. A capture a full disk cut short is
+    completed on its marker's terms rather than emptied, as any capture is.
+    Then every path's digest is written to the turn reference, last, so a turn
+    reference that says a turn is open always stands beside a baseline whose
+    capture finished. A write that fails is raised naming the file, as every
+    write into the run directory is.
+    """
+    if baseline:
+        marker = capture_marker(run_dir, baseline, stage_name)
+        interrupted = (
+            marker.is_file()
+            and marker.read_text(encoding="utf-8").strip() == _FIRST_CAPTURE
+        )
+        if not interrupted:
+            _remove_file(marker)
+            _remove_directory(stage_baseline_dir(run_dir, baseline, stage_name))
+        capture_stage_baseline(
+            run_dir, target_root, baseline, stage_name, pathspecs,
+            accounted_for=set(),
+        )
+    _write_text(
+        run_dir / turn_reference_file(stage_name),
+        json.dumps(
+            {TURN_ENDED: False, "paths": tree_signature(target_root)}, indent=2
+        )
+        + "\n",
+    )
+
+
+def end_turn(run_dir: Path, stage_name: str) -> None:
+    """Mark a stage's turn ended, once the coordinator has finished its checks.
+
+    The digests are kept beside the mark as the evidence of what the turn
+    began with; a reference that cannot be read is replaced by the mark alone,
+    since nothing reads it once the turn has ended. A stage that took no
+    reference has no turn to end.
+    """
+    path = run_dir / turn_reference_file(stage_name)
+    if not path.is_file():
+        return
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        held = {}
+    if not isinstance(held, dict):
+        held = {}
+    if held.get(TURN_ENDED) is True:
+        return
+    _write_text(path, json.dumps({**held, TURN_ENDED: True}, indent=2) + "\n")
+
+
+@dataclass(frozen=True)
+class TurnChanges:
+    """What one turn of a stage changed against the reference it began with.
+
+    `held` is every path the reference holds — what existed as the turn
+    began — and the three groups are the ones `tree_changes` reports, so what
+    a turn changed and what an attempt changed are expressed in one
+    vocabulary. A path the record names that is in none of the groups and is
+    held was left as the turn found it.
+    """
+
+    held: frozenset[str]
+    modified: frozenset[str]
+    created: frozenset[str]
+    deleted: frozenset[str]
+
+
+@dataclass(frozen=True)
+class TurnReading:
+    """What a turn changed against its reference, or why that cannot be said.
+
+    `changes` is None where the reference is missing or cannot be read;
+    `problem` then names the file and what was wrong with it, so a check that
+    needs the reference reaches no verdict and says why rather than being
+    narrowed to nothing.
+    """
+
+    changes: TurnChanges | None
+    problem: str = ""
+
+
+def turn_changes(
+    run_dir: Path, target_root: Path, stage_name: str, blocked: list[str]
+) -> TurnReading:
+    """What this turn of a stage changed against the reference it began with.
+
+    Compared through `tree_changes`, the same comparison the completeness
+    check makes against the attempt's signature, with the same paths
+    subtracted, so what a turn changed and what an attempt changed are read
+    one way. Contents are compared and never parsed.
+    """
+    path = run_dir / turn_reference_file(stage_name)
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return TurnReading(
+            None, f"the turn reference {path} for {stage_name} is missing"
+        )
+    except (OSError, ValueError) as error:
+        return TurnReading(
+            None, f"the turn reference {path} cannot be read: {error}"
+        )
+    paths = held.get("paths") if isinstance(held, dict) else None
+    if not isinstance(paths, dict) or not all(
+        isinstance(rel, str) and isinstance(digest, str)
+        for rel, digest in paths.items()
+    ):
+        return TurnReading(
+            None,
+            f"the turn reference {path} does not hold the digests the turn "
+            "began with",
+        )
+    changes = tree_changes(paths, target_root, blocked)
+    return TurnReading(
+        TurnChanges(
+            held=frozenset(paths),
+            modified=frozenset(changes["modified"]),
+            created=frozenset(changes["created"]),
+            deleted=frozenset(changes["deleted"]),
+        )
+    )
+
+
 #: Where a nominated test is substituted into the target's configured
 #: selection command. A literal the harness looks for and replaces, and the
 #: whole of what it knows about that command: the selector syntax on either
@@ -7095,6 +7423,14 @@ class RevertCheckResult:
     that owns it rather than leaving it where it was written. The two
     undoings are told apart by `permitted`, and the routed permission from
     the standing one by `routed`.
+
+    `paths` are the governed paths this turn of the stage changed, among those
+    its record names, and `baseline` is the directory holding the turn's
+    reference — what those paths held as the turn began, taken afresh for each
+    turn — so "restored" means put back to how this turn found the file. Where
+    the reference cannot be read the check reaches no verdict and `paths`
+    names every governed path the record names, since which of them the turn
+    changed is what could not be said.
     """
 
     result: CleanCloneResult
@@ -7353,6 +7689,7 @@ def revert_check(
     *,
     stage_name: str,
     nomination: str | None = None,
+    reference_problem: str = "",
 ) -> RevertCheckResult:
     """Run the suite once with every governed path reverted, and record it.
 
@@ -7362,15 +7699,20 @@ def revert_check(
     the edits were needed, which is what makes them maintenance rather than
     authorship.
 
-    The paths are restored to the content `baseline` holds for them, and a
-    governed path the baseline does not hold is deleted in the clone rather
-    than skipped: skipping decides nothing and would report a permission the
-    check never established.
+    `baseline` is the turn's reference: the content the governed paths held
+    when this turn of the stage began, captured afresh for each turn, so the
+    paths are put back to how this turn found them — an earlier turn's
+    correction and another stage's work in the file included — rather than to
+    what the stage first found. The paths are restored to the content
+    `baseline` holds for them, and a governed path the baseline does not hold
+    is deleted in the clone rather than skipped: skipping decides nothing and
+    would report a permission the check never established.
 
-    Two things stop the check from running, and both are reported as a check
+    Three things stop the check from running, and all are reported as a check
     that reached no verdict, with the reason, rather than as a permission: a
-    stage that declares the check with no baseline captured, and a clone that
-    cannot be built at all.
+    turn reference that is missing or cannot be read, which `reference_problem`
+    names; a stage that declares the check with no baseline captured; and a
+    clone that cannot be built at all.
 
     A `nomination` is asked first, when there is one. Passing on the tree the
     stage left and failing with the governed paths reverted permits the edits
@@ -7392,7 +7734,19 @@ def revert_check(
     resolved = baseline if baseline is not None and baseline.is_dir() else None
     decided_by_nomination: Nomination | None = None
 
-    if resolved is None:
+    if reference_problem:
+        resolved = None
+        result = CleanCloneResult(
+            ran=False,
+            command=command,
+            runner=runner,
+            scope=(),
+            reason=(
+                "what this turn changed cannot be said, so there is no turn's "
+                f"edits to decide on: {reference_problem}"
+            ),
+        )
+    elif resolved is None:
         result = CleanCloneResult(
             ran=False,
             command=command,
@@ -7518,8 +7872,10 @@ def revert_refused_edits(
     """Undo a refused stage's governed edits in the target working tree.
 
     Safe by construction rather than by judgement. A refusal means the check
-    built a clone with exactly these paths restored to what the stage found and
-    watched the suite pass there, so reproducing that content in the working
+    built a clone with exactly these paths restored to what the turn found —
+    `baseline` is the turn's reference, the same directory the clone was
+    restored from — and watched the suite pass there, so reproducing that
+    content in the working
     tree reproduces the tree the proof was taken on — which is why the restore
     goes through restore_from_baseline, the same function the clone build
     calls, rather than through a second copy of the rule that could leave a
@@ -7988,36 +8344,91 @@ _WHOLE_TREE = ":(top)"
 def baseline_pathspecs(restrictions: list[StageRestriction]) -> list[str]:
     """The git pathspecs covering everything a stage's restrictions govern.
 
-    One list, so the capture makes one listing and the senses compose rather
-    than each getting a listing whose results would be unioned — a union is the
-    wrong operation for a confinement, whose whole content is a subtraction.
+    One list, which the capture lists a group at a time, and a confinement's
+    whole tree and its exclusions are always one group: a union is the wrong
+    operation for a confinement, whose whole content is a subtraction.
     A create restriction contributes its prefix; a confinement contributes the
     whole tree once and an exclusion per prefix it names, which is the same set
     its `governs` reports and is why neither is written twice.
+
+    Every create restriction's prefix comes first and the confinement's whole
+    tree and its exclusions after them, so the list reads as a sequence of
+    groups — each positive pathspec opening one, each exclusion joining the
+    group it follows — and `capture_stage_baseline` lists each group on its own.
+    Git applies an exclusion to every positive pathspec of one listing, so a
+    stage declaring both a create restriction and a confinement, listed once,
+    would have the confinement's exclusion subtract a create restriction's
+    prefix lying inside the confinement's; listed group by group, every path
+    either restriction governs is captured.
     """
-    pathspecs: list[str] = []
+    creates: list[str] = []
+    confined: list[str] = []
     for restriction in restrictions:
         if restriction.sense == CREATE_RESTRICTION:
-            asked = [restriction.prefix]
+            asked, into = [restriction.prefix], creates
         else:
             asked = [_WHOLE_TREE, f":(exclude,top){restriction.prefix}"]
+            into = confined
         for pathspec in asked:
-            if pathspec not in pathspecs:
-                pathspecs.append(pathspec)
-    return pathspecs
+            if pathspec not in into:
+                into.append(pathspec)
+    return creates + [spec for spec in confined if spec not in creates]
+
+
+def _pathspec_groups(pathspecs: list[str]) -> list[list[str]]:
+    """The listings a capture makes, one per group of pathspecs.
+
+    Each positive pathspec opens a group and each exclusion joins the group it
+    follows, so an exclusion subtracts only from the paths its own group asks
+    for.
+    """
+    groups: list[list[str]] = []
+    for pathspec in pathspecs:
+        if pathspec.startswith(":(exclude") and groups:
+            groups[-1].append(pathspec)
+        else:
+            groups.append([pathspec])
+    return groups
+
+
+#: Appended to the baseline directory a suite census names where the same
+#: stage's revert check names that directory too, so the census keeps a
+#: capture of its own: the revert check's reference is emptied and taken
+#: afresh at each turn, and the census compares against what the stage first
+#: found.
+CENSUS_OWN_BASELINE_SUFFIX = "-census"
+
+
+def census_baseline_name(stage: dict) -> str | None:
+    """The run-directory directory a stage's suite census keeps its baseline in.
+
+    The directory its declaration names, unless the stage's revert check names
+    the same one, when the census is given a directory of its own beside it.
+    The two answer different questions: the revert check is decided against
+    what the stage's current turn found, and the census against what the stage
+    first found, with its first-seen and re-capture rules, so one directory
+    cannot hold both. None where the stage declares no census.
+    """
+    census = stage.get("suite_census")
+    if not census:
+        return None
+    named = census["baseline"]
+    if named == (stage.get("revert_check") or {}).get("baseline"):
+        return f"{named}{CENSUS_OWN_BASELINE_SUFFIX}"
+    return named
 
 
 def stage_baseline_requests(stage: dict) -> dict[str, list[str]]:
     """The baseline captures a stage's declarations between them ask for.
 
-    Two declarations decide against what the stage first found — the revert
-    check, over whatever that stage's restrictions govern, and the suite
-    census, over the paths it declares. Both name the run-directory directory
-    their baseline is kept in. They are collected into one capture per named
-    directory, with the union of the pathspecs asked for it, because capturing
-    twice would make the second call a re-capture of the first's directory and
-    narrow what it may admit for a reason that has nothing to do with the stage
-    running again.
+    Two declarations decide against a baseline — the revert check, over
+    whatever that stage's restrictions govern, against what the stage's
+    current turn found, and the suite census, over the paths it declares,
+    against what the stage first found. Both name the run-directory directory
+    their baseline is kept in, and each is one capture under the name it is
+    kept under; where both name one directory, the census is kept under the
+    name `census_baseline_name` gives it, because the revert check's
+    reference is emptied at every turn and the census's must not be.
 
     What the revert check asks for is the restriction's own answer rather than
     its prefixes: a create restriction is governed at or beneath each prefix
@@ -8032,15 +8443,13 @@ def stage_baseline_requests(stage: dict) -> dict[str, list[str]]:
     loaded workflow, and a stage carrying neither declaration asks for nothing.
     """
     requests: dict[str, list[str]] = {}
-    asked = (
-        (stage.get("revert_check"), baseline_pathspecs(restrictions_on(stage))),
-        (stage.get("suite_census"), (stage.get("suite_census") or {}).get("paths", [])),
-    )
-    for declaration, prefixes in asked:
-        if not declaration:
-            continue
-        collected = requests.setdefault(declaration["baseline"], [])
-        for prefix in prefixes:
+    revert = stage.get("revert_check")
+    if revert:
+        requests[revert["baseline"]] = baseline_pathspecs(restrictions_on(stage))
+    census = census_baseline_name(stage)
+    if census:
+        collected = requests.setdefault(census, [])
+        for prefix in stage["suite_census"].get("paths", []):
             if prefix not in collected:
                 collected.append(prefix)
     return requests
@@ -8692,9 +9101,11 @@ def self_route_statement(
             f"name. The record is {named_artifacts}, and the paths missing from it are: "
             f"{listed}. This is not a judgement about the work — no verifier "
             f"saw it, and it is not an assertion by any agent: the coordinator "
-            f"took a signature of the tree before your turn began and compared "
-            f"it after, subtracting the repository-wide blocked paths and "
-            f"whatever git excludes as ignored. Your record is the only "
+            f"took a signature of the tree before your stage's first turn of "
+            f"this attempt and compared it after this turn, subtracting the "
+            f"repository-wide blocked paths and whatever git excludes as "
+            f"ignored, so your record must name what an earlier turn of the "
+            f"attempt changed as well as this one. Your record is the only "
             f"account of what you touched, and every check that decides "
             f"whether an edit was permitted reads it, so a path missing from "
             f"it is a path nothing can adjudicate. Amend your own record so it "
@@ -9214,6 +9625,12 @@ def correction_pass_statement(stage_name: str) -> str:
     it, and the answer is the clean-clone check the coordinator runs after the
     pass, which runs the whole suite in a fresh clone and needs nothing of the
     stage.
+
+    It also tells the stage what its changed-files record must still name.
+    A pass makes no new attempt, and the record is held to every repository
+    file the stage changed in the attempt, so it keeps naming what an earlier
+    turn changed beside what this one changes; a stage that rewrote its record
+    to this turn's edits alone would be sent back to name the rest.
     """
     return (
         f"The verification passed. It also recorded findings it judges correct, "
@@ -9231,7 +9648,11 @@ def correction_pass_statement(stage_name: str) -> str:
         f"establish that: the clean-clone check the coordinator runs after "
         f"this pass confirms the correction changed no behaviour. The approved "
         f"story artifact is never edited by a correction pass — if a finding "
-        f"names it, correct nothing and say so in your own output. Then let "
+        f"names it, correct nothing and say so in your own output. If your "
+        f"stage keeps a changed-files record, it keeps naming every repository "
+        f"file you changed earlier in this attempt beside what this pass "
+        f"changes: a pass makes no new attempt, and the record is held to "
+        f"everything the stage changed in the attempt. Then let "
         f"the workflow run through to verification again as it normally would."
     )
 
@@ -9596,6 +10017,10 @@ def repair_pass_statement(
     an edit to an older line puts the fix back to the checkpoint and sends the
     finding to the backlog. A pass carrying no such decision is told exactly
     what it was told before.
+
+    Every statement also says what the stage's changed-files record must
+    still name: a pass makes no new attempt, so the record keeps naming what
+    the stage changed earlier in the attempt beside this turn's edits.
     """
     deciding = (
         " A finding carrying a decision rests on a choice the approved plan "
@@ -9652,6 +10077,10 @@ def repair_pass_statement(
         f"the story's declared scope; the coordinator has granted it for this "
         f"pass, and the reason recorded on the finding is why — the rule the "
         f"story changed and the line in that file that states it.{deciding} "
+        f"If your stage keeps a changed-files record, it keeps naming every "
+        f"repository file you changed earlier in this attempt beside what this "
+        f"pass changes: a pass makes no new attempt, and the record is held to "
+        f"everything the stage changed in the attempt. "
         f"A repair pass is not a licence to revisit the work.{closing}"
     )
 
@@ -12678,24 +13107,50 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     """Where to start, composed from facts already in hand.
 
     Every conditional here is over something recorded — which artifacts are on
-    disk, whether the escalation made a commit, and whether the stop recorded
-    a check after a stage that could not run — never over the escalation
-    reason's text. The coordinator renders what it knows; it does not classify
-    why the run stopped. A stop carrying that record gets the could-not-run
-    form: the stage's work is kept, resuming runs the check again without the
-    stage's agent and is not refused for nothing having changed, the retry
-    count and spending allowance stay where they are, and committing, changing
-    the story or naming a stage re-enters the stage instead. It ends with the
-    split every summary ends with, naming its own kind of stop between that
-    split's two sentences as one more that resumes with nothing changed; and
-    where this stop committed nothing, it says first that the resume compares
-    the branch against the last escalation commit the run made, and that a run
-    none of whose stops has committed re-enters the stage.
+    disk, whether the escalation made a commit, whether the stop could not
+    commit what the run left, and whether the stop recorded a check after a
+    stage that could not run — never over the escalation reason's text. The
+    coordinator renders what it knows; it does not classify why the run
+    stopped.
 
-    Every other summary ends with the same split, and a stop recorded as
-    `stopped_on_failed_write` names its own kind of stop inside it too, since
-    the guard's call site exempts it on that record; an ordinary escalation's
-    summary names no further stop.
+    The work is said to be committed, with the undo command, only where an
+    escalation commit is recorded and the stop could commit what the run
+    left. A stop recording `stop_could_not_commit` claims no commit and names
+    no undo — its escalation commit may be an earlier stop's, or the record
+    commit beneath a work commit git refused, which the undo would count two
+    commits back from — and says instead that the work the run left is
+    uncommitted and that the resume is refused until it is committed wherever
+    any of it lies outside the harness's record directories, the condition
+    the clean-tree check applies.
+
+    A stop carrying the record of a check that could not run gets the
+    could-not-run form. Where that stop could commit what the run left: the
+    stage's work is kept, resuming runs the check again without the stage's
+    agent and is not refused for nothing having changed, and committing,
+    changing the story or naming a stage re-enters the stage instead; it ends
+    with the split every summary ends with, naming its own kind of stop
+    between that split's two sentences as one more that resumes with nothing
+    changed; and where this stop committed nothing, it says first that the
+    resume compares the branch against the last escalation commit the run
+    made, and that a run none of whose stops has committed re-enters the
+    stage. Where that stop could not commit, it says so in place of the
+    nothing-to-commit sentence, says the resume re-enters the stage rather
+    than running the check again, and ends with the split naming its own kind
+    of stop through `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED`. In every
+    could-not-run form, that the retry count, the spending allowance and the
+    entry's spend stay where they are is said only of a resume that runs the
+    check again; a resume that re-enters the stage restores both.
+
+    Every other summary ends with the same split. A stop recorded as
+    `stopped_on_failed_write` names its own kind of stop inside it through
+    `FAILED_WRITE_STOP_RESUMES_UNCHANGED`, since the guard's call site exempts
+    it on that record. Otherwise a stop recording `stop_could_not_commit`
+    names its own kind inside it through
+    `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED`, since its branch comparison
+    answers a reason and the guard never refuses it; the failed-write sentence
+    already speaks of a stop that could not commit, so a stop carrying both
+    records keeps that one. Any other escalation's summary names no further
+    stop.
     """
     # The summary itself is left off the list it renders. It exists on a
     # re-escalation and not on a first one, and a report naming itself as
@@ -12710,7 +13165,9 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     if artifacts:
         listing = "\n".join(f"- {name}" for name in artifacts)
         blocks.append(f"Artifacts this run left in {run_dir}:\n\n{listing}")
-    if state.escalation_commit:
+    if state.stop_could_not_commit:
+        blocks.append(stop_could_not_commit_block(state))
+    elif state.escalation_commit:
         blocks.append(
             f"The escalated work is committed on branch {state.branch} at "
             f"{state.escalation_commit}, so it survives a checkout of another "
@@ -12724,18 +13181,25 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     # entry index rather than from retry_count, which this story made
     # entry-scoped.
     # A stop because a check after a stage could not run is the one whose
-    # resume does not restore the allowance, so it says so in its own form,
-    # chosen from the record and never from the reason's text; every other
-    # escalation's section is exactly what it was.
+    # resume may leave the allowance where it is, so it says so in its own
+    # form, chosen from the record and never from the reason's text; every
+    # other escalation's paragraph here is exactly what it was.
     unrun = state.unrun_check
+    # Only a resume that runs the check again continues this entry; a resume
+    # that re-enters the stage — which is what this stop's resume does where
+    # it could not commit, and what committing, changing the story or naming
+    # a stage chooses — opens another and restores both. So what stays where
+    # it is is said of that resume alone.
     if unrun:
         blocks.append(
             f"This run has taken {accumulated_attempts(run_dir, state)} "
             f"attempt(s) in all, across {state.resume_count + 1} entry(s) of "
-            f"it. Resuming this stop does not restore the run's attempt "
-            f"allowance: the retry count and the spending allowance stay where "
-            f"they are, because the resume continues this entry rather than "
-            f"opening another."
+            f"it. A resume that runs the check again does not restore the "
+            f"run's attempt allowance: the retry count and the spending "
+            f"allowance stay where they are, because that resume continues "
+            f"this entry rather than opening another. A resume that re-enters "
+            f"the stage opens another entry, and the retry count and the "
+            f"spending allowance go back to zero."
         )
     else:
         blocks.append(
@@ -12762,7 +13226,8 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
         f"entry's stage invocations spent, which is the figure a run ceiling "
         f"is compared against and which "
         + (
-            "resuming this stop leaves where it is. "
+            "a resume that runs the check again leaves where it is, while a "
+            "resume that re-enters the stage returns it to zero. "
             if unrun
             else "resuming returns to zero. "
         )
@@ -12779,12 +13244,39 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     if unrun:
         words = unrun_check_words(unrun.get(UNRUN_CHECK, ""))
         stage_name = unrun.get(UNRUN_STAGE, state.current_stage)
+        # A stop that could not commit what it left cannot be resumed by
+        # running the check again: the resume is refused until the work is
+        # committed wherever any of it lies outside the harness's record
+        # directories, and the branch comparison answers a reason for the
+        # record whatever the tree holds, so the resume re-enters the stage.
+        # Said in place of the nothing-to-commit sentence, and closed by the
+        # split naming this stop as one that could not commit rather than as
+        # one whose resume runs the check again: the guard never refuses it
+        # for nothing having changed, so the split must not leave it under the
+        # sentence saying every other escalation is refused.
+        if state.stop_could_not_commit:
+            blocks.append(
+                f"The {stage_name} stage finished its work and nothing about "
+                f"that work was judged: the run stopped because {words} could "
+                f"not run. That work is kept, uncommitted. "
+                f"{UNRUN_STOP_COULD_NOT_COMMIT} Fix what the Reason "
+                f"section names first, and commit on branch {state.branch} "
+                f"what the resumed run should start from. Then "
+                f"`{resume_command(state.story_id)}` re-enters the "
+                f"{stage_name} stage, which takes its turn again and restores "
+                f"the allowance, rather than running {words} again; "
+                f"`--stage <stage>` enters somewhere else. "
+                + _which_stops_resume_unchanged(
+                    COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED
+                )
+            )
+            return "\n\n".join(blocks)
         # The escalation commit on the state is this stop's own answer while
         # the summary is composed: _escalate assigns it before composing and
         # saves it only when non-empty, so an empty one here means this stop
         # committed nothing and the saved state still holds whatever earlier
         # stop of the run did commit — which is what the resume compares
-        # against.
+        # against. A stop that could not commit never reaches here.
         committed_nothing = (
             "" if state.escalation_commit else UNRUN_STOP_COMMITTED_NOTHING + " "
         )
@@ -12806,7 +13298,17 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     # A stop on a failed write is exempt from the guard at the same call site,
     # read off its own record, so its summary names it inside the split too
     # rather than leaving it under the sentence saying every other escalation
-    # is refused. Chosen from the record and never from the reason's text.
+    # is refused. So is a stop that could not commit what the run left: its
+    # branch comparison answers a reason, so the guard never refuses it for
+    # nothing having changed. The failed-write sentence already speaks of a
+    # stop that could not commit, so a stop carrying both records keeps it.
+    # Each is chosen from the record and never from the reason's text.
+    if state.stopped_on_failed_write:
+        also = FAILED_WRITE_STOP_RESUMES_UNCHANGED
+    elif state.stop_could_not_commit:
+        also = COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED
+    else:
+        also = ""
     if state.recorded_resume_stage:
         where = (
             f"resumes this run at {state.recorded_resume_stage}, the stage the "
@@ -12822,10 +13324,7 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     blocks.append(
         f"`{resume_command(state.story_id)}` {where}; `--stage <stage>` "
         f"overrides that and enters somewhere else. "
-        + _which_stops_resume_unchanged(
-            FAILED_WRITE_STOP_RESUMES_UNCHANGED
-            if state.stopped_on_failed_write else ""
-        )
+        + _which_stops_resume_unchanged(also)
     )
     return "\n\n".join(blocks)
 
@@ -12855,6 +13354,57 @@ FAILED_WRITE_STOP_RESUMES_UNCHANGED = (
     "clean-tree check asks."
 )
 
+#: The sentence the summary of a stop recording `stop_could_not_commit` puts
+#: between the two sentences `_which_stops_resume_unchanged` returns, so that a
+#: stop whose commit of what the run left git refused is named among the stops
+#: that resume with nothing changed and is not covered by the sentence saying
+#: every other escalation is refused. Its branch comparison answers a reason
+#: while the record is set, so the nothing-has-changed guard never refuses it.
+#: A stop also recorded as `stopped_on_failed_write` passes that stop's
+#: sentence instead, which already speaks of a stop that could not commit.
+COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED = (
+    "So does a run whose stop, as this one's did, could not commit the work "
+    "the run left, since nothing can then establish that the branch is the "
+    "one the stop left; whatever of that work lies outside the harness's "
+    "record directories is committed or discarded first, as the clean-tree "
+    "check asks."
+)
+
+#: What the could-not-run form says in place of `UNRUN_STOP_COMMITTED_NOTHING`
+#: where the stop recorded that it could not commit what the run left: the work
+#: is uncommitted, and the resume is refused until it is committed wherever any
+#: of it lies outside the harness's record directories.
+UNRUN_STOP_COULD_NOT_COMMIT = (
+    "This stop could not commit the work the run left, so its resume cannot "
+    "run that check again on the work as the stop left it."
+)
+
+
+def stop_could_not_commit_block(state: RunState) -> str:
+    """What the Recommended Investigation section says of a stop recording
+    that it could not commit what the run left, in place of the claim that
+    the work is committed: that the work is uncommitted, and that running the
+    story again is refused until it is committed wherever any of it lies
+    outside the harness's record directories — the condition the clean-tree
+    check applies — while where all of it lies inside them the run resumes.
+    It names no undo, because the undo counts two commits back from a tip
+    that holds no commit of the work, and no commit, because the escalation
+    commit may be an earlier stop's or the record commit beneath a refused
+    commit of the work.
+    """
+    return (
+        f"This stop could not commit the work the run left: git refused a "
+        f"commit the stop tried to make of it, as events.log records, so the "
+        f"work is uncommitted on branch {state.branch} and does not survive a "
+        f"checkout of another branch. Where any of it lies outside the "
+        f"harness's own "
+        f"record directories, running the story again is refused until it is "
+        f"committed: commit on that branch what the resumed run should start "
+        f"from — the refusal names each uncommitted path outside those "
+        f"directories — then run the story again. Where all of it lies inside "
+        f"them, the run resumes."
+    )
+
 #: What the could-not-run form adds where this stop committed nothing: the
 #: resume compares the branch against the last escalation commit an earlier
 #: stop of the run made, and a run none of whose stops has committed has none,
@@ -12877,18 +13427,23 @@ def _which_stops_resume_unchanged(also: str = "") -> str:
     retry allowance, a spent self-route budget and a cost ceiling are exempt
     because the resume restores what stopped them; a stop recorded as a check
     that could not run and a stop recorded as `stopped_on_failed_write` are
-    exempt, each read off its own record; and every other stop is refused
+    exempt, each read off its own record; a stop recording
+    `stop_could_not_commit` is never refused, because its branch comparison
+    answers a reason while the record is set; and every other stop is refused
     while nothing has changed.
 
     Called with no argument it returns exactly its two sentences — the stops
     that resume because the resume restores what stopped them, and every other
     escalation refused — which is what an ordinary summary ends with. Given
-    `also`, it
-    puts that sentence between the two, so a summary naming one more kind of
-    stop that resumes with nothing changed names it before the sentence saying
-    every other escalation is refused: the could-not-run form passes
-    `UNRUN_STOP_RESUMES_UNCHANGED`, and the summary of a stop on a failed write
-    passes `FAILED_WRITE_STOP_RESUMES_UNCHANGED`.
+    `also`, it puts that sentence between the two, so a summary naming one
+    more kind of stop that resumes with nothing changed names it before the
+    sentence saying every other escalation is refused. The could-not-run form
+    passes `UNRUN_STOP_RESUMES_UNCHANGED`, or
+    `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED` where its stop could not commit
+    what the run left; the ordinary form passes
+    `FAILED_WRITE_STOP_RESUMES_UNCHANGED` for a stop on a failed write, and
+    otherwise `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED` for a stop recording
+    `stop_could_not_commit`.
     """
     resumes = (
         "A run stopped because its retries were spent, its self-route budget "
@@ -13058,7 +13613,22 @@ def branch_moved_since_escalation(
     working-tree comparison, because a re-run interrupted by a crash has
     already written to them and must still be taken for the tree the stop
     left.
+
+    A state recording that the latest stop could not commit what it left is
+    answered with a reason ahead of every other comparison. After a refused
+    commit of the work the tip's parent is the escalation commit, and the
+    developer's commit of the leftover work sits exactly where the stop's own
+    would have, so the shape of the branch cannot tell the two apart; after a
+    refused commit of the record, the escalation commit is an earlier stop's.
+    Either way the branch is never taken for the one the stop left.
     """
+    if state.stop_could_not_commit:
+        return (
+            "the latest stop could not commit what the run left, so the "
+            "branch cannot be taken for the one the stop left: a commit on it "
+            "since may be the developer's commit of that work rather than the "
+            "stop's own"
+        )
     if not state.escalation_commit:
         return (
             "the stop committed nothing, so there is no commit to compare the "
@@ -13433,7 +14003,9 @@ def unchanged_since_escalation(
     decision to re-run a check also makes: the tip must be the very commit the
     escalation made on top of the escalation commit, so a holding commit
     amended, or reset and committed again, counts as a change, and nothing
-    outside the paths the coordinator itself writes may differ from it.
+    outside the paths the coordinator itself writes may differ from it. A
+    state recording that the latest stop could not commit what it left counts
+    as a change there, whatever the branch looks like.
 
     The third comparison has two forms, decided by whether the tree the run
     works in and the harness root are one working tree. The harness is read
@@ -13515,6 +14087,12 @@ def unchanged_since_escalation(
     # checkout — it refuses, so it stays above every act — so an off-branch
     # resume asked about HEAD could never establish sameness and could never
     # refuse.
+    #
+    # A state recording that the latest stop could not commit what it left is
+    # answered with a reason there too, ahead of every other comparison, so a
+    # developer's commit of that leftover work — which sits exactly where the
+    # stop's own commit of the work would have — is never taken for the stop's
+    # own, and such a resume is not refused for nothing having changed.
     if branch_moved_since_escalation(state, target_root, config):
         return []
     evidence.append(
@@ -13867,7 +14445,12 @@ def _refuse_dirty_tree(target_root: Path, paths: list[str]) -> int:
     """Refuse a run whose target tree already holds work no stage produced.
 
     The friction here is the point of contact a developer meets most often, so
-    the message names every dirty path and says what clears it.
+    the message names every dirty path and says what clears it. It is the
+    refusal for a fresh run and for a resume of a stop whose commits went
+    through, where what is uncommitted is the developer's own; a stop that
+    recorded it could not commit what it left is refused by
+    `_refuse_uncommitted_stop_tree` instead, which names the run's own work as
+    such.
     """
     return refuse(
         f"{target_root} has uncommitted changes, so a run starting here could "
@@ -13875,6 +14458,36 @@ def _refuse_dirty_tree(target_root: Path, paths: list[str]) -> int:
         paths,
         "Commit or stash them, then run the story again.",
     )
+
+
+def uncommitted_outside_the_records(run_root: Path, config: dict) -> list[str]:
+    """The uncommitted paths in `run_root` outside the harness's record
+    directories.
+
+    The one decision of which uncommitted paths a resume over the run's own
+    leftover work is refused for: the refusal for a run whose process died and
+    the refusal for a stop that could not commit what it left both read it,
+    so the two cannot come to disagree about what they leave out. The record
+    directories are `suite_pass.record_directories` — the history, run and log
+    directories the configuration names — because no stage may write the
+    history and the run and log directories are the run's own record of
+    itself. A hand edit inside them is not named, and rides into the run's
+    next commit.
+    """
+    records = suite_pass.record_directories(run_root, config)
+    return [
+        path for path in dirty_paths(run_root)
+        if not any(_inside(f"{record}/", path) for record in records)
+    ]
+
+
+#: What clears a refusal to resume over work the run itself left uncommitted:
+#: shared by the refusal for a run whose process died and the refusal for a
+#: stop that could not commit, so the two say one thing in one set of words.
+COMMIT_WHAT_THE_RESUME_STARTS_FROM = (
+    "Commit what the resumed run should start from and discard the rest, "
+    "then run the story again."
+)
 
 
 def _refuse_dead_run_tree(target_root: Path, paths: list[str]) -> int:
@@ -13891,8 +14504,31 @@ def _refuse_dead_run_tree(target_root: Path, paths: list[str]) -> int:
         f"process died without recording a stop, and left these changes "
         f"uncommitted — its unfinished work, and anything changed since:",
         paths,
-        "Commit what the resumed run should start from and discard the rest, "
-        "then run the story again.",
+        COMMIT_WHAT_THE_RESUME_STARTS_FROM,
+    )
+
+
+def _refuse_uncommitted_stop_tree(
+    target_root: Path, status: str, paths: list[str]
+) -> int:
+    """Refuse to resume a stop that could not commit what the run left.
+
+    The stop — an escalation or a pause — recorded on the state that git
+    refused a commit it made of the run's work, so the changes named are that
+    work and anything changed in the tree since, not changes the developer
+    made by hand. Resuming over them would carry the run's own work and its
+    record into the next commit unexamined, and setting them aside would set
+    aside the run's work and history before the resume re-enters, so no stash
+    is offered: committing what the resumed run should start from is what
+    clears it, in the words the refusal for a run whose process died uses.
+    """
+    return refuse(
+        f"The run recorded in {target_root} as {status} stopped without being "
+        f"able to commit the work it left: git refused that commit, and these "
+        f"changes are uncommitted — the work the stop could not commit, and "
+        f"anything changed since:",
+        paths,
+        COMMIT_WHAT_THE_RESUME_STARTS_FROM,
     )
 
 
@@ -14048,6 +14684,16 @@ def _commits_the_tree_it_ends_on(escalate):
     the checkout this story exists to make safe is refused. Wrapping is how the
     ordering is expressed without moving the escalation's own writing around,
     whose last act is the summary a separate request owns.
+
+    The commit of the work is attempted only where this stop's commit of its
+    record was made — a refused record commit leaves escalation_commit naming
+    an earlier stop's commit, and `stop_could_not_commit` says so. Where git
+    refuses the commit of the work, the summary written above already says
+    the work is committed, so the record is set, the state saved and
+    escalation-summary.md rewritten, composed afresh from that record, each
+    as a part of the same recording: the summary then claims no commit and
+    names no undo, and the next run's clean-tree check names the work as the
+    stop's.
     """
 
     @functools.wraps(escalate)
@@ -14070,11 +14716,22 @@ def _commits_the_tree_it_ends_on(escalate):
             recording=recording,
             **event_fields,
         )
-        if state.escalation_commit:
-            recording.attempt(
+        if state.escalation_commit and not state.stop_could_not_commit:
+            made = recording.attempt(
                 "the escalation's commit of the work",
                 lambda: commit_escalated_tree(target_root, state, reason),
+                default=NOT_MADE,
             )
+            if made is NOT_MADE:
+                state.stop_could_not_commit = True
+                recording.attempt("state.json", lambda: save_state(run_dir, state))
+                recording.attempt(
+                    "escalation-summary.md",
+                    lambda: _write_text(
+                        run_dir / "escalation-summary.md",
+                        escalation_summary(run_dir, state, reason),
+                    ),
+                )
         recording.report(run_dir)
         return code
 
@@ -14122,6 +14779,12 @@ def _escalate(
     re-run whose recorded check has not yet answered, a stop of another kind
     is not that check failing to run again, and the record it would otherwise
     carry would send the next resume past the check that actually stopped it.
+
+    Every escalation writes `stop_could_not_commit` afresh: cleared in the
+    first save, and set, with a save, where the commit of the run's record is
+    attempted and not made — decided from that attempt failing, never from
+    git's words — in which case escalation_commit keeps whatever an earlier
+    stop of the run recorded. The summary composed after reads it.
     """
     part = (recording or StopRecording("escalation")).attempt
     state.harness_revision = part(
@@ -14132,6 +14795,7 @@ def _escalate(
     if not keeps_unrun_check:
         state.unrun_check = {}
     state.status = "escalated"
+    state.stop_could_not_commit = False
     part("state.json", lambda: save_state(run_dir, state))
     # What the startup read counted past the retention bound, said before the
     # escalation's own entry so the history still ends with that entry, and
@@ -14148,12 +14812,19 @@ def _escalate(
             **event_fields,
         ),
     )
-    state.escalation_commit = part(
+    made = part(
         "the escalation's commit of its record",
         lambda: commit_escalated_work(target_root, state, reason, run_dir=run_dir),
-        default="",
+        default=NOT_MADE,
     )
-    if state.escalation_commit:
+    if made is NOT_MADE:
+        # Git refused the commit, which is not a clean tree: the work stays
+        # uncommitted, escalation_commit keeps the last one an earlier stop
+        # made, and the record says so for every reader of this stop.
+        state.stop_could_not_commit = True
+    else:
+        state.escalation_commit = made
+    if state.escalation_commit or state.stop_could_not_commit:
         part("state.json", lambda: save_state(run_dir, state))
     part(
         "escalation-summary.md",
@@ -14312,6 +14983,14 @@ def _commit_pause_records(
     commit the pair was made on. Its message therefore names that commit by
     revision, found by `_pause_pair_base` as the commit is made, and says the
     pause commit's own undo no longer applies; the pause commit is unchanged.
+
+    Where the commit is not made — git refused it, or anything else raised —
+    `stop_could_not_commit` is set and saved, so the next run's clean-tree
+    check names what is left uncommitted as the pause's work. It is never
+    cleared here: this commit stages the run directory alone, so its being
+    made says nothing about the work outside it, which the pause's own two
+    commits decided. A save that fails is said on the terminal, as every
+    failure here is.
     """
     subject = PAUSE_RECORD_SUBJECT.format(story_id=state.story_id)
     try:
@@ -14344,10 +15023,28 @@ def _commit_pause_records(
                 f"commit could not be committed on {state.branch}",
                 file=sys.stderr,
             )
+            _record_a_pause_record_not_committed(run_dir, state)
     except Exception as problem:  # noqa: BLE001 - recording may not stop a pause
         print(
             f"what the pause of {state.story_id} wrote after its pause commit "
             f"could not be committed on {state.branch}: {problem}",
+            file=sys.stderr,
+        )
+        _record_a_pause_record_not_committed(run_dir, state)
+
+
+def _record_a_pause_record_not_committed(run_dir: Path, state: RunState) -> None:
+    """Set `stop_could_not_commit` where the commit of what a pause wrote
+    after its pause commit was not made, and save it; a save that fails is
+    said on the terminal, as `_commit_pause_records` says its own failures.
+    """
+    state.stop_could_not_commit = True
+    try:
+        save_state(run_dir, state)
+    except Exception as problem:  # noqa: BLE001 - recording may not stop a pause
+        print(
+            f"that the pause of {state.story_id} could not commit what it "
+            f"left could not be saved in state.json: {problem}",
             file=sys.stderr,
         )
 
@@ -14644,9 +15341,13 @@ def _pause(
     needs: work left uncommitted for days is what they exist to protect, and
     the clean-tree pre-flight would otherwise refuse the very resume this
     pause exists to allow. What is not shared is the subject; see
-    `pause_commit_subject`. The commit's sha is not recorded, because
-    `state.json` gains no field for a pause: the status is the whole of it,
-    and which kind of pause it was is not stored there either.
+    `pause_commit_subject`. The commit's sha is not recorded, and which kind
+    of pause it was is not stored in `state.json` either: the status says the
+    run paused. What a pause does write beside the status is whether it could
+    commit what the run left — `stop_could_not_commit`, cleared in the first
+    save, and set with a save where either commit is attempted and not made,
+    decided from which attempt failed and never from git's words — so the next
+    run's clean-tree check names the uncommitted work as the pause's.
 
     Every part of that recording is attempted and none raises: a part that
     fails is reported with its cause on stderr and in events.log where that is
@@ -14655,6 +15356,7 @@ def _pause(
     recording = StopRecording("pause")
     part = recording.attempt
     state.status = "paused"
+    state.stop_could_not_commit = False
     part("state.json", lambda: save_state(run_dir, state))
     if login is not None:
         part(
@@ -14674,13 +15376,18 @@ def _pause(
         lambda: commit_escalated_work(
             target_root, state, reason, run_dir=run_dir, message=message
         ),
-        default="",
+        default=NOT_MADE,
     )
-    if committed:
-        part(
+    refused = committed is NOT_MADE
+    if committed and not refused:
+        refused = part(
             "the pause's commit of the work",
             lambda: commit_escalated_tree(target_root, state, reason, message=message),
-        )
+            default=NOT_MADE,
+        ) is NOT_MADE
+    if refused:
+        state.stop_could_not_commit = True
+        part("state.json", lambda: save_state(run_dir, state))
     recording.report(run_dir)
 
 
@@ -14813,9 +15520,15 @@ def resume_record(
     why, any suite failure still outstanding — `outstanding`, the record the
     run loop hands in already repointed by the move — which earlier pass
     carries on,
-    and what can be established as changed since the stop. What the record
-    means is written here, once; each stage prompt carries only its heading
-    and placeholder.
+    and what can be established as changed since the stop: the commits made
+    since the escalation commit the list counts from, named as the last one
+    the run made, or that the run has made none; and, after a stop that could
+    not commit what it left, that whatever of that work lay outside the
+    harness's record directories was committed or discarded by the developer
+    before this resume — the clean-tree check refuses only over changes
+    outside them — so a commit listed may hold the run's own earlier work
+    rather than a fix. What the record means is written here, once; each
+    stage prompt carries only its heading and placeholder.
     """
     lines = [
         f"This is a resume of {state.story_id}: entry {state.resume_count} of "
@@ -14876,16 +15589,42 @@ def resume_record(
     else:
         lines.append("The story artifact is the one the run first read.")
     if stopped_status == "escalated":
-        commits = _commits_since_escalation(target_root, state)
-        if commits:
+        # Named by the commit the list counts from, as the last escalation
+        # commit the run made — which, after a stop whose commit of its record
+        # git refused, is an earlier stop's — and said outright where the run
+        # has made none rather than read as no commit since.
+        if not state.escalation_commit:
             lines.append(
-                "Commits made on the branch since the escalation commit: "
-                + "; ".join(commits) + "."
+                "This run has made no escalation commit, so there is no commit "
+                "to list the branch's commits from."
             )
         else:
+            since = state.escalation_commit[:12]
+            commits = _commits_since_escalation(target_root, state)
+            if commits:
+                lines.append(
+                    f"Commits made on the branch since {since}, the last "
+                    f"escalation commit this run made: "
+                    + "; ".join(commits) + "."
+                )
+            else:
+                lines.append(
+                    f"No commit was made on the branch since {since}, the last "
+                    f"escalation commit this run made, or none could be read."
+                )
+        # Read here, once, at the re-entry that follows the stop that wrote
+        # it: the stop could not commit what the run left, and the clean-tree
+        # check refuses the resume over whatever of it lies outside the
+        # harness's record directories until the developer has committed or
+        # discarded that part — not over what lies inside them — so a commit
+        # listed may be that work.
+        if state.stop_could_not_commit:
             lines.append(
-                "No commit was made on the branch since the escalation commit, "
-                "or none could be read."
+                "The stop before this resume could not commit the work the run "
+                "left, so whatever of that work lay outside the harness's own "
+                "record directories was committed or discarded by the developer "
+                "before this resume: a commit made on the branch since the stop "
+                "may hold the run's own earlier work rather than a fix."
             )
     return "\n\n".join(lines) + "\n"
 
@@ -15100,7 +15839,10 @@ def announce_item_status(
     was — so a caller reports what happened without asking a second question
     about whether anything did. Two things make it `None`, and both are
     ordinary rather than failures: a story artifact carrying no brief key,
-    which is every story planned from typed request text, and a target
+    which is a story planned from typed request text whose own brief has not
+    reached the tracker — on a target configuring no sync command, where its
+    plan carries no own_brief block, or until l5-run records the key once the
+    run completes — and a target
     configuring no item-update command, which is every target that tracks its
     work somewhere the harness has not been told about. Neither is announced,
     because a run that invoked nothing has nothing to say.
@@ -16699,6 +17441,11 @@ class StopRecording:
     traceback is printed on stderr as it is met, because that is the account
     needed to fix it; `defect` then says so, which is what keeps a completion
     ended by it from being recorded as a stop on a failed write.
+
+    A caller that must tell a part that failed from one that succeeded with an
+    empty answer — a commit of a clean tree answers "" — passes `NOT_MADE` as
+    the default and compares against it, so which attempt failed decides and
+    the failure's words never do.
     """
 
     stop: str
@@ -16741,6 +17488,12 @@ class StopRecording:
                 f"l5: and events.log could not be written either: {error}",
                 file=sys.stderr,
             )
+
+
+#: What `StopRecording.attempt` answers, when handed it as the default, for a
+#: part that failed: distinct from every answer a part can give, so a commit
+#: that was not made is never read as a clean tree's empty answer.
+NOT_MADE = object()
 
 
 class RefusedCommit(Exception):
@@ -17295,10 +18048,20 @@ def run_story(
     # state the run is *starting from*, which is already loaded above for the
     # resume decision. No state is a fresh run; an escalated state is a resume
     # of a run whose stop committed what it left or, where git refused that
-    # commit, reported the refusal and left the work uncommitted. So anything
-    # uncommitted now is the developer's own fix, the work a refused stop
-    # commit left, or both, and having it committed deliberately before the
-    # run goes on is what this check is for. A `running` state is asked too: the run lock
+    # commit, reported the refusal, left the work uncommitted and recorded
+    # `stop_could_not_commit` on the state. A stop carrying none committed
+    # what it left, so anything uncommitted now is the developer's own, and
+    # `_refuse_dirty_tree` names every path as that. A stop carrying the
+    # record left its own work uncommitted, so the uncommitted paths outside
+    # the harness's record directories are that work and anything changed
+    # since, and `_refuse_uncommitted_stop_tree` names them as such, offers no
+    # stash — setting them aside would set aside the run's own work and
+    # history — and says committing what the resumed run should start from
+    # clears it, in the words the crashed-run refusal uses; the paths it
+    # leaves out are decided by `uncommitted_outside_the_records`, which the
+    # crashed-run branch below reads too. Either way, having the tree
+    # committed deliberately before the run goes on is what this check is
+    # for. A `running` state is asked too: the run lock
     # taken before anything was read says no process is running it, so its
     # process died, and nothing commits when a process dies — the tree holds
     # its unfinished work and anything changed since, which the developer
@@ -17311,10 +18074,11 @@ def run_story(
     # or configuration key that skips it: a bypass on a correctness guard
     # becomes the default invocation.
     # A `paused` state joins `escalated` here on the same reasoning: a pause
-    # commits what the run left or, where git refuses that commit, reports the
-    # refusal and leaves the work uncommitted, so anything uncommitted now is
-    # the developer's own, the work a refused pause commit left, or both.
-    # Leaving it out would have the
+    # commits what the run left or, where git refuses that commit — or the
+    # commit of what it wrote after its pause commit — reports the refusal,
+    # leaves the work uncommitted and records `stop_could_not_commit`, which
+    # chooses the refusal exactly as it does for an escalation. Leaving it out
+    # would have the
     # clean-tree check refuse the very resume the pause exists to allow.
     #
     # Read against the run root rather than against the invoked tree, because
@@ -17324,9 +18088,16 @@ def run_story(
     # any commit the run makes — while a resume, whose run root is the worktree
     # its earlier entry left, is still refused for a dirty one.
     if state is None or state.status in CONTINUED_RUN_STATUSES:
-        dirty = dirty_paths(run_root.path)
-        if dirty:
-            return _refuse_dirty_tree(run_root.path, dirty)
+        if state is not None and state.stop_could_not_commit:
+            left = uncommitted_outside_the_records(run_root.path, config)
+            if left:
+                return _refuse_uncommitted_stop_tree(
+                    run_root.path, state.status, left
+                )
+        else:
+            dirty = dirty_paths(run_root.path)
+            if dirty:
+                return _refuse_dirty_tree(run_root.path, dirty)
     elif state.status != "completed":
         # A run recorded as running whose process is gone — the run lock taken
         # above says no process holds it — left whatever its stages had
@@ -17341,11 +18112,7 @@ def run_story(
         # holder, nothing establishes that no process holds the run, so the
         # same tree is refused in words that say so rather than calling the
         # run dead: its process may still be going in another terminal.
-        records = suite_pass.record_directories(run_root.path, config)
-        dirty = [
-            path for path in dirty_paths(run_root.path)
-            if not any(_inside(f"{record}/", path) for record in records)
-        ]
+        dirty = uncommitted_outside_the_records(run_root.path, config)
         if dirty:
             untaken = _run_lock_untaken.get("problem", "")
             if untaken:
@@ -18473,37 +19240,65 @@ def run_story(
             else {}
         )
 
-        # What the tree held under this stage's governed prefixes before it
-        # ran, which is the baseline the revert check below decides against.
-        # Both names come off the stage's declaration, so removing that one
-        # key disables the capture and the check together. Captured over the
-        # declared prefixes rather than the grant-subtracted list: the
-        # enforced list is computed after the stage, and capturing a superset
-        # costs a few file copies while the restore set stays narrowed. What a
-        # re-entry may add to it is narrowed the other way, to the paths
-        # another stage's own record accounts for, so a re-run is never decided
-        # against the partial work a crashed invocation left behind.
-        # The suite census below decides against the same fact and resolves it
-        # the same way, so the two declarations are collected into one capture
-        # per baseline directory they name rather than each capturing for
-        # itself — a second capture of the same directory would be read as a
-        # re-capture and narrow what it may admit for a reason that has nothing
-        # to do with the stage running again.
+        # The reference this turn of the stage is judged against: before the
+        # turn's first invocation, every path's digest and, where the stage
+        # declares a revert check, what its governed paths hold, in the
+        # baseline directory that declaration names — emptied and captured
+        # afresh. Kept for the whole turn: a self-route, a resume continuing a
+        # stopped turn and a re-run of a check the turn could not finish find
+        # the turn still open and judge against what it began with, because a
+        # reference taken then would already hold the turn's edits and judge
+        # nothing. The stage's next turn — a new attempt, a correction or
+        # repair pass entering it, a later entry reaching it after its turn
+        # ended — takes a fresh one, so what an earlier turn did, and what
+        # another stage did since, is not judged again. A re-run never begins
+        # a turn, whatever the reference says: it always continues the turn
+        # the stop was made in, so a reference missing there — deleted during
+        # the turn, or never written because the stop was made under a harness
+        # that took none — is reported by the check that needs it, which
+        # reaches no verdict, and the revert check's capture is left as the
+        # stop left it. A resume that re-invokes the stage still begins a turn
+        # where no reference exists, since nothing there tells a lost
+        # reference from a first turn. Both names come off the stage's
+        # declaration, so removing that one key disables the capture and the
+        # check together. Captured over the declared prefixes rather than the
+        # grant-subtracted list: the enforced list is computed after the
+        # stage, and capturing a superset costs a few file copies while the
+        # restore set stays narrowed.
         declaration = stage.get("revert_check") or {}
         census_declaration = stage.get("suite_census") or {}
-        baselines = {
-            baseline: capture_stage_baseline(
+        baseline_requests = stage_baseline_requests(stage)
+        reference_kept_in = declaration.get("baseline")
+        if (stage.get("changed_files") or reference_kept_in) and rerun is None:
+            if turn_has_ended(run_dir, name):
+                begin_turn(
+                    run_dir, target_root, name, reference_kept_in,
+                    baseline_requests.get(reference_kept_in, []),
+                )
+        baseline_dir = (
+            stage_baseline_dir(run_dir, reference_kept_in, name)
+            if reference_kept_in
+            else None
+        )
+        # The suite census below decides against what the stage first found,
+        # first-seen-wins across every invocation, and keeps a capture of its
+        # own even where its declaration names the revert check's directory.
+        # What a re-entry may add to it is narrowed to the paths another
+        # stage's own record accounts for, so a re-run is never decided
+        # against the partial work a crashed invocation left behind.
+        census_key = census_baseline_name(stage)
+        census_baseline = (
+            capture_stage_baseline(
                 run_dir,
                 target_root,
-                baseline,
+                census_key,
                 name,
-                prefixes,
-                accounted_for=recorded_by_other_stages(run_dir, stages, name),
+                baseline_requests[census_key],
+                accounted_for=changed_elsewhere,
             )
-            for baseline, prefixes in stage_baseline_requests(stage).items()
-        }
-        baseline_dir = baselines.get(declaration.get("baseline"))
-        census_baseline = baselines.get(census_declaration.get("baseline"))
+            if census_key
+            else None
+        )
 
         if rerun is None:
             # The run ceiling, compared immediately above the invocation it would
@@ -18992,31 +19787,62 @@ def run_story(
                     stage=name,
                 )
             exempt = exempt + pass_grants + repair_grants
-            ownership = _ownership_violation(run_dir, record_name, enforced, exempt)
+            # What this turn changed against the reference it began with. The
+            # record is held to the whole attempt, so on a later turn it still
+            # names what an earlier turn changed; the ownership and revert
+            # checks judge only what this turn changed among the paths it
+            # names. A reference that cannot be read narrows nothing: the
+            # ownership check then judges the record whole, as it did before
+            # turns were told apart, and a stop it makes names the reference,
+            # and the revert check reaches no verdict.
+            turn = turn_changes(
+                run_dir,
+                target_root,
+                name,
+                rules.get("blocked_paths", []) + coordinator_written_prefixes(config),
+            )
+            ownership = _ownership_violation(
+                run_dir, record_name, enforced, exempt, turn=turn.changes
+            )
             if ownership and skip_to is None:
+                # Where the reference cannot be read the record was judged
+                # whole, so a creation an earlier turn made under a grant may
+                # be what stopped the run: the stop says so and names the
+                # reference, rather than reading as this turn's creation.
+                unjudged = (
+                    f"; whether {ownership.path} existed before this turn "
+                    f"cannot be said, because the turn reference cannot be "
+                    f"read: {turn.problem}"
+                    if turn.problem
+                    else ""
+                )
                 return _escalate(
                     run_dir,
                     state,
                     f"{name} created {ownership.path}, which the workflow "
-                    f"does not permit: {ownership.restriction.wording}",
+                    f"does not permit: {ownership.restriction.wording}"
+                    f"{unjudged}",
                     target_root=target_root,
                     harness_root=harness_root,
                     duration_seconds=elapsed(),
                 )
 
             # The revert check, on the same record, the same enforced
-            # prefixes and the same exemption the ownership check just used —
-            # so a granted path is exempt from both — the one record whose
-            # edits under those prefixes are known to be this stage's alone.
-            # The artifact name comes off the loaded workflow definition, so
-            # removing that declaration disables the check with no change here.
-            # It is the same declaration the baseline was captured under, read
-            # here for the other name it carries.
+            # prefixes, the same exemption and the same turn the ownership
+            # check just used — so a granted path is exempt from both, and a
+            # path this turn left as it found it is judged by neither — the
+            # one record whose edits under those prefixes are known to be this
+            # stage's alone. The artifact name comes off the loaded workflow
+            # definition, so removing that declaration disables the check with
+            # no change here. It is the same declaration the turn's reference
+            # was captured under, read here for the other name it carries.
             revert_artifact = declaration.get("result")
             edits = (
-                governed_edits(run_dir, record_name, enforced, exempt)
+                governed_edits(
+                    run_dir, record_name, enforced, exempt, turn=turn.changes
+                )
                 if revert_artifact
-                else GovernedEdits((), ())
+                else GovernedEdits(())
             )
             if skip_to == UNRUN_REVERT_CHECK:
                 skip_to = None
@@ -19037,6 +19863,7 @@ def run_story(
                     baseline_dir,
                     stage_name=name,
                     nomination=nominated_test(run_dir, record_name),
+                    reference_problem=turn.problem,
                 )
                 # Three dispositions, and they answer different questions.
                 #
@@ -19044,15 +19871,18 @@ def run_story(
                 # proved, so nothing may be undone. That is not the same
                 # question as a check that did not *run* — since the nomination
                 # can permit these edits without the configured test command
-                # being run at all, `ran` false would escalate a permission.
+                # being run at all, `ran` false would escalate a permission. A
+                # turn reference that cannot be read is one such check: which
+                # paths the turn changed cannot be said, and it is never taken
+                # to mean the turn changed none.
                 #
                 # A refusal does not escalate, because it is the one verdict
                 # the harness has already proved harmless: the check built a
-                # clone with exactly these paths restored to what the stage
+                # clone with exactly these paths restored to what this turn
                 # found and watched the suite pass there. Reproducing that
                 # content in the working tree reproduces the tree the proof was
                 # taken on, so the coordinator restores the offending paths
-                # from the stage's baseline, records what it undid and what it
+                # from the turn's reference, records what it undid and what it
                 # discarded, and the run continues. A stopped run over a case
                 # the harness has proved harmless is the failure; the record
                 # beside the stage's own attestation is the correction.
@@ -19386,6 +20216,16 @@ def run_story(
                         kind="note",
                         stage=name,
                     )
+
+        # The coordinator has finished its checks on what this stage left, so
+        # this turn of the stage is over: its reference is marked ended, and
+        # the stage's next invocation — a pass entering it, a retry, a later
+        # entry of the run — begins a new turn and takes a reference of its
+        # own. Every path above that self-routes, stops or escalates leaves
+        # the turn open, which is what keeps a self-route, a resume of the
+        # stopped turn and a re-run of a check it could not finish judging
+        # against what the turn began with.
+        end_turn(run_dir, name)
 
         if name == VERIFYING_STAGE:
             # A re-run of the clean-clone check reaches here with the verdict
