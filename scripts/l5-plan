@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
 """Plan a story interactively with the planner agent.
 
-Usage: l5-plan [--base <branch>] [--workflow <name>] "<story request>"
-       l5-plan [--base <branch>] [--workflow <name>] <brief-key>
-       l5-plan [--base <branch>] [--workflow <name>] --brief <key>
-       l5-plan [--base <branch>] --resume <brief-key>
-       l5-plan [--base <branch>] --resume --story <number-or-id>
+Usage: l5-plan [<options>] <brief-key> [<options>]
+       l5-plan [<options>] "<story request>" [<options>]
+       l5-plan [<options>] --brief <key> [<options>]
+       l5-plan [--base <branch>] --resume <brief-key> [--base <branch>]
+       l5-plan [--base <branch>] --resume --story <number-or-id> [--base <branch>]
+where <options> are --base <branch> and --workflow <name>.
 A request of one word is a brief's key and plans that brief; a request of
-more than one word is planned as text. --brief is still accepted, and names a
-key with a space in it. --resume goes back to a planning session that ended
-with a draft and no story.
+more than one word is planned as text. Options may be written after the
+request as well as ahead of it, as l5-run's may: where the request is one
+argument -- a brief's key, or a request quoted as one argument -- and the
+argument after it begins with a dash, every argument after the request is
+read as l5-plan's options, and one that is none of them stops with this
+usage. A request typed as several words whose second word does not begin
+with a dash is planned whole as text, options named among its words
+included. --brief is still accepted, and names a key with a space in it.
+--resume goes back to a planning session that ended with a draft and no
+story, and may itself follow the key, as in l5-plan <brief-key> --resume.
 Starts an interactive Claude Code session carrying the planner prompt.
 The planner interviews you, iterates on the plan, and writes the approved
 story artifact to .harness/stories/. When the session ends, this script
@@ -40,10 +48,17 @@ claim, removes the worktree with the draft in it, and exits zero.
 
 l5-plan --resume names the session by the story's brief key, taken as l5-run
 takes its positional key -- one argument, whatever it holds -- and resolved
-through the lookup l5-run uses, or by --story and a story number or id. Given
-no --base, it goes back on the base the session was planned on, which the
-planning record names. It refuses, invoking and changing nothing, where request
-text (more than one argument), --brief or --workflow is given beside it; where no planning worktree holds that story with its plan
+through the lookup l5-run uses, or by --story and a story number or id.
+l5-plan's options may follow the key, or --story and its number, as they may
+lead the line, and --resume itself may follow the key: l5-plan <brief-key>
+--resume goes back exactly as l5-plan --resume <brief-key> does, and a --base
+written after the key or the story number is taken exactly as one written
+ahead of --resume. Given no --base, it goes back on the base the session was
+planned on, which the planning record names. It refuses, invoking and changing
+nothing, where request text -- words after the key the first of which does
+not begin with a dash -- is given beside it, and where --brief or --workflow
+is, whether written ahead of --resume or after the key or the story number;
+where no planning worktree holds that story with its plan
 unwritten; where that worktree already holds a plan, naming the command that
 offers it for approval; where the planning record cannot be read or names no
 session; where the session is still open; where there is no terminal; and
@@ -84,28 +99,65 @@ a request that is one argument with no whitespace in it, given without
 --brief, is taken as the key exactly as --brief would have given it, and
 everything below happens to it as it happens to a --brief key. A request of
 more than one word -- one quoted argument carrying whitespace, or several
-arguments -- is planned as text, as it always was, and is never sent to the
-tracker. Counting words is the one decision anything in the harness makes from
-what an argument looks like about whether it is a brief's key or request text:
-a sentence is one argument too, and a tracker command asked about a sentence
-fails rather than answering that nothing is filed under it, so asking it about
-every single-argument request would refuse every quoted request. The usage
-refusals below read an argument's form too -- a leading dash, or nothing but
+arguments the second of which does not begin with a dash -- is planned as
+text, as it always was, and is never sent to the tracker.
+
+l5-plan's options may be written after the request as well as ahead of it, as
+l5-run's may, and an option written after it takes effect exactly as it would
+ahead of it: l5-plan 498 --base <branch> plans brief 498 from that base, as
+l5-plan --base <branch> 498 does. One reader reads the options on both sides
+of the request, so the two cannot come to mean different things, and every
+decision below is made as though the options had been written first.
+
+Two decisions are made from what the arguments look like about whether a line
+is a brief's key or request text, and nothing else in the harness makes
+either. The first is whether the argument after the request begins with a
+dash: where the request is one argument -- or, after --resume, --story and its
+value -- and the next argument begins with a dash, every argument after the
+request is read as l5-plan's options. A dash rather than a known option is
+the mark, so a mistyped option after the request stops with the usage rather
+than being planned as part of the text; the cost is that a request of several
+words meant as text whose second word begins with a dash has to be quoted. A
+request of several words whose second word does not begin with a dash is
+planned whole as text, options named among its words included, because
+nothing about such a line says which of its words were meant as options. The
+second is counting words in what is left: one argument with no whitespace in
+it is a brief's key, and anything longer is request text. A sentence is one
+argument too, and a tracker command asked about a sentence fails rather than
+answering that nothing is filed under it, so asking it about every
+single-argument request would refuse every quoted request. The usage refusals
+below read an argument's form too -- a leading dash, or nothing but
 whitespace -- but only to stop with the usage before anything is fetched, so a
 key that begins with a dash is named with --brief. Nothing is decided from the
-key itself.
+key itself, which is sent exactly as typed.
+
+The same reading means a word, an option and a value -- l5-plan refactor
+--workflow selection, typed without quotes -- is read as the brief "refactor"
+with --workflow selection after it, exactly as l5-plan 498 --workflow
+refactor-workflow is read: no rule read from the arguments can make one of
+those text and the other a brief. Quoted as one argument, such a line is
+planned as text.
 
 A one-word request whose fetch yields no brief that can be planned -- no
 filed-query command configured, a command that cannot be launched, exits
 non-zero, runs past its bound or answers with something unusable, an answer
 naming no brief, or a brief failing its shape or naming a workflow nothing
 defines -- is refused, naming the word and the fetch's own reason and saying
-that a request of more than one word is planned as text. It is never planned
-as text in its place. A first argument after the options that begins with a
-dash and is none of them, and a request holding no non-whitespace character,
-are refused with this usage before anything is fetched.
+that a request of more than one word is planned as text. Where options
+followed the word, the refusal also says the arguments after it were read as
+options, and gives the command that plans the line as text: the word and the
+arguments after it as one quoted argument, with any options written ahead of
+the word kept ahead of it as typed. It is never planned as text in its place. A first argument after the
+leading options that begins with a dash and is none of them, an argument
+after the request that is none of them, a value-taking option with nothing
+after it, and a request holding no non-whitespace character, are refused with
+this usage before anything is fetched.
 
---brief and request text given together are refused. The brief is fetched
+--brief and request text given together are refused, whether --brief is
+written ahead of the request or after a request of one argument; written among
+the words of a request of several words whose second word does not begin with
+a dash, --brief is part of that text, as any option there is. The brief is
+fetched
 through the same configured command the dedupe question is asked of, asked this
 time by key, and what comes back is rendered as the request the planning
 session is given. The fetch
@@ -251,10 +303,12 @@ such block stamps nothing at all — its artifact is then refused for the block
 it does not carry, which is the correct outcome rather than a gap.
 """
 import os
+import shlex
 import subprocess
 import sys
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
@@ -332,33 +386,108 @@ WORKFLOW_SELECTION_EFFORT = "medium"
 WORKFLOW_SELECTION_PERMISSION_MODE = "acceptEdits"
 
 
-def main() -> None:
-    argv = sys.argv[1:]
-    base = None
-    selected = None
-    brief_key = None
-    brief_label = ""
-    resume = False
-    # --base, --workflow and --brief come ahead of the request; everything
-    # after them is the request -- a brief's key where it is one word, and
-    # otherwise the request text, passed to the session unchanged. A loop
-    # rather than positional cases, so no option's presence decides whether
-    # another can be given. --resume takes no value: what follows it names the
-    # story whose kept planning session is gone back to.
-    while argv[:1] in (["--base"], ["--workflow"], ["--brief"], ["--resume"]):
-        if argv[0] == "--resume":
-            resume = True
-            argv = argv[1:]
+#: The options of l5-plan's that take a value, each mapped to the field of
+#: Options it sets. --resume, which takes none, is RESUME_OPTION. read_options
+#: is the one reader of all four, whether they lead the line or follow a
+#: request of one argument, or --story and its value after --resume.
+VALUE_OPTIONS = {"--base": "base", "--workflow": "workflow", "--brief": "brief"}
+RESUME_OPTION = "--resume"
+
+
+@dataclass
+class Options:
+    """What l5-plan's options set, in the one place both readings write to:
+    the reading of the options that lead the line, and the reading of the
+    arguments after the request."""
+
+    base: str | None = None
+    workflow: str | None = None
+    brief: str | None = None
+    resume: bool = False
+
+
+def read_options(
+    arguments: Sequence[str], options: Options, *, every: bool = False
+) -> list[str]:
+    """Read l5-plan's options off the front of `arguments` into `options`.
+
+    The one reader of --base <branch>, --workflow <name>, --brief <key> and
+    --resume, called for the options leading the line and again, with `every`,
+    for the arguments after the request. It reads while the next argument is
+    one of those options and returns what is left. An option written twice
+    keeps the value written last, on whichever side of the request either is.
+
+    A value-taking option with nothing after it exits with the usage. With
+    `every`, anything left unread -- a word that is none of l5-plan's options,
+    a mistyped option among them -- exits with the usage as well, so an
+    argument after the request is either one of the options or stops the
+    invocation, before anything is fetched, reserved, created, invoked or
+    written.
+    """
+    rest = list(arguments)
+    while rest[:1] and (rest[0] == RESUME_OPTION or rest[0] in VALUE_OPTIONS):
+        if rest[0] == RESUME_OPTION:
+            options.resume = True
+            rest = rest[1:]
             continue
-        if len(argv) < 2:
+        if len(rest) < 2:
             sys.exit(__doc__.strip())
-        if argv[0] == "--base":
-            base = argv[1]
-        elif argv[0] == "--workflow":
-            selected = argv[1]
-        else:
-            brief_key = argv[1]
-        argv = argv[2:]
+        setattr(options, VALUE_OPTIONS[rest[0]], rest[1])
+        rest = rest[2:]
+    if every and rest:
+        sys.exit(__doc__.strip())
+    return rest
+
+
+def request_and_after(rest: Sequence[str], resume: bool) -> tuple[list[str], list[str]]:
+    """Split what follows the leading options into the request and the
+    arguments after it that are l5-plan's options.
+
+    The request is the first argument, or, after --resume, --story and its
+    value where --story comes first. Where the request is not itself an
+    argument beginning with a dash other than as --story, and the argument
+    after it begins with a dash, every argument after the request is returned
+    to be read as options. Otherwise every argument from the request on is the
+    request, exactly as it was before options could follow it, and nothing is
+    returned to be read: a request of several words whose second word does not
+    begin with a dash is planned as text, options named among its words
+    included, because nothing about such a line says which of its words were
+    meant as options.
+    """
+    if resume and list(rest[:1]) == [brief_key_field.STORY_OPTION]:
+        request, after = list(rest[:2]), list(rest[2:])
+    elif rest[:1] and not rest[0].startswith("-"):
+        request, after = list(rest[:1]), list(rest[1:])
+    else:
+        return list(rest), []
+    if after[:1] and after[0].startswith("-"):
+        return request, after
+    return list(rest), []
+
+
+def main() -> None:
+    # l5-plan's options may lead the line or follow the request, as l5-run's
+    # may. read_options is the one reader of them, called for the options
+    # leading the line exactly as they were always read, and, where the request
+    # -- one argument, or --story and its value after --resume -- is followed
+    # by an argument beginning with a dash, a second time for every argument
+    # after the request, which must all be options. Both readings happen here,
+    # above the --resume dispatch, the refusal of a brief beside request text
+    # and the usage refusals, so everything below sees the options and the
+    # request exactly as if the options had been written first.
+    options = Options()
+    rest = read_options(sys.argv[1:], options)
+    # The leading options exactly as typed, kept so a fetch refusal can offer
+    # a command that keeps them ahead of the request it would plan as text.
+    ahead = sys.argv[1:][: len(sys.argv[1:]) - len(rest)]
+    argv, after = request_and_after(rest, options.resume)
+    if after:
+        read_options(after, options, every=True)
+    base = options.base
+    selected = options.workflow
+    brief_key = options.brief
+    brief_label = ""
+    resume = options.resume
     if resume:
         sys.exit(resume_session(argv, base, selected, brief_key))
     # A brief and request text are two answers to what this session is planning,
@@ -371,18 +500,26 @@ def main() -> None:
     # which decides nothing below but the wording of a fetch refusal.
     given_bare = False
     if brief_key is None:
-        # A word that looks like an option this script does not have is a
-        # mistyped option or a request for help, and a request holding nothing
-        # but whitespace names nothing to plan; each stops with the usage here,
-        # before anything is fetched, reserved, created, invoked or written.
+        # A first argument after the leading options that looks like an option
+        # this script does not have is a mistyped option or a request for help,
+        # and a request holding nothing but whitespace names nothing to plan;
+        # each stops with the usage here, before anything is fetched, reserved,
+        # created, invoked or written. (An argument after the request that is
+        # none of the options stopped with the usage when it was read above.)
+        # These read an argument's form only to stop.
         if (argv and argv[0].startswith("-")) or not "".join(argv).strip():
             sys.exit(__doc__.strip())
         # A request that is one argument with no whitespace in it is a brief's
         # key, and becomes brief_key so the --brief path below runs on it
         # unchanged: the same fetch, the same switch to the canonical key, the
         # same render, workflow decision, planning record, move to planning and
-        # recording of the key. Counting words is the only thing decided here;
-        # the key is sent exactly as typed. Anything longer is request text.
+        # recording of the key. Two things about the arguments' form decide
+        # whether a line is a brief's key or request text, and both are decided
+        # here and in request_and_after above: whether the argument after the
+        # request begins with a dash, which made every argument after it an
+        # option, and then whether what is left is one argument with no
+        # whitespace in it. The key is sent exactly as typed; anything longer
+        # is request text.
         if len(argv) == 1 and not any(char.isspace() for char in argv[0]):
             brief_key = argv[0]
             given_bare = True
@@ -418,7 +555,11 @@ def main() -> None:
         # planning against nothing.
         fetched = brief_fetch.fetch(brief_key, config, target_root, HARNESS_ROOT)
         if not fetched.fetched:
-            sys.exit(refuse_fetch(brief_key, fetched.reason, given_bare=given_bare))
+            sys.exit(refuse_fetch(
+                brief_key, fetched.reason, given_bare=given_bare,
+                options_ahead=ahead if given_bare else (),
+                options_after=after if given_bare else (),
+            ))
         brief = fetched.brief
         typed_key = brief_key
         # From here on the key is the canonical one the command answered — the
@@ -656,22 +797,28 @@ def resume_session(
 ) -> int:
     """Go back to a planning session that ended with a draft and no story.
 
-    `argv` is what followed --resume: the story's brief key, taken as l5-run
-    takes its positional key — one argument that is not empty and does not
-    start with a hyphen, whatever it contains — or --story and a story number
-    or id. A key is resolved through the lookup l5-run uses, so a key naming no
-    story or several is refused as l5-run refuses it; --story is read by the
-    same reader l5-run's --story is. More than one argument is request text.
+    `argv` names the story, with l5-plan's options already read off it by
+    main, whether they were written ahead of --resume or after the story's
+    name: the story's brief key, taken as l5-run takes its positional key — one
+    argument that is not empty and does not start with a hyphen, whatever it
+    contains — or --story and a story number or id. A key is resolved through
+    the lookup l5-run uses, so a key naming no story or several is refused as
+    l5-run refuses it; --story is read by the same reader l5-run's --story is.
+    Anything else left in `argv` is refused as request text — a key followed
+    by more words the first of which does not begin with a dash, for
+    instance, which main left unread as options because nothing about such
+    words says they were meant as options.
 
     Given no --base, the session is gone back to on the base its planning
     record names it as planned with, and that one base is what everything here
     prints and starts — the offer sentence of a refusal, the kept-draft lines,
-    the run commands and the run approve and run starts. A --base given here
-    wins over the recorded one.
+    the run commands and the run approve and run starts. A --base given here,
+    ahead of --resume or after the story's name, wins over the recorded one.
 
     Refused, invoking and changing nothing, where request text, --brief or
-    --workflow is given beside it; where no planning worktree holds the story
-    with its plan unwritten; where that worktree already holds a plan, naming
+    --workflow is given beside it, on either side of the story's name; where
+    no planning worktree holds the story with its plan unwritten; where that
+    worktree already holds a plan, naming
     the command that offers it for approval; where the planning record cannot
     be read or names no session; where the session is still open; where there
     is no terminal; and where the workflow the record names has no definition.
@@ -714,7 +861,8 @@ def resume_session(
             [f"the request text is: {' '.join(argv)}"],
             f"--resume goes back to a session already planning a story, so it "
             f"takes the story's brief key, or {brief_key_field.STORY_OPTION} and "
-            f"its number, and nothing else. {nothing}",
+            f"its number, with l5-plan's options ahead of it or after it, and "
+            f"nothing else. {nothing}",
         )
     if not plan_run_offer.can_prompt(sys.stdin):
         return story_coordinator.refuse(
@@ -1387,7 +1535,14 @@ def refuse_brief_and_request(key: str, request: str) -> int:
     )
 
 
-def refuse_fetch(key: str, reason: str, *, given_bare: bool = False) -> int:
+def refuse_fetch(
+    key: str,
+    reason: str,
+    *,
+    given_bare: bool = False,
+    options_ahead: Sequence[str] = (),
+    options_after: Sequence[str] = (),
+) -> int:
     """Refuse an invocation whose brief could not be fetched.
 
     Every way of not having a brief arrives here carrying its own reason, so
@@ -1403,10 +1558,37 @@ def refuse_fetch(key: str, reason: str, *, given_bare: bool = False) -> int:
     text. The reason line is the fetch's own either way, and the --brief
     wording is exactly what it was.
 
+    `options_after` is the arguments that followed such a word and were read
+    as l5-plan's options, because the first of them began with a dash. Where
+    there are any, the heading names them as read that way and the guidance
+    gives the command that has the line planned as text instead: the word and
+    the arguments after it as one quoted argument, which is a request of more
+    than one word, with `options_ahead` -- the options written ahead of the
+    word -- kept ahead of it exactly as typed. So a developer who typed a
+    word, an option and a value meaning all of it as text is told what was
+    read and how to say it, without losing an option they wrote first. A word
+    given alone, and --brief, are worded as they were.
+
     Reached above the workflow decision, above the template render and above
     the stories directory snapshot, so this refuses an invocation that has
     invoked nothing and written nothing.
     """
+    if given_bare and options_after:
+        read_as_options = " ".join(options_after)
+        as_text = shlex.join(
+            ["l5-plan", *options_ahead, " ".join([key, *options_after])]
+        )
+        return story_coordinator.refuse(
+            f"l5-plan read the request {key} as a brief's key, read the "
+            f"arguments after it ({read_as_options}) as its options, and "
+            f"could not fetch that brief:",
+            [reason],
+            "Nothing was invoked, written or committed. A one-word request "
+            "followed by an argument beginning with a dash is a brief's key "
+            "with l5-plan's options after it. To have the whole line planned "
+            "as text instead, give the word and the arguments after it as one "
+            f"quoted argument: {as_text}.",
+        )
     if given_bare:
         return story_coordinator.refuse(
             f"l5-plan read the one-word request {key} as a brief's key and "

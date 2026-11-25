@@ -153,7 +153,7 @@ LOOKS_LIKE_AN_OPTION = ("--help", "-h", "--worklfow", "--brief=17")
 
 
 def a_session(tmp_path: Path, harness: Path, name: str, *request: str,
-              reply: bytes):
+              reply: bytes, artifacts=None, arrange=None):
     """One planning session on a terminal, and what it was observed to do.
 
     The target's filed-query command answers a canonical key, a label and the
@@ -161,11 +161,19 @@ def a_session(tmp_path: Path, harness: Path, name: str, *request: str,
     each question and whether the planning session had begun when it was
     asked. Returned with the target and what was printed, so a caller can read
     what only its own outcome leaves behind.
+
+    `artifacts` is what the stub session writes, as `plan_session` takes it,
+    for a caller planning under a workflow other than the brief's. `arrange`
+    is called with the target before it plans, for a caller whose target needs
+    something this one does not build -- a branch to plan from, say.
     """
     asked = tmp_path / f"asked-{name}"
     session, side = a_target_recording_when(
         tmp_path, name, answer=answer_naming(brief=a_brief()), asked=asked)
-    status, output = plan_session(session, harness, *request, reply=reply)
+    if arrange is not None:
+        arrange(session.planning)
+    status, output = plan_session(session, harness, *request, reply=reply,
+                                  artifacts=artifacts)
     made = invocations(session.planning)
     seen = {
         "status": status,
@@ -208,13 +216,18 @@ def what_it_could_touch(planning: Planning, asked: Path | None = None) -> dict:
     return touched
 
 
-def a_one_word_request_that_gets_past_the_fetch(planning: Planning,
-                                                harness: Path) -> tuple[int, str]:
+def a_one_word_request_that_gets_past_the_fetch(
+        planning: Planning, harness: Path, *after: str,
+        reply: bytes = CONFIRMS + REJECTS.encode()) -> tuple[int, str]:
     """The control the refusals here need: a one-word request whose fetch
     answers, rejected at the approval so its worktree and its claim are kept
-    and can be seen."""
+    and can be seen.
+
+    `after` is written after the word, and `reply` answers what that line is
+    asked: by default Enter at the brief's workflow, then the rejection.
+    """
     return plan_on_a_terminal(
-        planning, harness, KEY, reply=CONFIRMS + REJECTS.encode(),
+        planning, harness, KEY, *after, reply=reply,
         L5_STUB_WRITE=writes((relative_artifact(), planned(ADDING["name"]))))
 
 
@@ -472,15 +485,23 @@ def usage_of(harness: Path) -> str:
     return ast.get_docstring(ast.parse(source), clean=False).strip()
 
 
+def options_the_usage_does_not_mention(usage: str) -> list[str]:
+    """The words of `LOOKS_LIKE_AN_OPTION` the usage mentions nowhere, so a
+    later option of one of those names changes what is checked rather than
+    reddening it."""
+    mentioned = set(re.findall(r"(?<![\w-])-{1,2}[A-Za-z][\w=-]*", usage))
+    unknown = [word for word in LOOKS_LIKE_AN_OPTION if word not in mentioned]
+    assert unknown, mentioned
+    return unknown
+
+
 def refused_with_the_usage(usage: str) -> dict[str, tuple[str, ...]]:
     """Each invocation the usage refusal answers, as the arguments it is run
     with: a word that looks like an option the usage does not mention -- as
     the whole request, ahead of a value and a key the way a mistyped option is
     typed, and after an option the script has -- and a request holding nothing
     but whitespace."""
-    mentioned = set(re.findall(r"(?<![\w-])-{1,2}[A-Za-z][\w=-]*", usage))
-    unknown = [word for word in LOOKS_LIKE_AN_OPTION if word not in mentioned]
-    assert unknown, mentioned
+    unknown = options_the_usage_does_not_mention(usage)
     cases = {}
     for word in unknown:
         cases[f"{word} as the whole request"] = (word,)

@@ -1600,12 +1600,19 @@ def a_pre_push_hook(root: Path, marker: Path, child_pid: Path, then: str) -> Non
     A hook is what a push runs inside its bound, and the child stands for the
     work such a hook starts — so the process tree killed below is git's own:
     the push, the hook it ran, and what the hook started.
+
+    The pid is recorded only once the child is running its own commands, for
+    the reason `spawns_a_child` in `tests/test_filed_query.py` gives, so a
+    recorded pid means what `spawned_child_pid` takes it to mean.
     """
+    running = child_pid.with_name(child_pid.name + ".running")
     hook = root / ".git" / "hooks" / "pre-push"
     hook.parent.mkdir(parents=True, exist_ok=True)
     hook.write_text(
         "#!/bin/sh\n"
-        f'sh -c \'sleep {CHILD_SLEEP_SECONDS}; echo survived > "{marker}"\' &\n'
+        f'sh -c \'echo $$ > "{running}"; sleep {CHILD_SLEEP_SECONDS}; '
+        f'echo survived > "{marker}"\' &\n'
+        f'until [ -s "{running}" ]; do sleep 0.05; done\n'
         f'echo $! > "{child_pid}"\n'
         + then,
         encoding="utf-8")
