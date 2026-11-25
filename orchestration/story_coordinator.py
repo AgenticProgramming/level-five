@@ -15,9 +15,27 @@ paths that were reverted, so a reader can see exactly what the decision
 covered. Reading the diff remains the verifier's job; this check bounds a
 class of edit, it does not audit one.
 
+That set is one turn's. A turn is one invocation of a stage together with its
+self-routes, any stop and resume inside it, and any re-run of a check it
+could not finish. The check is decided against the reference that turn began
+with — what the governed paths held as it began — and judges only the paths
+the stage's record names that the turn changed against it, so an earlier
+turn's work, a correction an earlier pass's grant allowed and another stage's
+work in the file are neither judged again nor undone. A forced repair one
+turn made therefore stays, and only a later turn's unneeded addition to that
+file is refused; within one turn the limit above still holds, since one
+turn's governed paths are reverted together and decided on one run. Another
+stage's work is judged where a turn stopped before the coordinator finished
+its checks is reached again only after other stages have taken turns, as when
+a resume enters at an earlier stage: the stopped turn stays open whatever runs
+in between, so their work in a governed file the stopped stage's record names
+is judged against the reference the stopped turn began with, and a refusal or
+a routing puts the file back to that reference, undoing their work. That gap
+is left open.
+
 Its refusal does not stop the run, and that is not leniency: reaching a
 refusal means the check built a clone with exactly those paths restored to
-what the stage found and watched the suite pass in it, so undoing them in the
+what the turn found and watched the suite pass in it, so undoing them in the
 working tree reproduces a tree the harness has already proved good. The
 coordinator restores them, keeps the stage's own version of each in the run
 directory, records what it did, and the run continues. What still stops a run
@@ -1344,6 +1362,20 @@ def _remove_file(path: Path) -> None:
     """Remove a file of the run where it exists, naming it where that fails."""
     try:
         path.unlink(missing_ok=True)
+    except OSError as error:
+        raise failed_write("remove", path, error) from error
+
+
+def _remove_directory(path: Path) -> None:
+    """Remove a directory of the run and everything in it, where it exists.
+
+    A failure is raised naming the directory, as every other write of the run
+    is.
+    """
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        return
     except OSError as error:
         raise failed_write("remove", path, error) from error
 
@@ -4156,6 +4188,8 @@ def _ownership_violation(
     record_name: str,
     restrictions: list[StageRestriction],
     granted: list[str],
+    *,
+    turn: TurnChanges | None = None,
 ) -> OwnershipViolation | None:
     """Hold a stage to the outputs it declared it does not own.
 
@@ -4164,6 +4198,17 @@ def _ownership_violation(
     implementer must be able to update an existing test whose call site its
     own signature change broke, but validation it authors itself checks what
     it built rather than what was asked.
+
+    `turn` is what this turn changed against the reference it began with.
+    Given it, a path the record names as created is passed over where the
+    reference holds it — it existed as this turn began — so a file an earlier
+    turn created under a pass's grant, which
+    the record still names because it is held to the whole attempt, does not
+    stop the run on a later turn; if this turn changed it, that is a
+    modification and the revert check decides it. A path the reference does
+    not hold is judged as before, whether this turn created it or the record
+    names it and the tree does not hold it. Without `turn` the record is
+    judged whole, as it was before turns were told apart.
 
     The stage's restrictions arrive whole; a path the story's grants cover is
     exempted rather than a restriction being dropped, so a grant naming one
@@ -4176,6 +4221,8 @@ def _ownership_violation(
     """
     changed = json.loads((run_dir / record_name).read_text(encoding="utf-8"))
     for path in changed.get("created", []):
+        if turn is not None and path in turn.held:
+            continue
         if grant_covers(granted, path):
             continue
         for restriction in restrictions:
@@ -5295,10 +5342,12 @@ def restore_from_baseline(
 
     The rule, written once: a path the baseline holds is restored to that
     content, and a governed path the baseline does not hold is removed, because
-    a path absent from the baseline did not exist when the stage started.
-    Nothing here reverts to HEAD — a file an earlier stage of the same run
-    created has no HEAD version and its pre-stage state is knowable all the
-    same.
+    a path absent from the baseline did not exist when the baseline was taken.
+    For the revert check that baseline is the turn's reference, taken as the
+    turn began, so a path is put back to how this turn found it; for the suite
+    census it is what the stage first found. Nothing here reverts to HEAD — a
+    file an earlier stage of the same run created has no HEAD version and its
+    state before the turn is knowable all the same.
 
     Two callers: the clone the revert check takes its proof on, and the working
     tree that proof licenses reverting. They must decide restore-or-remove
@@ -5309,8 +5358,8 @@ def restore_from_baseline(
     A restored file keeps the content, permission bits and modification time
     the baseline holds and takes the moment of restoring as its access time,
     through copy_with_current_access_time, for both callers. A baseline keeps
-    the times of its first capture, which on a re-entered stage, a resumed run
-    or a plan run days after it was made can be days old, and a clone built in
+    the times of its capture, which on a resumed run or a plan run days after
+    it was made can be days old, and a clone built in
     the temporary folder holding a file with both an old creation time and an
     old access time can lose it to macOS's daily cleaner before the suite
     reads it. The working tree takes the same copy so that it ends
@@ -6446,10 +6495,15 @@ def stage_baseline_dir(run_dir: Path, baseline: str, stage_name: str) -> Path:
     """Where one stage's pre-stage content is kept.
 
     The directory name comes off the loaded workflow declaration; only the
-    keying is written here, and it is by stage alone because the baseline is
-    what that stage first found. An attempt-keyed directory made the second
-    attempt of a stage decide against the first attempt's own edits, which is
-    not the question the revert check asks.
+    keying is written here, and it is by stage alone, never by a counter a
+    resume zeroes. For the revert check the directory holds the current turn's
+    reference — what the governed paths held as the stage's current turn
+    began, emptied and taken afresh by `begin_turn` at each new turn and kept
+    across a self-route, a resume continuing the turn and a re-run of a check
+    the turn could not finish. For the suite census it holds what the stage
+    first found, first seen wins; where one stage's census and revert check
+    name one directory, the census is kept under the name
+    `census_baseline_name` gives it.
     """
     return run_dir / baseline / stage_name
 
@@ -6555,16 +6609,23 @@ def capture_stage_baseline(
     """Record what the tree held under a stage's governed prefixes before it ran.
 
     The file set is `git ls-files --cached --others --exclude-standard` under
-    each prefix — the same tracked-plus-untracked set `_build_clone` carries
-    into a clone — so a file an earlier stage of this run created and never
-    committed is captured. Tracked files alone would miss exactly that file,
-    which is the whole reason this exists.
+    each group of pathspecs — the same tracked-plus-untracked set
+    `_build_clone` carries into a clone — so a file an earlier stage of this
+    run created and never committed is captured. Tracked files alone would
+    miss exactly that file, which is the whole reason this exists.
+
+    Two callers take it on different terms. The revert check's turn reference
+    is taken by `begin_turn` into a directory it has just emptied, so every
+    capture of it is a first capture and holds what the governed paths held as
+    the turn began; within the turn it is not taken again. The suite census
+    takes it before every invocation of its stage, and the rules below are
+    what keep the census's baseline what the stage first found.
 
     First seen wins, per path rather than per directory: a path the baseline
     already holds keeps the content it was first captured with, and a path new
     since the last capture is added at its current content. So a re-entered
-    stage is decided against what it originally found rather than against its
-    own completed edits.
+    stage's census is decided against what it originally found rather than
+    against its own completed edits.
 
     The merge is per path because reusing the earlier capture's directory whole
     would get the second half wrong. A governed path that first appears between
@@ -6600,8 +6661,10 @@ def capture_stage_baseline(
     re-capture, and the next capture is taken on the same terms, keeping every
     file already copied whole (each copy goes through the harness's one
     whole-file write, so none is part of a file) and adding the rest. A first
-    capture cut short is completed as a first capture, so the re-entered stage
-    is decided against everything the tree held before it first ran.
+    capture cut short is completed as a first capture, so the stage is decided
+    against everything the tree held before the capture began — before its
+    turn, for the revert check's reference, and before it first ran, for the
+    census's baseline.
 
     It names no stage and no prefix: both come from the loaded workflow. The
     result is evidence — nothing routes on it, and it is not in state.json.
@@ -6612,21 +6675,26 @@ def capture_stage_baseline(
     if not prefixes:
         _capture_ended(run_dir, baseline, stage_name)
         return directory
-    # One listing over every pathspec asked for, rather than one per pathspec
-    # whose results are unioned. For a set of plain prefixes the two are the
-    # same answer; for a confinement they are not, because its pathspecs are
-    # the whole tree and a subtraction from it, and a union would add back
-    # exactly what the subtraction removed.
-    listed = _git(
-        target_root,
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "-z",
-        "--",
-        *prefixes,
-    ).stdout
+    # One listing per group of pathspecs, whose results are unioned: a
+    # positive pathspec opens a group and the exclusions after it join it. For
+    # a set of plain prefixes that is the same answer as one listing; for a
+    # confinement the whole tree and its subtractions stay one group, because a
+    # union of them would add back exactly what the subtraction removed; and a
+    # create restriction beside a confinement on one stage is its own group, so
+    # the confinement's exclusion cannot subtract a prefix that lies inside it.
+    listed = "\0".join(
+        _git(
+            target_root,
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            *group,
+        ).stdout
+        for group in _pathspec_groups(prefixes)
+    )
     for rel in filter(None, listed.split("\0")):
         source = target_root / rel
         if not source.is_file():
@@ -6646,8 +6714,11 @@ def capture_stage_baseline(
 class GovernedEdits:
     """The stage's own modifications and deletions its restrictions govern.
 
-    `created` is not collected: the ownership check has already escalated on
-    it, so anything reaching here is an edit to something that already existed.
+    A path this turn created that the stage's record names as created is not
+    collected: the ownership check has already judged it. One this turn
+    created that the record names as modified or deleted is collected, as
+    `governed_edits` says, because putting it back to the turn's reference
+    removes it; every other path collected existed when the turn began.
 
     `wordings` states each restriction that matched in the workflow's own
     terms, so what the check reports about a confinement does not have to be
@@ -6664,7 +6735,6 @@ class GovernedEdits:
     """
 
     paths: tuple[str, ...]
-    prefixes: tuple[str, ...]
     wordings: tuple[str, ...] = ()
     routed: tuple[str, ...] = ()
 
@@ -6679,6 +6749,8 @@ def governed_edits(
     record_name: str,
     restrictions: list[StageRestriction],
     granted: list[str],
+    *,
+    turn: TurnChanges | None = None,
 ) -> GovernedEdits:
     """Read a stage's record for the edits the revert check decides on.
 
@@ -6692,20 +6764,48 @@ def governed_edits(
     what the check reports are deterministic. Whether a permission over the
     set is routed is the matched restrictions' answer, carried on the set, so
     the call site asks the edits rather than any restriction's sense.
+
+    `turn` is what this turn changed against the reference it began with, and
+    it narrows the check to this turn's own edits. A stage's record is held to
+    every file it changed in the
+    attempt, so on a later turn — a correction or repair pass — it still names
+    what an earlier turn changed, including a correction an earlier pass's
+    grant allowed; the record says what the attempt touched and the turn says
+    what this invocation did, and only a path both name is judged. Given it, a
+    path the record names in any group is collected where it was present when
+    the turn began and the turn modified or deleted it, and also where the
+    record names it as modified or deleted and the turn brought it back —
+    absent from the reference, present now — since that path is put back to
+    the reference by removing it. A path the turn left as it found it is not
+    collected, so a revert check with nothing changed runs no suite. Without
+    `turn` the record is read as it was before turns were told apart: its
+    modified and deleted paths, whole.
     """
     changed = json.loads((run_dir / record_name).read_text(encoding="utf-8"))
+    if turn is None:
+        candidates = [
+            path for group in ("modified", "deleted")
+            for path in changed.get(group, [])
+        ]
+    else:
+        present_before = turn.modified | turn.deleted
+        created_now = turn.created
+        candidates = [
+            path for group in CHANGED_FILE_GROUPS
+            for path in changed.get(group, [])
+            if path in present_before
+            or (path in created_now and group != "created")
+        ]
     paths, matched = set(), set()
-    for group in ("modified", "deleted"):
-        for path in changed.get(group, []):
-            if grant_covers(granted, path):
-                continue
-            for restriction in restrictions:
-                if restriction.governs(path):
-                    paths.add(path)
-                    matched.add(restriction)
+    for path in candidates:
+        if grant_covers(granted, path):
+            continue
+        for restriction in restrictions:
+            if restriction.governs(path):
+                paths.add(path)
+                matched.add(restriction)
     return GovernedEdits(
         tuple(sorted(paths)),
-        tuple(sorted(restriction.prefix for restriction in matched)),
         tuple(sorted(restriction.wording for restriction in matched)),
         tuple(sorted(restriction.wording for restriction in matched
                      if restriction.routes_necessary_edits)),
@@ -6808,19 +6908,20 @@ def capture_tree_signature(
     rule and for its reason: a signature re-taken at a self-route would hold
     the stage's own uncorrected edits, and the omission this exists to find
     would become invisible — a re-entered stage that ignores the report would
-    pass rather than being reported again.
+    pass rather than being reported again. A correction or repair pass makes
+    no new attempt, so it is not re-taken when a pass re-enters the stage
+    either, and the record is held to everything the stage changed in the
+    attempt.
 
-    A new attempt takes a fresh one, and that is where this parts company with
-    the baseline beside it, because the two answer different questions. The
-    baseline asks what the stage found, once, so the revert check decides an
-    attempt's edits against the tree before any of them; this asks whether the
+    That is where this parts company with the turn reference beside it,
+    because the two answer different questions. The turn reference, taken by
+    `begin_turn`, asks what one turn of the stage changed, so the ownership and
+    revert checks judge each turn on its own edits; this asks whether the
     record at the run directory root accounts for the attempt it describes,
-    and each attempt writes its own record and is decided on it. Carrying one
-    signature across a retry would make a retried stage re-declare edits an
-    earlier attempt already recorded and had adjudicated, which would widen
-    what the revert check governs on the later attempt — an edit already
-    decided being re-decided in company, and this check does not decide
-    whether an edit was permitted. A new entry of the run takes a fresh one for
+    and each attempt writes its own record and is decided on it. A new attempt
+    takes a fresh signature: carrying one across a retry would make a retried
+    stage re-declare edits an earlier attempt already recorded and had
+    adjudicated. A new entry of the run takes a fresh one for
     that reason and one of its own: a resume restores the attempt allowance, so
     the attempt number alone repeats, and the tree a resumed stage starts from
     is the tree the developer committed before deciding to resume — work nobody
@@ -6982,6 +7083,206 @@ def describe_unrecorded(omitted: dict[str, list[str]]) -> str:
     )
 
 
+# --------------------------------------------------------------------------
+# Each turn of a stage is judged on the edits that turn made
+#
+# A turn is one invocation of a stage together with its self-routes, any stop
+# and resume inside it, and any re-run of a check it could not finish; it ends
+# when the coordinator has finished its checks on what the stage left. A
+# correction or repair pass makes no new attempt, so a stage's changed-files
+# record — held to everything the stage changed in the attempt — still names
+# what an earlier turn changed when a pass re-enters the stage, a correction
+# an earlier pass's grant allowed among them. Judged against what the stage
+# first found, that earlier work read as this turn's and was put back the way
+# it was before the grant.
+#
+# So before a turn's first invocation the coordinator records what the files
+# hold — every path's digest, and the content of every path the stage's
+# restrictions govern in the revert check's baseline directory — and keeps
+# that record for the whole turn. The ownership and revert checks judge only
+# the paths the record names that the turn changed against it, and the
+# revert check's clone and the working-tree undo restore from it, so a later
+# turn's unneeded change is put back to how that turn found the file: an
+# earlier pass's correction and another stage's work in that file survive.
+#
+# The record lives under a name no counter shapes, as the tree signature's
+# does, so a resume's move of counter-keyed names leaves it in place and a
+# resume continuing a stopped turn judges against what that turn began with.
+# It is evidence in the run directory and never state: nothing routes on it.
+# --------------------------------------------------------------------------
+
+
+def turn_reference_file(stage_name: str) -> str:
+    """Where one stage's turn reference is written, keyed by stage alone."""
+    return f"turn-reference-{stage_name}.json"
+
+
+#: The field a turn reference carries saying the coordinator finished its
+#: checks on the turn it was taken for, so the stage's next invocation begins
+#: a new turn with a reference of its own.
+TURN_ENDED = "ended"
+
+
+def turn_has_ended(run_dir: Path, stage_name: str) -> bool:
+    """Whether the stage's next invocation begins a new turn.
+
+    True where no turn reference has been taken — the stage's first turn —
+    and where the last one says its turn ended. False where a turn is open:
+    a self-route, a resume of a stopped turn and a re-run of a check the turn
+    could not finish all continue it. The stage loop does not ask it on a
+    re-run, which always continues the turn the stop was made in, so a
+    reference missing there is reported rather than taken afresh. A
+    reference that cannot be read is kept rather than taken again: a
+    reference taken now would already hold the turn's edits and judge
+    nothing, so the check that needs it reports that it cannot be read
+    instead.
+    """
+    path = run_dir / turn_reference_file(stage_name)
+    if not path.is_file():
+        return True
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(held, dict) and held.get(TURN_ENDED) is True
+
+
+def begin_turn(
+    run_dir: Path,
+    target_root: Path,
+    stage_name: str,
+    baseline: str | None,
+    pathspecs: list[str],
+) -> None:
+    """Take the reference a new turn of a stage is judged against.
+
+    The revert check's baseline directory, where the stage declares one, is
+    emptied and captured afresh through `capture_stage_baseline`, so it holds
+    what the governed paths held as this turn began — a first capture, since
+    nothing in it is the stage's own. A capture a full disk cut short is
+    completed on its marker's terms rather than emptied, as any capture is.
+    Then every path's digest is written to the turn reference, last, so a turn
+    reference that says a turn is open always stands beside a baseline whose
+    capture finished. A write that fails is raised naming the file, as every
+    write into the run directory is.
+    """
+    if baseline:
+        marker = capture_marker(run_dir, baseline, stage_name)
+        interrupted = (
+            marker.is_file()
+            and marker.read_text(encoding="utf-8").strip() == _FIRST_CAPTURE
+        )
+        if not interrupted:
+            _remove_file(marker)
+            _remove_directory(stage_baseline_dir(run_dir, baseline, stage_name))
+        capture_stage_baseline(
+            run_dir, target_root, baseline, stage_name, pathspecs,
+            accounted_for=set(),
+        )
+    _write_text(
+        run_dir / turn_reference_file(stage_name),
+        json.dumps(
+            {TURN_ENDED: False, "paths": tree_signature(target_root)}, indent=2
+        )
+        + "\n",
+    )
+
+
+def end_turn(run_dir: Path, stage_name: str) -> None:
+    """Mark a stage's turn ended, once the coordinator has finished its checks.
+
+    The digests are kept beside the mark as the evidence of what the turn
+    began with; a reference that cannot be read is replaced by the mark alone,
+    since nothing reads it once the turn has ended. A stage that took no
+    reference has no turn to end.
+    """
+    path = run_dir / turn_reference_file(stage_name)
+    if not path.is_file():
+        return
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        held = {}
+    if not isinstance(held, dict):
+        held = {}
+    if held.get(TURN_ENDED) is True:
+        return
+    _write_text(path, json.dumps({**held, TURN_ENDED: True}, indent=2) + "\n")
+
+
+@dataclass(frozen=True)
+class TurnChanges:
+    """What one turn of a stage changed against the reference it began with.
+
+    `held` is every path the reference holds — what existed as the turn
+    began — and the three groups are the ones `tree_changes` reports, so what
+    a turn changed and what an attempt changed are expressed in one
+    vocabulary. A path the record names that is in none of the groups and is
+    held was left as the turn found it.
+    """
+
+    held: frozenset[str]
+    modified: frozenset[str]
+    created: frozenset[str]
+    deleted: frozenset[str]
+
+
+@dataclass(frozen=True)
+class TurnReading:
+    """What a turn changed against its reference, or why that cannot be said.
+
+    `changes` is None where the reference is missing or cannot be read;
+    `problem` then names the file and what was wrong with it, so a check that
+    needs the reference reaches no verdict and says why rather than being
+    narrowed to nothing.
+    """
+
+    changes: TurnChanges | None
+    problem: str = ""
+
+
+def turn_changes(
+    run_dir: Path, target_root: Path, stage_name: str, blocked: list[str]
+) -> TurnReading:
+    """What this turn of a stage changed against the reference it began with.
+
+    Compared through `tree_changes`, the same comparison the completeness
+    check makes against the attempt's signature, with the same paths
+    subtracted, so what a turn changed and what an attempt changed are read
+    one way. Contents are compared and never parsed.
+    """
+    path = run_dir / turn_reference_file(stage_name)
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return TurnReading(
+            None, f"the turn reference {path} for {stage_name} is missing"
+        )
+    except (OSError, ValueError) as error:
+        return TurnReading(
+            None, f"the turn reference {path} cannot be read: {error}"
+        )
+    paths = held.get("paths") if isinstance(held, dict) else None
+    if not isinstance(paths, dict) or not all(
+        isinstance(rel, str) and isinstance(digest, str)
+        for rel, digest in paths.items()
+    ):
+        return TurnReading(
+            None,
+            f"the turn reference {path} does not hold the digests the turn "
+            "began with",
+        )
+    changes = tree_changes(paths, target_root, blocked)
+    return TurnReading(
+        TurnChanges(
+            held=frozenset(paths),
+            modified=frozenset(changes["modified"]),
+            created=frozenset(changes["created"]),
+            deleted=frozenset(changes["deleted"]),
+        )
+    )
+
+
 #: Where a nominated test is substituted into the target's configured
 #: selection command. A literal the harness looks for and replaces, and the
 #: whole of what it knows about that command: the selector syntax on either
@@ -7095,6 +7396,14 @@ class RevertCheckResult:
     that owns it rather than leaving it where it was written. The two
     undoings are told apart by `permitted`, and the routed permission from
     the standing one by `routed`.
+
+    `paths` are the governed paths this turn of the stage changed, among those
+    its record names, and `baseline` is the directory holding the turn's
+    reference — what those paths held as the turn began, taken afresh for each
+    turn — so "restored" means put back to how this turn found the file. Where
+    the reference cannot be read the check reaches no verdict and `paths`
+    names every governed path the record names, since which of them the turn
+    changed is what could not be said.
     """
 
     result: CleanCloneResult
@@ -7353,6 +7662,7 @@ def revert_check(
     *,
     stage_name: str,
     nomination: str | None = None,
+    reference_problem: str = "",
 ) -> RevertCheckResult:
     """Run the suite once with every governed path reverted, and record it.
 
@@ -7362,15 +7672,20 @@ def revert_check(
     the edits were needed, which is what makes them maintenance rather than
     authorship.
 
-    The paths are restored to the content `baseline` holds for them, and a
-    governed path the baseline does not hold is deleted in the clone rather
-    than skipped: skipping decides nothing and would report a permission the
-    check never established.
+    `baseline` is the turn's reference: the content the governed paths held
+    when this turn of the stage began, captured afresh for each turn, so the
+    paths are put back to how this turn found them — an earlier turn's
+    correction and another stage's work in the file included — rather than to
+    what the stage first found. The paths are restored to the content
+    `baseline` holds for them, and a governed path the baseline does not hold
+    is deleted in the clone rather than skipped: skipping decides nothing and
+    would report a permission the check never established.
 
-    Two things stop the check from running, and both are reported as a check
+    Three things stop the check from running, and all are reported as a check
     that reached no verdict, with the reason, rather than as a permission: a
-    stage that declares the check with no baseline captured, and a clone that
-    cannot be built at all.
+    turn reference that is missing or cannot be read, which `reference_problem`
+    names; a stage that declares the check with no baseline captured; and a
+    clone that cannot be built at all.
 
     A `nomination` is asked first, when there is one. Passing on the tree the
     stage left and failing with the governed paths reverted permits the edits
@@ -7392,7 +7707,19 @@ def revert_check(
     resolved = baseline if baseline is not None and baseline.is_dir() else None
     decided_by_nomination: Nomination | None = None
 
-    if resolved is None:
+    if reference_problem:
+        resolved = None
+        result = CleanCloneResult(
+            ran=False,
+            command=command,
+            runner=runner,
+            scope=(),
+            reason=(
+                "what this turn changed cannot be said, so there is no turn's "
+                f"edits to decide on: {reference_problem}"
+            ),
+        )
+    elif resolved is None:
         result = CleanCloneResult(
             ran=False,
             command=command,
@@ -7518,8 +7845,10 @@ def revert_refused_edits(
     """Undo a refused stage's governed edits in the target working tree.
 
     Safe by construction rather than by judgement. A refusal means the check
-    built a clone with exactly these paths restored to what the stage found and
-    watched the suite pass there, so reproducing that content in the working
+    built a clone with exactly these paths restored to what the turn found —
+    `baseline` is the turn's reference, the same directory the clone was
+    restored from — and watched the suite pass there, so reproducing that
+    content in the working
     tree reproduces the tree the proof was taken on — which is why the restore
     goes through restore_from_baseline, the same function the clone build
     calls, rather than through a second copy of the rule that could leave a
@@ -7988,36 +8317,91 @@ _WHOLE_TREE = ":(top)"
 def baseline_pathspecs(restrictions: list[StageRestriction]) -> list[str]:
     """The git pathspecs covering everything a stage's restrictions govern.
 
-    One list, so the capture makes one listing and the senses compose rather
-    than each getting a listing whose results would be unioned — a union is the
-    wrong operation for a confinement, whose whole content is a subtraction.
+    One list, which the capture lists a group at a time, and a confinement's
+    whole tree and its exclusions are always one group: a union is the wrong
+    operation for a confinement, whose whole content is a subtraction.
     A create restriction contributes its prefix; a confinement contributes the
     whole tree once and an exclusion per prefix it names, which is the same set
     its `governs` reports and is why neither is written twice.
+
+    Every create restriction's prefix comes first and the confinement's whole
+    tree and its exclusions after them, so the list reads as a sequence of
+    groups — each positive pathspec opening one, each exclusion joining the
+    group it follows — and `capture_stage_baseline` lists each group on its own.
+    Git applies an exclusion to every positive pathspec of one listing, so a
+    stage declaring both a create restriction and a confinement, listed once,
+    would have the confinement's exclusion subtract a create restriction's
+    prefix lying inside the confinement's; listed group by group, every path
+    either restriction governs is captured.
     """
-    pathspecs: list[str] = []
+    creates: list[str] = []
+    confined: list[str] = []
     for restriction in restrictions:
         if restriction.sense == CREATE_RESTRICTION:
-            asked = [restriction.prefix]
+            asked, into = [restriction.prefix], creates
         else:
             asked = [_WHOLE_TREE, f":(exclude,top){restriction.prefix}"]
+            into = confined
         for pathspec in asked:
-            if pathspec not in pathspecs:
-                pathspecs.append(pathspec)
-    return pathspecs
+            if pathspec not in into:
+                into.append(pathspec)
+    return creates + [spec for spec in confined if spec not in creates]
+
+
+def _pathspec_groups(pathspecs: list[str]) -> list[list[str]]:
+    """The listings a capture makes, one per group of pathspecs.
+
+    Each positive pathspec opens a group and each exclusion joins the group it
+    follows, so an exclusion subtracts only from the paths its own group asks
+    for.
+    """
+    groups: list[list[str]] = []
+    for pathspec in pathspecs:
+        if pathspec.startswith(":(exclude") and groups:
+            groups[-1].append(pathspec)
+        else:
+            groups.append([pathspec])
+    return groups
+
+
+#: Appended to the baseline directory a suite census names where the same
+#: stage's revert check names that directory too, so the census keeps a
+#: capture of its own: the revert check's reference is emptied and taken
+#: afresh at each turn, and the census compares against what the stage first
+#: found.
+CENSUS_OWN_BASELINE_SUFFIX = "-census"
+
+
+def census_baseline_name(stage: dict) -> str | None:
+    """The run-directory directory a stage's suite census keeps its baseline in.
+
+    The directory its declaration names, unless the stage's revert check names
+    the same one, when the census is given a directory of its own beside it.
+    The two answer different questions: the revert check is decided against
+    what the stage's current turn found, and the census against what the stage
+    first found, with its first-seen and re-capture rules, so one directory
+    cannot hold both. None where the stage declares no census.
+    """
+    census = stage.get("suite_census")
+    if not census:
+        return None
+    named = census["baseline"]
+    if named == (stage.get("revert_check") or {}).get("baseline"):
+        return f"{named}{CENSUS_OWN_BASELINE_SUFFIX}"
+    return named
 
 
 def stage_baseline_requests(stage: dict) -> dict[str, list[str]]:
     """The baseline captures a stage's declarations between them ask for.
 
-    Two declarations decide against what the stage first found — the revert
-    check, over whatever that stage's restrictions govern, and the suite
-    census, over the paths it declares. Both name the run-directory directory
-    their baseline is kept in. They are collected into one capture per named
-    directory, with the union of the pathspecs asked for it, because capturing
-    twice would make the second call a re-capture of the first's directory and
-    narrow what it may admit for a reason that has nothing to do with the stage
-    running again.
+    Two declarations decide against a baseline — the revert check, over
+    whatever that stage's restrictions govern, against what the stage's
+    current turn found, and the suite census, over the paths it declares,
+    against what the stage first found. Both name the run-directory directory
+    their baseline is kept in, and each is one capture under the name it is
+    kept under; where both name one directory, the census is kept under the
+    name `census_baseline_name` gives it, because the revert check's
+    reference is emptied at every turn and the census's must not be.
 
     What the revert check asks for is the restriction's own answer rather than
     its prefixes: a create restriction is governed at or beneath each prefix
@@ -8032,15 +8416,13 @@ def stage_baseline_requests(stage: dict) -> dict[str, list[str]]:
     loaded workflow, and a stage carrying neither declaration asks for nothing.
     """
     requests: dict[str, list[str]] = {}
-    asked = (
-        (stage.get("revert_check"), baseline_pathspecs(restrictions_on(stage))),
-        (stage.get("suite_census"), (stage.get("suite_census") or {}).get("paths", [])),
-    )
-    for declaration, prefixes in asked:
-        if not declaration:
-            continue
-        collected = requests.setdefault(declaration["baseline"], [])
-        for prefix in prefixes:
+    revert = stage.get("revert_check")
+    if revert:
+        requests[revert["baseline"]] = baseline_pathspecs(restrictions_on(stage))
+    census = census_baseline_name(stage)
+    if census:
+        collected = requests.setdefault(census, [])
+        for prefix in stage["suite_census"].get("paths", []):
             if prefix not in collected:
                 collected.append(prefix)
     return requests
@@ -8692,9 +9074,11 @@ def self_route_statement(
             f"name. The record is {named_artifacts}, and the paths missing from it are: "
             f"{listed}. This is not a judgement about the work — no verifier "
             f"saw it, and it is not an assertion by any agent: the coordinator "
-            f"took a signature of the tree before your turn began and compared "
-            f"it after, subtracting the repository-wide blocked paths and "
-            f"whatever git excludes as ignored. Your record is the only "
+            f"took a signature of the tree before your stage's first turn of "
+            f"this attempt and compared it after this turn, subtracting the "
+            f"repository-wide blocked paths and whatever git excludes as "
+            f"ignored, so your record must name what an earlier turn of the "
+            f"attempt changed as well as this one. Your record is the only "
             f"account of what you touched, and every check that decides "
             f"whether an edit was permitted reads it, so a path missing from "
             f"it is a path nothing can adjudicate. Amend your own record so it "
@@ -9214,6 +9598,12 @@ def correction_pass_statement(stage_name: str) -> str:
     it, and the answer is the clean-clone check the coordinator runs after the
     pass, which runs the whole suite in a fresh clone and needs nothing of the
     stage.
+
+    It also tells the stage what its changed-files record must still name.
+    A pass makes no new attempt, and the record is held to every repository
+    file the stage changed in the attempt, so it keeps naming what an earlier
+    turn changed beside what this one changes; a stage that rewrote its record
+    to this turn's edits alone would be sent back to name the rest.
     """
     return (
         f"The verification passed. It also recorded findings it judges correct, "
@@ -9231,7 +9621,11 @@ def correction_pass_statement(stage_name: str) -> str:
         f"establish that: the clean-clone check the coordinator runs after "
         f"this pass confirms the correction changed no behaviour. The approved "
         f"story artifact is never edited by a correction pass — if a finding "
-        f"names it, correct nothing and say so in your own output. Then let "
+        f"names it, correct nothing and say so in your own output. If your "
+        f"stage keeps a changed-files record, it keeps naming every repository "
+        f"file you changed earlier in this attempt beside what this pass "
+        f"changes: a pass makes no new attempt, and the record is held to "
+        f"everything the stage changed in the attempt. Then let "
         f"the workflow run through to verification again as it normally would."
     )
 
@@ -9596,6 +9990,10 @@ def repair_pass_statement(
     an edit to an older line puts the fix back to the checkpoint and sends the
     finding to the backlog. A pass carrying no such decision is told exactly
     what it was told before.
+
+    Every statement also says what the stage's changed-files record must
+    still name: a pass makes no new attempt, so the record keeps naming what
+    the stage changed earlier in the attempt beside this turn's edits.
     """
     deciding = (
         " A finding carrying a decision rests on a choice the approved plan "
@@ -9652,6 +10050,10 @@ def repair_pass_statement(
         f"the story's declared scope; the coordinator has granted it for this "
         f"pass, and the reason recorded on the finding is why — the rule the "
         f"story changed and the line in that file that states it.{deciding} "
+        f"If your stage keeps a changed-files record, it keeps naming every "
+        f"repository file you changed earlier in this attempt beside what this "
+        f"pass changes: a pass makes no new attempt, and the record is held to "
+        f"everything the stage changed in the attempt. "
         f"A repair pass is not a licence to revisit the work.{closing}"
     )
 
@@ -18476,37 +18878,65 @@ def run_story(
             else {}
         )
 
-        # What the tree held under this stage's governed prefixes before it
-        # ran, which is the baseline the revert check below decides against.
-        # Both names come off the stage's declaration, so removing that one
-        # key disables the capture and the check together. Captured over the
-        # declared prefixes rather than the grant-subtracted list: the
-        # enforced list is computed after the stage, and capturing a superset
-        # costs a few file copies while the restore set stays narrowed. What a
-        # re-entry may add to it is narrowed the other way, to the paths
-        # another stage's own record accounts for, so a re-run is never decided
-        # against the partial work a crashed invocation left behind.
-        # The suite census below decides against the same fact and resolves it
-        # the same way, so the two declarations are collected into one capture
-        # per baseline directory they name rather than each capturing for
-        # itself — a second capture of the same directory would be read as a
-        # re-capture and narrow what it may admit for a reason that has nothing
-        # to do with the stage running again.
+        # The reference this turn of the stage is judged against: before the
+        # turn's first invocation, every path's digest and, where the stage
+        # declares a revert check, what its governed paths hold, in the
+        # baseline directory that declaration names — emptied and captured
+        # afresh. Kept for the whole turn: a self-route, a resume continuing a
+        # stopped turn and a re-run of a check the turn could not finish find
+        # the turn still open and judge against what it began with, because a
+        # reference taken then would already hold the turn's edits and judge
+        # nothing. The stage's next turn — a new attempt, a correction or
+        # repair pass entering it, a later entry reaching it after its turn
+        # ended — takes a fresh one, so what an earlier turn did, and what
+        # another stage did since, is not judged again. A re-run never begins
+        # a turn, whatever the reference says: it always continues the turn
+        # the stop was made in, so a reference missing there — deleted during
+        # the turn, or never written because the stop was made under a harness
+        # that took none — is reported by the check that needs it, which
+        # reaches no verdict, and the revert check's capture is left as the
+        # stop left it. A resume that re-invokes the stage still begins a turn
+        # where no reference exists, since nothing there tells a lost
+        # reference from a first turn. Both names come off the stage's
+        # declaration, so removing that one key disables the capture and the
+        # check together. Captured over the declared prefixes rather than the
+        # grant-subtracted list: the enforced list is computed after the
+        # stage, and capturing a superset costs a few file copies while the
+        # restore set stays narrowed.
         declaration = stage.get("revert_check") or {}
         census_declaration = stage.get("suite_census") or {}
-        baselines = {
-            baseline: capture_stage_baseline(
+        baseline_requests = stage_baseline_requests(stage)
+        reference_kept_in = declaration.get("baseline")
+        if (stage.get("changed_files") or reference_kept_in) and rerun is None:
+            if turn_has_ended(run_dir, name):
+                begin_turn(
+                    run_dir, target_root, name, reference_kept_in,
+                    baseline_requests.get(reference_kept_in, []),
+                )
+        baseline_dir = (
+            stage_baseline_dir(run_dir, reference_kept_in, name)
+            if reference_kept_in
+            else None
+        )
+        # The suite census below decides against what the stage first found,
+        # first-seen-wins across every invocation, and keeps a capture of its
+        # own even where its declaration names the revert check's directory.
+        # What a re-entry may add to it is narrowed to the paths another
+        # stage's own record accounts for, so a re-run is never decided
+        # against the partial work a crashed invocation left behind.
+        census_key = census_baseline_name(stage)
+        census_baseline = (
+            capture_stage_baseline(
                 run_dir,
                 target_root,
-                baseline,
+                census_key,
                 name,
-                prefixes,
-                accounted_for=recorded_by_other_stages(run_dir, stages, name),
+                baseline_requests[census_key],
+                accounted_for=changed_elsewhere,
             )
-            for baseline, prefixes in stage_baseline_requests(stage).items()
-        }
-        baseline_dir = baselines.get(declaration.get("baseline"))
-        census_baseline = baselines.get(census_declaration.get("baseline"))
+            if census_key
+            else None
+        )
 
         if rerun is None:
             # The run ceiling, compared immediately above the invocation it would
@@ -18995,31 +19425,62 @@ def run_story(
                     stage=name,
                 )
             exempt = exempt + pass_grants + repair_grants
-            ownership = _ownership_violation(run_dir, record_name, enforced, exempt)
+            # What this turn changed against the reference it began with. The
+            # record is held to the whole attempt, so on a later turn it still
+            # names what an earlier turn changed; the ownership and revert
+            # checks judge only what this turn changed among the paths it
+            # names. A reference that cannot be read narrows nothing: the
+            # ownership check then judges the record whole, as it did before
+            # turns were told apart, and a stop it makes names the reference,
+            # and the revert check reaches no verdict.
+            turn = turn_changes(
+                run_dir,
+                target_root,
+                name,
+                rules.get("blocked_paths", []) + coordinator_written_prefixes(config),
+            )
+            ownership = _ownership_violation(
+                run_dir, record_name, enforced, exempt, turn=turn.changes
+            )
             if ownership and skip_to is None:
+                # Where the reference cannot be read the record was judged
+                # whole, so a creation an earlier turn made under a grant may
+                # be what stopped the run: the stop says so and names the
+                # reference, rather than reading as this turn's creation.
+                unjudged = (
+                    f"; whether {ownership.path} existed before this turn "
+                    f"cannot be said, because the turn reference cannot be "
+                    f"read: {turn.problem}"
+                    if turn.problem
+                    else ""
+                )
                 return _escalate(
                     run_dir,
                     state,
                     f"{name} created {ownership.path}, which the workflow "
-                    f"does not permit: {ownership.restriction.wording}",
+                    f"does not permit: {ownership.restriction.wording}"
+                    f"{unjudged}",
                     target_root=target_root,
                     harness_root=harness_root,
                     duration_seconds=elapsed(),
                 )
 
             # The revert check, on the same record, the same enforced
-            # prefixes and the same exemption the ownership check just used —
-            # so a granted path is exempt from both — the one record whose
-            # edits under those prefixes are known to be this stage's alone.
-            # The artifact name comes off the loaded workflow definition, so
-            # removing that declaration disables the check with no change here.
-            # It is the same declaration the baseline was captured under, read
-            # here for the other name it carries.
+            # prefixes, the same exemption and the same turn the ownership
+            # check just used — so a granted path is exempt from both, and a
+            # path this turn left as it found it is judged by neither — the
+            # one record whose edits under those prefixes are known to be this
+            # stage's alone. The artifact name comes off the loaded workflow
+            # definition, so removing that declaration disables the check with
+            # no change here. It is the same declaration the turn's reference
+            # was captured under, read here for the other name it carries.
             revert_artifact = declaration.get("result")
             edits = (
-                governed_edits(run_dir, record_name, enforced, exempt)
+                governed_edits(
+                    run_dir, record_name, enforced, exempt, turn=turn.changes
+                )
                 if revert_artifact
-                else GovernedEdits((), ())
+                else GovernedEdits(())
             )
             if skip_to == UNRUN_REVERT_CHECK:
                 skip_to = None
@@ -19040,6 +19501,7 @@ def run_story(
                     baseline_dir,
                     stage_name=name,
                     nomination=nominated_test(run_dir, record_name),
+                    reference_problem=turn.problem,
                 )
                 # Three dispositions, and they answer different questions.
                 #
@@ -19047,15 +19509,18 @@ def run_story(
                 # proved, so nothing may be undone. That is not the same
                 # question as a check that did not *run* — since the nomination
                 # can permit these edits without the configured test command
-                # being run at all, `ran` false would escalate a permission.
+                # being run at all, `ran` false would escalate a permission. A
+                # turn reference that cannot be read is one such check: which
+                # paths the turn changed cannot be said, and it is never taken
+                # to mean the turn changed none.
                 #
                 # A refusal does not escalate, because it is the one verdict
                 # the harness has already proved harmless: the check built a
-                # clone with exactly these paths restored to what the stage
+                # clone with exactly these paths restored to what this turn
                 # found and watched the suite pass there. Reproducing that
                 # content in the working tree reproduces the tree the proof was
                 # taken on, so the coordinator restores the offending paths
-                # from the stage's baseline, records what it undid and what it
+                # from the turn's reference, records what it undid and what it
                 # discarded, and the run continues. A stopped run over a case
                 # the harness has proved harmless is the failure; the record
                 # beside the stage's own attestation is the correction.
@@ -19389,6 +19854,16 @@ def run_story(
                         kind="note",
                         stage=name,
                     )
+
+        # The coordinator has finished its checks on what this stage left, so
+        # this turn of the stage is over: its reference is marked ended, and
+        # the stage's next invocation — a pass entering it, a retry, a later
+        # entry of the run — begins a new turn and takes a reference of its
+        # own. Every path above that self-routes, stops or escalates leaves
+        # the turn open, which is what keeps a self-route, a resume of the
+        # stopped turn and a re-run of a check it could not finish judging
+        # against what the turn began with.
+        end_turn(run_dir, name)
 
         if name == VERIFYING_STAGE:
             # A re-run of the clean-clone check reaches here with the verdict

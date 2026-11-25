@@ -299,10 +299,17 @@ THE_DIRECTIVE_TAIL = "before completing"
 #: and the rendering says so. No count is written beside this list and none is
 #: asserted from it: what the passage is held to is the workflow's
 #: declarations, below.
+#:
+#: The documenter's revert check is named in the passage as the second of a
+#: pair, "the tester's revert check and the documenter's", and is looked for
+#: with the words that join it to the check it follows. Since story-270 the
+#: changed-files schema the rendering also carries says whose records share it,
+#: "the documenter's" among them, so the possessive on its own is found outside
+#: the passage naming no check at all.
 THE_CHECKS = (
     "revert check",
     "the tester's revert check",
-    "the documenter's",
+    "revert check and the documenter's",
     "the stage that authors the validation",
     "clean-clone check",
 )

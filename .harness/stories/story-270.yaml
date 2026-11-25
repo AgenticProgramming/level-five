@@ -1,0 +1,321 @@
+story:
+  id: story-270
+  title: Each turn of a stage is judged on the edits that turn made, and a revert puts a file back to what that turn found
+  description: |
+    When a verification passes but still asks for small fixes, the harness
+    sends the stage that owns them back in for another turn - a correction
+    pass for wording, a repair pass for a small fix - and lets that stage
+    change the files the fixes name, for that turn only. Today the harness
+    judges that later turn against the files as they stood before the
+    stage's first turn in the attempt. So the stage's earlier work looks like
+    this turn's work, including a correction an earlier pass explicitly
+    allowed. The stage is sent back to record files it did not touch in this
+    turn, and that earlier work is then judged again without the permission
+    it was made under: the harness runs the whole test suite, most of an hour
+    on this machine, finds no test needs the change, and puts the file back
+    the way it was before the correction, which the next verification asks
+    for again. In #520's run this cost two whole-suite runs and an extra
+    correction pass, and five times a stage was sent back for files an
+    earlier turn had changed. This story is planned from the brief filed
+    under 539, which read the loop as the documenter editing a docstring
+    without permission; the documenter's own session logs show it only ever
+    changed that file inside the passes that allowed it.
+
+    This story makes each turn answer only for itself. The checks that judge
+    a stage's edits look at what that turn changed, measured against the
+    files as that turn found them; neither what an earlier turn did nor what
+    another stage did since is judged again. When a later turn does change a
+    file again and the change is not needed, the file goes back to how that
+    turn found it rather than how the stage first found it, so a correction
+    an earlier pass allowed, and another stage's work in that file, both
+    survive. The check gets stricter in one place as a result: a test the
+    implementer adds unasked on a later turn, in a file it repaired on an
+    earlier one, is now caught instead of riding along with the repair. A
+    stage entering a pass is also told that its list of changed files keeps
+    naming what it changed earlier in the attempt, so it is not sent back to
+    add them, and the message it gets if it does forget says truthfully when
+    the comparison was made. The story also takes in #297, open against the
+    same code: a field nothing reads, a gap in what is saved before a turn
+    when a stage carries both kinds of path restriction, and nothing testing
+    what the verifier is shown about each stage's check.
+
+    It leaves alone the suite run that a stage limited to certain files pays
+    when it genuinely edits a file outside them without permission: that edit
+    is undone whatever the suite says, but the run records whether the files
+    needed it, and that record is what lets the verifier send needed work
+    back through a cheap correction pass instead of a full retry. It also
+    leaves alone the rule that a stage may not keep an unneeded edit to a
+    file it does not own, the passes' permission to change the files a
+    finding names for that pass alone, the requirement that a stage's list of
+    changed files names everything it changed in the attempt, and the
+    separate check that counts a stage's tests, which keeps comparing against
+    what the stage first found.
+
+    Today. Before each invocation of a stage that declares a changed-files
+    record, `capture_tree_signature` records every path's digest, first-seen
+    within an attempt and an entry of the run, and for a stage declaring a
+    revert check `capture_stage_baseline` records the content of every path
+    the stage's restrictions govern, first-seen per path and keyed by stage
+    alone. A correction or repair pass moves neither the attempt nor the
+    entry, so neither is taken again when a pass re-enters the stage.
+    `tree_changes` then reports an earlier turn's edits as this turn's, the
+    `INCOMPLETE_CHANGED_FILES` self-route sends the stage back to name them,
+    `governed_edits` and `_ownership_violation` judge every path the record
+    names, `correction_pass_grants` and `repair_pass_grants` exempt only the
+    current pass's files, and `revert_check` and `revert_refused_edits`
+    restore through `restore_from_baseline` to the content the stage first
+    found. Story-268's run directory, read before cleanup removed it, held
+    the evidence: `tree-signature-documenter.json` still held the pre-story
+    digest of `orchestration/story_ids.py` after correction pass 3; the
+    documenter's sessions in the repair passes made no edit to that file,
+    whose only edits were made in the correction-pass sessions under their
+    grant; and `documenter-discarded-edits/orchestration/story_ids.py`, the
+    version the second revert threw away, was byte-identical to the final
+    tree. Every bookkeeping self-route in that run named a file the stage
+    had changed on an earlier turn.
+
+    What changes. A turn is one invocation of a stage together with its
+    self-routes, any stop and resume inside it, and any re-run of a check it
+    could not finish; it ends when the coordinator has finished its checks on
+    what the stage left and recorded the stage completed. Before a turn's
+    first invocation the coordinator records what the files hold - every
+    path's digest for a stage declaring a changed-files record, and for a
+    stage declaring a revert check also the content of every path its
+    restrictions govern - and keeps that record for the whole turn. The
+    stage's next turn takes a fresh one, whether it is a new attempt, a
+    correction or repair pass entering the stage, or a later entry of the run
+    reaching the stage after its turn completed. The ownership check and the
+    revert check judge only the governed paths, among those the stage's
+    record names, that the turn changed against that reference; a path the
+    record names that the turn left as it found it is not judged, so a
+    revert check with nothing changed runs no suite. The revert check's
+    clone, the nominated test's two runs and the working-tree undo all
+    restore from the turn's reference, through `restore_from_baseline` as
+    today. The suite census keeps its first-found baseline, separately from
+    the revert check's turn reference, even where one stage declares both and
+    both name one directory. The completeness check keeps its per-attempt
+    reading, so a stage's record still names every file it changed in the
+    attempt and every reader of the records - the inspection's scope, the
+    census baseline's merge, the verifier's context - is unchanged.
+    `correction_pass_statement` and `repair_pass_statement` tell the entered
+    stage that its record keeps naming what it changed earlier in the
+    attempt, and the omission statement says the comparison was taken before
+    the stage's first turn of the attempt rather than before this turn, which
+    is untrue on a pass. From #297, which carries #20, #21 and #23, already
+    closed into it: `GovernedEdits.prefixes`, which nothing reads, is
+    removed; a stage declaring both a create restriction and a confinement
+    has every path either governs in its turn reference, including a path
+    beneath the create restriction's prefix that lies inside the
+    confinement's, which `baseline_pathspecs`' single listing lets the
+    confinement's exclusion subtract today; and a coordinator-level test
+    asserts the verifier's revert-check blocks, one per declaring stage under
+    its own name, and None where no stage declares the check.
+
+    This reverses story-037's choice that a stage's later attempt is decided
+    against what the stage first found. That choice was made when a refusal
+    stopped the run; since story-106 a refusal undoes the edit and the run
+    continues, so judging each turn on its own change is the more precise
+    question: a forced repair an earlier turn made stays, and only a later
+    turn's unneeded addition is undone. The limit stated where the check is
+    defined is unchanged and stays stated: one turn's governed paths are
+    reverted together and decided on one run, so within a single turn a file
+    mixing a forced repair with added coverage is still not caught. This
+    story's own run is driven by the harness installed in the main checkout,
+    which does not yet carry the change, so its own passes are judged the old
+    way; that is the old behaviour in this run's events, not a defect of the
+    change.
+
+    What the change could break, question by question. A second
+    implementation: the turn reference reuses what exists rather than adding
+    a second copy - `tree_signature` for digests, `capture_stage_baseline`
+    with its pathspecs, capture marker and copy for content, and
+    `restore_from_baseline` as the one restore rule for the clone and the
+    working tree - and in the validation machinery the new tests build on the
+    drivers that already run correction and repair passes through fake
+    runners in tests/test_repair_pass.py and
+    tests/test_pass_grants_expire_with_the_pass.py, and on the targets with a
+    real suite that tests/test_stage_baseline.py and tests/conftest.py build,
+    rather than on a new fake-run harness; searched orchestration/ for every
+    function that captures, compares or restores tree state, and tests/
+    (conftest.py and the modules that drive passes, retries and resumes) for
+    drivers and fixtures. Another path doing the same job: the clone the
+    verdict is taken in, the nominated test's two selector runs and the
+    working-tree undo must all restore from the same turn reference, or the
+    undo would reproduce a tree the verdict was not taken on; the ownership
+    check and the revert check must narrow the same way; and the census is
+    the one path that must not move. Looked in the places the sweep covered
+    (orchestration/, scripts/, prompts/, schemas/, workflows/, hooks/,
+    templates/, tests/ and .harness/docs/ARCHITECTURE.md) and in README.md,
+    templates/config.yaml, .harness/config.yaml and
+    .github/workflows/tests.yml, which mention the revert check only as a
+    gate that runs a command. The second time through: a self-route keeps the
+    turn's reference, so a crashed invocation's leftovers are still judged as
+    that turn's, which is story-036's case; a resume re-entering a stage
+    whose turn was stopped, and a resumed run's re-run of a revert check that
+    turn could not finish, keep it too, because a reference taken at the
+    resume would already hold the edits and judge nothing; a retry, each
+    correction pass and each repair pass take a fresh one; and every verdict,
+    permitted, refused or routed, restores from the same reference.
+    Validation that can fail: each new test is driven so that today's
+    coordinator fails it. #520's shape - a correction pass grants the
+    documenter a file outside its confinement and it edits it, then a repair
+    pass re-enters the documenter, which leaves that file alone - shows a
+    revert-check record and the pre-grant text under today's code, and its
+    control is the same run in which the repair-pass documenter does edit the
+    file again, which is judged and restored to the granted text; the
+    rewritten story-037 tests assert an outcome today's code does not
+    produce, the later attempt's unforced addition refused and the earlier
+    repair kept. A value absent, unwritable or unreadable: a turn reference
+    the coordinator cannot write stops the run naming it, as every
+    run-directory write does today, and one that cannot be read when a check
+    needs it is the check reaching no verdict, the run stopping with what
+    could not be read named and a resume re-running the check, which is what
+    a stage whose baseline was never captured already gets; neither may
+    narrow a check to nothing. Written statements made untrue: in the
+    coordinator, the module docstring's account of the check's granularity,
+    the docstrings and comments of `stage_baseline_dir`,
+    `capture_stage_baseline`, `stage_baseline_requests`,
+    `capture_tree_signature`, `GovernedEdits`, `governed_edits`,
+    `_ownership_violation`, `revert_check`, `RevertCheckResult`,
+    `revert_refused_edits` and `restore_from_baseline`, the stage loop's
+    comments around the capture and the checks, and the omission statement;
+    `revert-check-result.schema.json`'s descriptions, whose `baseline` already
+    says keyed by stage and attempt and whose opening names only the create
+    restriction; `changed-files.schema.json`'s opening, which says only the
+    implementer's and tester's records share it; the two verifier prompts'
+    account of what a routed revert restores; and in ARCHITECTURE.md the
+    repair-pass paragraph saying a re-entered stage's record must name
+    earlier edits without being told, and the paragraphs stating the
+    stage-keyed baseline as current behaviour. Looked in the places the sweep
+    covered and in README.md, templates/config.yaml, .harness/config.yaml,
+    .github/workflows/tests.yml and .harness/runs-archive/, a historical
+    record left as it is.
+  workflow: story-workflow
+
+tasks:
+  - Before each turn of a stage, take a turn reference - every path's digest for a stage declaring a changed-files record, and for a stage declaring a revert check also the content of every path its restrictions govern - kept across self-routes, a stop and resume inside the turn, and a re-run of a check the turn could not finish, and taken afresh for the stage's next turn.
+  - Narrow the ownership check and the revert check to the governed paths the stage's record names that the turn changed against its reference.
+  - Restore from the turn reference in the revert check's clone, in the nomination's selector runs and in the working-tree undo.
+  - Keep the suite census on its first-found baseline, separate from the revert check's turn reference.
+  - Treat a turn reference that cannot be read where a check needs it as a check that reached no verdict, naming what could not be read.
+  - Tell a stage a correction or repair pass enters that its changed-files record keeps naming what it changed earlier in the attempt, and make the omission statement say truthfully when the comparison was taken.
+  - From #297, remove `GovernedEdits.prefixes`, and capture every path either restriction governs for a stage declaring both a create restriction and a confinement.
+  - Correct the statements the description lists - the coordinator's module docstring, docstrings and comments, the two schemas' descriptions and the two verifier prompts' account of a routed revert.
+  - Write the validation - a turn judged on its own edits, granted text and other stages' work surviving a later turn's revert, the turn reference across self-routes, resumes and check re-runs, the census on its first-found baseline, both restriction kinds on one stage, and the verifier's per-stage blocks - and rewrite the baseline tests that asserted the stage-first-found reference.
+  - Describe the turn-scoped reference in .harness/docs/ARCHITECTURE.md and correct its statements of the old behaviour as current.
+
+acceptance_criteria:
+  - With #520's shape driven - a correction pass grants the documenter a file outside its confinement and the documenter edits it there, then a repair pass re-enters the documenter, which does not touch that file - no revert check is decided on that file during the repair pass and no suite is run for it, the tree ends holding the granted text, and no event says that edit was reverted.
+  - When a later turn changes a file an earlier pass granted the stage and the change is not needed, the revert puts the file back to the text the granted turn left, not to what the stage held before the grant, both in the clone the verdict is taken in and in the working tree.
+  - When another stage changes a file between two turns of a stage, and the later turn's change to that file is undone, refused or routed, the file afterwards holds the other stage's version, not the content from before the other stage's change.
+  - On a retry, an unneeded addition made to a governed test file the same stage repaired on the previous attempt is refused and undone, and the earlier repair stays in the tree.
+  - The reference a turn is judged against is kept for the whole turn - across a self-route, so a crashed invocation's leftovers are still judged as that turn's, across a stop and resume re-entering the stage whose turn was stopped, and when a resumed run re-runs a revert check the turn could not finish, which decides against the reference the turn began with and not one taken at the resume - while a turn following a completed one, whether a new attempt, a correction pass, a repair pass or a later entry reaching the stage after its turn completed, is judged against a reference taken when it began.
+  - The ownership check judges creation the same way - a file a pass granted the stage to create, created on that pass, does not stop the run on a later turn that does not touch it, even when the stage's record still names it as created, while a file the later turn itself creates under a governed path is still refused.
+  - A revert check whose governed paths the turn left unchanged runs no suite and writes no record saying they were reverted.
+  - The suite census keeps comparing a stage's tree against what that stage first found, including where the same stage declares a revert check and both declarations name one baseline directory.
+  - The statement a correction or repair pass gives a stage tells it that its changed-files record keeps naming every repository file it changed earlier in the attempt beside this turn's, and the statement a stage gets when its record omits a file it changed says truthfully when the comparison was taken, including on a turn a pass entered.
+  - A turn reference that cannot be read when a check needs it never narrows the check to nothing - the check reaches no verdict, the run stops naming what could not be read, and a resume re-runs that check.
+  - `GovernedEdits` carries no field that nothing reads.
+  - A stage declaring both a create restriction and a confinement has every path either restriction governs in the reference its revert check restores from, including a path beneath the create restriction's prefix that lies inside the confinement's, and such a path, modified and found not needed, is restored rather than deleted.
+  - With two stages declaring the revert check, the verifier's rendered context carries each stage's record under that stage's own name, and with no stage declaring it the context renders None.
+  - The statements this story makes untrue, and those already untrue about this mechanism, are corrected - the coordinator's module docstring and the docstrings and comments of what it changes, the descriptions in `revert-check-result.schema.json` including the one saying the baseline is keyed by stage and attempt and the opening that names only the create restriction, the account in `changed-files.schema.json` of which records share it, and the two verifier prompts' account of what a routed revert restores - and the limit that one turn's governed paths are reverted together and decided on one run is still stated where the check is defined.
+  - The tests that asserted the stage-first-found reference, in tests/test_stage_baseline.py, tests/test_revert_baseline.py and tests/test_pass_grants_expire_with_the_pass.py, assert the turn-scoped one; none is deleted unless the behaviour it covered is asserted elsewhere, and a removal is made only under a criterion the testing standards name for a test that is not needed, recorded in test-results.json's removed_tests with that criterion and why.
+  - .harness/docs/ARCHITECTURE.md describes the turn-scoped reference and what each check judges, and no longer states as current behaviour that a re-entered stage is decided against what it first found or that a pass-entered stage's record must name earlier edits without being told.
+
+technical_plan:
+  implementation_steps:
+    - Mark a stage's turn complete when the coordinator has finished its checks on what the stage left, for example with a small marker beside the stage's reference in the run directory, and read the mark before the stage's next invocation - where it says the last turn completed, clear the revert check's reference directory and the turn's digest record and capture both afresh through tree_signature and capture_stage_baseline; where it does not, keep both as they are, so a self-route, a resume continuing the turn and a re-run of a check it could not finish all judge against the reference the turn began with.
+    - Keep the turn record and its mark under names no counter shapes, as the tree signature is kept, so a resume's move of the counter-keyed names leaves them in place.
+    - Where one stage's revert check and suite census name one baseline directory, give the census a capture of its own so it keeps the first-found baseline and its re-capture rules unchanged.
+    - Narrow governed_edits and _ownership_violation through an optional keyword parameter carrying the turn reference - with it, only the paths the turn changed against the reference; without it, the record as today, so tests calling them directly keep working - and pass the reference from the stage loop.
+    - Hand the turn reference's directory to revert_check, and through it to run_nomination and run_clean_clone, and to revert_refused_edits, as the baseline they restore from.
+    - Where the turn reference is absent or unreadable at a check that needs it, record the check as unrun with a reason naming it, as the path for a stage with no captured baseline does.
+    - Add one sentence each to correction_pass_statement and repair_pass_statement saying the stage's changed-files record keeps naming every repository file it changed earlier in the attempt, and reword the INCOMPLETE_CHANGED_FILES statement to say the signature was taken before the stage's first turn of the attempt.
+    - Remove GovernedEdits.prefixes and the comprehension that fills it, and make the capture list each restriction's paths so a confinement's exclusion cannot subtract a create restriction's prefix on the same stage.
+    - Bring the module docstring, the docstrings and comments of the functions above, revert-check-result.schema.json's descriptions, changed-files.schema.json's opening and the two verifier prompts' routed-revert sentence into line.
+    - Write the validation and rewrite the baseline tests after the change, and the architecture document's sections last, from the change as made.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The turn reference and its mark, the narrowing of the ownership and revert checks, the restore source, the census's own capture, the unreadable-reference disposition, the statements, the removal of GovernedEdits.prefixes, the capture for both restriction kinds, and the docstrings and comments.
+    - file: schemas/revert-check-result.schema.json
+      stage: implementer
+      reason: The descriptions of baseline, paths, permitted and reverted and the opening, to the turn-scoped reference and to both restriction kinds.
+    - file: schemas/changed-files.schema.json
+      stage: implementer
+      reason: The opening, which names only the implementer's and tester's records as sharing the schema, and says a record names every file the stage changed in the attempt.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: The sentence saying a routed revert restored the paths to what the stage found.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same sentence in the refactor workflow's verifier.
+    - file: tests/test_a_turn_is_judged_on_its_own_edits.py
+      stage: tester
+      reason: New - #520's shape and its control, granted text and another stage's work surviving a later turn's revert, the reference across self-routes, resumes and check re-runs, the ownership check on a granted creation, a revert check with nothing changed, and an unreadable reference.
+    - file: tests/test_stage_baseline.py
+      stage: tester
+      reason: Rewritten to the turn-scoped reference, including the two-attempt shape now refusing the later attempt's unforced addition, and both restriction kinds on one stage.
+    - file: tests/test_revert_baseline.py
+      stage: tester
+      reason: A re-entered stage decided against what its turn found rather than what the stage first found.
+    - file: tests/test_pass_grants_expire_with_the_pass.py
+      stage: tester
+      reason: The granted text survives the later pass's revert, where the module's comment says the revert restores what the stage originally found.
+    - file: tests/test_suite_census.py
+      stage: tester
+      reason: The census keeping its first-found baseline beside a revert check that names the same directory on the same stage.
+    - file: tests/test_revert_check.py
+      stage: tester
+      reason: The verifier's rendered revert-check blocks, one per declaring stage under its own name, and None where no stage declares the check.
+    - file: tests/test_escalation_summary.py
+      stage: tester
+      reason: Its run-directory inventory excludes coordinator-written evidence by shape, and gains the turn record and its mark if they are new run-directory files.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The turn-scoped reference and what each check judges, the census's separate baseline, #297's parts, and the corrected statements of the stage-keyed baseline and of the repair-pass record paragraph.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - schemas/revert-check-result.schema.json
+    - schemas/changed-files.schema.json
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/story_inspection.py (its inspection scope reads what every stage's record names in the attempt; records stay cumulative within an attempt, so the scope must keep reading them as they are)
+    - orchestration/context_assembler.py (it passes the coordinator's assembled revert-check blocks into the verifier's prompt unchanged; only what the blocks say changes, so it stays a passthrough)
+    - prompts/documenter.md, prompts/story-tester.md, prompts/story-implementer.md, prompts/refactor-implementer.md (what each tells its stage about the revert check, the census and a pass stays true - an edit outside the stage's own paths is undone whether or not the suite needs it, and the census compares against what the stage first found - and what a pass-entered stage is newly told about its record is the coordinator's statement)
+    - workflows/story-workflow.json, workflows/refactor-workflow.json (their revert_check and suite_census declarations name where each check's reference is kept and switch the checks on; nothing in them says what a reference holds, and the declared names, budgets and reasons stay as they are)
+    - schemas/self-route-result.schema.json, schemas/correction-pass.schema.json (their descriptions say what a statement reports without saying when a comparison was taken, which stays true)
+    - README.md, templates/config.yaml, .harness/config.yaml, .github/workflows/tests.yml (each names the revert check only as a gate that runs the configured test command or a nominated test, which stays true)
+    - .harness/runs-archive/ (the record of what earlier runs did, which must stay as those runs left it)
+
+verification_requirements:
+  - Confirm from the records of the suite run after the tester and of the clean-clone check that both passed.
+  - Confirm each new test carries a control showing it fails against today's behaviour.
+  - Read every edit to an existing test and confirm each changed assertion now asserts the turn-scoped behaviour where it asserted the stage-keyed one, that no assertion of behaviour this story keeps was removed or loosened, and that any removal is listed in removed_tests with its criterion.
+  - Confirm the assertions tests/test_suite_census.py already held are unchanged.
+  - Confirm from the diff that no second routine computes tree digests, captures governed content or restores a path, and that restore_from_baseline is still the one restore rule for both the clone and the working tree.
+  - Establish from the diff the statements the story corrects and the removal of the field nothing reads.
+
+constraints:
+  - The decision rule is unchanged - edits are permitted exactly when the suite fails with them reverted, or when a nominated test passes with them and fails without them - and a confined stage's necessary edits are still routed and undone.
+  - The changed-files completeness check keeps its reading per attempt and entry, and a stage's record still names every repository file it changed in the attempt.
+  - A pass's grant still lasts for its pass alone.
+  - No stage name, prefix or artifact name is written into the coordinator for this; it stays driven by the loaded workflow's declarations.
+  - What a turn changed is decided by comparing file contents, never by parsing them, so the harness stays free of any target language.
+  - The turn reference is evidence in the run directory - never a field of state.json, and nothing routes on it.
+  - The coordinator stays deterministic.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-22 07:56:48
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 539
+brief_label: #539

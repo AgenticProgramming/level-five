@@ -946,9 +946,13 @@ def test_a_correction_grant_ends_when_a_repair_pass_routes(correction_then_repai
     assert [len(one) for one in reverted] == [0, 0, 1]
     assert NOTES in reverted[2][0]
     # The later edit's words are under the discarded directory and not in
-    # the tree: the revert restores what the stage originally found, which
-    # is the baseline's first-seen rule and not this story's subject.
+    # the tree. Since story-270 the revert puts the file back to how the
+    # documenter's repair-pass turn found it, which is the text the
+    # correction pass's grant let stand — so the grant ending is the later
+    # edit being decided, and the granted text surviving that decision is
+    # the turn's reference rather than this story's subject.
     assert content(run_dir, NOTES) != NOTES_REWORDED_AGAIN
+    assert content(run_dir, NOTES) == NOTES_REPAIRED
     assert (run_dir / "documenter-discarded" / NOTES).read_text(
         encoding="utf-8") == NOTES_REWORDED_AGAIN
     assert schema_validator.validate(history_of(run_dir), HISTORY_SCHEMA) == []
@@ -996,6 +1000,9 @@ def test_a_repair_grant_ends_when_a_correction_pass_routes(repair_then_correctio
     assert [len(one) for one in reverted] == [0, 0, 1]
     assert NOTES in reverted[2][0]
     assert content(run_dir, NOTES) != NOTES_REWORDED_AGAIN
+    # Put back to how the documenter's correction-pass turn found it: the
+    # text the repair pass's grant let stand.
+    assert content(run_dir, NOTES) == NOTES_REPAIRED
     assert (run_dir / "documenter-discarded" / NOTES).read_text(
         encoding="utf-8") == NOTES_REWORDED_AGAIN
 
