@@ -111,11 +111,12 @@ stage it stopped at.
 Any stop — an escalation or a pause — commits what the run left, and git can
 refuse that commit: a full disk, a pre-commit hook, another process holding
 git's lock. The run reports the refusal and records on its state that its
-stop could not commit what it left. Running the story again is then refused
-before anything runs, naming the uncommitted changes outside the harness's
-own record directories as the work the stop could not commit together with
-anything changed since, and offering no stash, until what the resumed run
-should start from is committed. Once it is, the resume is not refused for
+stop could not commit what it left. Where the stop left changes uncommitted
+outside the harness's own record directories, running the story again is
+then refused before anything runs, naming them as the work the stop could
+not commit together with anything changed since, and offering no stash,
+until what the resumed run should start from is committed; where it left
+none outside them, the run resumes. Either way the resume is not refused for
 nothing having changed, and a stop that also recorded a check it could not
 run re-enters its stage rather than running that check again. Uncommitted
 changes after a stop whose commits went through are refused as before, every

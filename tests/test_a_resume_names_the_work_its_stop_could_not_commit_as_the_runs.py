@@ -45,8 +45,13 @@ commit of its own record of the stop through:
     and names no undo, and says the work is uncommitted and the resume refused
     until it is committed; where the stop also recorded a check that could not
     run, it does not say the stop had nothing to commit, and says the resume
-    re-enters the stage; and in every could-not-run form, what stays where it
-    is is said only of a resume that runs the check again;
+    re-enters the stage; in both forms it names the stop inside the split it
+    ends with, as one that could not commit what the run left, before the
+    sentence saying every other escalation is refused, since the guard never
+    refuses such a resume for nothing having changed — while the same stop's
+    section composed with the record taken off carries no such sentence; and
+    in every could-not-run form, what stays where it is is said only of a
+    resume that runs the check again;
   * **the branch comparison** — after such a stop, the developer's commit of
     the leftover work is not taken for the stop's own: an ordinary escalation
     resumed over it is not refused for nothing having changed, and a stop that
@@ -73,10 +78,13 @@ reports what it is there to catch:
   * "no commit claimed, no undo named" beside the same stop's summary composed
     with the record taken off, which claims both, and beside the same stop
     with its commits made, whose summary carries both;
-  * "no sentence saying the stop had nothing to commit, that it resumes with
-    nothing changed or that its resume is not refused" beside the same
+  * "no sentence saying the stop had nothing to commit, that its resume runs
+    the check again or that its resume is not refused" beside the same
     could-not-run stop's summary composed with the record taken off, which
     says them;
+  * "no sentence naming a stop that could not commit" in the section
+    composed with the record taken off, in both forms, beside the stop's own
+    summary, which names it inside the split;
   * "nothing said to stay where it is of every resume" beside the same reading
     of a summary with such a sentence planted in it;
   * "not refused for nothing having changed" and "re-entered rather than
@@ -315,6 +323,34 @@ def says_the_work_is_uncommitted_until_committed(investigation: str) -> list[str
     running the story again is refused until it is committed."""
     return [one for one in paragraphs_of(investigation)
             if "uncommitted" in one and "refused until" in one]
+
+
+def could_not_commit_inside_the_split() -> str:
+    """The sentence the summary of a stop that could not commit what the run
+    left puts inside the split it ends with, naming that stop among the stops
+    that resume with nothing changed — read off the coordinator, with its line
+    breaks folded away as `stops.flat` folds a section's."""
+    return stops.flat(story_coordinator.COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED)
+
+
+def stands_inside_the_split(investigation: str, sentence: str) -> bool:
+    """Whether `sentence` stands inside the split a Recommended Investigation
+    section ends with: after the split's sentence naming the stops that resume
+    because the resume restores what stopped them, and before the section's
+    last sentence, the one saying every other escalation is refused.
+
+    The split's two sentences are read off the coordinator's own composition
+    of it, and the section is held to ending with the second, so the reading
+    always has a place to look rather than answering False for a section it
+    could not find its way into."""
+    split = summaries.sentences_of(story_coordinator._which_stops_resume_unchanged())
+    resumes, refused = split[0], split[-1]
+    last = summaries.sentences_of(investigation)[-1]
+    assert last == refused, last
+    said = stops.flat(investigation)
+    assert resumes in said, said
+    return (sentence in said
+            and said.rindex(resumes) < said.index(sentence) < said.rindex(refused))
 
 
 #: What the could-not-run form tells a developer of a resume that runs the
@@ -649,18 +685,25 @@ def test_once_what_the_refusal_named_is_committed_the_run_resumes_over_changes_i
     assert stops.state_of(target_root)["status"] == "completed"
 
 
+@pytest.mark.parametrize("stop", list(STOPS.values()), ids=list(STOPS))
 def test_a_later_stop_whose_commits_are_made_is_refused_as_today_over_a_change_made_by_hand(
-        target_root, harness, capsys, tmp_path):
-    """An escalation whose commits git refused, resumed once commits are
-    allowed and what it left is committed, that stops again with its commits
-    made. Its state records that this stop could commit what the run left, so
-    a change then made by hand, outside the record directories and inside
-    them, is refused exactly as today, word for word, stash offered: the
-    record is the latest stop's, written afresh, and not a mark the run
-    carries once any stop of it has set one."""
-    stopped_refusing(escalated, target_root, harness, capsys, tmp_path, EVERY_COMMIT)
+        target_root, harness, capsys, tmp_path, stop):
+    """An escalation or a pause whose commits git refused, resumed once commits
+    are allowed and what it left is committed — an escalated run re-entering
+    the stage it stopped at, a paused one continuing it — that stops again the
+    same way with its commits made. Its state records that this stop could
+    commit what the run left, so a change then made by hand, outside the
+    record directories and inside them, is refused exactly as today, word for
+    word, stash offered: the record is the latest stop's, written afresh by an
+    escalation and by a pause alike, and not a mark the run carries once any
+    stop of it has set one. A resumed pause leaves the record on the state
+    until its next stop, so this holds only where that stop clears it.
+
+    The control is the first stop of the same run, whose state the same
+    reading finds recording that it could not commit."""
+    stopped_refusing(stop, target_root, harness, capsys, tmp_path, EVERY_COMMIT)
     the_developer_commits_what_the_stop_left(target_root)
-    again = escalated(target_root, harness, capsys)
+    again = stop(target_root, harness, capsys)
     assert again.runner.calls
     assert stops.state_of(target_root)[RECORD] is False
     stops.write(stops.tree_of(target_root) / died.STRAY, "a change made by hand\n")
@@ -687,13 +730,17 @@ def test_the_summary_of_a_stop_that_could_not_commit_claims_no_commit_and_names_
     record, or only the commit of the work on top of it, after the summary was
     first written. The summary the stop leaves names no undo command and,
     where the record commit was made, does not name it as the commit holding
-    the work; and it says the work the run left is uncommitted and that
-    running the story again is refused until it is committed.
+    the work; it says the work the run left is uncommitted and that running
+    the story again is refused until it is committed; and, since the guard
+    never refuses such a resume for nothing having changed, it names the stop
+    inside the split it ends with, as one that could not commit what the run
+    left, before the sentence saying every other escalation is refused.
 
     The controls: the same stop's section composed afresh with the record
-    taken off its state, which — where the record commit was made — claims the
-    work committed at it and names the undo, as the summary used to; and the
-    same stop with its commits made, below, whose summary carries both."""
+    taken off its state, which carries no sentence naming a stop that could
+    not commit and — where the record commit was made — claims the work
+    committed at it and names the undo, as the summary used to; and the same
+    stop with its commits made, below, whose summary carries both."""
     stopped_refusing(escalated, target_root, harness, capsys, tmp_path, when)
     commit = stops.state_of(target_root)["escalation_commit"]
     investigation = investigation_of(stops.written_summary(target_root))
@@ -702,9 +749,11 @@ def test_the_summary_of_a_stop_that_could_not_commit_claims_no_commit_and_names_
     if commit:
         assert commit not in investigation
     assert says_the_work_is_uncommitted_until_committed(investigation)
+    assert stands_inside_the_split(investigation, could_not_commit_inside_the_split())
 
+    without = composed_without_the_record(target_root)
+    assert could_not_commit_inside_the_split() not in stops.flat(without)
     if commit:
-        without = composed_without_the_record(target_root)
         assert story_coordinator.ESCALATION_UNDO_COMMAND in without
         assert commit in without
 
@@ -731,19 +780,22 @@ def test_the_summary_of_such_a_stop_that_recorded_a_check_that_could_not_run_say
         target_root, harness, capsys, tmp_path, when):
     """The clean-clone check could not run, and git refused the stop's commit
     of what the run left. The summary names no undo; it does not say the stop
-    had nothing to commit, does not name this stop among those that resume
-    with nothing changed, and does not say its resume is not refused for
-    nothing having changed; it says the work is uncommitted and the resume
-    refused until it is committed; and every sentence naming the command that
-    resumes the run says that resume re-enters the stage the check was
-    checking.
+    had nothing to commit, does not name this stop as one whose resume runs
+    the check again, and does not say its resume is not refused for nothing
+    having changed; it names the stop instead, inside the split it ends with,
+    as one that could not commit what the run left, before the sentence
+    saying every other escalation is refused; it says the work is uncommitted
+    and the resume refused until it is committed; and every sentence naming
+    the command that resumes the run says that resume re-enters the stage the
+    check was checking.
 
     The control is the same stop's section composed afresh with the record
-    taken off its state: it names this stop among those that resume with
-    nothing changed and says its resume is not refused, its sentence naming
-    the resume command does not say it re-enters; and, where git refused the
-    record commit, it says the stop had nothing to commit, while where git
-    refused only the commit of the work it names the undo."""
+    taken off its state: it names this stop as one whose resume runs the
+    check again, carries no sentence naming a stop that could not commit, and
+    says its resume is not refused; its sentence naming the resume command
+    does not say it re-enters; and, where git refused the record commit, it
+    says the stop had nothing to commit, while where git refused only the
+    commit of the work it names the undo."""
     stopped_because_a_check_could_not_run(target_root, harness, capsys, tmp_path, when)
     state = stops.state_of(target_root)
     investigation = investigation_of(stops.written_summary(target_root))
@@ -754,6 +806,7 @@ def test_the_summary_of_such_a_stop_that_recorded_a_check_that_could_not_run_say
     assert story_coordinator.UNRUN_STOP_COMMITTED_NOTHING not in said
     assert story_coordinator.UNRUN_STOP_RESUMES_UNCHANGED not in said
     assert NOT_REFUSED not in said
+    assert stands_inside_the_split(investigation, could_not_commit_inside_the_split())
     assert says_the_work_is_uncommitted_until_committed(investigation)
     entering = [sentence for sentence in summaries.sentences_of(investigation)
                 if resume in sentence]
@@ -764,6 +817,7 @@ def test_the_summary_of_such_a_stop_that_recorded_a_check_that_could_not_run_say
     without = composed_without_the_record(target_root)
     said_without = stops.flat(without)
     assert story_coordinator.UNRUN_STOP_RESUMES_UNCHANGED in said_without
+    assert could_not_commit_inside_the_split() not in said_without
     assert NOT_REFUSED in said_without
     running_again = [sentence for sentence in summaries.sentences_of(without)
                      if resume in sentence]
