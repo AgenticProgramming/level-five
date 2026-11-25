@@ -784,8 +784,12 @@ def test_each_clean_run_expectation_above_can_fail(target, harness_root):
 def test_a_resume_of_an_escalated_run_with_a_dirty_tree_refuses(
     target, harness_root, capsys,
 ):
-    """story-020 leaves the tree clean when a run escalates, so anything
-    uncommitted at the resume is the developer's own work.
+    """story-020 leaves the tree clean when a run escalates and its commits are
+    made, as they are here, so anything uncommitted at the resume is the
+    developer's own work. A stop whose commit git refused records that on its
+    state and is refused in words naming the uncommitted work as the stop's
+    own, which tests/test_a_resume_names_the_work_its_stop_could_not_commit_as_the_runs.py
+    holds; this state carries no such record.
 
     The refusal is checked for leaving the escalated run exactly as it was, not
     only for its exit code: a resume that had begun would have archived the

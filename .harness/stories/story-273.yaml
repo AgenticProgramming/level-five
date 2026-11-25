@@ -1,0 +1,280 @@
+story:
+  id: story-273
+  title: An l5-plan option written after the brief's key or the request takes effect as it would ahead of it, as l5-run's options do, rather than being planned as part of the request text
+  description: |
+    `l5-run` lets you put its options anywhere on the line, so
+    `l5-run 498 --base story/story-250` works. `l5-plan` reads options only
+    at the front, so typing the plan command the same way goes wrong
+    without saying so: `l5-plan 498 --base story/story-250` does not plan
+    brief 498, it plans the literal text "498 --base story/story-250". The
+    brief is never fetched, its board item never moves to Planning, the
+    plan carries no link to it, and the option is lost too - the plan is
+    cut from the default branch, or a model proposes a workflow when one
+    was named. Without a terminal, `l5-plan 498 --workflow refactor-workflow`
+    is refused with a message asking for `--workflow`, which was just
+    given. Writing the options first, or naming the brief with
+    `--brief 498`, already works; only the bare form loses them.
+
+    This story makes an option written after the request take effect
+    exactly as it would at the front. When the request is a single
+    argument - a brief's key, or a request quoted as one argument - and the
+    word after it begins with a dash, everything after the request is read
+    as `l5-plan`'s options, and anything there that is not one of them,
+    such as a mistyped option, stops with the usage before anything is
+    fetched or reserved. The same holds after `--resume` and the key or
+    story number it goes back to. A request typed as several words whose
+    second word does not begin with a dash is planned as text exactly as
+    before, options mentioned inside it included, because nothing about
+    such a line says which of its words were meant as options.
+
+    What stays as it is: a one-word request is still a brief's key and a
+    longer one is still text; `--brief` itself, the refusal of a brief
+    given beside request text, and the usage refusals for an unknown option
+    or a blank request at the front of the line behave as they do now; and
+    `l5-run`, and the commands the harness prints for going back to a
+    session or running a story, which write their options at the front,
+    are unchanged.
+
+    This story was planned from the brief filed under 507.
+
+    Decisions made in planning, each put to the developer before the draft
+    they approved:
+    - An option after the request is carried out rather than refused. The
+      brief left the choice to planning. `l5-plan --brief 498 --base X`
+      already reads the option written after the key, because `--brief`'s
+      key is itself read as an option's value; refusing
+      `l5-plan 498 --base X` would have made the two ways of naming a brief
+      disagree about where options go, and every developer who types the
+      plan command the way they type `l5-run` would have been refused and
+      made to retype. Carrying it out costs a further rule decided from
+      what the arguments look like, which the script's documentation and
+      the architecture document state.
+    - Typed without quotes, `l5-plan refactor --workflow selection` is read
+      as the brief "refactor" with `--workflow selection` after it. The
+      brief asked for it to stay text, but it has exactly the shape of
+      `l5-plan 498 --workflow refactor-workflow` - a word, an option, a
+      value - so no rule read from the arguments can make one text and the
+      other a brief. Quoted, it is one argument and is planned as text, as
+      it is today. Unquoted, the tracker is asked about "refactor"; this
+      repository's tracker command fails on a word that is not an issue,
+      so the invocation stops, and the refusal says the words after
+      "refactor" were read as options and how to have the whole line
+      planned as text. Nothing is planned wrongly either way.
+    - A dash, not a known option, is what marks the words after the
+      request as options, so a request followed by a mistyped option, as
+      in `l5-plan 498 --worklfow x`, stops with the usage instead of being
+      planned as the text "498 --worklfow x" - the trade story-258 made for
+      the front of the line. The cost is that a request of several words
+      meant as text whose second word begins with a dash has to be quoted.
+    - Folded in as defaults: a request quoted as one argument takes options
+      after it the same way, so its options are not swallowed into the
+      text; and `--resume` takes options after its key or after `--story`
+      and its number, where today `l5-plan --resume 498 --base main` is
+      refused as request text.
+
+    What changes. In `scripts/l5-plan`'s `main`, the options loop at
+    331-344 becomes one reader of `l5-plan`'s options - `--base <branch>`,
+    `--workflow <name>`, `--brief <key>` and `--resume` - called for the
+    options leading the line exactly as the loop reads them today and,
+    where the request is followed by an argument beginning with a dash, a
+    second time for every argument after the request. Both readings
+    happen above the `--resume` dispatch at 345, the refusal of a brief
+    beside request text at 351 and the usage refusals at 361, so
+    everything below sees the options and the request exactly as if the
+    options had been written first. The request is the first argument
+    after the leading options, or, after `--resume`, `--story` and its
+    value where `--story` comes first; the second reading applies only
+    where that request does not begin with a dash other than as
+    `--story`. Anything the second reading cannot consume - a word that is
+    not one of the options, or a value-taking option with nothing after
+    it - exits with the usage. `refuse_fetch` (1371) is told whether
+    options followed the word and words its guidance for that case.
+    `resume_session` (634) is handed the story's name with the options
+    after it already read, and keeps its one reading of a key and of
+    `--story` and its refusals. The usage lines and the summary under them
+    (4-12), the `--resume` paragraph (41-57), the paragraphs on planning a
+    brief by its key (80-106), the comment at 325-330 saying the options
+    come ahead of the request, the comment at 363-368 saying counting
+    words is the only thing decided there, and the docstrings of
+    `resume_session` and `refuse_fetch` are rewritten to say where options
+    may be written and when the arguments after a request are read as
+    options. `README.md`'s Planning paragraph (line 32) and its `l5-plan`
+    row (135) say options may follow the key or the request, as `l5-run`'s
+    may. `.harness/docs/ARCHITECTURE.md` records the rule in "A brief is
+    planned by its bare key" or a section beside it, and corrects that
+    section's statements that the options loop is unchanged, that
+    counting words is the one decision made from an argument's form about
+    key or text, and where the usage refusals read form, and the
+    `--resume` entry under "A planning session that ends with a draft can
+    be gone back to", which says more than one argument after `--resume`
+    is refused as request text.
+
+    The sweep. The rule changing is where `l5-plan` reads its options:
+    only while they lead the line today, and after the request too after
+    this story. Searched the source directories,
+    `.harness/docs/ARCHITECTURE.md` and `tests/` for every text that
+    states or consumes it, and beyond them `README.md`, `plugin/`,
+    `.harness/config.yaml`, `templates/config.yaml`, `.harness/standards/`
+    and every other script's argument reading. What changes is above;
+    what is left alone stays correct and is listed under do_not_modify
+    with what leaving it protects. No existing test writes an option after
+    the request - a scan of the calls in `tests/` that run `l5-plan`
+    through the planning helpers found none - and none pins the usage
+    lines, the comments or the refusal wording this story changes, so no
+    existing test is expected to change. The committed story artifacts
+    that state story-258's rule, `.harness/stories/story-258.yaml` among
+    them, are records of their own plans and stay as written. Open briefs
+    #484 (l5-run and l5-status sharing their lookup) and #304 (l5-plan's
+    publish wording and a shadowed module name) touch neighbouring code
+    but are different problems, and are not folded.
+
+    The consequence questions.
+    A second implementation: a risk in the system and in the machinery
+    that validates it, both searched. In the script, the options written
+    after the request must be read by the same reader as the leading ones
+    rather than by a second loop, and `l5-run`'s loop is not reused,
+    because applied to `l5-plan` it would take a `--base` or `--workflow`
+    out of a request of several words; `resume_session` stays the one
+    reading of what names a story to `--resume`. Searched `scripts/` -
+    every command's own argument reading - and `orchestration/`, where
+    nothing reads `l5-plan`'s arguments. In the tests, the new module must
+    build on the planning fixtures and fake commands the suite already
+    has, rather than on a second fake tracker or target builder:
+    `asking`, `answering_command`, `questions_put_to`, `request_given`,
+    `refusing_targets` and `refusal_output` in
+    `tests/test_plan_from_a_brief.py`; `plan_on_a_terminal`,
+    `plan_without_a_terminal`, `invocations` and `rendered_against` in
+    `tests/test_workflow_proposal.py`; `a_target_recording_when` in
+    `tests/test_a_brief_moves_to_planning_when_planning_starts.py`;
+    `a_session`, `what_it_could_touch` and `usage_of` in
+    `tests/test_a_one_word_request_plans_the_brief_it_names.py`; and
+    `plan`, `go_back`, `kept_state` and `the_way_back_command` in
+    `tests/test_a_planning_session_that_ends_with_a_draft_can_be_gone_back_to.py`.
+    Both are constraints.
+    Another path doing the same job: `--brief <key>` followed by options
+    is that path, and it already reads them, because the leading loop goes
+    on reading after `--brief`'s value; sending the bare key's trailing
+    options through the same reader keeps the two forms in step by
+    construction, which the tests establish by comparing them. `l5-run`,
+    `l5-status` and `l5-inspect` already read their options wherever they
+    stand, and `l5-assist` takes none. The commands the harness prints for
+    `l5-plan --resume` and `l5-run` (`plan_run_offer.go_back_command`,
+    `brief_key.run_arguments`) write options ahead of the story's name,
+    which stays accepted. Looked in `scripts/`, `orchestration/`,
+    `prompts/`, `plugin/` and `README.md`.
+    The second time through: a `--base` written after the key is recorded
+    in the planning record exactly as a leading one is, so the command
+    printed for going back to a kept session carries it and a later
+    `--resume` with no `--base` goes back on it; a `--base` written after
+    `--resume`'s key or story number wins over the recorded one exactly as
+    a leading one does. The tests establish the first.
+    Whether the validation can fail if the change is wrong: only if each
+    comparison of an option after the request with the same option ahead
+    of it is followed by what the outcome is - the fetch asked about the
+    key, the session handed the brief, the base recorded, the workflow
+    rendered against - so two forms agreeing on nothing cannot pass it,
+    and only if each refusal's untouched remote, worktree list and session
+    log sits beside a control on a like-built target that reaches a
+    session.
+    A value it depends on absent or unreadable: an option after the
+    request missing its value, and a word there beginning with a dash that
+    is none of `l5-plan`'s options, stop with the usage before anything is
+    fetched, reserved, created or invoked; a base naming no branch and a
+    workflow with no definition are refused as they are when written
+    first; a fetch that yields no brief for a key followed by options is
+    refused before anything is claimed, naming the word and the fetch's
+    reason, saying the words after it were read as options and how to have
+    the line planned as text. Each is told to the developer at the
+    terminal.
+    Written statements made untrue: those listed under what changes, in
+    `scripts/l5-plan`, `README.md` and `.harness/docs/ARCHITECTURE.md`.
+    Looked for them in the places the sweep names; the test modules'
+    docstrings describe their own cases, which stay true.
+  workflow: story-workflow
+
+tasks:
+  - In scripts/l5-plan's argument handling, read l5-plan's options after the request as well as ahead of it, through the one reader that reads the leading ones - where the request, the first argument after the leading options when it does not begin with a dash, or after --resume --story and its value, is followed by an argument beginning with a dash, read every argument after the request as an option taking effect exactly as it would ahead of the request, and stop with the usage on anything there that is not one of l5-plan's options or is an option missing its value; otherwise keep every argument from the request on as the request, exactly as today.
+  - Hand resume_session the story's name with the options after it already read, so --resume followed by a brief key, or by --story and its number, takes options after them; keep its one reading of a key and of --story, and every refusal it makes.
+  - Make the refusal of a one-word request followed by options, whose fetch yields no brief that can be planned, say that the arguments after the word were read as options and how to have the whole line planned as text instead; leave the refusal of a word given alone, and the --brief refusals, as they are.
+  - Rewrite scripts/l5-plan's usage lines, its docstring's account of planning a brief and of --resume, the comments in main that say the options come ahead of the request and that counting words is the only thing decided there, and the docstrings of resume_session and refuse_fetch, so they say options may follow the request, when the arguments after a request are read as options, and every decision made from what an argument looks like about whether a line is a brief's key or request text.
+  - Say in README.md's Planning paragraph and its l5-plan row that options may be written after the key or the request as well as ahead of it, as l5-run's may.
+  - Write the validation in a new module named for the behaviour, on the planning fixtures and fake commands the suite already has, generalising a helper they own where the new tests need one to do more rather than copying it.
+  - Record the change in .harness/docs/ARCHITECTURE.md - where l5-plan reads its options and why the reading after the request is bounded as it is, the corrected statement of what is decided from an argument's form, the usage refusal after the request, the --resume entry, and what holds it.
+
+acceptance_criteria:
+  - On a target whose filed-query command answers a brief that can be planned, l5-plan given the brief's key followed by --base <branch>, and by --workflow <name>, reaches the outcome the same invocation with that option ahead of the key reaches on a like-built target - the command is asked about the key as typed; the session is handed the brief as brief_fetch renders it, not the line as text; the session is rendered against the workflow named; the planning worktree is cut from the base named, which the planning record holds; the record holds the canonical key; and the brief's item is asked to move to planning before the session opens.
+  - With no terminal, l5-plan given a brief's key followed by --workflow <name> is planned under that workflow, naming it and the brief's own, exactly as with --workflow ahead of the key, and is not refused for want of --workflow.
+  - A request given as one argument holding whitespace and followed by --base or --workflow is planned as that text with the option in effect, exactly as with the option ahead of it, and the filed-query command is not asked.
+  - A request of several arguments whose second argument does not begin with a dash is planned as text exactly as before, options named among its words included - the session is handed every word, the filed-query command is not asked, the planning record holds no brief key and no move to planning is asked; with no terminal and no --workflow ahead of it, it is refused as before.
+  - l5-plan --resume with a brief key, and with --story and a story number, each followed by --base <branch>, goes back to the kept session on that base exactly as with --base ahead of --resume; l5-plan given a brief key followed by --resume goes back exactly as l5-plan --resume with that key does; and --brief or --workflow written after the key or the story number is refused beside --resume exactly as when written ahead.
+  - Where a request - an argument not itself beginning with a dash, or --story and its value after --resume - is followed by an argument beginning with a dash, an argument after the request that is not one of l5-plan's options, and an option there given no value, each stop the invocation with the usage before anything is fetched, reserved, created, invoked or written.
+  - l5-plan given a brief's key followed by --brief <another key> is refused as a brief given beside request text, as it is with --brief ahead of the key.
+  - A one-word request followed by options, whose fetch yields no brief that can be planned, is refused before any id is reserved, worktree created or session invoked, naming the word and the fetch's own reason; its guidance says the arguments after the word were read as options and how to have the whole line planned as text; and it is worded apart from the refusal of the same word given alone and from the --brief refusal.
+  - Every invocation whose options all lead the line, and every --brief invocation, behaves as it did, and every existing test passes with each of its assertions kept.
+  - scripts/l5-plan's usage lines and docstring, and README.md, show that options may be written after the request as well as ahead of it, and say when the arguments after a request are read as options rather than as more of its words.
+  - scripts/l5-plan's docstring and .harness/docs/ARCHITECTURE.md state every decision made from what an argument looks like about whether a line is a brief's key or request text, the check on the argument after the request among them, and say the usage refusals read an argument's form only to stop; no statement of current behaviour in scripts/l5-plan, README.md or .harness/docs/ARCHITECTURE.md says options are read only ahead of the request, or that more than one argument after --resume is request text whatever those arguments are; and every statement elsewhere that a key is opaque or that nothing decides anything from a key's form stays true.
+
+technical_plan:
+  implementation_steps:
+    - In main, turn the options loop into one reader of the leading options that behaves exactly as the loop does today - a value-taking option with nothing after it exits with the usage, and --resume takes no value - holding what it reads in one place both readings write to.
+    - After the leading reading, find the request - the first remaining argument, or, after --resume, --story and its value where --story comes first. Where the request does not begin with a dash other than as --story and the argument after it does, call the same reader on every argument after the request, exit with the usage if it leaves anything unread, and keep the request alone as the remaining arguments; otherwise leave the remaining arguments as they are.
+    - Leave everything below unchanged in order and in behaviour - the --resume dispatch, the refusal of a brief beside request text, the usage refusals, the one-word rule and the joining of request text.
+    - Tell refuse_fetch whether options followed the word, through the given_bare keyword it already takes or a keyword beside it, and give that case its own guidance; the reason line stays the fetch's own.
+    - Hand resume_session the story's name with the options after it already read; its readings of a key and of --story, its lookup and its refusals stay as they are, and only its docstring's account of what it is handed changes.
+    - Rewrite the docstring passages and comments, then README.md.
+    - Write tests/test_an_option_written_after_the_request_takes_effect.py on the existing fixtures named under the consequence questions. The strongest single check plans like-built targets once with the option ahead of the key and once after it and compares what the filed-query command was asked, what the session was handed and rendered against, what the planning record holds and what the item command was asked, then asserts each of those outcomes itself.
+    - Write the architecture document's account last, from the change as made.
+  likely_file_changes:
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: The one options reader and its second reading after the request, the hand-over to resume_session, the fetch refusal's guidance where options followed the word, the usage lines, the docstring's accounts of planning a brief and of --resume, the comments in main, and the docstrings of resume_session and refuse_fetch.
+    - file: README.md
+      stage: implementer
+      reason: The Planning paragraph and the l5-plan row of the commands table say options may follow the key or the request.
+    - file: tests/test_an_option_written_after_the_request_takes_effect.py
+      stage: tester
+      reason: New - an option after a brief's key compared with the same option ahead of it on like-built targets, with and without a terminal; a quoted request followed by options; a request of several words kept whole; --resume with options after its key and after --story; the usage refusals after the request; a brief beside request text; and the fetch refusal for a key followed by options.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The reading rule and why it is bounded, the corrected statement of what is decided from an argument's form, the usage refusal after the request, the --resume entry, and what holds it.
+
+scope:
+  modify:
+    - scripts/l5-plan
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - scripts/l5-run (its options loop reads an option wherever it stands because l5-run takes no request text, and how it reads its arguments, its usage and its refusals must not change; the loop is not reused for l5-plan, because applied there it would take an option out of a request of several words)
+    - orchestration/plan_run_offer.py and orchestration/brief_key.py (the l5-plan --resume and l5-run commands they compose write their options ahead of the story's name, which l5-plan keeps reading exactly as before, so every command printed and pasted back must stay as it is)
+    - orchestration/brief_fetch.py and orchestration/story_lookup.py (a key l5-plan fetches or resolves is still sent exactly as typed and resolved as before, and their statements that nothing in them decides anything from a key's form must stay true, so the rule about the arguments after a request is not put there)
+    - schemas/planning-record.schema.json (its base field, written only where --base was given, stays true wherever on the line --base is written, and the record's fields and what each holds must not change)
+    - prompts/planner.md, prompts/assist.md and plugin/skills/file-a-brief/SKILL.md (they name l5-plan --workflow or l5-plan's interview without saying where on the line an option goes, which stays true)
+    - templates/config.yaml and .harness/config.yaml (their mentions of l5-plan --brief stay true because --brief keeps working, and nothing a target configures changes)
+
+verification_requirements:
+  - Each acceptance criterion about behaviour is held by an assertion that reaches no model and drives the real scripts/l5-plan against a throwaway target, through the planning fixtures and the fake filed-query and item-update commands the suite already builds.
+  - Each new assertion of changed behaviour fails on the code at the story's base.
+  - Each comparison of an option written after the request with the same option written ahead of it is followed by an assertion of the outcome itself - the key the fetch was asked about, the brief the session was handed, the base the planning record holds, the workflow the session was rendered against - so two forms agreeing on nothing cannot pass it; and each asserted absence sits beside a control on a like-built target in which the same observation finds what it looks for.
+  - No test holds a declared value to a typed copy - option names, the usage text, workflow names, configuration keys and status tokens are read from where they are declared or supplied by the test's own fixture.
+  - The usage lines, docstrings, comments, README passages and architecture sections are judged by reading the diff; no test is written for their wording.
+  - The suite is judged from the coordinator's recorded suite run and clean-clone check.
+
+constraints:
+  - One reader reads l5-plan's options wherever they are written - the options after the request are read by the reader that reads the leading ones, not by a second loop, and l5-run's loop is not reused.
+  - An option written after the request does exactly what it does written ahead of it - what it sets, what the planning record holds for it, and every refusal it meets.
+  - A request of several arguments whose second argument does not begin with a dash is the request whole, exactly as today, and is never asked of the fetch.
+  - The rule deciding when the arguments after a request are options lives in l5-plan's argument handling; no module whose documentation says it decides nothing from a key's form gains it, and a key that is asked is sent exactly as typed.
+  - The one-word rule, --brief, the refusal of a brief given beside request text, and the refusals of an unknown option or a blank request at the front of the line are unchanged in behaviour, and the refusal of a one-word request given alone and the --brief fetch refusals are unchanged in wording.
+  - Every new refusal happens where the usage refusals happen today - above the fetch, the base check, the id reservation, the worktree, the workflow decision and every invocation - so a refused invocation has fetched, claimed, created, invoked and written nothing.
+  - Existing tests keep every assertion they make; a helper they own may be generalised so the new tests drive through it rather than through a copy.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-22 12:13:04
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 507
+brief_label: #507

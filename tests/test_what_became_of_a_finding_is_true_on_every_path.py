@@ -501,7 +501,7 @@ def test_a_finding_of_its_own_declined_on_the_returning_verification_is_filed(
     assert own["finding"][story_inspection.CLASSIFICATION] == OWN_CLASSIFICATION
     assert OWN_SLUG not in own_acted(fixed.accounting(run))
     assert fixed.filed_once(filings, OWN_SLUG) == 1
-    brief = fixed.own_brief_in_the_queue(run)
+    brief = fixed.own_left_brief_in_the_queue(run)
     assert brief["title"] == OWN_CLASSIFICATION["title"]
     assert DECLINE_REASON in brief["body"]
     assert fixed.named(run, "backlog") == {OWN_SLUG: DECLINE_REASON}
@@ -1321,7 +1321,7 @@ def test_a_resumed_run_files_its_own_leftover_only_where_no_later_stretch_fixed_
         # made.
         assert fixed.filed_once(filings, OWN_SLUG) == 1, \
             fixed.named(resumed, "repaired")
-        assert fixed.own_brief_in_the_queue(resumed)["title"] == \
+        assert fixed.own_left_brief_in_the_queue(resumed)["title"] == \
             OWN_CLASSIFICATION["title"]
         assert fixed.named(resumed, "backlog") == {OWN_SLUG: NOT_STARTED_GROUND}
         assert OWN_SLUG not in fixed.named(resumed, "repaired")

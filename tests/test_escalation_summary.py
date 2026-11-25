@@ -1123,6 +1123,14 @@ TREE_SIGNATURE = story_coordinator.stage_signature_file("").partition(".")[0]
 #: outputs introduced it rather than the story this module is about.
 OUTPUT_BASELINE = story_coordinator.OUTPUT_BASELINE
 
+#: The reference each turn of a stage is judged against, which the coordinator
+#: writes before a turn's first invocation for every stage declaring a
+#: changed-files record. Named by shape and derived from the function that
+#: writes the name, for the reason the tree signature is: how many there are is
+#: a property of how many stages declare a record, and story-270 introduced it
+#: rather than the story this module is about.
+TURN_REFERENCE = story_coordinator.turn_reference_file("").partition(".")[0]
+
 
 def test_an_escalation_writes_no_new_file_to_the_run_directory(
     exhausted_escalation,
@@ -1141,6 +1149,7 @@ def test_an_escalation_writes_no_new_file_to_the_run_directory(
     present = {path.name for path in run_dir.iterdir() if path.is_file()
                and not path.name.startswith(RENDERED_PROMPT)
                and not path.name.startswith(TREE_SIGNATURE)
+               and not path.name.startswith(TURN_REFERENCE)
                and path.name != OUTPUT_BASELINE}
 
     assert present <= ESCALATION_RUN_DIRECTORY, present - ESCALATION_RUN_DIRECTORY
@@ -1237,9 +1246,12 @@ def test_every_escalation_says_what_a_resume_does_to_the_allowance(shape, reques
 
     Since story-250 there are two such facts, chosen by what the run recorded
     rather than by why it says it stopped. A stop that recorded a check it
-    could not run resumes by running that check again in the same entry, so
-    its section says the retry count and the spending allowance stay where
-    they are and never that the count goes back to zero; every other shape
+    could not run may be resumed by running that check again in the same
+    entry, so its section says the retry count and the spending allowance stay
+    where they are for that resume, and never says in every other shape's
+    words that the retry count goes back to zero. It says too that a resume
+    re-entering the stage instead restores them, which is how such a stop is
+    resumed where it could not commit what the run left. Every other shape
     says a resume restores the allowance. Each branch is the other's control:
     the phrase one shape must not carry is shown carried by the rest.
     """

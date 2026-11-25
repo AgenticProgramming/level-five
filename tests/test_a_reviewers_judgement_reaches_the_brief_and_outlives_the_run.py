@@ -893,10 +893,10 @@ def test_a_finding_of_its_own_dropped_as_wrong_is_filed_nowhere_and_named_on_tha
     assert EVIDENCE in record[JUDGEMENT_WORDS]
 
     assert fixed.own_left(declined)[OWN_SLUG][DROPPED] is False
-    own_brief = brief(declined, OWN_SLUG)
-    assert own_brief["title"] == fixed.OWN_CLASSIFICATION["title"]
-    assert REASON_A in closing(own_brief["body"])
-    assert "could not be read" not in own_brief["body"]
+    own_left_brief = brief(declined, OWN_SLUG)
+    assert own_left_brief["title"] == fixed.OWN_CLASSIFICATION["title"]
+    assert REASON_A in closing(own_left_brief["body"])
+    assert "could not be read" not in own_left_brief["body"]
     assert inspected.filings_of(filings, {"slug": OWN_SLUG}) == 1
     assert named(declined, "wrong") == {}
 

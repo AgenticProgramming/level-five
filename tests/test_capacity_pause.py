@@ -903,7 +903,11 @@ def values_in(node) -> list:
 
 
 def test_state_json_gains_no_field_and_holds_no_reset_time(environment):
-    """The pause is expressed by the `status` value alone.
+    """That the run paused is expressed by the `status` value alone: no field
+    says which kind of pause it was or when capacity comes back. What a pause
+    does write beside the status is whether it could commit what the run left,
+    a field `RunState` declares like every other, so the comparison below
+    holds it as it holds the rest.
 
     Two absences, each controlled. The field set is compared against
     `RunState`'s own fields, so a field added to the dataclass fails this

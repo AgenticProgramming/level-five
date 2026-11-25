@@ -43,8 +43,12 @@ file it happens to touch.
   fetching a brief, offering the run.
 - **agent-invocation** — what a stage's agent is given and how it is actually
   run: the prompts stages are given, the partials they share and how context
-  is resolved into them; the model and effort it runs under, its permission
-  mode, how many agents a stage is, and what comes back from a turn.
+  is resolved into them; its permission mode, how many agents a stage is, and
+  what comes back from a turn.
+- **model-accounts** — which account, runtime and model an invocation runs
+  under: the account registry and its logins, model policy and effort per
+  role, the usage ledger and caps, choosing and switching accounts, and the
+  runtime adapters with their capabilities.
 - **artifact-schemas** — the schemas artifacts are held to, the validator that
   holds them, the inventory that keeps the set honest, and the parsing that
   reads an artifact against its schema.
@@ -53,9 +57,16 @@ file it happens to touch.
 - **outbox** — the durable queue: entries, identity and dedupe, receipts, and
   the sweeps that drain it.
 - **configured-commands** — the commands a target configures and how each is
-  run: the sync, query and item commands, the scripts that implement them and
-  what reaches the board; the test command; a command's bound, its kill, its
-  exit codes, and what its output is read as.
+  run: the test command, the census and test-selection commands; a command's
+  bound, its kill, its exit codes, and what its output is read as.
+- **trackers** — talking to an issue tracker: the built-in tracker adapters and
+  the interface they share, the `tracker:` configuration, the configured
+  command a target uses instead for a tracker no adapter covers, what reaches
+  the board, and the pass lookup CI asks.
+- **platform-support** — which operating systems the harness runs on, and the
+  small modules that hide the differences between them: locks, terminal input,
+  stopping a process tree, launching the harness's own scripts, links and text
+  encoding.
 - **remote-execution** — running the harness's commands on a server machine:
   starting and stopping it, reaching it, the `l5r-*` commands that launch a
   local command there in a tmux session, and attaching to, copying from and

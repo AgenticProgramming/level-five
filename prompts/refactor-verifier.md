@@ -518,8 +518,12 @@ and whether anything the repository tracks could support them:
 {{claim_support_result}}
 
 Revert check result — the coordinator's record, one block per stage that
-declares the check, of what that stage changed outside the paths the workflow
-lets it write freely, and what the check found. The check answers one
+declares the check, of what that stage's latest turn changed outside the paths
+the workflow lets it write freely, and what the check found. A turn is one
+invocation of the stage with its self-routes and any resume inside it; a
+stage a correction or repair pass re-entered took a turn of its own, so a
+path an earlier turn changed, and still named in its changed-files record, is
+not put to the check again. The check answers one
 question only — whether the suite fails with those edits reverted — and
 records the answer as a fact for you to judge, not as a verdict on the stage.
 A `permitted` of true means the tree needed the edits; it does not by itself
@@ -529,8 +533,9 @@ so the coordinator undid them in the working tree and the run carried on. A
 `permitted` of true beside a `reverted` block and a `routed` key means the
 edits were needed and were undone anyway, because the restriction `routed`
 names says they belong to another stage: the confined stage did that stage's
-work, the coordinator restored the paths to what the stage found, and the
-tree you are judging lacks that work. The stage's own version of each undone
+work, the coordinator restored the paths to what that turn of the stage found
+— so a correction an earlier pass allowed, and another stage's work in the
+file, are still there — and the tree you are judging lacks that turn's work. The stage's own version of each undone
 path is kept in the run directory under the directory named there, and the
 stage's changed-files record still names the edit as the stage wrote it — that
 record is never rewritten, so a path named there and listed under `reverted`

@@ -80,6 +80,7 @@ from test_filed_query import (
     STUB_ENVIRONMENT,
     ledger_state,
     needs_jq,
+    recorded_pid,
     stub_tracker,
 )
 
@@ -244,10 +245,22 @@ def spawns_a_child(directory: Path, child_pid: Path, marker: Path,
     marker it writes after sleeping is what separates the two ways of leaving
     the process table: a child that survived its leader writes it, and a
     child killed with the group never does.
+
+    The pid is recorded once the child is running its own commands, not
+    merely once it has been forked, for the reason the same idiom in
+    `tests/test_filed_query.py` gives: a child still starting when the kill
+    comes has not reached the question the kill case asks, and one clean-clone
+    run saw a recorded child outlive its group's kill. So the child's first
+    act is to write its own pid beside `child_pid`, and the leader waits for
+    that write before it records `$!`, which is the precondition
+    `spawned_child_pid` reports.
     """
+    running = child_pid.with_name(child_pid.name + ".running")
     return fixture_command(
         directory, name,
-        f'sh -c \'sleep {CHILD_SLEEP_SECONDS}; echo survived > "{marker}"\' &\n'
+        f'sh -c \'echo $$ > "{running}"; sleep {CHILD_SLEEP_SECONDS}; '
+        f'echo survived > "{marker}"\' &\n'
+        f'until [ -s "{running}" ]; do sleep 0.05; done\n'
         f'echo $! > "{child_pid}"\n'
         f"sleep {LONGER_THAN_ANY_BOUND}\n")
 
@@ -565,26 +578,6 @@ def wait_until(predicate, patience: float = PATIENCE_SECONDS) -> bool:
         time.sleep(0.05)
     return predicate()
 
-
-def recorded_pid(child_pid: Path) -> int | None:
-    """The pid the fixture recorded, or None where it has recorded none yet.
-
-    The fixture records it with `echo $! >`, and a shell redirect creates and
-    truncates the file before `echo` puts anything in it -- the same window
-    the marker below is read through, and for the same reason. So a path that
-    is absent, one that is there holding nothing, and one caught mid-write all
-    mean the same thing here: no pid has been recorded. Answering None for
-    each is what lets a caller wait for the value it is about to use rather
-    than for the path to appear.
-    """
-    try:
-        recorded = child_pid.read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-    try:
-        return int(recorded)
-    except ValueError:
-        return None
 
 
 def spawned_child_pid(child_pid: Path) -> int:

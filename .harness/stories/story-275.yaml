@@ -1,0 +1,171 @@
+story:
+  id: story-275
+  title: The function that builds a brief for a checking stage's own left finding and the module that files a story's own brief carry different names
+  description: |
+    Two unrelated pieces of the harness share the name own_brief. One is a
+    small function in the inspection code. When the stage that checks a
+    story's work raises a problem of its own, and the run ends without fixing
+    it, this function writes that problem up as a brief: a work item filed for
+    later. The other, added recently, is a whole module, together with a
+    section of the story file with the same name. It files a brief for a story
+    that was planned from typed text rather than from a work item already on
+    the tracker. A reader who looks the name up, or an agent the architecture
+    document sends there, finds the newer module first and reads code that has
+    nothing to do with the brief they were looking for.
+
+    This story gives the inspection function a name of its own,
+    own_left_brief, after the record of the checking stage's leftover findings
+    it builds from. It renames every reference to the function: its one
+    caller, a docstring beside it, the architecture document's account of how
+    those findings are filed, and the test helper and test variable named
+    after the brief it builds. Afterwards own_brief means one thing: the brief
+    a story files for itself.
+
+    What either piece of code does stays exactly as it is. The briefs filed
+    for the checking stage's leftover findings say word for word what they
+    said before and are filed under the same identity, so nothing already on
+    the tracker is filed again. The newer module, its story-file section and
+    every name built from them keep their names, because from now on they are
+    what the name means.
+
+    This story was planned from brief 545. Story-261's run left the finding
+    behind that brief and filed it when the run completed. The same run
+    changed the architecture document's references to read
+    `story_inspection.own_brief`, and left the rename, which is this story.
+
+    The function is `own_brief(entry, story_id, workflow)` in
+    `orchestration/story_inspection.py`, defined near line 5777 on the
+    planning base. Its one caller is `file_at_completion`, near line 6634, and
+    the docstring of `judgement_passage`, near line 5707, names it as the
+    second user of that passage's wording. Nothing outside the module calls
+    it, and its name is written into no brief, record, event or log, so
+    renaming it changes source text and nothing else. The newer module is
+    `orchestration/own_brief.py`; the story-file block is `own_brief`,
+    declared in `schemas/story.schema.json` and spelled once as
+    `brief_key.OWN_BRIEF_FIELD`. The new name follows the inspection code's
+    own vocabulary, where own means the checking stage's own: the entries the
+    function is handed come from the record's `own_left` list, which
+    `own_left_entries` reads, and a search for own_brief does not find it.
+
+    Three test modules name the brief the function builds.
+    `own_brief_in_the_queue(run)`, defined in
+    `tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py`,
+    reads that brief back out of the queue and is also called from
+    `tests/test_what_became_of_a_finding_is_true_on_every_path.py`;
+    `tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py`
+    holds the same brief in a local variable named `own_brief`.
+    `.harness/docs/ARCHITECTURE.md` names the function
+    `story_inspection.own_brief` twice in "A left finding of the checking
+    stage's own is filed from what the checking stage wrote" and once where it
+    describes the judgement passage beside the restatement rules.
+
+    Older story artifacts, `.harness/stories/story-238.yaml` and
+    `.harness/stories/story-261.yaml`, and records under `.harness/history/`
+    name the function as it was named then. They are records of earlier runs,
+    correct for their time, and no stage may write them; the document's one
+    note of the former name is what lets a reader starting from one of them
+    find the function.
+
+    Every other use of the identifier own_brief, and of the phrase "a story's
+    own brief", means the story's own-brief module or block: in
+    `orchestration/` the modules own_brief, brief_key, plan_approval,
+    plan_validation, brief_filing, story_coordinator, inspection, outbox and
+    outbox_sweep; `scripts/l5-plan` and `scripts/l5-run`;
+    `prompts/planner.md`; `schemas/story.schema.json`; and five test modules.
+    Those are left alone. The other open briefs that mention own_brief, 541,
+    542 and 544, concern what that module does rather than its name, and a
+    refactor carries no change of behaviour, so none is folded in.
+
+    What the change would break, by the planning questions. Another path
+    doing the same job: nothing else builds this brief, but the test helper
+    and test variable above stand for that brief under the old name, so they
+    move with it, or a search for own_brief would still land on the
+    inspection side; this was looked for in the configured source
+    directories, in `tests/` with its helpers, fixtures and `conftest.py`, in
+    the architecture document, and beyond them in `plugin/`, `README.md`,
+    `.github/`, `.harness/scripts/`, `.harness/standards/` and the installed
+    copies of the harness's plugin. Whether the validation can fail if the
+    change is wrong: it can, because the completion-filing tests in the three
+    modules above drive `file_at_completion` end to end and read the filed
+    brief back, so a call left on the old name fails them and so does any
+    change to what the brief says; no test is written to hold that the old
+    name is gone, because under the testing standard such a test only guards
+    wording this story removes, and the verifier establishes the removal from
+    the diff. Written statements the change makes untrue: the
+    `judgement_passage` docstring and the document's three references, all in
+    scope; looked for in the same places, where every remaining use of
+    own_brief means the story's own-brief module or block. The questions
+    about a second implementation, searched in the system's own source
+    directories and in the machinery that validates it, `tests/` with its
+    helpers, fixtures and `conftest.py`, where the rename adds none and keeps
+    no alias under the old name; about the second time through, where the
+    brief's content and filing identity are unchanged, so a retry, a resume or
+    a later completion files, or recognises as already filed, exactly what it
+    did before; and about an absent or unreadable value, where no new value is
+    read and every existing handling is untouched, found nothing.
+  workflow: refactor-workflow
+
+tasks:
+  - Rename the function `own_brief` in `orchestration/story_inspection.py` to `own_left_brief`, on its definition, its one call in `file_at_completion` and the `judgement_passage` docstring that names it, keeping no alias under the old name and leaving its parameters, body and the brief it returns exactly as they are.
+  - Rename the test helper `own_brief_in_the_queue` in `tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py` to `own_left_brief_in_the_queue`, with its uses there and in `tests/test_what_became_of_a_finding_is_true_on_every_path.py`, and rename the local variable `own_brief` in `tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py` to `own_left_brief`, changing no assertion.
+  - Update `.harness/docs/ARCHITECTURE.md` so each reference to the inspection function uses its new name, and say once, beside the account of the completion filing, that the function was named `own_brief` until this story, so a reader starting from an older story artifact or history record can find it.
+
+acceptance_criteria:
+  - The function in `orchestration/story_inspection.py` that builds the brief for a checking stage's own left finding has a name of its own, one a search for the text own_brief does not find, and no alias keeps the old name. Nothing in the repository's code or tests that stands for that function or for the brief it builds is named own_brief, whether a caller, a docstring, a test helper or a test variable, so every remaining use of the name belongs to the story's own-brief module, its block, the block's field constant or a name built from them.
+  - Every brief the completion filing files for a checking stage's own left finding is exactly what it was before the change for the same input, with the same title, slug, body, category, severity, confidence, effort, workflow and paths, so it is filed under the identity it had before and a brief already on the tracker is recognised as already filed.
+  - Every reference `.harness/docs/ARCHITECTURE.md` makes to the inspection function uses the name it now has, so a reader following the document's account of how the checking stage's own left findings are filed lands on that function. Wherever the document still writes own_brief, it means the story's own-brief module, its block, the block's field constant or a name built from them, or it says outright that own_brief was the inspection function's former name.
+  - The existing tests of the completion filing and of the story's own brief pass, carried across the rename with no assertion removed, skipped or loosened.
+
+technical_plan:
+  implementation_steps:
+    - Rename the function, its call and the docstring reference in `orchestration/story_inspection.py`.
+    - Rename the helper and its uses, and the local variable, in the three test modules.
+    - Update the architecture document's references to the new name and note the former name once.
+  likely_file_changes:
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The function's definition, its one call in file_at_completion and the judgement_passage docstring take the new name.
+    - file: tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+      stage: implementer
+      reason: The helper that reads the checking stage's own filed brief back out of the queue, and its uses here, follow the function's name.
+    - file: tests/test_what_became_of_a_finding_is_true_on_every_path.py
+      stage: implementer
+      reason: Its two calls of that helper follow the helper's new name.
+    - file: tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py
+      stage: implementer
+      reason: The local variable holding the checking stage's own filed brief follows the function's name.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: Its three references to the inspection function use the new name, and it notes the former name once.
+
+scope:
+  modify:
+    - orchestration/story_inspection.py
+    - tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+    - tests/test_what_became_of_a_finding_is_true_on_every_path.py
+    - tests/test_a_reviewers_judgement_reaches_the_brief_and_outlives_the_run.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/own_brief.py, orchestration/brief_key.py, schemas/story.schema.json (the story's own-brief module, the constant that spells its block's name and the block's declaration keep the name own_brief, which is what the name means once the inspection function has its own, and a committed plan's own_brief block must still be the block they read)
+    - orchestration/plan_approval.py, orchestration/plan_validation.py, orchestration/brief_filing.py, orchestration/story_coordinator.py, orchestration/inspection.py, orchestration/outbox.py, orchestration/outbox_sweep.py, scripts/l5-plan, scripts/l5-run, prompts/planner.md (every use of own_brief or of the phrase "a story's own brief" in them means the brief a story files for itself, so each stays true as written, and the planner prompt must keep naming the block the way the schema declares it)
+    - tests/test_a_story_planned_from_text_files_a_brief_for_itself.py, tests/test_outbox.py, tests/test_brief_fetch.py, tests/test_planner_injection.py, tests/test_planner_receives_the_standards.py (they import or name the story's own-brief module or block, which keeps its name, and the importer sets and scans they declare must keep matching that module as it is named)
+
+verification_requirements:
+  - Confirm from the diff that `orchestration/story_inspection.py` changes only the inspection function's name, on its definition, its one call in `file_at_completion` and the `judgement_passage` docstring, and that its parameters, body and the brief it returns are untouched.
+  - Confirm that a search of the repository's code, tests and architecture document for own_brief finds only the story's own-brief module, its block, the block's field constant, names built from them, and at most the document's one statement of the former name. Story artifacts under `.harness/stories/` and records under `.harness/history/` name the function as it was then; they are records of earlier runs and are outside this check.
+  - Confirm that each test edit renames the helper or the variable and nothing else, so every assertion in the three test modules is the one it was.
+
+constraints:
+  - Behaviour is unchanged. Every brief, record, event, log line and report a run writes is what it was for the same input; only the inspection function's name, and the test names that stand for the brief it builds, change.
+  - The story's own-brief module, its block and every name built from them keep their names, including where the architecture document names them, because they are what own_brief means once this story lands.
+  - No test is written to hold that the old name is gone. Under the testing standard's criteria such a test would guard wording this story removes, and the verification establishes the removal from the diff.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-25 06:31:35
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 545
+brief_label: #545
