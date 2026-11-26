@@ -396,8 +396,9 @@ def a_check_that_cannot_run(target: Path, tmp_path: Path) -> Path:
     command, which providing is a fix to the environment alone."""
     command = tmp_path / f"{target.name}-machine" / "verification-runner"
     config = target / ".harness" / "config.yaml"
+    program = conftest.shell_program(command, write=False)
     config.write_text(config.read_text(encoding="utf-8")
-                      + f"verification_runner: {command}\n", encoding="utf-8")
+                      + f"verification_runner: {program}\n", encoding="utf-8")
     conftest.commit_setup(target, "a verification runner this machine does not have yet")
     return command
 
@@ -405,6 +406,7 @@ def a_check_that_cannot_run(target: Path, tmp_path: Path) -> Path:
 def provided(command: Path) -> None:
     stops.write(command, "#!/bin/sh\nexit 0\n")
     command.chmod(0o755)
+    conftest.shell_program(command)
 
 
 def stopped_because_a_check_could_not_run(target: Path, harness: Path, capsys,

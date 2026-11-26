@@ -82,6 +82,7 @@ import agent_runner
 import conftest
 import harness_config
 import inspection
+import launching
 import outbox
 import schema_validator
 import story_brief
@@ -254,6 +255,12 @@ ROOMY_CAP = 60
 #: journal observable.
 SYNC_COMMAND_REL = "sync/records-and-fails.sh"
 
+#: The sync command as the target configures it: its shell, then its path.
+#: A fake written as a shell script is started by naming its shell, which is
+#: what its first line asks for on macOS and Linux and what Windows, which
+#: reads no first line, needs.
+SYNC_COMMAND = conftest.shell_command(Path(SYNC_COMMAND_REL))
+
 #: The subject of the commit the target is built on, so the journal can be read.
 SETUP_SUBJECT = "the tree this run starts from"
 
@@ -331,7 +338,7 @@ def build_target(root: Path, journal: Path, *, ignore_history: bool = False,
         (root / sub).mkdir(parents=True, exist_ok=True)
     config = conftest.CONFIG.format(workflow=WORKFLOW["name"])
     config += f"source_dirs:\n  - {SOURCE_DIR}\n"
-    config += f"sync_command: {SYNC_COMMAND_REL}\n"
+    config += f"sync_command: {SYNC_COMMAND}\n"
     config += "".join(f"{key}: {value}\n"
                       for key, value in sorted(config_keys.items()))
     (root / ".harness" / "config.yaml").write_text(config, encoding="utf-8")
@@ -359,7 +366,7 @@ def build_target(root: Path, journal: Path, *, ignore_history: bool = False,
     command = root / SYNC_COMMAND_REL
     command.write_text(
         "#!/bin/sh\n"
-        f'printf "filed %s\\n" "$L5_SYNC_KEY" >> "{journal}"\n'
+        f'printf "filed %s\\n" "$L5_SYNC_KEY" >> "{launching.posix_path(journal)}"\n'
         f"exit {transient_exit_code()}\n",
         encoding="utf-8")
     command.chmod(0o755)
@@ -844,7 +851,8 @@ def test_a_query_that_cannot_answer_costs_the_run_nothing(
     """
     journal = tmp_path / "broken-query-journal.txt"
     target = build_target(tmp_path / "with-a-broken-query", journal,
-                          filed_query_command="sync/cannot-answer.sh",
+                          filed_query_command=conftest.shell_command(
+                              Path("sync", "cannot-answer.sh")),
                           # No floor, for the reason `completing_run` states:
                           # this target is built directly rather than through
                           # that helper, and the subject here is the query.

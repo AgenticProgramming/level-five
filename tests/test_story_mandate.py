@@ -1061,8 +1061,8 @@ def plan_without_a_terminal(planning: Planning,
     return subprocess.run(
         [sys.executable, str(L5_PLAN), "--workflow", "story-workflow",
          "a story request"],
-        cwd=planning.root, env=planning.env(**stub), stdin=subprocess.DEVNULL,
-        capture_output=True, text=True)
+        cwd=planning.root, env=planning.env(**stub), input="",
+        capture_output=True, text=True, encoding="utf-8")
 
 
 def test_a_headless_invocation_stamps_nothing_and_commits_nothing(planning):
@@ -1098,6 +1098,9 @@ def test_the_same_invocation_with_a_terminal_does_commit(planning):
     assert plan_mandate.carries_a_mandate(planning.planned_file(PLANNED_REL))
 
 
+@conftest.skipped_on_windows(
+    "tests/test_story_mandate.py"
+    "::test_can_prompt_answers_by_whether_the_stream_is_a_terminal_on_every_system")
 def test_can_prompt_is_what_decides_whether_a_mandate_is_stamped():
     """The two invocations above differ in exactly this reading.
 
@@ -1109,6 +1112,30 @@ def test_can_prompt_is_what_decides_whether_a_mandate_is_stamped():
             assert plan_run_offer.can_prompt(stream)
     with open(os.devnull, "r") as pipe:
         assert not plan_run_offer.can_prompt(pipe)
+
+
+class AnsweringTerminal:
+    """A stream that answers it is a terminal, and is otherwise `stream`."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def isatty(self) -> bool:
+        return True
+
+    def __getattr__(self, name: str):
+        return getattr(self._stream, name)
+
+
+def test_can_prompt_answers_by_whether_the_stream_is_a_terminal_on_every_system():
+    """The same reading on a system with no pty to hand it: one pipe, asked
+    as itself and as a stream answering that it is a terminal, so the pair
+    differs in that answer alone."""
+    read, write = os.pipe()
+    os.close(write)
+    with os.fdopen(read, "r") as pipe:
+        assert not plan_run_offer.can_prompt(pipe)
+        assert plan_run_offer.can_prompt(AnsweringTerminal(pipe))
 
 
 # --------------------------------------------------------------------------

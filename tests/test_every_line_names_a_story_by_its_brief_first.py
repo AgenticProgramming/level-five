@@ -116,6 +116,7 @@ import brief_key
 import filed_query
 import harness_config
 import inspection
+import launching
 import plan_approval
 import plan_run_offer
 import run_status
@@ -134,6 +135,7 @@ from test_a_story_is_found_by_its_brief import (  # noqa: F401 - shared builders
     a_tracker,
     committed_on_the_base,
     configure,
+    configured,
     l5_run,
     l5_status,
     merged_on_the_base,
@@ -605,7 +607,7 @@ def test_both_listings_and_the_detail_view_name_every_story_brief_first(
 def test_the_listings_ask_the_tracker_nothing_while_the_detail_view_by_a_key_does(
         repository, tmp_path):
     tracker = a_tracker(tmp_path, {"key": "key-of-six", "label": "#six"})
-    configure(repository, **{filed_query.COMMAND_KEY: str(tracker.command)})
+    configure(repository, **{filed_query.COMMAND_KEY: configured(tracker.command)})
     named_stories(repository, tmp_path)
 
     for argv in ([], ["-d"]):
@@ -843,9 +845,10 @@ def test_the_offer_s_enter_starts_the_story_by_its_number(monkeypatch):
     assert plan_run_offer.launch_run(HARNESS_ROOT, "story-002") == 0
     assert plan_run_offer.launch_run(HARNESS_ROOT, "story-002", "a-base") == 0
 
-    script = str(plan_run_offer.run_script(HARNESS_ROOT))
-    assert launched[0] == [script, STORY_OPTION, "story-002"]
-    assert launched[1][:3] == [script, STORY_OPTION, "story-002"]
+    # `l5-run` is started through the interpreter running the harness.
+    started = launching.script_argv(plan_run_offer.run_script(HARNESS_ROOT))
+    assert launched[0] == [*started, STORY_OPTION, "story-002"]
+    assert launched[1][:len(started) + 2] == [*started, STORY_OPTION, "story-002"]
     assert launched[1][-1] == "a-base"
 
 

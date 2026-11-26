@@ -445,7 +445,7 @@ def complete(story_id: str, harness_root: Path, target_root: Path) -> None:
         committed = plan_commit.commit_paths(
             tree, [artifact], RECORD_SUBJECT.format(story_id=story_id, key=key))
         if not committed.committed:
-            artifact.write_text(original, encoding="utf-8")
+            artifact.write_text(original, encoding="utf-8", newline="\n")
             print(
                 f"{process}: could not commit the brief key on {named}: "
                 f"{committed.detail}; the artifact is put back as it was."

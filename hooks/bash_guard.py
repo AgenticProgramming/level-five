@@ -341,8 +341,30 @@ def _command_words(words: list[str]) -> list[str]:
     return []
 
 
+#: The suffix a Windows program carries, which names the same command as the
+#: word without it.
+PROGRAM_SUFFIX = ".exe"
+
+
 def _name(word: str) -> str:
-    return _unquote(word).rsplit("/", 1)[-1]
+    """The command a word names, however its path is written.
+
+    A path with either separator names the command its last component does,
+    and a Windows program's `.exe` suffix, in any case, names the command
+    without it: `C:\\Windows\\rm.exe`, `/usr/bin/rm` and `rm` are one command.
+    """
+    return _without_suffix(_separated(_unquote(word)).rsplit("/", 1)[-1])
+
+
+def _separated(word: str) -> str:
+    """`word` with every Windows path separator written as a forward slash."""
+    return word.replace("\\", "/")
+
+
+def _without_suffix(name: str) -> str:
+    if name.lower().endswith(PROGRAM_SUFFIX) and len(name) > len(PROGRAM_SUFFIX):
+        return name[: -len(PROGRAM_SUFFIX)]
+    return name
 
 
 def _writes_a_file(words: list[str]) -> str | None:
@@ -455,7 +477,15 @@ def _suite_words(words: list[str], depth: int = 0) -> list[str]:
         return []
     if _name(words[0]) in WRAPPERS and depth < 3:
         return _suite_words(_wrapped(words[1:]), depth + 1)
-    return _without_flags(_without_redirections(words))
+    # Blind to how a path is separated, and to a program's `.exe` suffix, so
+    # a command written for Windows and the same command written for a POSIX
+    # shell reduce alike: `tools\run.exe checks\` is the configured
+    # `tools/run checks/`.
+    reduced = [_separated(word) for word in _without_flags(
+        _without_redirections(words))]
+    if reduced:
+        reduced[0] = _without_suffix(reduced[0])
+    return reduced
 
 
 def configured_command(argv: list[str]) -> list[str] | None:
@@ -558,11 +588,22 @@ def deny(reason: str) -> dict:
     }
 
 
+def _payload() -> str:
+    """The hook payload, read as UTF-8 whatever the locale's encoding is.
+
+    A payload that is not UTF-8 raises `ValueError`, which yields no decision.
+    """
+    raw = getattr(sys.stdin, "buffer", None)
+    if raw is None:
+        return sys.stdin.read()
+    return raw.read().decode("utf-8")
+
+
 def main() -> int:
     # Every failure below is silent by design: no decision returns the call to
     # the allowlist, which is the gate. See the module docstring.
     try:
-        payload = json.loads(sys.stdin.read())
+        payload = json.loads(_payload())
     except (OSError, ValueError):
         return 0
     if not isinstance(payload, dict):

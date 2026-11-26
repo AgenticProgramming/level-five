@@ -96,6 +96,7 @@ if __name__ == "__main__" and __package__ is None:  # pragma: no cover - launch
 
 import filed_query  # noqa: E402
 import harness_config  # noqa: E402
+import launching  # noqa: E402
 import outbox  # noqa: E402
 import schema_validator  # noqa: E402
 import story_brief  # noqa: E402
@@ -431,4 +432,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    launching.startup()
     sys.exit(main())

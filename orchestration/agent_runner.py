@@ -16,12 +16,19 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import launching
+import process_tree
+
 # The hooks ship with the harness code, like the schemas, so they are resolved
 # relative to this module rather than to a caller-supplied root.
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 
 SETTINGS_NAME = "settings.json"
 GUARD_NAME = "bash_guard.py"
+#: Where the hook declaration names the interpreter running the harness, which
+#: starts each hook: a hook is never started by its shebang, which Windows does
+#: not read.
+INTERPRETER_PLACEHOLDER = "{interpreter}"
 GUARD_PLACEHOLDER = "{guard_path}"
 GUARD_ARGUMENTS_PLACEHOLDER = "{guard_arguments}"
 #: The turn-end check, registered only for a workflow stage invocation: it
@@ -322,6 +329,11 @@ def guard_settings(
     file too, for the reason an unregisterable guard returns None: a check the
     harness cannot install must not stop a run. Both are quoted for the reason
     the suite command is.
+
+    Each hook is started through the interpreter running the harness, named
+    first in its command, and the interpreter and the hook are written with
+    forward slashes and quoted where they need to be: the hook runner reads
+    the command as a POSIX shell does, Git Bash's on Windows.
     """
     directory = hooks_dir(harness_root)
     guard = directory / GUARD_NAME
@@ -347,9 +359,11 @@ def guard_settings(
         _rendered(
             declaration,
             {
-                GUARD_PLACEHOLDER: str(guard),
+                INTERPRETER_PLACEHOLDER: launching.shell_path(
+                    launching.interpreter()),
+                GUARD_PLACEHOLDER: launching.shell_path(guard),
                 GUARD_ARGUMENTS_PLACEHOLDER: arguments,
-                STOP_PLACEHOLDER: str(stop),
+                STOP_PLACEHOLDER: launching.shell_path(stop),
                 STOP_ARGUMENTS_PLACEHOLDER: stop_arguments,
             },
         )
@@ -396,17 +410,14 @@ def _close_log(log, log_path: Path) -> None:
 
 
 def _stop_and_wait(proc: subprocess.Popen) -> None:
-    """Stop the agent's process and wait for it, killing it if it lingers."""
-    if proc.poll() is not None:
-        return
-    try:
-        proc.terminate()
-        proc.wait(timeout=STOP_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-    except OSError:
-        proc.wait()
+    """Stop the agent's process and wait for it, killing it if it lingers.
+
+    How it is stopped differs by system, so it is `process_tree`'s: told to
+    stop and given the grace on macOS and Linux, as it always was, and stopped
+    with every process it started on Windows.
+    """
+    process_tree.stop_agent(proc, STOP_GRACE_SECONDS)
+
 
 def run_agent(
     prompt: str,
@@ -437,11 +448,21 @@ def run_agent(
     carries the reset time. Nothing here reads the log back, and no wording is
     matched.
 
-    Nothing here sets an environment for the CLI: it is started with no `env`,
-    so it inherits the environment the harness was started from unchanged.
-    That is how a long-lived token a developer exported before running
-    `l5-run` reaches each agent, and why the harness never reads, stores or
-    passes one itself.
+    Nothing here sets an environment for the CLI on macOS or Linux: it is
+    started with no `env`, so it inherits the environment the harness was
+    started from unchanged. That is how a long-lived token a developer
+    exported before running `l5-run` reaches each agent, and why the harness
+    never reads, stores or passes one itself. On Windows it inherits that same
+    environment with Claude Code's PowerShell tool turned off, so the Bash
+    tool the guard watches is the only shell an agent has; that environment is
+    `launching.agent_environment`'s.
+
+    The words that start the CLI are `launching.claude_command`'s: `claude`
+    on PATH on macOS and Linux, as always; on Windows a native `claude.exe`
+    on PATH, never a batch launcher; and on every system whatever
+    `L5_CLAUDE_COMMAND` names, where it is set. Where none can be started it
+    raises `launching.ClaudeUnavailable`, an `OSError`, before anything is
+    started, as a missing `claude` always raised.
 
     `effort` is how hard this invocation thinks, one of `EFFORT_LEVELS`. It is
     appended to the command beside the model, because it is the same kind of
@@ -476,7 +497,7 @@ def run_agent(
     existed.
     """
     cmd = [
-        "claude",
+        *launching.claude_command(),
         "-p",
         "--permission-mode",
         permission_mode,
@@ -508,7 +529,7 @@ def run_agent(
 
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        log = open(log_path, "a", encoding="utf-8")
+        log = open(log_path, "a", encoding="utf-8", newline="\n")
     except OSError as error:
         raise _failed_log_write(log_path, error) from error
     result_text = ""
@@ -524,14 +545,23 @@ def run_agent(
     proc: subprocess.Popen | None = None
     try:
         _write_log(log, log_path, f"\n===== stage: {stage} =====\n")
-        proc = subprocess.Popen(
-            cmd,
+        options = dict(
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            # The CLI writes UTF-8, and the prompt it reads is UTF-8, on every
+            # system, whatever the locale's encoding is.
+            encoding="utf-8",
+            errors="replace",
             cwd=cwd,
             text=True,
         )
+        environment = launching.agent_environment()
+        if environment is not None:
+            options["env"] = environment
+        # Started by this module's own `subprocess.Popen`, so a test standing
+        # in for the CLI process here starts no real one.
+        proc = process_tree.start_agent(cmd, popen=subprocess.Popen, **options)
 
         def feed() -> None:
             assert proc.stdin is not None

@@ -592,9 +592,13 @@ def test_a_run_nevertheless_writes_all_four_of_those_names(green_run):
 def test_the_same_scan_reports_a_name_planted_in_that_source():
     """The control: the same scan over the same source with a retained filename
     written into it reports it."""
+    # Anchored on a whole line the coordinator still carries: the split a
+    # suite run makes of its configured command, which since story-279 goes
+    # through the platform layer's command_words rather than shlex.
     planted = COORDINATOR_SOURCE.replace(
-        "    argv = shlex.split(command)",
-        f'    _planted = "{retained_result(0)}"\n    argv = shlex.split(command)',
+        "\n    argv = command_words.split(command)\n",
+        f'\n    _planted = "{retained_result(0)}"\n'
+        f'    argv = command_words.split(command)\n',
         1)
     assert planted != COORDINATOR_SOURCE
     assert names_spelled_in(planted) == [retained_result(0)]

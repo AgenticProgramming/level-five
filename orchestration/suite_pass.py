@@ -53,6 +53,7 @@ from pathlib import Path
 
 import git_remote
 import harness_config
+import process_tree
 
 #: The command a passing suite run is published by running.
 COMMAND_KEY = "suite_pass_command"
@@ -236,30 +237,29 @@ def runner_version(directory: Path, runner: str,
     written to files rather than pipes, so what is waited on is the runner
     answering and not every descendant letting go of a pipe. On expiry the
     group is killed and the runner reaped under the same bound, and nothing is
-    recorded. The kill is the coordinator's own `_kill_group` rather than a
-    copy of it.
+    recorded. The start and the kill are the platform layer's
+    `process_tree`, as every bounded command's are, rather than a copy of them.
     """
-    from story_coordinator import _kill_group
 
     with tempfile.TemporaryDirectory(prefix="l5-runner-version-") as scratch:
         out_path = Path(scratch) / "stdout"
         err_path = Path(scratch) / "stderr"
         try:
-            with open(out_path, "w") as out, open(err_path, "w") as err:
-                process = subprocess.Popen(
+            with open(out_path, "w", encoding="utf-8", newline="\n") as out, \
+                    open(err_path, "w", encoding="utf-8", newline="\n") as err:
+                process = process_tree.start(
                     [runner, "--version"],
                     cwd=directory,
                     stdin=subprocess.DEVNULL,
                     stdout=out,
                     stderr=err,
-                    start_new_session=True,
                 )
         except (OSError, ValueError):
             return None
         try:
             process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            _kill_group(process)
+            process_tree.stop(process)
             # Reaped under the same bound, so a reap that could wait forever
             # cannot give back what the kill just established.
             try:
@@ -285,7 +285,7 @@ def _written(path: Path) -> str:
     is recorded as no version.
     """
     try:
-        return path.read_text(errors="replace")
+        return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
 

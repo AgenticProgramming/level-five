@@ -77,6 +77,8 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 import harness_config  # noqa: E402
 import inspection  # noqa: E402
 import keep_awake  # noqa: E402
+import launching  # noqa: E402
+import story_coordinator  # noqa: E402
 
 
 def parse(argv):
@@ -314,6 +316,21 @@ def main() -> int:
         print("\n".join(kinds_problems), file=sys.stderr)
         return 1
 
+    # And a Claude Code this system's lookup refuses, before anything is
+    # invoked: on Windows a batch-file launcher or no claude.exe on PATH,
+    # naming how to install the native build; on every system an
+    # L5_CLAUDE_COMMAND that names no command or cannot be split into words,
+    # and on Windows one that names no program on PATH. macOS and Linux look up
+    # no program here, as before.
+    try:
+        launching.claude_command()
+    except launching.ClaudeUnavailable as error:
+        return story_coordinator.refuse(
+            "l5-inspect: Claude Code cannot be started:",
+            [str(error)],
+            "Nothing was inspected and nothing was filed.",
+        )
+
     with keep_awake.held_awake("l5-inspect"):
         found = inspection.inspect(
             target_root, config, HARNESS_ROOT, arguments=paths, dry_run=dry_run
@@ -322,4 +339,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # UTF-8 streams on every system, and on Windows no program found in the
+    # current directory: the platform layer's first act for every entry point.
+    launching.startup()
     sys.exit(main())

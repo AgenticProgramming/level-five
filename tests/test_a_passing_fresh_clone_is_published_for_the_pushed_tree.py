@@ -84,6 +84,7 @@ import pytest
 import conftest
 import harness_config
 import item_update
+import launching
 import schema_validator
 import story_coordinator
 import suite_pass
@@ -181,8 +182,11 @@ def write(path: Path, text: str) -> Path:
 
 
 def an_executable(path: Path, text: str) -> Path:
+    """The shell script `text` written at `path`, and the program that starts
+    it as one word on this system, as a runner and a configured command are
+    started."""
     write(path, text).chmod(0o755)
-    return path
+    return conftest.shell_program(path)
 
 
 def a_repository(root: Path, files: dict[str, str]) -> Path:
@@ -372,7 +376,9 @@ def test_a_tree_git_cannot_read_has_no_fingerprint(repository):
 #: A runner this module installs, and the configured command naming it. The
 #: suite is the runner asked with the command's own arguments; anything else
 #: it is asked is a question about the runner itself.
-RUNNER_REL = "toolchain/run-suite"
+#: The runner's script, and the program the suite command starts it by.
+RUNNER_SCRIPT = "toolchain/run-suite"
+RUNNER_REL = conftest.shell_program(Path(RUNNER_SCRIPT), write=False).as_posix()
 SUITE_ARGUMENTS = ("--profile", "ci", "tests/")
 TEST_COMMAND = " ".join((f"./{RUNNER_REL}", *SUITE_ARGUMENTS))
 VERSION_LINE = "xyzzy-runner 9.8.7"
@@ -430,16 +436,20 @@ def a_checked_target(target_root: Path, tmp_path: Path, *, suite_status: int = 0
     seen.mkdir()
     tree_seen, fingerprint_seen = seen / "tree", seen / "fingerprint"
     scratch = seen / "scratch-index"
+    # Written with forward slashes, as a POSIX shell reads a path on every
+    # system.
+    tree_at, fingerprint_at, scratch_at = (
+        launching.posix_path(path) for path in (tree_seen, fingerprint_seen, scratch))
     answer = (f"echo '{VERSION_LINE}'\nexit 0\n" if answers_its_version
               else "exit 1\n")
-    an_executable(target_root / RUNNER_REL, (
+    an_executable(target_root / RUNNER_SCRIPT, (
         "#!/bin/sh\n"
         f'if [ "$1" = "{SUITE_ARGUMENTS[0]}" ]; then\n'
-        f"  git rev-parse 'HEAD^{{tree}}' > '{tree_seen}'\n"
-        f"  GIT_INDEX_FILE='{scratch}' git read-tree 'HEAD^{{tree}}'\n"
-        f"  GIT_INDEX_FILE='{scratch}' git rm -r -q --cached --ignore-unmatch"
+        f"  git rev-parse 'HEAD^{{tree}}' > '{tree_at}'\n"
+        f"  GIT_INDEX_FILE='{scratch_at}' git read-tree 'HEAD^{{tree}}'\n"
+        f"  GIT_INDEX_FILE='{scratch_at}' git rm -r -q --cached --ignore-unmatch"
         f" -- {' '.join(CONFIGURED_DIRECTORIES)}\n"
-        f"  GIT_INDEX_FILE='{scratch}' git write-tree > '{fingerprint_seen}'\n"
+        f"  GIT_INDEX_FILE='{scratch_at}' git write-tree > '{fingerprint_at}'\n"
         f"  exit {suite_status}\n"
         "fi\n" + answer))
     for relative, text in records_under(CONFIGURED_DIRECTORIES).items():
@@ -747,7 +757,8 @@ def a_scenario(tmp_path: Path, *, prelude: str = "",
     journal = tmp_path / "pass-command" / "asked.jsonl"
     command = an_executable(
         tmp_path / "pass-command" / "record-the-pass.sh",
-        "#!/bin/sh\n" + prelude + f'{{ cat; echo; }} >> "{journal}"\n' + ending)
+        "#!/bin/sh\n" + prelude
+        + f'{{ cat; echo; }} >> "{launching.posix_path(journal)}"\n' + ending)
     scenario = Scenario(
         root=root, bare=bare, run_dir=root / CONFIGURED["runs_dir"] / STORY_ID,
         command=command, journal=journal, tested=tested,

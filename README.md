@@ -39,7 +39,7 @@ Everything below arrived as a story the harness planned, executed, verified and 
 
 **Inspection.** Before the verifier judges a story, the Inspector, an agent of its own, reads the story's change: the files it changed, the architecture documents it changed, and what sits directly beside them. Findings about the story's own change go to the verifier as evidence, and the run fixes them itself, by a retry or a repair pass. Findings about the code around the change, and anything the run could not fix, are filed as briefs when the run completes. Each brief opens in plain English and carries a category, a severity, a confidence, the area of the system it concerns and the verifier's judgement of it, so it lands in the backlog already triaged. No finding goes quiet: the completion report says which were fixed, which were filed and why, and which were dropped, and a damaged record costs only the findings it could not read. Sections of a design document marked planned are kept as intent rather than reported as drift. `l5-inspect` runs the same inspection over any part of the code on demand. What an inspection spends is recorded, but never counted against the run's spending limit. *(Ch. 18)*
 
-**Pausing and resuming.** A run whose agent hits a usage limit or cannot log in pauses instead of failing: no retry is spent and the work is committed. At a terminal, a usage limit offers to wait for the reset, stop, or carry on now; a login pause says to log in again and re-run. Running `l5-run` for the story again picks up where it stopped, whether it paused, escalated, could not run a check, ran out of disk or lost its process. An escalated run resumes at the stage it stopped at, or, where the verifier named the stage the work picks up at, at that one; `--stage` overrides either. The stage it resumes in is told why it is running and what is still outstanding, and an inspection a pause may have interrupted is made again. A lock keeps two processes from running the same story, and `l5-run` and `l5-inspect` keep the machine from idle sleep while they work. *(Ch. 19)*
+**Pausing and resuming.** A run whose agent hits a usage limit or cannot log in pauses instead of failing: no retry is spent and the work is committed. At a terminal, a usage limit offers to wait for the reset, stop, or carry on now; a login pause says to log in again and re-run. Running `l5-run` for the story again picks up where it stopped, whether it paused, escalated, could not run a check, ran out of disk or lost its process. An escalated run resumes at the stage it stopped at, or, where the verifier named the stage the work picks up at, at that one; `--stage` overrides either. The stage it resumes in is told why it is running and what is still outstanding, and an inspection a pause may have interrupted is made again. A lock keeps two processes from running the same story, and `l5-run` and `l5-inspect` keep the machine from idle sleep while they work, on macOS, Linux and Windows alike. *(Ch. 19)*
 
 **The outbox.** Work to file externally goes to a durable local queue first and reaches a tracker on a sweep, so a provider that is slow or unreachable can never turn a finished story into a failed one. Entries are deduplicated, and a partly-filed entry says so. *(Ch. 17)*
 
@@ -49,7 +49,6 @@ Everything below arrived as a story the harness planned, executed, verified and 
 
 The roadmap, in the order it is being worked:
 
-- **Running on Windows.**
 - **Issue trackers through adapters**, with GitHub and GitLab built in and today's script setup kept as the fallback for any other tracker *(from Ch. 17)*.
 - **Story review and pull request creation** as part of the story and refactor workflows.
 - **A watcher script** that follows a run's detailed logs as it goes.
@@ -70,13 +69,25 @@ Run directories are execution state rather than source, so `.harness/runs/` is g
 
 ## Prerequisites
 
-**The harness runs on macOS and Linux.** It does not run on Windows yet: planning and runs take their locks with `fcntl`, the coordinator bounds every configured command with a POSIX process group and links build state into worktrees with symlinks, and the reference tracker script is bash with `jq`. Windows support is first on the roadmap (see [What's next](#whats-next)). WSL is untested.
+**The harness runs on macOS, Linux and Windows.** Everything that differs between them — taking a lock, reading the keyboard, stopping a command and everything it started, keeping the machine awake, finding and starting programs, splitting a configured command into words, linking a directory, replacing a file another program has open, and choosing between per-system configuration lines — lives in a small platform layer under `orchestration/`, and nothing else in the harness asks which system it is on. CI runs the whole suite on Linux and on Windows.
 
 - Claude Code CLI (`claude`) with an active subscription, and a long-lived token for runs to log in with — see [How runs log in](#how-runs-log-in)
 - Python 3 (3.10+)
 - Git
 
 The harness itself has no third-party runtime dependency — it uses only the Python standard library. Running its test suite needs what `requirements-dev.txt` declares; see [Tests](#tests).
+
+### On Windows
+
+- **Python 3.10 or later** from python.org or the Microsoft Store, with the `py` launcher. The harness starts its own scripts and hooks through the interpreter running it, never by their first line, which Windows does not read, so every script is run as `py scripts\l5-run 464` rather than by its name.
+- **Git for Windows.** Claude Code runs its Bash tool and its hook commands through Git Bash on Windows, so a stage's commands and the harness's hooks need it, and it is what runs a configured command that is a bash script, such as the reference tracker command (see [Configuration on more than one system](#configuration-on-more-than-one-system)).
+- **Claude Code's native build**, installed as [Claude Code's setup guide](https://code.claude.com/docs/en/setup) describes for Windows, so that `claude.exe` is on PATH. A `claude.cmd` launcher of the kind a package manager installs is refused, naming what was found: Windows runs a batch file through `cmd.exe`, where text on its command line — a brief's, say — can be read as commands. The harness looks for `claude.exe` on PATH alone, never in the current directory, so a `claude.exe` or `git.exe` committed at a repository's root is never the one started. Set `L5_CLAUDE_COMMAND` to start another command in place of `claude` on any system; on Windows it is split by Windows' own rules and must name a program, not a batch file. `l5-plan`, `l5-run` and `l5-inspect` make this check before anything else — on Windows the lookup of `claude.exe` and the refusal of a batch file, on every system the reading of `L5_CLAUDE_COMMAND` — and refuse, saying why, where it fails, so nothing is reserved, approved, cut or recorded first.
+- **Long paths.** A worktree's path can run past Windows' default limit of 260 characters. Turn long paths on once, in an elevated PowerShell, for both Windows and Git:
+
+      New-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force
+      git config --system core.longpaths true
+
+The repository's `.gitattributes` checks every file out with Unix line endings, so a Windows checkout holds the same bytes as any other. The command `l5-plan` prints to run a story later, the one it prints to go back to a kept planning session, and the one it suggests for having a whole line planned as text are written for PowerShell on Windows, naming the interpreter, and for a POSIX shell elsewhere. The resume hint a stopped or paused run prints, `l5-run --story <id>`, names the script as on every system; on Windows, start it through `py`, as `py scripts\l5-run --story <id>`. Where Windows will not make a symlink, which needs Developer Mode or an elevated shell, the build state a worktree needs is linked in by a junction instead, and `l5-plan` and the run each say so.
 
 ## How runs log in
 
@@ -100,7 +111,11 @@ On Linux, store it with a Secret Service tool such as `secret-tool` (from libsec
 
     secret-tool store --label="Claude Code token for l5 runs" service claude-code-oauth-token
 
-If you have neither, keep it in a file only you can read, outside any repository — for example, create `~/.config/l5/claude-token`, make it readable by you alone with `chmod 600`, and paste the token into it with an editor.
+On Windows, store it with PowerShell's SecretManagement module and a vault such as SecretStore (`Install-Module Microsoft.PowerShell.SecretManagement, Microsoft.PowerShell.SecretStore`, then `Register-SecretVault -Name l5 -ModuleName Microsoft.PowerShell.SecretStore`), which prompts for it:
+
+    Set-Secret -Name claude-code-oauth-token
+
+If you have none of these, keep it in a file only you can read, outside any repository — for example, create `~/.config/l5/claude-token`, make it readable by you alone with `chmod 600` (on Windows, a file under your own profile folder, which other users cannot read), and paste the token into it with an editor.
 
 **3. Hand it to runs.** The CLI reads the token from the `CLAUDE_CODE_OAUTH_TOKEN` environment variable. Export it in your shell profile (`~/.zshrc`, `~/.bashrc` or similar), so it is set in every shell you start `l5-plan` and `l5-run` from. Use the line that matches where you stored it:
 
@@ -113,7 +128,15 @@ If you have neither, keep it in a file only you can read, outside any repository
     # A file only you can read
     export CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/l5/claude-token)"
 
-The harness never reads, stores or passes the token itself. It starts each agent with the environment it was started from, unchanged, so the variable reaches every stage of every run. It also reaches any `claude` session you start from the same shell, which is harmless: it is your own login.
+On Windows, put the line in your PowerShell profile (the file `$PROFILE` names) instead:
+
+    # PowerShell SecretManagement
+    $env:CLAUDE_CODE_OAUTH_TOKEN = Get-Secret -Name claude-code-oauth-token -AsPlainText
+
+    # A file only you can read
+    $env:CLAUDE_CODE_OAUTH_TOKEN = (Get-Content "$HOME\.config\l5\claude-token" -Raw).Trim()
+
+The harness never reads, stores or passes the token itself. It starts each agent with the environment it was started from — unchanged on macOS and Linux, and on Windows with only Claude Code's PowerShell tool turned off, so the Bash tool the harness's guard watches is the only shell an agent has — so the variable reaches every stage of every run. It also reaches any `claude` session you start from the same shell, which is harmless: it is your own login.
 
 **4. Check it.** Open a new shell and run:
 
@@ -150,6 +173,23 @@ Example:
     scripts/l5-run --story story-001    # a story by its number
     scripts/l5-run                      # choose from a list, at a terminal
     scripts/l5-status
+
+On Windows, start each script through Python, from PowerShell:
+
+    py scripts\l5-plan "Add a --dry-run flag to l5-run"
+    py scripts\l5-run 464
+    py scripts\l5-status
+
+### Configuration on more than one system
+
+A team working on more than one system may need a key in `.harness/config.yaml` to differ by system — a test command naming its interpreter by a Windows path on Windows and a POSIX path elsewhere, say. Any key may be written for one system: a line keyed `test_command@windows` takes the place of `test_command` on Windows, and one keyed `test_command@posix` does on macOS and Linux, list keys included. The plain key is what a system reads where no line names it. The choice is made once, when the configuration is read, and a suffix naming neither system, or one on a key the harness does not read, refuses the run on every system, naming the key — so a mistyped line for the other system is caught on yours.
+
+The harness does not translate a configured command for Windows. A command that is a bash script, such as the reference tracker command `.harness/scripts/github.sh`, runs there by naming Git Bash's `bash` in a line of its own:
+
+    sync_command: .harness/scripts/github.sh sync
+    sync_command@windows: "C:/Program Files/Git/bin/bash.exe" .harness/scripts/github.sh sync
+
+The tracker script also needs `jq` and the GitHub CLI on PATH, on every system.
 
 ## Layout
 

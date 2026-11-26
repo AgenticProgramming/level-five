@@ -20,9 +20,10 @@ implementation, at two altitudes:
     announcement is read off that run's own console output, its own
     `events.log` and its own `execution-history.json`.
   * **the run somebody started from the planning offer.** The real
-    `scripts/l5-plan` and the real `scripts/l5-run` are driven on a pty
-    against a throwaway repository with a stub `claude` on PATH, and what that
-    run announced is read from the terminal it was given. The story asks for
+    `scripts/l5-plan` and the real `scripts/l5-run` are driven on a pty —
+    on Windows, which has none, at the suite's stand-in for a terminal —
+    against a throwaway repository with a stub started in place of `claude`,
+    and what that run announced is read from the output it was given. The story asks for
     this path to be observed rather than inferred from the code path it
     shares, because it is the path that would silently diverge.
 
@@ -563,7 +564,6 @@ def test_the_resumed_announcement_keeps_its_kind_and_names_the_stage(
 #: was made by `l5-plan`, and a run directory that exists afterwards was made
 #: by `l5-run`.
 STUB = '''\
-#!/usr/bin/env python3
 import json
 import os
 import pathlib
@@ -615,9 +615,10 @@ def offer_target(tmp_path) -> Planning:
                         story_id=PLANNED_ID)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
+    # Where `Planning` finds the stub it names as the command started in place
+    # of `claude`, through the interpreter.
     stub = bin_dir / "claude"
     stub.write_text(STUB, encoding="utf-8")
-    stub.chmod(0o755)
     planning = Planning(root, bin_dir, root / ".harness" / "stories",
                         tmp_path / "session.json")
     planning.remote = bare_remote(tmp_path, planning, upstream=True)
@@ -636,14 +637,23 @@ def plan_and_answer(target: Planning, harness: Path, reply: str,
     Since story-262 running the story is a choice on the approval menu rather
     than a second question, so `reply` is one menu answer: approve and run,
     or approve and exit, which is what the two callers here are about.
+
+    On Windows, which has no pty, the script is started at the suite's shared
+    stand-in for a terminal, the reply waiting in it, and what the script and
+    the run it launched wrote is read off their output pipes.
     """
+    command = [sys.executable, str(harness / "scripts" / "l5-plan"),
+               "--workflow", EXECUTED["name"], "a story request"]
+    if conftest.ON_WINDOWS:
+        done = conftest.run_at_a_terminal(
+            command, reply=reply, cwd=target.root, env=target.env(**stub),
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return done.returncode, done.stdout + done.stderr
     import pty
 
     master, slave = pty.openpty()
     process = subprocess.Popen(
-        [sys.executable, str(harness / "scripts" / "l5-plan"),
-         "--workflow", EXECUTED["name"], "a story request"],
-        cwd=target.root, env=target.env(**stub),
+        command, cwd=target.root, env=target.env(**stub),
         stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
     )
     os.close(slave)

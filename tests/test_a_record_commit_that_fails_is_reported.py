@@ -61,6 +61,7 @@ import agent_runner
 import conftest
 import harness_config
 import inspection
+import launching
 import story_coordinator
 import story_inspection
 from test_an_inspection_records_what_it_cost import (  # noqa: F401 - shared
@@ -120,7 +121,10 @@ def rejecting_hook(root: Path, arm: Path) -> None:
     hooks.mkdir(exist_ok=True)
     (hooks / "pre-commit").write_text(
         "#!/bin/sh\n"
-        f"if [ -e '{arm}' ]; then\n"
+        # Git starts a hook through its own shell on every system, Windows
+        # included, so the hook stays a shell script; the path it tests is
+        # written with forward slashes, which that shell reads everywhere.
+        f"if [ -e '{launching.posix_path(arm)}' ]; then\n"
         f"  echo '{HOOK_SAID}' >&2\n"
         "  exit 1\n"
         "fi\n"

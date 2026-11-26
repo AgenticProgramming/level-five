@@ -66,8 +66,9 @@ from pathlib import Path
 import pytest
 
 import conftest
+import launching
 import story_coordinator
-from test_filed_query import fixture_file
+from test_filed_query import INTERPRETER, fixture_file
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -257,7 +258,7 @@ def a_tracker(tmp_path: Path, name: str = "stub-bin", *,
     """The stub `gh`, first on PATH, and the ledger it records into."""
     ledger = tmp_path / f"{name}-ledger.json"
     fixture_file(tmp_path / name, "gh",
-                 STUB_GH.replace("INTERPRETER", sys.executable)
+                 STUB_GH.replace("INTERPRETER", launching.posix_path(sys.executable))
                         .replace("LEDGER_VARIABLE", LEDGER_VARIABLE)
                         .replace("REFUSE_VIEW_VARIABLE", REFUSE_VIEW_VARIABLE)
                         .replace("REFUSE_CLOSE_VARIABLE", REFUSE_CLOSE_VARIABLE))
@@ -287,7 +288,9 @@ def drive(root: Path, branch: str, environment: dict, *,
     environment = {**environment, **extra}
     if dry_run:
         environment[DRY_RUN_VARIABLE] = "1"
-    return subprocess.run([str(root / SCRIPT_REL), branch],
+    # Started by naming its shell, which both systems start, rather than by
+    # its first line, which Windows does not read.
+    return subprocess.run([INTERPRETER, launching.posix_path(root / SCRIPT_REL), branch],
                           capture_output=True, text=True, env=environment)
 
 
@@ -581,7 +584,8 @@ def test_a_copy_dropping_either_flag_is_reported_by_that_reading(tmp_path,
     source = installed.read_text(encoding="utf-8")
     without = source.replace(" " + " ".join(dropped), "", 1)
     assert without != source, dropped
-    installed.write_text(without, encoding="utf-8")
+    # Bytes, so the copy keeps the Unix line endings a shell reads on every system.
+    installed.write_bytes(without.encode("utf-8"))
 
     result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
 
@@ -669,7 +673,7 @@ def test_a_copy_whose_close_carries_a_comment_is_reported_by_that_reading(
     commented = source.replace('gh issue close "$brief_key"',
                                'gh issue close "$brief_key" --comment "merged"')
     assert commented != source
-    installed.write_text(commented, encoding="utf-8")
+    installed.write_bytes(commented.encode("utf-8"))
 
     result = drive(root, INVENTED_PREFIX + STORY_ID, environment)
 

@@ -73,8 +73,10 @@ from pathlib import Path
 import pytest
 
 import command_transport
+import conftest
 import harness_config
 import item_update
+import launching
 import machine_load
 import plan_mandate
 import story_coordinator
@@ -100,6 +102,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     board_items,
     bodies,
     branch_source,
+    configured,
     differences_that_are_not_constant_values,
     gh_column_key,
     in_a_case_the_board_does_not_use,
@@ -233,11 +236,11 @@ def recording(directory: Path, questions: Path, *,
     watch records an empty refs file, so every question is read the same way.
     """
     questions.mkdir(parents=True, exist_ok=True)
-    listing = (f'git ls-remote "{refs_from}" > "$out.refs" 2>/dev/null || :\n'
+    listing = (f'git ls-remote "{launching.posix_path(refs_from)}" > "$out.refs" 2>/dev/null || :\n'
                if refs_from is not None else ': > "$out.refs"\n')
     return fixture_command(
         directory, name,
-        f'out="$(mktemp "{questions}/question.XXXXXX")"\n'
+        f'out="$(mktemp "{launching.posix_path(questions)}/question.XXXXXX")"\n'
         'cat > "$out"\n'
         f'printf %s "${KEY_VARIABLE}" > "$out.key"\n'
         + listing + then)
@@ -266,7 +269,7 @@ def says_far_more_than_the_tail(directory: Path) -> Path:
     said = fixture_file(directory, "much-to-say.txt",
                         "x" * (ERROR_TAIL_LENGTH * 3), executable=False)
     return fixture_command(directory, "verbose-failure.sh",
-                           f'cat "{said}" >&2\nexit 1\n')
+                           f'cat "{launching.posix_path(said)}" >&2\nexit 1\n')
 
 
 def sleeps_forever(directory: Path) -> Path:
@@ -297,10 +300,10 @@ def spawns_a_child(directory: Path, marker: Path, *, name: str,
     running = child_pid.with_name(child_pid.name + ".running")
     return fixture_command(
         directory, name,
-        f'sh -c \'echo $$ > "{running}"; sleep {CHILD_SLEEP_SECONDS}; '
-        f'echo survived > "{marker}"\' &\n'
-        f'until [ -s "{running}" ]; do sleep 0.05; done\n'
-        f'echo $! > "{child_pid}"\n'
+        f'sh -c \'echo $$ > "{launching.posix_path(running)}"; sleep {CHILD_SLEEP_SECONDS}; '
+        f'echo survived > "{launching.posix_path(marker)}"\' &\n'
+        f'until [ -s "{launching.posix_path(running)}" ]; do sleep 0.05; done\n'
+        f'echo $! > "{launching.posix_path(child_pid)}"\n'
         + then)
 
 
@@ -318,7 +321,7 @@ def publish(command, tmp_path: Path, *, key: str = ITEM_KEY,
             story_id: str = STORY, document: str | None = None,
             status: str | None = None, **overrides) -> item_update.Published:
     """One publish put to `command`, from a target root this test owns."""
-    config = {COMMAND_KEY: str(command), **overrides}
+    config = {COMMAND_KEY: configured(command), **overrides}
     return item_update.publish(
         key, story_id,
         ARTIFACT if document is None else document,
@@ -800,6 +803,9 @@ def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None
             f"had written and its marker says nothing about the group")
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_a_stopped_command_leaves_nothing_it_started_running")
 def test_the_kill_reaches_the_children_the_command_spawned(tmp_path):
     """The command leads a session of its own, so the kill reaches its group.
 
@@ -845,6 +851,9 @@ def test_the_kill_reaches_the_children_the_command_spawned(tmp_path):
     assert not marker.exists(), "a child of the killed command outlived it"
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_the_read_to_the_end_waits_on_a_child_that_was_left_running")
 def test_the_same_child_writes_its_marker_when_its_leader_is_not_killed(
         tmp_path):
     """The control for the absences above.
@@ -1341,7 +1350,7 @@ def a_publishing_target(tmp_path: Path, name: str, *,
     if command is NAMES_NONE:
         invoked = None
     elif command is None:
-        invoked = str(recorder)
+        invoked = configured(recorder)
     else:
         invoked = command
     planning = asking(

@@ -39,7 +39,14 @@ implementation:
   * **an interrupt.** In process, at the moment the list waits for a key; and
     once for real, a SIGINT delivered to an `l5-run` on a pty of its own,
     started through `tests/test_plan_commit.py`'s `start_on_a_pty` and drained
-    by its `drain`, so the interrupted status is the script's own exit.
+    by its `drain`, so the interrupted status is the script's own exit. On
+    Windows Ctrl-C reaches the list as a key the console delivers, and that is
+    driven on every system.
+
+On Windows, which has no pty, the terminal is a stand-in console holding the
+same keys, read through the terminal module's Windows half; what the list
+offers, chooses and leaves is asserted alike. The terminal's mode is a POSIX
+setting, and the case reading it runs on macOS and Linux.
 
   * **found again.** Every story the list offers is reached by naming it the
     way it would be named on the command line: by its recorded key, or by
@@ -55,23 +62,29 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import functools
 import io
 import os
-import pty
 import signal
 import subprocess
 import sys
-import termios
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import conftest
+
+# Modules that exist on macOS and Linux only, bound where they exist so this
+# module loads on Windows too; a test using one there fails naming it.
+pty = conftest.module_where_it_exists("pty")
+termios = conftest.module_where_it_exists("termios")
 
 import plan_approval
 import run_status
 import story_coordinator
 import story_ids
 import story_picker
+import terminal_input
+from operating_system import WINDOWS
 
 from test_a_story_is_found_by_its_brief import (  # noqa: F401 - shared builders
     L5_RUN,
@@ -84,6 +97,7 @@ from test_a_story_is_found_by_its_brief import (  # noqa: F401 - shared builders
     waiting_in_a_planning_worktree,
 )
 from test_plan_commit import drain, start_on_a_pty, wait_for_the_pty_to_say
+from test_terminal_keys_and_timed_answers_are_read_on_each_system import Console
 from test_the_status_lists_every_story_in_flight_wherever_its_work_lives import (  # noqa: F401
     NOW,
     RECORDED_STATUS,
@@ -304,17 +318,53 @@ class AtATerminal:
     status: int
     started: Started
     drawn: str
-    before: list
-    after: list
-    #: The local flags the terminal had each time the list read a key.
+    #: The terminal's settings before and after, where the terminal is a pty;
+    #: None at a Windows console, which has no settings the list changes.
+    before: list | None
+    after: list | None
+    #: The local flags the terminal had each time the list read a key, at a
+    #: pty; at a Windows console, the descriptor each read was handed.
     while_listing: list[int]
+
+
+def as_a_windows_console_types(keys: str) -> str:
+    """`keys` as a Windows console delivers them: each arrow as a prefix and
+    its scan code, read off the terminal module's own declaration, and every
+    other key as itself."""
+    prefix = terminal_input.WINDOWS_PREFIXES[-1]
+    for code, key in terminal_input.WINDOWS_SCAN_CODES.items():
+        keys = keys.replace(key, prefix + code)
+    return keys
+
+
+@contextlib.contextmanager
+def keys_typed_at_a_windows_console(patch, keys: str):
+    """A Windows console standing for the developer's terminal, `keys` already
+    typed in it.
+
+    Windows has no pseudo-terminal, and its list reads keys from the console
+    through `msvcrt` rather than from stdin, so the console is a stand-in
+    delivering `keys` as a console would, and the list's reads take the
+    Windows half of the terminal module, which is what they take on Windows
+    and what they are told to take on any other system. Stdin is a stream
+    that is a terminal and is never read. Yields that stream.
+    """
+    patch.setitem(sys.modules, "msvcrt", Console(as_a_windows_console_types(keys)))
+    for name in ("keys", "read_key"):
+        patch.setattr(terminal_input, name,
+                      functools.partial(getattr(terminal_input, name),
+                                        system=WINDOWS))
+    yield ADrawnTerminal()
 
 
 def at_a_terminal(monkeypatch, root: Path, keys: str, *argv: str,
                   interrupted: bool = False,
-                  drawn_on_a_terminal: bool = True) -> AtATerminal:
-    """`l5-run` with `argv`, its stdin a pty holding `keys` already typed.
+                  drawn_on_a_terminal: bool = True,
+                  windows_console: bool = conftest.ON_WINDOWS) -> AtATerminal:
+    """`l5-run` with `argv`, its stdin a terminal holding `keys` already typed.
 
+    The terminal is a pty, or, with `windows_console` — the default on
+    Windows, which has no pty — a Windows console holding the same keys.
     `interrupted` delivers the interrupt the moment the list waits for its
     first key — which is where a Ctrl-C a developer types lands — as the
     `KeyboardInterrupt` Python raises for it.
@@ -324,20 +374,27 @@ def at_a_terminal(monkeypatch, root: Path, keys: str, *argv: str,
     original = story_picker.read_key
 
     def read_key(fd: int) -> str:
-        seen.append(termios.tcgetattr(fd)[3])
+        seen.append(fd if windows_console else termios.tcgetattr(fd)[3])
         if interrupted:
             raise KeyboardInterrupt
         return original(fd)
 
-    with monkeypatch.context() as patch, \
-            keys_typed_at_a_terminal(keys) as slave, \
-            os.fdopen(os.dup(slave), "r") as stdin:
-        patch.setattr(story_picker, "read_key", read_key)
-        patch.setattr(sys, "stdin", stdin)
-        patch.setattr(sys, "stdout", drawn)
-        before = mode_of(slave)
-        status, started = l5_run(patch, root, *argv)
-        after = mode_of(slave)
+    with monkeypatch.context() as patch:
+        if windows_console:
+            with keys_typed_at_a_windows_console(patch, keys) as stdin:
+                patch.setattr(story_picker, "read_key", read_key)
+                patch.setattr(sys, "stdin", stdin)
+                patch.setattr(sys, "stdout", drawn)
+                status, started = l5_run(patch, root, *argv)
+            return AtATerminal(status, started, drawn.getvalue(), None, None, seen)
+        with keys_typed_at_a_terminal(keys) as slave, \
+                os.fdopen(os.dup(slave), "r") as stdin:
+            patch.setattr(story_picker, "read_key", read_key)
+            patch.setattr(sys, "stdin", stdin)
+            patch.setattr(sys, "stdout", drawn)
+            before = mode_of(slave)
+            status, started = l5_run(patch, root, *argv)
+            after = mode_of(slave)
     return AtATerminal(status, started, drawn.getvalue(), before, after, seen)
 
 
@@ -537,7 +594,14 @@ def test_with_a_terminal_on_stdin_alone_it_prints_its_usage_and_exits_non_zero(
 # --------------------------------------------------------------------------
 
 
-LISTING_FLAGS = termios.ICANON | termios.ECHO
+def listing_flags() -> int:
+    """Canonical input and echo, which the list turns off while it reads keys.
+
+    Read when a test asks rather than where the module loads, because the
+    flags are `termios`'s, which exists on macOS and Linux only.
+    """
+    return termios.ICANON | termios.ECHO
+
 
 EXITS = {
     "Enter": {"keys": ENTER},
@@ -546,6 +610,11 @@ EXITS = {
 }
 
 
+@conftest.posix_only(
+    "terminal_input", "the terminal's termios settings, saved and put back around "
+    "the list's cbreak reads; the Windows half records the console's output "
+    "mode and sets it back, which "
+    "tests/test_terminal_keys_and_timed_answers_are_read_on_each_system.py checks")
 def test_the_terminal_is_left_in_the_mode_it_was_found_in_on_every_exit(
         repository, tmp_path, monkeypatch):
     every_kind(repository, tmp_path)
@@ -557,9 +626,9 @@ def test_the_terminal_is_left_in_the_mode_it_was_found_in_on_every_exit(
         # The control: the list read its keys with canonical input and echo
         # off, so the comparison above is between two settings the list moved
         # away from and back to, rather than two it never touched.
-        assert left.before[3] & LISTING_FLAGS == LISTING_FLAGS, name
+        assert left.before[3] & listing_flags() == listing_flags(), name
         assert left.while_listing, name
-        assert all(flags & LISTING_FLAGS == 0 for flags in left.while_listing), name
+        assert all(flags & listing_flags() == 0 for flags in left.while_listing), name
 
 
 def test_an_interrupt_at_the_list_exits_with_the_interrupted_status_having_started_nothing(
@@ -572,11 +641,33 @@ def test_an_interrupt_at_the_list_exits_with_the_interrupted_status_having_start
     assert interrupted.started.approvals == [] and interrupted.started.runs == []
 
 
+def test_ctrl_c_typed_at_the_list_on_windows_exits_with_the_interrupted_status(
+        repository, tmp_path, monkeypatch):
+    """On Windows a developer's Ctrl-C reaches the list as a key the console
+    delivers rather than as a signal, and it ends `l5-run` as the signal does
+    on macOS and Linux: with the interrupted status, having started nothing.
+    Driven at a Windows console holding the key, on every system; the
+    descriptor the list read from is recorded, so the list did read."""
+    every_kind(repository, tmp_path)
+
+    interrupted = at_a_terminal(monkeypatch, repository, terminal_input.INTERRUPT,
+                                windows_console=True)
+
+    assert interrupted.while_listing
+    assert interrupted.status == plan_approval.INTERRUPTED_EXIT_CODE
+    assert interrupted.started.approvals == [] and interrupted.started.runs == []
+
+
+@conftest.skipped_on_windows(
+    "tests/test_l5_run_offers_a_list_when_naming_no_story.py"
+    "::test_ctrl_c_typed_at_the_list_on_windows_exits_with_the_interrupted_status")
 def test_a_real_interrupt_reaches_the_list_and_exits_with_the_interrupted_status(
         repository, tmp_path):
     """The script itself on a pty of its own, interrupted once the list has
     been drawn, as a developer's Ctrl-C reaches it. The list being drawn is the
-    script saying it is waiting for a key."""
+    script saying it is waiting for a key. A signal to a pty's process group is
+    how Ctrl-C reaches it on macOS and Linux; on Windows it arrives as a key,
+    and the test the skip names checks that."""
     key, label = "key-of-an-approved-plan", "#approved"
     on_a_local_story_branch(repository, tmp_path, "story-003", key, label)
     before = every_ref_and_tree(repository)

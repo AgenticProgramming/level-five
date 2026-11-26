@@ -16,8 +16,12 @@ from pathlib import Path
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
+import launching  # noqa: E402
 import output_check  # noqa: E402
 
 
 if __name__ == "__main__":
+    # UTF-8 streams on every system, and on Windows no program found in the
+    # current directory: the platform layer's first act for every entry point.
+    launching.startup()
     sys.exit(output_check.main(sys.argv[1:]))

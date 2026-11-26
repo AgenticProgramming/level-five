@@ -328,8 +328,13 @@ def test_a_run_that_raised_has_let_its_lock_go(target_root, harness, capsys,
     assert STILL_GOING in with_a_holder.err
 
 
-#: The call that takes a lock on a file, as the standard library names it.
-LOCKING = "flock"
+#: The calls that take a lock on a file, as the standard library names them:
+#: `fcntl.flock` on macOS and Linux, and `msvcrt.locking` on Windows, which
+#: has no `fcntl`.
+LOCKING = ("flock", "locking")
+
+#: The module each of those calls is made through, for the planted controls.
+LOCKING_MODULES = {"flock": "fcntl", "locking": "msvcrt"}
 
 
 def modules_taking_a_lock(paths) -> list[str]:
@@ -338,8 +343,8 @@ def modules_taking_a_lock(paths) -> list[str]:
     for path in paths:
         tree = ast.parse(Path(path).read_text(encoding="utf-8"))
         if any(isinstance(node, ast.Call) and (
-                (isinstance(node.func, ast.Attribute) and node.func.attr == LOCKING)
-                or (isinstance(node.func, ast.Name) and node.func.id == LOCKING))
+                (isinstance(node.func, ast.Attribute) and node.func.attr in LOCKING)
+                or (isinstance(node.func, ast.Name) and node.func.id in LOCKING))
                for node in ast.walk(tree)):
             found.append(Path(path).name)
     return sorted(found)
@@ -359,15 +364,18 @@ def test_both_locks_are_taken_by_one_implementation():
     assert Path(plan_approval.__file__).name not in found
 
 
+@pytest.mark.parametrize("call", LOCKING)
 def test_the_same_scan_finds_a_second_lock_planted_in_the_planning_approval(
-        tmp_path):
+        tmp_path, call):
     """The control for the scan above: a copy of the planning approval taking
-    its lock itself again, as it did before story-256, is found."""
+    its lock itself again, as it did before story-256 with `fcntl.flock`, or
+    as a Windows lock would with `msvcrt.locking`, is found."""
+    module = LOCKING_MODULES[call]
     planted = tmp_path / Path(plan_approval.__file__).name
     planted.write_text(
         Path(plan_approval.__file__).read_text(encoding="utf-8")
-        + f"\n\ndef planted(handle):\n    import fcntl\n"
-          f"    fcntl.{LOCKING}(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)\n",
+        + f"\n\ndef planted(handle):\n    import {module}\n"
+          f"    {module}.{call}(handle, 1, 1)\n",
         encoding="utf-8")
     assert modules_taking_a_lock([planted]) == [planted.name]
 

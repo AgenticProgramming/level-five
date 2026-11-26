@@ -13,7 +13,8 @@ The reader is driven directly against a stream this module scripts, because
 it is a function over a stream, its prompt and the answers on offer; the
 stream claims to be a terminal, answers with a finite list of lines and fails
 the test on a read past the last one. Both places are then driven end to end,
-through the real `scripts/l5-plan` and `scripts/l5-run` on a pty against a
+through the real `scripts/l5-plan` and `scripts/l5-run` at a terminal — a pty
+on macOS and Linux, `conftest.run_at_a_terminal`'s stand-in on Windows — against a
 throwaway target with a bare remote, using the fixtures the run-time
 approval's own module builds. Every answer is composed from the menu's
 declaration.
@@ -25,7 +26,6 @@ nobody will give.
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 
 import pytest
@@ -203,13 +203,13 @@ def test_at_planning_empty_answers_ask_again_until_one_settles_it(
     # An approval here is approve and exit, so no run is started.
     reply = LEADING_EMPTIES + answer
 
-    with conftest.a_terminal_for_stdin(reply=reply) as stdin:
-        result = subprocess.run(
-            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
-             "a story request"],
-            cwd=planning.root,
-            env=planning.env(L5_STUB_WRITE=writes((relative, artifact(story_id)))),
-            stdin=stdin, capture_output=True, text=True)
+    result = conftest.run_at_a_terminal(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
+         "a story request"],
+        reply=reply,
+        cwd=planning.root,
+        env=planning.env(L5_STUB_WRITE=writes((relative, artifact(story_id)))),
+        capture_output=True, text=True, encoding="utf-8")
 
     assert result.stdout.count(PLANNING_QUESTION) == 3, result.stdout + result.stderr
     pushed = remote_refs(planning.remote).get(branch)

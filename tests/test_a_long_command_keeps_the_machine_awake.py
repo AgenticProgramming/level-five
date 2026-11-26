@@ -41,9 +41,11 @@ the seams the module provides, as a stand-in that records what it was asked
 to do, and the one command run for real is the part of the Linux hold that
 waits for the harness process, run without the inhibitor around it. That run
 is waited for under a limit that only stops a command that never ends from
-holding up the suite; reaching it fails naming the limit. `tests/conftest.py`
-puts stand-ins for both programs first on every test's PATH, so a test that
-drives either command without these seams starts no real inhibitor either.
+holding up the suite; reaching it fails naming the limit, and it runs on macOS
+and Linux only, since it is the POSIX half's own watcher. On macOS and Linux
+`tests/conftest.py` puts stand-ins for both programs first on every test's
+PATH, so a test that drives either command without these seams starts no real
+inhibitor either.
 
 Every absence asserted here sits beside a demonstration that the same reading
 reports what it is there to catch:
@@ -71,6 +73,7 @@ import pytest
 
 import conftest
 import keep_awake
+from operating_system import POSIX
 import plan_approval
 
 from brief_key import STORY_OPTION
@@ -179,7 +182,7 @@ def test_on_macos_the_hold_keeps_idle_sleep_off_while_this_process_lives(capsys)
     The control for "nothing said" is the one line said where nothing can
     hold the machine, below."""
     spawn = Spawn()
-    with keep_awake.held_awake(WHAT, platform=MACOS, which=installed,
+    with keep_awake.held_awake(WHAT, system=POSIX, platform=MACOS, which=installed,
                                spawn=spawn) as hold:
         [started] = spawn.started
         assert hold is started
@@ -192,6 +195,10 @@ def test_on_macos_the_hold_keeps_idle_sleep_off_while_this_process_lives(capsys)
     assert capsys.readouterr().err == ""
 
 
+@conftest.posix_only(
+    "keep_awake", "the Linux hold's watcher, a POSIX shell polling a process id "
+    "with kill -0; the Windows hold is tested in "
+    "tests/test_a_long_command_keeps_a_windows_machine_awake.py")
 def test_on_linux_the_hold_is_an_idle_inhibitor_held_until_this_process_ends(
         capsys):
     """On Linux the hold is `systemd-inhibit` holding an idle inhibitor for as
@@ -211,7 +218,7 @@ def test_on_linux_the_hold_is_an_idle_inhibitor_held_until_this_process_ends(
         return subprocess.Popen(held_command(command), **keywords)
 
     try:
-        with keep_awake.held_awake(WHAT, pid=harness_process.pid,
+        with keep_awake.held_awake(WHAT, system=POSIX, pid=harness_process.pid,
                                    platform=LINUX, which=installed,
                                    spawn=running_the_held_command) as hold:
             assert hold.poll() is None
@@ -251,7 +258,7 @@ def test_the_hold_is_let_go_on_the_way_out_however_the_block_ends(
         pass
 
     try:
-        with keep_awake.held_awake(WHAT, platform=MACOS, which=installed,
+        with keep_awake.held_awake(WHAT, system=POSIX, platform=MACOS, which=installed,
                                    spawn=spawn):
             if ends == "raises":
                 raise Ended()
@@ -284,7 +291,7 @@ def test_where_nothing_can_hold_the_machine_the_block_runs_and_says_so_once(
     words. Nothing is said on stdout."""
     seams = dict(CANNOT[case])
     ran = []
-    with keep_awake.held_awake(WHAT, **seams) as hold:
+    with keep_awake.held_awake(WHAT, system=POSIX, **seams) as hold:
         ran.append(hold)
     assert ran == [None]
     assert seams["spawn"].started == []
@@ -313,7 +320,7 @@ def test_a_hold_whose_inhibitor_had_already_failed_is_said_once(capsys, platform
     exactly what the cases above find them saying: nothing, and the one line
     that nothing can hold the machine."""
     spawn = Spawn(ended=FAILED_WITH)
-    with keep_awake.held_awake(WHAT, platform=platform, which=installed,
+    with keep_awake.held_awake(WHAT, system=POSIX, platform=platform, which=installed,
                                spawn=spawn) as hold:
         [started] = spawn.started
         assert hold is started
@@ -371,11 +378,15 @@ def holding_through(monkeypatch, which):
     """Have every hold the commands take go through the module's own
     `held_awake` on macOS, started as a stand-in, with `which` saying what is
     installed: the command's process id and everything else as the command
-    passes them."""
+    passes them. The POSIX half is named where the command names no system,
+    so the same half is driven on every machine; the command's call is the
+    same on Windows, and the Windows half it reaches there is tested in
+    tests/test_a_long_command_keeps_a_windows_machine_awake.py."""
     spawn = Spawn()
     real = keep_awake.held_awake
 
     def held_awake(what, **keywords):
+        keywords.setdefault("system", POSIX)
         return real(what, platform=MACOS, which=which, spawn=spawn, **keywords)
 
     monkeypatch.setattr(keep_awake, "held_awake", held_awake)

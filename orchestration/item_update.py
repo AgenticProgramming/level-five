@@ -84,12 +84,13 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
-import signal
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+
+import command_words
+import process_tree
 
 #: The command a document is published onto an item by running.
 COMMAND_KEY = "item_update_command"
@@ -247,23 +248,6 @@ def projection(story_id: str, artifact: str) -> str:
     ])
 
 
-def _kill_group(process: subprocess.Popen) -> None:
-    """Kill the process group the command leads, not merely the command.
-
-    The command is spawned in its own session, so a kill delivered to its group
-    reaches the children it spawned. Killing the process alone would leave a
-    command's own children running past this function's return, which is the
-    whole reason the session is new.
-    """
-    try:
-        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-    except OSError:
-        try:
-            process.kill()
-        except OSError:
-            pass
-
-
 def publish(key: str, story_id: str, document: str | None, config: dict,
             target_root: Path | None = None,
             status: str | None = None) -> Published:
@@ -341,7 +325,7 @@ def invoke(command: str, timeout: float, question: dict,
     Raises on nothing, as `publish` does not.
     """
     try:
-        argv = shlex.split(command)
+        argv = command_words.split(command)
     except ValueError as error:
         return _not_published(
             f"the command could not be launched: {command!r} cannot be read as "
@@ -358,7 +342,7 @@ def invoke(command: str, timeout: float, question: dict,
 
     with tempfile.TemporaryFile() as err:
         try:
-            process = subprocess.Popen(  # noqa: S603 - the command is the target's
+            process = process_tree.start(  # noqa: S603 - the command is the target's
                 argv,
                 stdin=subprocess.PIPE,
                 # Not read: no reference is recorded and nothing is parsed, so
@@ -368,7 +352,6 @@ def invoke(command: str, timeout: float, question: dict,
                 stderr=err,
                 cwd=str(target_root) if target_root is not None else None,
                 env=child_environment,
-                start_new_session=True,
             )
         except OSError as error:
             return _not_published(
@@ -379,7 +362,7 @@ def invoke(command: str, timeout: float, question: dict,
         try:
             process.communicate(payload, timeout=timeout)
         except subprocess.TimeoutExpired:
-            _kill_group(process)
+            process_tree.stop(process)
             try:
                 process.communicate()
             except Exception:  # noqa: BLE001 - the answer is already decided

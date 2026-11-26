@@ -165,8 +165,8 @@ tests/test_the_planning_interview_is_given_the_brief_filing_skill.py's subject.
 
 Written from the acceptance criteria rather than from the implementation, and
 preferring observable behaviour where it exists: what `scripts/l5-plan`
-actually hands to `claude --append-system-prompt`, captured by a fake `claude`
-on PATH the way `tests/test_planner_injection.py` captures it; what
+actually hands to `claude --append-system-prompt-file`, captured by a fake
+`claude` the way `tests/test_planner_injection.py` captures it; what
 `standards_context`, `build_context` and the Inspector's render resolve for a
 target built here; and what the shipped template and definitions say.
 
@@ -387,7 +387,7 @@ def build_target(root: Path, standards: dict[str, str] | None,
 
 @pytest.fixture
 def plan_capture(tmp_path: Path):
-    """A fake `claude` on PATH, returning a callable that runs l5-plan from a
+    """A fake `claude`, returning a callable that runs l5-plan from a
     target and reports (result, captured argv or None) — the capture
     `tests/test_planner_injection.py` uses, pointed at a target built here."""
     bin_dir = tmp_path / "bin"
@@ -395,13 +395,15 @@ def plan_capture(tmp_path: Path):
     argv_path = tmp_path / "argv.json"
     fake = bin_dir / "claude"
     fake.write_text(
-        "#!/usr/bin/env python3\n"
         "import json, sys\n"
         f"open({str(argv_path)!r}, 'w').write(json.dumps(sys.argv))\n",
         encoding="utf-8",
     )
     fake.chmod(0o755)
-    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    # Named as the command started in place of `claude` and run through the
+    # interpreter, the shared fake both systems start.
+    env = conftest.fake_claude_environment(
+        fake, dict(os.environ))
 
     def run_plan(cwd: Path):
         result = subprocess.run(
@@ -420,7 +422,9 @@ def captured_prompt(plan_capture, root: Path) -> str:
     result, argv = plan_capture(root)
     assert result.returncode == 0, result.stderr
     assert argv is not None, "l5-plan started no session"
-    return argv[argv.index("--append-system-prompt") + 1]
+    # Since story-279 the session is handed its prompt in a file.
+    return Path(argv[argv.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
 
 
 # --------------------------------------------------------------------------

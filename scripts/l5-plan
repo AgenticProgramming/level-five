@@ -303,7 +303,6 @@ such block stamps nothing at all — its artifact is then refused for the block
 it does not carry, which is the correct outcome rather than a gap.
 """
 import os
-import shlex
 import subprocess
 import sys
 import time
@@ -318,8 +317,10 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 import brief_fetch  # noqa: E402
 import brief_key as brief_key_field  # noqa: E402
 import context_assembler  # noqa: E402
+import directory_link  # noqa: E402
 import git_remote  # noqa: E402
 import harness_config  # noqa: E402
+import launching  # noqa: E402
 import own_brief  # noqa: E402
 import plan_approval  # noqa: E402
 import plan_commit  # noqa: E402
@@ -392,6 +393,13 @@ WORKFLOW_SELECTION_PERMISSION_MODE = "acceptEdits"
 #: request of one argument, or --story and its value after --resume.
 VALUE_OPTIONS = {"--base": "base", "--workflow": "workflow", "--brief": "brief"}
 RESUME_OPTION = "--resume"
+
+#: The planning lock this process holds, keyed by the planning worktree it
+#: was taken in. The lock file lives in that worktree's own git directory, and
+#: Windows will not delete a file a process holds open, so every path that
+#: removes a planning worktree releases the lock taken in it first
+#: (`release_planning_lock`); on macOS and Linux the order changes nothing.
+HELD_PLANNING_LOCKS: dict = {}
 
 
 @dataclass
@@ -545,6 +553,14 @@ def main() -> None:
     permission = harness_config.interactive_permission_mode(config)
     if permission.problems:
         sys.exit(refuse_permission_mode(target_root, permission.problems))
+    # Claude Code must be one this system can start, refused here for the
+    # reason the permission mode is: above everything fetched, claimed,
+    # created or invoked. On Windows a batch-file launcher is refused, naming
+    # how to install the native build.
+    try:
+        launching.claude_command()
+    except launching.ClaudeUnavailable as error:
+        sys.exit(f"{PROCESS}: {error}")
     brief = None
     if brief_key is not None:
         # Fetched above the workflow decision, above the template render and
@@ -723,7 +739,7 @@ def main() -> None:
     )
     if unrecorded:
         print(f"l5-plan: {unrecorded}; planning carries on without it.")
-    planning_lock = plan_approval.take_planning_lock(worktree)
+    planning_lock = hold_planning_lock(worktree)
     if planning_lock.handle is None:
         print(f"l5-plan: {planning_lock.problem}; planning carries on without it.")
     # The draft the planner writes each time it presents one is kept out of git
@@ -747,6 +763,12 @@ def main() -> None:
     )
     for problem in build_state.problems:
         print(f"l5-plan: {problem}")
+    # Where Windows would not make a symlink, a junction stands in its place,
+    # and the developer is told which names were linked that way.
+    for name, how in build_state.how.items():
+        if how == directory_link.JUNCTION:
+            print(f"l5-plan: {name} was linked into the planning worktree by a "
+                  f"junction, because this system would not make a symlink.")
     planner_prompt = render_planner_prompt(
         target_root, config, workflow, workflow_name, reservation.story_id, worktree
     )
@@ -883,6 +905,10 @@ def resume_session(
     permission = harness_config.interactive_permission_mode(config)
     if permission.problems:
         return refuse_permission_mode(target_root, permission.problems)
+    try:
+        launching.claude_command()
+    except launching.ClaudeUnavailable as error:
+        return f"{PROCESS}: {error}"
     if key is not None:
         found = story_lookup.look_up(key, HARNESS_ROOT, target_root, config)
         if not found.story_id:
@@ -938,7 +964,7 @@ def resume_session(
     worktree = kept.worktree
     # Held from here until this process exits, across every session it goes
     # back to, so no run offers a plan this session is still writing.
-    planning_lock = plan_approval.take_planning_lock(worktree)
+    planning_lock = hold_planning_lock(worktree)
     if planning_lock.handle is None:
         if planning_lock.held_elsewhere:
             return story_coordinator.refuse(
@@ -1124,6 +1150,15 @@ def run_interview(
     it compacts the conversation, and passing the planner prompt again covers
     compaction and versions that do not.
 
+    The planner prompt is handed over in a file of its own, written fresh for
+    this session in a new directory under the system's temporary folder,
+    outside every working tree, so the worktree still holds only the artifact
+    and no command line has to carry a prompt longer than Windows allows. A
+    request too long for this system's command line reaches the session as a
+    sentence naming the file it was written to, written the same way. A prompt
+    file that cannot be written ends the session before it starts, saying
+    why.
+
     The session runs as a child rather than through os.execvp, so this script
     outlives it and can deal with what it wrote. stdin, stdout and stderr are
     inherited, so the developer's terminal is the session's terminal. Its
@@ -1153,9 +1188,15 @@ def run_interview(
         print(f"l5-plan: {permission.announcement('planning interview')}",
               flush=True)
     try:
-        status = subprocess.run(
+        prompt_file = launching.write_prompt_file(planner_prompt, "planner")
+    except OSError as error:
+        print(f"{PROCESS}: {error}; the planning session was not started.",
+              file=sys.stderr)
+        return 1
+    try:
+        status = launching.run_session(
             [
-                "claude",
+                *launching.claude_command(),
                 "--permission-mode",
                 permission.mode,
                 "--plugin-dir",
@@ -1164,16 +1205,18 @@ def run_interview(
                 PLANNING_INTERVIEW_EFFORT,
                 *(["--resume", session_id] if request is None
                   else ["--session-id", session_id]),
-                "--append-system-prompt",
-                planner_prompt,
-                *([] if request is None else [f"Story request: {request}"]),
+                "--append-system-prompt-file",
+                str(prompt_file),
             ],
+            None if request is None else f"Story request: {request}",
             cwd=worktree,
-            env={
-                **os.environ,
-                harness_config.HARNESS_ROOT_VARIABLE: str(HARNESS_ROOT),
-            },
-        ).returncode
+            # The harness root and the interpreter running the harness, so
+            # the brief-filing skill can start its entry point through it; on
+            # Windows the PowerShell tool is off.
+            env=launching.session_environment(
+                HARNESS_ROOT, harness_config.HARNESS_ROOT_VARIABLE,
+                harness_config.INTERPRETER_VARIABLE),
+        )
     except KeyboardInterrupt:
         status = plan_approval.INTERRUPTED_EXIT_CODE
     if status < 0:
@@ -1584,8 +1627,9 @@ def refuse_fetch(
     """
     if given_bare and options_after:
         read_as_options = " ".join(options_after)
-        as_text = shlex.join(
-            ["l5-plan", *options_ahead, " ".join([key, *options_after])]
+        as_text = launching.printed_by_name(
+            "l5-plan", plan_run_offer.plan_script(HARNESS_ROOT),
+            [*options_ahead, " ".join([key, *options_after])],
         )
         return story_coordinator.refuse(
             f"l5-plan read the request {key} as a brief's key, read the "
@@ -1721,26 +1765,36 @@ def choose_workflow(
         # given its whole request on the command line and has nothing to read:
         # inheriting the session's stdin buys a three-second wait for data that
         # never comes.
+        #
+        # The selector's prompt is short enough for every system's command
+        # line and stays on it. A request too long for this system's command
+        # line reaches the turn as a sentence naming the file it was written
+        # to, outside every working tree.
+        argv = [
+            *launching.claude_command(),
+            "-p",
+            "--permission-mode",
+            WORKFLOW_SELECTION_PERMISSION_MODE,
+            "--allowedTools",
+            "Write",
+            "--effort",
+            WORKFLOW_SELECTION_EFFORT,
+            "--append-system-prompt",
+            context_assembler.render(template, context),
+        ]
+        handed, _ = launching.request_argument(f"Story request: {request}", argv)
+        argv.append(handed)
         with open(os.devnull, "rb") as devnull:
             completed = subprocess.run(
-                [
-                    "claude",
-                    "-p",
-                    "--permission-mode",
-                    WORKFLOW_SELECTION_PERMISSION_MODE,
-                    "--allowedTools",
-                    "Write",
-                    "--effort",
-                    WORKFLOW_SELECTION_EFFORT,
-                    "--append-system-prompt",
-                    context_assembler.render(template, context),
-                    f"Story request: {request}",
-                ],
+                argv,
                 cwd=target_root,
                 stdin=devnull,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=launching.agent_environment(),
             )
         keep_transcript(paths.transcript, request, completed.stdout)
         selection = workflow_selection.read_selection(
@@ -1760,7 +1814,7 @@ def keep_transcript(transcript: Path, request: str, output: str) -> None:
     what it said most recently.
     """
     transcript.parent.mkdir(parents=True, exist_ok=True)
-    with open(transcript, "a", encoding="utf-8") as handle:
+    with open(transcript, "a", encoding="utf-8", newline="\n") as handle:
         handle.write(f"\n===== workflow selection: {request} =====\n")
         handle.write(output or "")
 
@@ -2298,6 +2352,26 @@ def say_no_run_started(choice: plan_approval.Choice) -> None:
         print("l5-plan: started no run.")
 
 
+def hold_planning_lock(worktree: Path):
+    """Take the planning lock in `worktree` and remember it is held here."""
+    lock = plan_approval.take_planning_lock(worktree)
+    if lock.handle is not None:
+        HELD_PLANNING_LOCKS[Path(worktree)] = lock
+    return lock
+
+
+def release_planning_lock(worktree: Path) -> None:
+    """Release the planning lock this process holds in `worktree`, if any.
+
+    Called immediately before a planning worktree is removed, because the lock
+    file is in that worktree's git directory and held open: on Windows the
+    removal would otherwise fail. Releasing a lock twice does nothing.
+    """
+    lock = HELD_PLANNING_LOCKS.pop(Path(worktree), None)
+    if lock is not None:
+        lock.release()
+
+
 def discard_worktree(
     invoked_root: Path | None, worktree: Path, why: str
 ) -> None:
@@ -2313,6 +2387,7 @@ def discard_worktree(
     """
     if invoked_root is None:
         return
+    release_planning_lock(worktree)
     removal = worktrees.remove(invoked_root, worktree)
     if removal.removed:
         print(f"l5-plan: removed the worktree {worktree}; {why}.")
@@ -2454,6 +2529,7 @@ def offer(
     # the plan survives on the remote and the worktree and the local branch have
     # nothing in them the remote does not have.
     if invoked_root is not None and worktree is not None:
+        release_planning_lock(worktree)
         removal = worktrees.remove(invoked_root, worktree, branch)
         if removal.removed:
             print(
@@ -2489,4 +2565,7 @@ def offer(
 
 
 if __name__ == "__main__":
+    # UTF-8 streams on every system, and on Windows no program found in the
+    # current directory: the platform layer's first act for every entry point.
+    launching.startup()
     main()

@@ -65,7 +65,6 @@ from __future__ import annotations
 
 import json
 import os
-import pty
 import re
 import shlex
 import signal
@@ -84,7 +83,12 @@ import story_coordinator
 import worktrees
 
 import conftest
-from test_a_planned_story_is_published_onto_its_item import (
+
+# A module that exists on macOS and Linux only, bound where it exists so this
+# module loads on Windows too; a test using it there fails naming it.
+pty = conftest.module_where_it_exists("pty")
+
+from test_a_planned_story_is_published_onto_its_item import (  # noqa: E402
     a_publishing_target,
     committed_artifact,
     one_publish,
@@ -106,6 +110,7 @@ from test_an_unapproved_plan_is_approved_when_its_story_is_run import (
     screened,
 )
 from test_plan_commit import (
+    AT_THE_FIRST_ANSWER,
     committed_paths,
     conferring_paths,
     drain,
@@ -113,6 +118,7 @@ from test_plan_commit import (
     kept_worktree_in,
     planning,  # noqa: F401 - the fixture, used by name
     remote_refs,
+    run_interrupted,
     start_on_a_pty,
     wait_for_the_planning_session_to_write,
     wait_for_the_pty_to_say,
@@ -230,12 +236,11 @@ def plan_answering(harness: Harness, planning, reply: str,
     Stdout and stderr are captured, so stdout is not a terminal and reading
     the full plan prints it whole into stdout.
     """
-    with conftest.a_terminal_for_stdin(reply=reply) as stdin:
-        return subprocess.run(
-            plan_command(harness, "add a thing"),
-            cwd=planning.root,
-            env=harness.env(planning, L5_STUB_WRITE=writes(*written)),
-            stdin=stdin, capture_output=True, text=True)
+    return conftest.run_at_a_terminal(
+        plan_command(harness, "add a thing"), reply=reply,
+        cwd=planning.root,
+        env=harness.env(planning, L5_STUB_WRITE=writes(*written)),
+        capture_output=True, text=True)
 
 
 def pushed_plan(planning, story_id: str = PLANNED_ID,
@@ -496,6 +501,38 @@ def show_the_full_plan(directory: Path, path: Path, stdin_terminal: bool,
     return printed.replace("\r", ""), record
 
 
+def test_the_full_view_goes_whole_to_the_standard_librarys_pager_after_the_line_naming_its_file(
+        tmp_path: Path, monkeypatch, capsys):
+    """What the full view does on every system, Windows included: the line
+    naming the plan's file is printed, and then the view is handed whole to
+    the standard library's pager, which is what decides by the terminals
+    whether to page it or print it. The cases below observe that decision on
+    a pty, which Windows cannot hand a child; this observes the harness's own
+    part of it, with the pager replaced by one that keeps what it is handed
+    and says when it was called."""
+    import pydoc
+
+    path = tmp_path / f"{PLANNED_ID}.yaml"
+    path.write_text(titled(TITLE), encoding="utf-8")
+    plans = plan_approval.read_plans([path])
+    handed: list[tuple[str, str]] = []
+    monkeypatch.setattr(pydoc, "pager", lambda text, *rest: handed.append(
+        (capsys.readouterr().out, text)))
+
+    plan_approval.read_full_plan(AT_PLANNING, plans)
+
+    [(printed_before, text)] = handed
+    assert text == plan_approval.full_view(plans)
+    assert f"{AT_PLANNING}: " in printed_before and str(path) in printed_before
+    # The plan's text was not printed ahead of the pager; the control is the
+    # view the pager was handed, which carries it.
+    assert DESCRIPTION not in printed_before
+    assert DESCRIPTION in text
+
+
+@conftest.skipped_on_windows(
+    "tests/test_a_plan_is_approved_from_one_menu.py"
+    "::test_the_full_view_goes_whole_to_the_standard_librarys_pager_after_the_line_naming_its_file")
 @pytest.mark.parametrize("arrangement", sorted(ARRANGEMENTS))
 def test_the_full_view_opens_in_the_pager_only_where_both_streams_are_terminals(
         tmp_path: Path, arrangement: str):
@@ -524,6 +561,9 @@ def test_the_full_view_opens_in_the_pager_only_where_both_streams_are_terminals(
         assert named < printed.index(view), printed
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_plan_is_approved_from_one_menu.py"
+    "::test_after_reading_the_short_screen_is_shown_again_whole_its_warning_included")
 def test_at_a_terminal_reading_pages_the_plan_and_the_menu_comes_back_when_the_pager_exits(
         harness: Harness, planning, tmp_path: Path):
     """The real session on a terminal for all three streams, answered read and
@@ -634,8 +674,18 @@ def test_the_short_screen_says_what_could_not_be_read_in_place_of_a_count(capsys
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("choice", plan_approval.APPROVING,
-                         ids=[choice.words for choice in plan_approval.APPROVING])
+#: Approve and run is observed starting the run on the developer's terminal,
+#: which on Windows no test can hand a child; there, that the run is handed
+#: every stream l5-plan was given is read from the launch's call instead.
+RUN_ON_THE_TERMINAL = conftest.skipped_on_windows(
+    "tests/test_plan_run_offer.py::test_the_launch_passes_no_capture_or_redirect_argument")
+
+
+@pytest.mark.parametrize("choice", [
+    pytest.param(choice, id=choice.words,
+                 marks=[RUN_ON_THE_TERMINAL]
+                 if choice == plan_approval.APPROVE_AND_RUN else [])
+    for choice in plan_approval.APPROVING])
 def test_both_approving_choices_carry_out_the_same_acts_and_only_one_starts_the_run(
         tmp_path: Path, planning_harness: Path, choice: plan_approval.Choice):
     """A brief-driven session, asked once: the plan is stamped, carries the
@@ -696,6 +746,42 @@ def test_both_approving_choices_carry_out_the_same_acts_and_only_one_starts_the_
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("answered", [False, True],
+                         ids=["interrupted at the menu", "approve and run"])
+def test_an_interrupt_read_at_the_menu_exits_interrupted_and_changes_nothing(
+        harness: Harness, planning, tmp_path: Path, answered: bool):
+    """The counterpart on every system of the pty case below, which Windows
+    cannot drive: the interrupt is raised from the read of the menu's answer,
+    as Python raises the one a developer presses there. It exits with the
+    interrupted status and leaves the plan unstamped, nothing committed or
+    pushed and no run started. The control is the same session with approve
+    and run in the terminal and no interrupt."""
+    env = harness.env(planning, L5_STUB_WRITE=writes(*ONE))
+    if answered:
+        result = conftest.run_at_a_terminal(
+            plan_command(harness, "add a thing"), reply=RUNS,
+            cwd=planning.root, env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert plan_mandate.carries_a_mandate(pushed_plan(planning))
+        assert harness.log.exists()
+        return
+    result = run_interrupted(
+        plan_command(harness, "add a thing"), AT_THE_FIRST_ANSWER,
+        directory=tmp_path, cwd=planning.root, env=env,
+        capture_output=True, text=True)
+    said = result.stdout + result.stderr
+    assert result.returncode == plan_approval.INTERRUPTED_EXIT_CODE, said
+    assert ONE_PLAN in said, said
+    written = wait_for_the_planning_session_to_write(planning, PLANNED_REL)
+    assert written.read_text(encoding="utf-8") == titled(TITLE)
+    assert pushed_plan(planning) is None
+    assert not has_local_branch(planning, PLANNED_ID)
+    assert not harness.log.exists()
+
+
+@conftest.skipped_on_windows(
+    "tests/test_a_plan_is_approved_from_one_menu.py"
+    "::test_an_interrupt_read_at_the_menu_exits_interrupted_and_changes_nothing")
 @pytest.mark.parametrize("answered", [False, True],
                          ids=["interrupted at the menu", "approve and run"])
 def test_an_interrupt_at_the_menu_exits_interrupted_and_changes_nothing(

@@ -280,12 +280,12 @@ def decline_plan(planning: Planning, **stub) -> subprocess.CompletedProcess:
     what the script printed *above* the menu, so this one rejects: the
     subject lines must be there whether or not anything is stamped afterwards.
     """
-    with conftest.a_terminal_for_stdin(reply=conftest.REJECTS) as stdin:
-        return subprocess.run(
-            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
-             "a story request"],
-            cwd=planning.root, env=planning.env(**stub), stdin=stdin,
-            capture_output=True, text=True)
+    return conftest.run_at_a_terminal(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
+         "a story request"],
+        reply=conftest.REJECTS,
+        cwd=planning.root, env=planning.env(**stub),
+        capture_output=True, text=True, encoding="utf-8")
 
 
 def printed_lines(output: str) -> list[str]:

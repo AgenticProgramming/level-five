@@ -14,8 +14,9 @@ Written from the stories' acceptance criteria rather than from the
 implementation. Both exist because prose restating a definition drifts from
 it silently, so these tests prefer observable behavior over source
 inspection wherever behavior is available: what `scripts/l5-plan` actually
-hands to `claude --append-system-prompt` (captured by putting a fake
-`claude` on PATH), what the three entry points print and return when no
+hands to `claude --append-system-prompt-file` (captured by a fake `claude`
+named as the command started in its place), what the three entry points
+print and return when no
 `.harness/config.yaml` exists, and what `build_context` and
 `workflow_context` resolve for definitions the code has never seen.
 
@@ -337,7 +338,7 @@ def test_the_coverage_comes_from_the_injection_and_not_from_leftover_prose():
 
 @pytest.fixture
 def captured_plan_argv(tmp_path: Path) -> list[str]:
-    """Run scripts/l5-plan with a fake `claude` on PATH and capture its argv.
+    """Run scripts/l5-plan with a fake `claude` and capture its argv.
 
     Since story-009, l5-plan locates the target repository the way l5-run
     does, so the fixture provides a minimal .harness/config.yaml; the
@@ -358,13 +359,15 @@ def captured_plan_argv(tmp_path: Path) -> list[str]:
     argv_path = tmp_path / "argv.json"
     fake = bin_dir / "claude"
     fake.write_text(
-        "#!/usr/bin/env python3\n"
         "import json, sys\n"
         f"open({str(argv_path)!r}, 'w').write(json.dumps(sys.argv))\n",
         encoding="utf-8",
     )
     fake.chmod(0o755)
-    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    # Named as the command started in place of `claude` and run through the
+    # interpreter, the shared fake both systems start.
+    env = conftest.fake_claude_environment(
+        fake, dict(os.environ))
     # The session states the workflow it is rendered against. This module's
     # subject is what the planner prompt carries, not how a workflow is chosen,
     # and since story-072 an invocation with no terminal and no --workflow is
@@ -380,13 +383,16 @@ def captured_plan_argv(tmp_path: Path) -> list[str]:
 
 def test_l5_plan_starts_an_interactive_session_with_the_request(captured_plan_argv):
     assert Path(captured_plan_argv[0]).name == "claude"
-    assert "--append-system-prompt" in captured_plan_argv
+    # Since story-279 the session is handed its prompt in a file.
+    assert "--append-system-prompt-file" in captured_plan_argv
     assert captured_plan_argv[-1] == "Story request: a story request"
     assert "--permission-mode" in captured_plan_argv
 
 
 def test_l5_plan_passes_the_rendered_prompt_not_the_raw_template(captured_plan_argv):
-    prompt = captured_plan_argv[captured_plan_argv.index("--append-system-prompt") + 1]
+    prompt = Path(captured_plan_argv[
+        captured_plan_argv.index("--append-system-prompt-file") + 1]).read_text(
+            encoding="utf-8")
     assert prompt != planner_template()
     assert PLACEHOLDER.search(prompt) is None
     assert STORY_SCHEMA_PATH.read_text(encoding="utf-8") in prompt
@@ -896,7 +902,7 @@ def test_workflow_context_and_build_context_render_blocked_paths_identically(
 
 @pytest.fixture
 def plan_capture(tmp_path: Path):
-    """A fake `claude` on PATH plus a minimal target repository, returning a
+    """A fake `claude` plus a minimal target repository, returning a
     callable that runs l5-plan from a chosen directory and reports (result,
     captured argv or None)."""
     bin_dir = tmp_path / "bin"
@@ -904,13 +910,13 @@ def plan_capture(tmp_path: Path):
     argv_path = tmp_path / "argv.json"
     fake = bin_dir / "claude"
     fake.write_text(
-        "#!/usr/bin/env python3\n"
         "import json, sys\n"
         f"open({str(argv_path)!r}, 'w').write(json.dumps(sys.argv))\n",
         encoding="utf-8",
     )
     fake.chmod(0o755)
-    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = conftest.fake_claude_environment(
+        fake, dict(os.environ))
 
     def run_plan(cwd: Path):
         # States the workflow it renders against, for the reason every other
@@ -951,7 +957,9 @@ def test_l5_plan_injects_the_workflow_facts_into_the_session_prompt(
     result, argv = plan_capture(nested)
     assert result.returncode == 0, result.stderr
     assert argv is not None
-    prompt = argv[argv.index("--append-system-prompt") + 1]
+    # Since story-279 the session is handed its prompt in a file.
+    prompt = Path(argv[argv.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
     # `l5-plan` resolves its own harness root, so the facts it injects are the
     # ones this repository deploys rather than the ones built above, resolved
     # against the *project's* configuration — a restriction written as a token
@@ -1003,7 +1011,9 @@ def test_l5_plan_names_the_tests_directory_the_target_configures(
     result, argv = plan_capture(project)
     assert result.returncode == 0, result.stderr
     assert argv is not None
-    prompt = argv[argv.index("--append-system-prompt") + 1]
+    # Since story-279 the session is handed its prompt in a file.
+    prompt = Path(argv[argv.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
     assert names_on_its_own_line(prompt, PROBE_TESTS_DIR)
     deployed = harness_config.load_workflow(
         REPO_ROOT, "story-workflow", harness_config.load_config(project))

@@ -80,13 +80,13 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
-import signal
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import command_words
+import process_tree
 import schema_validator
 
 #: The command that answers what is already filed against a path set.
@@ -259,23 +259,6 @@ def _nothing_known(reason: str) -> Answer:
     return Answer(items=(), answered=False, reason=reason, excluded=())
 
 
-def _kill_group(process: subprocess.Popen) -> None:
-    """Kill the process group the command leads, not merely the command.
-
-    The command is spawned in its own session, so a kill delivered to its group
-    reaches the children it spawned. Killing the process alone would leave a
-    command's own children running past this function's return, which is the
-    whole reason the session is new.
-    """
-    try:
-        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-    except OSError:
-        try:
-            process.kill()
-        except OSError:
-            pass
-
-
 def run_bounded(settings: Settings, question: str,
                 target_root: Path | None = None):
     """Run the configured command on one question and read what it said.
@@ -301,7 +284,7 @@ def run_bounded(settings: Settings, question: str,
     the two questions answer in two shapes.
     """
     try:
-        argv = shlex.split(settings.command)
+        argv = command_words.split(settings.command)
     except ValueError as error:
         return None, (
             f"the command could not be launched: {settings.command!r} cannot be "
@@ -315,13 +298,12 @@ def run_bounded(settings: Settings, question: str,
 
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            process = subprocess.Popen(  # noqa: S603 - the command is the target's
+            process = process_tree.start(  # noqa: S603 - the command is the target's
                 argv,
                 stdin=subprocess.PIPE,
                 stdout=out,
                 stderr=err,
                 cwd=str(target_root) if target_root is not None else None,
-                start_new_session=True,
             )
         except OSError as error:
             return None, (
@@ -331,7 +313,7 @@ def run_bounded(settings: Settings, question: str,
         try:
             process.communicate(question.encode("utf-8"), timeout=settings.timeout)
         except subprocess.TimeoutExpired:
-            _kill_group(process)
+            process_tree.stop(process)
             try:
                 process.communicate()
             except Exception:  # noqa: BLE001 - the answer is already decided

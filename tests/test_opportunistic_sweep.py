@@ -79,6 +79,7 @@ import pytest
 import conftest
 import agent_runner
 import harness_config
+import launching
 import outbox
 import outbox_sweep
 import run_status
@@ -138,6 +139,11 @@ WRITING, VERIFYING = [stage["name"] for stage in WORKFLOW["stages"]]
 #: it again and the run has to complete over a queue that never drains.
 SYNC_COMMAND_REL = "sync/records-and-fails.sh"
 
+#: The configured command that runs it: the script named through its shell, a
+#: command both systems start, since Windows does not read a script's first
+#: line.
+SYNC_COMMAND = conftest.shell_command(Path(SYNC_COMMAND_REL))
+
 IDENTITY = {"kind": "sample", "subject": "story-001"}
 OTHER_IDENTITY = {"kind": "sample", "subject": "story-002"}
 PAYLOAD = {"title": "something to file", "body": "what it says"}
@@ -167,7 +173,7 @@ def build_target(root: Path, journal: Path, **config_keys) -> Path:
                 ".harness/logs", ".harness/docs", "src", "sync"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     config = conftest.CONFIG.format(workflow=WORKFLOW["name"])
-    config += f"sync_command: {SYNC_COMMAND_REL}\n"
+    config += f"sync_command: {SYNC_COMMAND}\n"
     config += "".join(f"{key}: {value}\n"
                       for key, value in sorted(config_keys.items()))
     (root / ".harness" / "config.yaml").write_text(config, encoding="utf-8")
@@ -188,7 +194,7 @@ def build_target(root: Path, journal: Path, **config_keys) -> Path:
         # What was filed, and what the target's HEAD was when it was filed.
         # The second half is the whole of how the ordering below is observed.
         f'printf "filed %s at %s\\n" "$L5_SYNC_KEY" "$(git log -1 --format=%s)"'
-        f' >> "{journal}"\n'
+        f' >> "{launching.posix_path(journal)}"\n'
         f"exit {conftest_transient_exit_code()}\n",
         encoding="utf-8")
     command.chmod(0o755)
@@ -895,6 +901,42 @@ def unlistable_queue(tmp_path: Path) -> Path:
     queue.chmod(0o700)
 
 
+def listing_refused(monkeypatch, directory: Path) -> None:
+    """Make listing `directory` fail as a directory without read permission does.
+
+    Windows grants listing a directory whatever its mode says, so a queue made
+    unlistable by its mode is one only macOS and Linux can make. Refusing the
+    listing itself, with the error that refusal raises, makes the same queue on
+    every system.
+    """
+    listing = Path.iterdir
+    refused = directory.resolve()
+
+    def iterdir(self):
+        if Path(self).resolve() == refused:
+            raise PermissionError(13, "Permission denied", str(self))
+        return listing(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+
+
+def test_a_sweep_of_a_queue_whose_listing_is_refused_notes_it_on_every_system(
+        tmp_path, monkeypatch):
+    root = tmp_path / "unlistable"
+    queue = outbox.queue_dir(root)
+    seeded_pending(queue)
+    listing_refused(monkeypatch, queue)
+    with pytest.raises(OSError):
+        list(queue.iterdir())
+
+    summary = swept(root)
+    assert isinstance(summary, outbox.Summary)
+    assert "could not be listed" in notes_of(summary), summary.notes
+
+
+@conftest.skipped_on_windows(
+    "tests/test_opportunistic_sweep.py"
+    "::test_a_sweep_of_a_queue_whose_listing_is_refused_notes_it_on_every_system")
 def test_a_sweep_of_a_queue_that_cannot_be_listed_notes_it_and_does_not_raise(
         unlistable_queue):
     queue = outbox.queue_dir(unlistable_queue)
@@ -1453,6 +1495,22 @@ def test_the_same_probe_reports_a_transport_when_a_sweep_builds_one(
     assert queue_bytes(outbox.queue_dir(listing_target)) != before
 
 
+def test_the_listing_reports_a_queue_whose_listing_is_refused_on_every_system(
+        listing_target, monkeypatch):
+    queue = outbox.queue_dir(listing_target)
+    listing_refused(monkeypatch, queue)
+    with pytest.raises(OSError):
+        list(queue.iterdir())
+
+    listing = run_status.format_listing(listing_target)
+
+    assert "could not be read" in listing, listing
+    assert STORY_ID in listing, listing
+
+
+@conftest.skipped_on_windows(
+    "tests/test_opportunistic_sweep.py"
+    "::test_the_listing_reports_a_queue_whose_listing_is_refused_on_every_system")
 def test_the_listing_reports_a_queue_it_cannot_read_and_still_lists_the_runs(
         listing_target):
     queue = outbox.queue_dir(listing_target)

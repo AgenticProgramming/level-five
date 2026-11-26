@@ -88,6 +88,7 @@ from conftest import HARNESS_ROOT, load_mutant
 
 import agent_runner
 import harness_source
+import launching
 import story_coordinator
 from agent_runner import AgentResult
 
@@ -906,14 +907,18 @@ def test_the_guard_registered_for_a_declaring_stage_carries_the_command(
 
     registered = hook_command(with_command)
     plain = hook_command(without)
-    assert plain == str(agent_runner.hooks_dir() / agent_runner.GUARD_NAME)
+    # The guard is started through the interpreter running the harness, the
+    # two written as the hook runner's POSIX shell reads them.
+    assert shlex.split(plain) == [
+        launching.posix_path(word) for word in launching.script_argv(
+            agent_runner.hooks_dir() / agent_runner.GUARD_NAME)]
     assert registered.startswith(plain)
 
     # Quoted as one word, which is what makes a command carrying spaces and
     # quotes survive the word splitting the hook runner performs. Read back
     # through the same splitting rather than compared to a spelling of the
     # quoting, so what is asserted is what the guard would receive.
-    assert shlex.split(registered) == [plain, awkward]
+    assert shlex.split(registered) == [*shlex.split(plain), awkward]
 
 
 # ---------------------------------------------------------------------------

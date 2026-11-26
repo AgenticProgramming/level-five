@@ -103,18 +103,20 @@ def sentence_for(planning, story_id: str, base: str | None = None) -> str:
 
 def plan(planning, written: str, *, reply: str | None,
          extra: tuple[str, ...] = (), **environment) -> subprocess.CompletedProcess:
-    """One real l5-plan invocation. `reply` None gives it no terminal at all;
-    otherwise stdin is a pty holding `reply`."""
+    """One real l5-plan invocation. `reply` None gives it no terminal at all:
+    stdin is an empty pipe, which no system takes for a terminal, where the
+    null device is one Windows answers is. Otherwise stdin is a terminal
+    holding `reply`."""
     command = [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
                *extra, "a story request"]
     env = planning.env(L5_STUB_WRITE=written, **environment)
     if reply is None:
         return subprocess.run(command, cwd=planning.root, env=env,
-                              stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, timeout=300)
-    with conftest.a_terminal_for_stdin(reply=reply) as stdin:
-        return subprocess.run(command, cwd=planning.root, env=env, stdin=stdin,
-                              capture_output=True, text=True, timeout=300)
+                              input="", capture_output=True,
+                              text=True, encoding="utf-8", timeout=300)
+    return conftest.run_at_a_terminal(command, reply=reply, cwd=planning.root,
+                                      env=env, capture_output=True, text=True,
+                                      encoding="utf-8", timeout=300)
 
 
 def writing(planning, text: str, *more: tuple[str, str],

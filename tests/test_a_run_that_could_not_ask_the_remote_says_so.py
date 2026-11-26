@@ -308,9 +308,13 @@ def test_a_refusing_run_asks_once_and_then_proceeds_on_nothing(
     add_remote(tmp_path, root)
 
     with monkeypatch.context() as failing:
-        spawned = fetches_spawned(failing)
+        # The stand-in git goes on PATH first: on Windows that puts a class in
+        # the place of starting a process, which the recording below then
+        # wraps, where the other order would ask a recording function to be
+        # subclassed.
         on_path(failing, git_that(tmp_path / "declining-once",
                                   fails_saying(REMOTE_DECLINED)))
+        spawned = fetches_spawned(failing)
         code, printed, runner = drive_run(root, capsys)
 
     assert code == 1

@@ -34,6 +34,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import directory_link
 import held_answers
 
 #: The configured key naming where worktrees live. Declared in
@@ -88,8 +89,10 @@ class Removal:
 class BuildState:
     """What an attempt to give a tree the build state its commands name did.
 
-    `linked` is the names a symlink was newly created for, `excluded` the names
-    newly appended to the repository's common exclude file. Both are empty on a
+    `linked` is the names a link was newly created for, `excluded` the names
+    newly appended to the repository's common exclude file, and `how` says how
+    each linked name was linked: `directory_link.SYMLINK` everywhere a symlink
+    can be made, and `directory_link.JUNCTION` on Windows where one cannot. Both are empty on a
     second call over the same tree, which is what makes the linking idempotent:
     a name already present is neither relinked nor re-excluded.
 
@@ -102,11 +105,13 @@ class BuildState:
     linked: list[str] = field(default_factory=list)
     excluded: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    how: dict[str, str] = field(default_factory=dict)
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True
+        ["git", "-C", str(root), *args], capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     )
 
 
@@ -218,7 +223,9 @@ def link_build_state(
     """Link named directories from `source_root` into `destination`, excluded.
 
     For each name the source holds as a directory and the destination does not
-    already have, a symlink is created and the name appended to the
+    already have, a link is created — a symlink, or on Windows where a symlink
+    cannot be made a junction, which is `directory_link`'s choice — and the
+    name appended to the
     repository's common exclude file — the exclusion being what keeps the link
     invisible to git, since a `.gitignore` entry naming a directory does not
     match a symlink standing in its place.
@@ -251,15 +258,15 @@ def link_build_state(
         return BuildState(problems=problems)
 
     linked: list[str] = []
+    how: dict[str, str] = {}
     for name in wanted:
-        try:
-            (destination / name).symlink_to(
-                source_root / name, target_is_directory=True
-            )
-        except OSError as error:
-            problems.append(f"could not link {name} into {destination}: {error}")
+        made = directory_link.link(source_root / name, destination / name)
+        if made.problem:
+            problems.append(
+                f"could not link {name} into {destination}: {made.problem}")
             continue
         linked.append(name)
+        how[name] = made.how
 
     excluded, unwritten = exclude_from_git(destination, linked)
     if unwritten:
@@ -275,7 +282,7 @@ def link_build_state(
                     f"exclusion could not be written: {error}"
                 )
         return BuildState(problems=problems + unwritten)
-    return BuildState(linked, excluded, problems)
+    return BuildState(linked, excluded, problems, how)
 
 
 def exclude_from_git(root: Path, patterns: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -309,7 +316,7 @@ def exclude_from_git(root: Path, patterns: Sequence[str]) -> tuple[list[str], li
         excluded = [pattern for pattern in patterns if pattern not in already]
         if excluded:
             exclude.parent.mkdir(parents=True, exist_ok=True)
-            with open(exclude, "a", encoding="utf-8") as handle:
+            with open(exclude, "a", encoding="utf-8", newline="\n") as handle:
                 handle.write("\n".join(["", *excluded]) + "\n")
     except OSError as error:
         return [], [f"could not write the exclude file {exclude}: {error}"]

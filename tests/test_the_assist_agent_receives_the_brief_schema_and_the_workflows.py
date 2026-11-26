@@ -41,6 +41,7 @@ from pathlib import Path
 import pytest
 
 from conftest import load_mutant, load_script
+from test_the_assist_agent_files_a_brief import as_on_posix
 
 import brief_filing
 import context_assembler
@@ -134,6 +135,7 @@ def launching(monkeypatch, *, harness_root: Path | None = None,
     if harness_root is not None:
         monkeypatch.setattr(module, "HARNESS_ROOT", Path(harness_root))
     monkeypatch.setenv(module.HARNESS_ROOT_VARIABLE, "a value no launcher wrote")
+    as_on_posix(monkeypatch, module)
     monkeypatch.setattr(module.os, "execvp",
                         lambda file, args: recorded.update(file=file,
                                                            args=list(args)))
@@ -144,9 +146,11 @@ def launching(monkeypatch, *, harness_root: Path | None = None,
 
 
 def appended(args: list[str]) -> str:
-    """The prompt an argument list hands to --append-system-prompt."""
-    assert "--append-system-prompt" in args, args
-    return args[args.index("--append-system-prompt") + 1]
+    """The prompt an argument list hands over in --append-system-prompt-file,
+    the file the session's prompt is written to since story-279."""
+    assert "--append-system-prompt-file" in args, args
+    return Path(args[args.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
 
 
 @pytest.fixture

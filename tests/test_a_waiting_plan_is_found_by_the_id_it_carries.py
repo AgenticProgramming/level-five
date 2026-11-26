@@ -293,15 +293,15 @@ def test_a_session_writing_several_plans_names_the_reserved_id_where_one_carries
     reserved = next_reserved_id(planning)
     first = f"story-{int(reserved.rsplit('-', 1)[1]) - 1:03d}"
     assert sorted([reserved, first]) == [first, reserved], (first, reserved)
-    with conftest.a_terminal_for_stdin(reply=REJECTS) as stdin:
-        planned = subprocess.run(
-            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
-             "a story request"],
-            cwd=planning.root,
-            env=planning.env(L5_STUB_WRITE=writes(
-                (stories_relative(planning, first), artifact(first)),
-                (stories_relative(planning, reserved), artifact(reserved)))),
-            stdin=stdin, capture_output=True, text=True)
+    planned = conftest.run_at_a_terminal(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
+         "a story request"],
+        reply=REJECTS,
+        cwd=planning.root,
+        env=planning.env(L5_STUB_WRITE=writes(
+            (stories_relative(planning, first), artifact(first)),
+            (stories_relative(planning, reserved), artifact(reserved)))),
+        capture_output=True, text=True, encoding="utf-8")
     assert planned.returncode == 1, planned.stdout + planned.stderr
     printed = planned.stdout
     worktree = kept_worktree(planned)
@@ -562,13 +562,13 @@ def test_with_no_remote_nothing_is_claimed_and_the_plan_is_offered_under_its_id(
     assert planning.git("remote").stdout.strip() == ""
     reserved = reserved_beside(planning)
     relative = stories_relative(planning, CARRIED)
-    with conftest.a_terminal_for_stdin(reply=REJECTS) as stdin:
-        planned = subprocess.run(
-            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
-             "a story request"],
-            cwd=planning.root,
-            env=planning.env(L5_STUB_WRITE=writes((relative, artifact(CARRIED)))),
-            stdin=stdin, capture_output=True, text=True)
+    planned = conftest.run_at_a_terminal(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
+         "a story request"],
+        reply=REJECTS,
+        cwd=planning.root,
+        env=planning.env(L5_STUB_WRITE=writes((relative, artifact(CARRIED)))),
+        capture_output=True, text=True, encoding="utf-8")
     assert planned.returncode == 1, planned.stdout + planned.stderr
     worktree = kept_worktree(planned)
 

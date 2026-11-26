@@ -26,9 +26,10 @@ implementation, at four altitudes:
     what phase one wrote, and its reading of the developer's reply are pure
     over inputs a test can construct, so each is driven over constructed ones.
   * **the two-phase session.** The real `scripts/l5-plan` is run against a
-    throwaway repository with a stub `claude` on PATH -- on a pty where the
-    confirmation has to be answered, and with no terminal where the refusal is
-    the subject -- so how many invocations were made, what each carried, and
+    throwaway repository with a stub started in place of `claude` -- on a pty
+    where the confirmation has to be answered (on Windows, which has none, at
+    the suite's stand-in for a terminal), and with no terminal where the
+    refusal is the subject -- so how many invocations were made, what each carried, and
     what was committed are observations of the script rather than of its
     source.
 
@@ -908,11 +909,25 @@ argv = sys.argv
 prompt = ""
 if "--append-system-prompt" in argv:
     prompt = argv[argv.index("--append-system-prompt") + 1]
+elif "--append-system-prompt-file" in argv:
+    prompt = pathlib.Path(
+        argv[argv.index("--append-system-prompt-file") + 1]
+    ).read_text(encoding="utf-8")
+
+
+def stdin_is_the_null_device():
+    try:
+        return os.path.samestat(os.fstat(0), os.stat(os.devnull))
+    except OSError:
+        return None
+
+
 with open(os.environ["L5_STUB_LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps({
         "argv": argv,
         "cwd": os.getcwd(),
         "tty": [os.isatty(0), os.isatty(1), os.isatty(2)],
+        "null_stdin": stdin_is_the_null_device(),
         "prompt": prompt,
         "harness_root": os.environ.get(HARNESS_ROOT_VARIABLE),
     }) + "\\n")
@@ -967,7 +982,7 @@ def stub_source() -> str:
                             ("OUTSIDE_THE_WORKSPACE", OUTSIDE_THE_WORKSPACE),
                             ("STUB_STDOUT", STUB_STDOUT),
                             ("STUB_STDERR", STUB_STDERR)))
-    return "#!/usr/bin/env python3\n" + declared + STUB_BODY
+    return declared + STUB_BODY
 
 #: The prompts `l5-plan` needs from a harness root beyond the stage templates
 #: `materialize_workflow` writes. All three are this repository's own artifacts
@@ -1030,9 +1045,10 @@ def build_planning(tmp_path: Path, *, name: str = "plan-target",
     init_repo(root)
     bin_dir = tmp_path / f"bin-{name}"
     bin_dir.mkdir()
+    # Where `Planning` finds the stub it names as the command started in place
+    # of `claude`, through the interpreter.
     stub = bin_dir / "claude"
     stub.write_text(stub_source(), encoding="utf-8")
-    stub.chmod(0o755)
     planning = Planning(root, bin_dir, root / ".harness" / "stories",
                         tmp_path / f"session-{name}.jsonl")
     if remote:
@@ -1108,13 +1124,23 @@ def plan_on_a_terminal(planning: Planning, harness: Path, *args: str,
     target root because that is where they usually are. Somewhere else inside
     the target is what separates "the working directory phase one ran in" from
     "the directory this process happened to start in".
+
+    On Windows, which has no pty, the script is started at the suite's shared
+    stand-in for a terminal, the reply waiting in it, and its output is read
+    off its pipes.
     """
+    command = [sys.executable, str(harness / "scripts" / "l5-plan"), *args]
+    if conftest.ON_WINDOWS:
+        done = conftest.run_at_a_terminal(
+            command, reply=reply.decode("utf-8"), cwd=cwd or planning.root,
+            env=planning.env(**stub), capture_output=True, text=True,
+            encoding="utf-8", errors="replace")
+        return done.returncode, done.stdout + done.stderr
     import pty
 
     master, slave = pty.openpty()
     process = subprocess.Popen(
-        [sys.executable, str(harness / "scripts" / "l5-plan"), *args],
-        cwd=cwd or planning.root, env=planning.env(**stub),
+        command, cwd=cwd or planning.root, env=planning.env(**stub),
         stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
     )
     os.close(slave)
@@ -1777,13 +1803,35 @@ def test_phase_ones_argument_list_grants_the_tool_its_answer_needs(
     assert granted_tools(invocations(planning)[0]) == []
 
 
+def test_phase_one_reads_the_null_device_and_the_session_what_it_was_given(
+        planning, planning_harness):
+    """The same claim as the case below, read in a way every system answers:
+    phase one's standard input is the null device, which has nothing to read,
+    and the planning turn's is not, since it inherits what `l5-plan` was given.
+    On Windows a terminal cannot be told from the null device by asking
+    whether a stream is one, since Windows calls the null device a terminal,
+    so the device itself is compared. The planning turn beside it is the
+    control: the same reading, in the same session, answers no there."""
+    plan_on_a_terminal(planning, planning_harness, "a story request",
+                       reply=b"\n", L5_STUB_SELECTION=answer(ADDING["name"]))
+
+    selecting, planning_turn = invocations(planning)
+
+    assert selecting["null_stdin"] is True
+    assert planning_turn["null_stdin"] is False
+
+
+@conftest.skipped_on_windows(
+    "tests/test_workflow_proposal.py"
+    "::test_phase_one_reads_the_null_device_and_the_session_what_it_was_given")
 def test_phase_ones_stdin_is_not_the_sessions_stdin(planning, planning_harness):
     """A turn given its whole request on the command line has nothing to read,
     and inheriting the terminal buys a wait for input that never comes.
 
     Its control is in the same session: the planning turn beside it does
     inherit the developer's terminal on all three streams, so a green here
-    cannot mean the pty failed to reach either invocation.
+    cannot mean the pty failed to reach either invocation. Windows has no pty
+    to hand the planning turn, and calls the null device a terminal.
     """
     plan_on_a_terminal(planning, planning_harness, "a story request",
                        reply=b"\n", L5_STUB_SELECTION=answer(ADDING["name"]))

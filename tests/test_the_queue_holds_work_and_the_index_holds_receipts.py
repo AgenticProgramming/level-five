@@ -673,9 +673,9 @@ def unlistable_index_target(tmp_path: Path) -> Path:
     target = producer.target_repository(tmp_path, name="an-unlistable-index")
     receipts = outbox.receipts_dir(target)
     receipts.mkdir(parents=True, exist_ok=True)
-    receipts.chmod(0o300)
+    conftest.refuse_listing(receipts)
     yield target
-    receipts.chmod(0o700)
+    conftest.allow_listing(receipts)
 
 
 def refuses_to_be_listed(directory: Path) -> None:
@@ -725,7 +725,7 @@ def test_an_index_that_cannot_be_listed_costs_the_local_tier_and_nothing_else(
     assert found.report.dropped == ()
     assert index.reason in producer.report_text(found)
 
-    receipts.chmod(0o700)
+    conftest.allow_listing(receipts)
     assert [entry["payload"]["slug"] for entry in producer_entries(
         unlistable_index_target) if "payload" in entry] == \
         [producer.brief()["slug"]]

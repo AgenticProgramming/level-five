@@ -95,17 +95,22 @@ COORDINATOR_PATH = Path(story_coordinator.__file__)
 # make one of these assertions pass for the wrong reason.
 # --------------------------------------------------------------------------
 
+#: The name a stand-in interpreter below is started by, as one word: the
+#: script itself on macOS and Linux, a command script on Windows, which is
+#: what starts as one word there.
+INTERPRETER_NAME = "py.cmd" if conftest.ON_WINDOWS else "py"
+
 SUITE_ROOT = ".venv-probe"
-SUITE_INTERPRETER = f"{SUITE_ROOT}/bin/py"
+SUITE_INTERPRETER = f"{SUITE_ROOT}/bin/{INTERPRETER_NAME}"
 
 RUNNER_ROOT = ".venv310-probe"
-RUNNER_INTERPRETER = f"{RUNNER_ROOT}/bin/py"
+RUNNER_INTERPRETER = f"{RUNNER_ROOT}/bin/{INTERPRETER_NAME}"
 
 #: A tree-relative interpreter whose root is *never* installed, so the linking
 #: has nothing to link for it. The control for "a root absent from the invoked
 #: tree causes nothing to be linked and no refusal to be added".
 ABSENT_ROOT = ".venv-absent"
-ABSENT_INTERPRETER = f"{ABSENT_ROOT}/bin/py"
+ABSENT_INTERPRETER = f"{ABSENT_ROOT}/bin/{INTERPRETER_NAME}"
 
 #: A stand-in interpreter that is an interpreter of nothing of its own: it
 #: hands its arguments to the interpreter this suite is running under. That is
@@ -113,6 +118,10 @@ ABSENT_INTERPRETER = f"{ABSENT_ROOT}/bin/py"
 #: script, so what these runs exercise is where the command resolved from
 #: rather than a command written for the occasion.
 STAND_IN = f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n'
+
+#: The same stand-in on Windows, which reads no first line: a command script
+#: handing every argument to the same interpreter.
+WINDOWS_STAND_IN = f'@"{sys.executable}" %*\r\n'
 
 #: The configured command whose first word is tree-relative: the reused
 #: target's suite script, run under the interpreter above.
@@ -136,7 +145,8 @@ def git(root: Path, *args: str) -> subprocess.CompletedProcess:
 
 def install_interpreter(root: Path, relative: str) -> Path:
     """The stand-in interpreter, dropped at `relative` inside `root`."""
-    path = write(root / relative, STAND_IN)
+    path = write(root / relative,
+                 WINDOWS_STAND_IN if conftest.ON_WINDOWS else STAND_IN)
     path.chmod(0o755)
     return path
 
@@ -849,7 +859,9 @@ def coordinator_without_the_linking(tmp_path: Path):
     """
     return conftest.load_mutant(
         COORDINATOR_PATH,
-        [(THE_LINKING, "None  # the linking this story adds, reverted")],
+        # What no linking answers, an empty record, since story-279 reads
+        # the record to report a name linked by a junction.
+        [(THE_LINKING, "worktrees.BuildState()  # the linking this story adds, reverted")],
         name="coordinator_without_the_linking", tmp_path=tmp_path)
 
 
