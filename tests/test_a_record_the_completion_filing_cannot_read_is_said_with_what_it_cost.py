@@ -68,8 +68,11 @@ readable, and holds the story's criteria:
     named in the one line it says; and a finding both entries left, filed
     from one entry's record where the other's cannot be read, said to be
     filed from there and never to have been dropped or repaired;
-  * **a findings record whose bytes are not text** — handed to the stage that
-    judges the attempt as text, and the run ends as the readable run ends.
+  * **a findings record whose bytes are not text** — since story-274 handed
+    to the stage that judges the attempt as the coordinator's statement that
+    the record could not be read, carrying the reading's own words for why
+    and nothing of the record's text, and the run ends as the readable run
+    ends.
 
 That a run whose records all read files and says exactly what it did before is
 held by the modules whose runs read readable records — the drivers this module
@@ -123,7 +126,10 @@ reports what it exists to catch:
   * "an abandoned finding the filing could not file is neither sent to the
     backlog nor abandoned with the rest, and nothing is filed" beside the
     readable run, whose report and queue the same readings find naming and
-    holding both.
+    holding both;
+  * "nothing of the record's text reaches the judging stage" of a findings
+    record whose bytes are not text beside the readable run, in whose
+    judging prompt the same search finds the same finding's slug.
 
 Every stage name and record name is read off the workflows the borrowed
 drivers build or produced by the function that writes the name. Each kind of
@@ -2436,18 +2442,21 @@ def test_a_left_finding_another_entrys_record_files_is_said_to_be_filed_from_the
 # --------------------------------------------------------------------------
 
 
-def test_a_findings_record_whose_bytes_are_not_text_reaches_the_judging_stage_as_text_and_stops_nothing(
+def test_a_findings_record_whose_bytes_are_not_text_reaches_the_judging_stage_as_the_coordinators_statement_and_stops_nothing(
         tmp_path, monkeypatch):
     """The decisions module's amending run, with a byte that begins no
     character in UTF-8 written into the findings record as each inspection
     writes it, before the stage that judges the attempt is handed it.
 
     The run is not stopped: it makes the calls the readable run makes, and
-    ends with its status, retry count, passes and exit code. The judging
-    stage is handed the record as text, carrying the finding the byte stands
-    before, with the character text puts in place of a byte it cannot read.
-    The premise is that the record the run kept is one whose text cannot be
-    read; the readable run, handed the same finding, is the control.
+    ends with its status, retry count, passes and exit code. On every entry
+    of the judging stage — the first, and the verification the correction
+    pass returns to — the stage is handed, in place of the record, the
+    coordinator's statement that it could not be read, carrying the
+    reading's own words for why and nothing of the record's text: not the
+    finding the byte stands before. The premise is that the record the run
+    kept is one whose text cannot be read; the readable run, handed the same
+    finding, is the control for that absence.
     """
     findings = [decisions.CORRECTED, decisions.DECLINED, HELD]
     readable = whole_run(tmp_path, "bytes-readable", findings, decisions.AMENDING)
@@ -2471,15 +2480,25 @@ def test_a_findings_record_whose_bytes_are_not_text_reaches_the_judging_stage_as
                             decisions.AMENDING)
 
     assert marked and all(marked)
-    assert story_inspection.read_findings(
-        damaged.run_dir, ARTIFACT, FIRST).problem
+    reading = story_inspection.read_findings(damaged.run_dir, ARTIFACT, FIRST)
+    assert reading.unreadable
     assert damaged.code == readable.code
     assert damaged.runner.calls == readable.runner.calls
     for key in ("status", "retry_count", "correction_pass_count",
                 "repair_pass_count"):
         assert damaged.state[key] == readable.state[key], key
 
-    handed = inspected.rendered_findings(damaged.runner.prompts[JUDGING][0])
-    assert "\N{REPLACEMENT CHARACTER}" + slug in handed
-    assert slug in inspected.rendered_findings(
-        readable.runner.prompts[JUDGING][0])
+    def handed(prompt: str) -> str:
+        """The findings record the judging prompt renders, up to the field
+        the templates render after it."""
+        return inspected.rendered_findings(prompt).split(
+            f"\n{fixed.decided.REPAIR_FIELD}:\n", 1)[0]
+
+    prompts = damaged.runner.prompts[JUDGING]
+    assert prompts
+    for prompt in prompts:
+        statement = handed(prompt)
+        assert json.loads(statement) == {
+            story_inspection.HANDED_UNREADABLE_FIELD: reading.problem}
+        assert slug not in statement
+    assert slug in handed(readable.runner.prompts[JUDGING][0])

@@ -490,9 +490,12 @@ def every_field_written(directory: Path) -> dict:
     holding an entry, and every field an entry of each list can carry written
     on one entry or another: a left entry with a reason, both drops, an
     abandonment, a file a bound refused, a rejected decision, a restatement
-    with a title, and the fields of a decline that could not be read — under
-    both lists of left entries — beside fixes not started of both kinds and a
-    finding of the checking stage's own acted on, each carrying its words."""
+    with a title, the fields of a decline that could not be read, and the
+    mark saying which ground a finding was left on when what was decided
+    about it could not be read — one of the values the module declares for
+    it — under both lists of left entries, beside fixes not started of both
+    kinds and a finding of the checking stage's own acted on, each carrying
+    its words."""
     directory.mkdir(parents=True, exist_ok=True)
 
     def everything(key: str) -> dict:
@@ -504,7 +507,8 @@ def every_field_written(directory: Path) -> dict:
             restatement={"title": "MARKER-ENTRY-RESTATED-TITLE a title",
                          "body": "MARKER-ENTRY-RESTATED-BODY a body"},
             unreadable=(*story_inspection.DROP_FIELDS,
-                        story_inspection.RESTATEMENT_FIELD))
+                        story_inspection.RESTATEMENT_FIELD),
+            decision_unread=next(iter(story_inspection.UNREAD_DECISION_GROUNDS)))
 
     story_inspection.write_accounting(
         directory, ARTIFACT, FIRST, STORY_ID,

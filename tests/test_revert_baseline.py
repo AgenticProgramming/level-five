@@ -1146,8 +1146,12 @@ def test_no_prefix_and_neither_declared_name_is_in_the_code():
 
 
 def test_the_capture_names_no_stage_and_no_prefix():
+    # The capture's listing is `governed_listing`, which the capture calls and
+    # a resume rebuilding a turn reference shares, so the capture's code is
+    # read as both functions together.
     body = executable_source(
-        inspect.getsource(story_coordinator.capture_stage_baseline))
+        inspect.getsource(story_coordinator.capture_stage_baseline)
+    ) + executable_source(inspect.getsource(story_coordinator.governed_listing))
     assert "ls-files" in body                  # the stripping kept the code
     assert PREFIX not in body
     assert BASELINE not in body

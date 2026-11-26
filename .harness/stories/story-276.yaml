@@ -1,0 +1,310 @@
+story:
+  id: story-276
+  title: A resumed stage is judged on what its stopped turn left, even when the turn's record is missing or other stages ran in between
+  description: |
+    When a run stops partway through one of a stage's turns and is later
+    resumed, the harness is meant to judge that stage on everything the
+    interrupted turn changed, including whatever the stopped attempt left in
+    the files. It does this by comparing against a record, written as the
+    turn begins, of what the files held at that moment, and by putting an
+    unneeded edit back from a copy of the stage's restricted files taken at
+    the same time. A run that stopped under a version of the harness from
+    before #539's change has no such record, and the resume takes its absence
+    to mean the stage never started: it writes a fresh record from the files
+    as they now stand, which already hold the stopped attempt's edits, so
+    those edits are never judged and a file the stage may not create is
+    accepted. The same happens when the record is deleted by hand. And when a
+    resume enters at an earlier stage, the stopped stage is reached only
+    after the stages before it have taken new turns. It is then judged
+    against its old record, so their new work in a file it also touches
+    counts as its edit and can be undone.
+
+    This story makes a resume rebuild a missing record from the copy the
+    stopped turn left beside it. An older harness leaves that copy, and this
+    harness writes it in the same step as the record, so the stopped edits
+    are judged and the run carries on rather than stopping. Under an older
+    harness the copy holds what the stage found when it first ran, so that
+    one resumed turn is judged the older, stricter way. When other stages
+    have taken turns before a stopped stage is reached again, the stopped
+    turn carries on against what it began with, except that every file those
+    stages recorded as changed is taken as it now stands: their work
+    survives, and the stopped attempt's edits to files nobody else touched
+    are still judged. A stage that keeps its test count's starting point in
+    the same folder as that copy — no workflow this repository ships has
+    one — carries the count's starting point forward across the upgrade the
+    same way.
+
+    What stays as it is: the rules deciding whether an edit was needed or a
+    file's creation allowed; both checks judging only the files the stage's
+    own record names, as for every turn; a record damaged or deleted while
+    its turn is running still stopping the run with the reason; and a stage
+    whose turn ended beginning its next turn with a fresh record. This story
+    was planned from brief 556, with brief 555 folded in.
+
+    Where the record and the copy live. The record is the turn reference,
+    `turn-reference-<stage>.json` in the run directory
+    (`turn_reference_file`), and the copy is the revert check's baseline
+    directory, `stage-baseline/<stage>/` under the name the stage's
+    `revert_check` declaration gives (`stage_baseline_dir`). Before each
+    invocation of a stage declaring a changed-files record or a revert check,
+    the stage loop in `run_story` asks `turn_has_ended`
+    (`orchestration/story_coordinator.py:7153`), which answers true where no
+    reference exists, and `begin_turn` (7177) then empties the copy,
+    captures it afresh and writes the reference last (19268-19277). A
+    harness older than story-270 kept the copy keyed by stage alone, first
+    seen wins, never emptied it, and wrote no reference. Its per-attempt tree
+    signature, `tree-signature-<stage>.json` (`capture_tree_signature`,
+    6923), records the attempt and entry it was taken in, in the form this
+    harness still writes. The planning base is 6313bbf.
+
+    The rebuild. At a resume of any kind — a re-entry of an escalated or
+    crashed run, a paused run continued, or a re-run of a check the stopped
+    turn could not finish (the branches at 18428-18660) — and before the
+    stage loop, the stage the run stopped in has its turn reference rebuilt
+    where it is missing. That happens only where the stage declares a
+    changed-files record or a revert check and was reached in the attempt the
+    run stopped in, which its tree signature shows by naming that attempt and
+    entry. A stage the run stopped in before reaching it in that attempt has
+    nothing of a stopped turn to judge, and begins a turn of its own. The
+    reference is rebuilt from the copy, completed first on its capture
+    marker's terms where a capture was cut short, as any capture is. Its
+    digests are the copy's for every path the copy's pathspecs cover — a path
+    the copy does not hold did not exist as the turn began — and the tree's
+    at the resume for every other path, which no check judges. A stage that
+    declares no revert check keeps no copy, and its reference is rebuilt from
+    that tree signature, read before the new entry's signature replaces it. A
+    stage that keeps a copy but has none there has nothing to rebuild from,
+    as when the run stopped before the copy was taken, and begins a turn of
+    its own. The rebuilt reference is written open and says what it was
+    rebuilt from, the copy is kept as the stopped turn left it, and
+    events.log says what was rebuilt.
+
+    The re-run case, and the way forward. Today a resume that re-runs a check
+    finds a missing reference reported by `turn_changes` (7271) as missing;
+    the revert check reaches no verdict and stops the run naming it. The
+    brief left that case alone; the same rebuild now covers it, so the re-run
+    decides against the copy. A reference that is present and cannot be read
+    still narrows nothing, at a resume as during the turn, and a reference
+    deleted while its turn runs still stops the run. Each such stop now names
+    the way forward: a resume rebuilds a missing reference from what the turn
+    left, and an unreadable one once it is removed.
+
+    Other stages' turns in between (#555). A turn stays open until `end_turn`
+    (called once, at 20228) marks it ended, and every path out of a stage
+    before that point either runs that stage again or stops the run. So
+    another stage begins a turn while one is open only after a resume entered
+    elsewhere, with `--stage`, which a paused run also accepts. When a stage
+    begins a turn, every other stage whose turn is open is marked with the
+    stage that began one. When a marked stage's turn is continued, its
+    reference's digests and its copy are re-taken from the tree as it stands
+    for every file the records of the marking stages name
+    (`recorded_by_all_stages`, 6577); the mark is cleared, and events.log
+    says which files were taken as they stand and whose turns came between.
+    Every other file keeps what the stopped turn began with. A file both the
+    stopped attempt and a later stage changed is taken with both changes,
+    which is the rule the census baseline and the changed-files signature
+    already follow: a path another stage's record accounts for is taken as
+    that stage left it.
+
+    The census across the upgrade. Story-270 gave a census that names the
+    revert check's directory a directory of its own, `<baseline>-census`
+    (`census_baseline_name`, 8402), where an older harness kept the two in one
+    capture. Under this harness the census's first capture in such a run is
+    taken from the tree as it then stands, losing what the stage first found.
+    At a resume, for each stage whose census and revert check name one
+    directory, where the census's own directory does not exist, the shared
+    copy does, and the stage has no turn reference, the census's own copy is
+    seeded with what the shared copy holds under the census's paths before
+    anything empties the shared copy; its next capture then merges
+    first-seen-wins as the older harness's did. No workflow this repository
+    ships declares both on one stage; `tests/test_suite_census.py`'s
+    `BESIDE_A_REVERT_CHECK` does.
+
+    The texts this changes. In `.harness/docs/ARCHITECTURE.md`, section "Each
+    turn of a stage is judged on the edits that turn made": the
+    turn-reference paragraph (line 2196), the census paragraph (2207), the
+    unreadable-reference paragraph (2209), the "Gap left" paragraphs (2211,
+    2213) and the Validation paragraph (2219); with the stage-baseline
+    paragraph of the run-directory anatomy (4686) and the story-270 decision
+    bullet (4774). In `orchestration/story_coordinator.py`: the module
+    docstring (lines 17-34), the docstrings of `stage_baseline_dir`,
+    `capture_stage_baseline`, `turn_has_ended` and `begin_turn`, the comment
+    opening the turn section (7113-7139), the stage loop's comment above the
+    capture (19243-19267) and the comment above `end_turn` (20221-20227). In
+    `schemas/revert-check-result.schema.json`: the TURNS passage of the
+    description and the `baseline` property's description.
+    `prompts/story-verifier.md` and `prompts/refactor-verifier.md` say a
+    routed revert leaves another stage's work in the file; that becomes true
+    in #555's case too, so they stay as written. The docstrings in
+    `tests/test_revert_baseline.py`, `tests/test_stage_baseline.py` and
+    `tests/test_self_routing_retry.py` describe a resume continuing a stopped
+    turn, and stay true.
+
+    The test whose premise changes.
+    `test_a_resume_with_the_reference_still_unreadable_runs_the_check_and_stops_again`
+    in `tests/test_a_turn_is_judged_on_its_own_edits.py` (line 885) holds
+    that a re-run stops again for a missing, an unparseable and a digest-less
+    reference. The missing case now decides against the copy and the
+    unreadable cases still stop; its control at line 915 and the module
+    docstring say the same of the missing case. Controls built with
+    `conftest.load_mutant` fail naming their anchor when the text they
+    replace moves, and any whose anchor this change moves is re-pointed at
+    the text that now does the same.
+
+    What the change would break, by the planning questions.
+
+    A second implementation. The rebuild and the re-base add no second way
+    of reading or copying the tree: digests go through the digest function
+    `tree_signature` already uses, the copy's paths through the listing
+    `capture_stage_baseline` already makes, copies through its copy, the
+    records through `recorded_by_all_stages`, and the re-base's overwrite of
+    recorded paths is the one `capture_tree_signature` already makes for
+    accounted paths, shared rather than retyped. Searched in the system,
+    `orchestration/`, where the capture, signature and turn-reference helpers
+    live, and in the machinery that validates it: `tests/` with `conftest.py`
+    and the run drivers the new cases need — `tests/test_stage_baseline.py`'s
+    runner, the pass drivers in `tests/test_repair_pass.py` and
+    `tests/test_pass_grants_expire_with_the_pass.py`, and
+    `tests/test_suite_census.py`'s shared-directory workflow — which the new
+    cases reuse rather than copy.
+
+    Another path doing the same job. Each kind of resume knows for itself
+    where it stopped — the re-entry branch reads `stopped_at`, the paused
+    branch `paused_at`, a re-run the stage its record names — so the rebuild
+    is one step after all of them rather than a line in each; and the
+    census's own capture is the second copy story-270's split left, carried
+    in step. The changed-files signature's rule that a new entry takes a
+    fresh signature does not move: a stage re-entered by a resume is held to
+    record only what changes after the resume, since the developer may have
+    committed during the stop, and so a stopped edit the resumed stage leaves
+    out of its record is judged by neither check, as today. Looked for in the
+    configured source directories, the architecture document and `tests/`,
+    and beyond them in `README.md`, `plugin/`, `.harness/standards/`,
+    `.harness/scripts/` and installed copies, of which there are none: the
+    harness runs from its own checkout.
+
+    The second time through. A rebuilt reference exists afterwards, so a
+    later resume continues it rather than rebuilding it; a re-base clears its
+    mark, so a self-route or a later resume does not take the files again
+    unless more stages begin turns while the turn is open; the census is
+    seeded only while its own directory is absent; and a turn that ended is
+    begun afresh, whatever harness ended it.
+
+    Whether the validation can fail. Each new behaviour is shown beside a
+    coordinator lacking it: without the rebuild, the stopped creation is
+    accepted, the stopped edit reaches no verdict and the re-run stops again;
+    without the re-base, the earlier stages' work is put back; ending a
+    stopped turn whenever another stage begins one leaves the stopped
+    attempt's edit to an untouched file unjudged; without the carry-forward,
+    the census misses a decrease made before the upgrade.
+
+    Something absent or unreadable. A stage not reached in the stopped
+    attempt, or stopped before its copy was taken, begins a turn of its own;
+    a tree signature or copy that cannot be read is raised naming the file
+    rather than read as absent; a rebuilt reference, a mark or a seeded copy
+    that cannot be written stops the run naming the file, as every
+    run-directory write does; a record that is absent or unreadable adds
+    nothing to a re-base, as it adds nothing to the baseline merge; and each
+    rebuild and re-base is said in events.log.
+
+    Written statements made untrue. Those listed under "The texts this
+    changes", all in scope. Looked for in the configured source directories,
+    the architecture document and `tests/`, and beyond them in `README.md`,
+    `plugin/`, `templates/`, `hooks/` and `.harness/standards/`, where
+    nothing else describes a turn's record.
+  workflow: story-workflow
+
+tasks:
+  - At a resume of every kind — a re-entry, a paused run continued, a re-run of a check the turn could not finish — and before the stage loop, rebuild the turn reference of the stage the run stopped in where it is missing. Do it only for a stage that declares a changed-files record or a revert check and was reached in the attempt the run stopped in, as its tree signature shows by naming that attempt and entry. Rebuild it from the revert check's copy, completed first on its capture marker's terms where a capture was cut short, taking the copy's digests for every path its pathspecs cover and the tree's for every other path; or, where the stage declares no revert check, from that attempt's tree signature, read before a new entry's signature replaces it. Write it open, saying what it was rebuilt from, keep the copy as the stopped turn left it, and say so in events.log. A stage that keeps a copy but has none there is not rebuilt and begins a turn of its own.
+  - When a stage begins a turn, mark every other stage whose turn is open with the stage that began one. When a marked stage's turn is continued, re-take its reference's digests and its copy, from the tree as it stands, for every file the marking stages' records name, clear the mark, and say in events.log which files were taken as they stand and whose turns came between.
+  - At a resume, for each stage whose suite census and revert check name one directory, where the census's own directory is absent, the shared copy is present and the stage has no turn reference, seed the census's own copy with what the shared copy holds under the census's paths, before anything empties the shared copy.
+  - Make a stop made because a turn reference is missing during its turn, or cannot be read, say how to go on - a resume rebuilds a missing reference from what the turn left, and an unreadable one once it is removed.
+  - Update the coordinator's module docstring, the docstrings and comments beside the turn reference, the copy and the stage loop's capture, and the revert-check result schema's description, so they describe this behaviour and no longer state either gap as left open.
+  - Write the validation - the rebuild at a re-entry, at a paused run continued and at a re-run; a stage not reached in the stopped attempt; a stage with restrictions and no revert check; the re-base, on a file the stages between recorded and on a file none of them did; and the census carry-forward - each beside a control that fails without it. Rewrite the missing case of the re-run test to the rebuild, and re-point any control whose anchor moved.
+  - Update `.harness/docs/ARCHITECTURE.md` to describe the rebuild, the re-base and the census carry-forward in place of the gaps it records.
+
+acceptance_criteria:
+  - A run stopped partway through a writing stage's turn with no turn reference left for that stage — as a harness older than story-270 leaves it, or after the reference was deleted — and resumed at that stage judges what the stopped invocation left against the copy its turn left. A file it created where the stage may not create one, which the resumed stage's record names as created, stops the run; and a restricted edit it made that the suite does not need, which the record names, is refused and put back to what the copy holds. The run is not stopped for the missing reference.
+  - A resume that re-runs a check the stopped turn could not finish, finding that stage's reference missing and its copy present, decides the check against the copy instead of stopping. A reference that is present and cannot be read still stops the run naming it, at a resume as during the turn, and a reference deleted while its turn runs still stops the run.
+  - A stage that declares a changed-files record and restrictions but no revert check, stopped the same way, has its missing reference rebuilt from the tree signature of the attempt it stopped in, so a file its stopped invocation created where it may not create one, named in the resumed record, stops the run.
+  - A stage the run stopped in before reaching it in that attempt, or before its turn's copy was taken, begins a turn of its own at the resume, as a first turn does; and a stage whose turn ended under an older harness begins a turn of its own when it is next reached. Neither is judged against a copy an earlier turn left.
+  - Each rebuild is said in events.log, naming the stage and what its reference was rebuilt from, and the rebuilt reference records what it was rebuilt from.
+  - Where a resume enters at a stage other than the one whose turn was stopped, and other stages begin turns before the stopped stage is reached, the stopped turn continues against what it began with except for every file the records of those stages name, which is taken as it stands when the stopped stage is reached. A refused or routed revert of the stopped stage's edit to such a file leaves their work in it, and a restricted edit the stopped invocation made to a file none of them recorded is still judged against what the turn began with.
+  - That re-base is said in events.log, naming the stopped stage, the stages whose turns came between and the files taken as they stand, and it is made once for each set of turns taken while the stopped turn was open.
+  - In a run begun under an older harness, a stage whose suite census and revert check name one directory keeps comparing its census against what that harness's shared copy holds for the census's paths, so a decrease made before the upgrade is still seen.
+  - A stop made because a turn reference is missing during its turn, or cannot be read, says how to go on - a resume rebuilds a missing reference from what the turn left, and an unreadable one once it is removed.
+  - No text in the repository states either gap as left open any longer, and the architecture document, the coordinator's docstrings and comments and the revert-check result schema describe when a turn reference is taken, kept, rebuilt and re-based as the coordinator does it.
+  - Each behaviour above is shown beside a control that fails without it. The existing test whose premise changes is rewritten so its missing-reference case asserts the rebuild while its unreadable cases still assert the stop, any control whose anchor moved is re-pointed at the text that now does the same, and no assertion of behaviour this story keeps is removed, skipped or loosened.
+
+technical_plan:
+  implementation_steps:
+    - In `run_story`, after the resume branches and before the stage loop, add one step for the stage the run stopped in - `stopped_at` on a re-entry, `paused_at` on a paused run, the record's stage on a re-run - that decides from its tree signature whether it was reached in the attempt and entry the run stopped in, using the numbers the stop was made under rather than those a re-entry resets them to.
+    - In that step, first seed a shared-directory census's own copy where the census conditions hold, so nothing the rebuild writes is mistaken for this harness's own reference; then rebuild the stopped stage's missing reference from its copy or, with no revert check declared, from its signature, write it through the run directory's whole-file write and append the event.
+    - Where a stage's turn begins, mark every other open reference with that stage; where the stage loop continues an open turn outside a re-run, re-base a marked reference and its copy on the marking stages' records through the copy and the accounted-path overwrite the captures already use, clear the mark and append the event.
+    - Extend what a missing or unreadable reference reports so the stop it makes says how to go on.
+    - Update the module docstring, the docstrings and comments named in the description, and the revert-check result schema's description.
+    - Write the validation, rewrite the missing case of the re-run test, and re-point any moved anchor.
+    - Update the architecture document.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The rebuild at a resume, the marks and the re-base, the census carry-forward, the way forward in the reference stops, and the docstrings and comments that describe them.
+    - file: schemas/revert-check-result.schema.json
+      stage: implementer
+      reason: Its TURNS passage and its baseline description state the gap #555 reports and say the copy is kept untouched for the turn.
+    - file: tests/test_a_resumed_turn_is_judged_against_what_it_began_with.py
+      stage: tester
+      reason: New validation for the rebuild at a re-entry, a paused run and a re-run, a stage not reached in the stopped attempt, a stage with no revert check, and the re-base, each beside its control.
+    - file: tests/test_a_turn_is_judged_on_its_own_edits.py
+      stage: tester
+      reason: The missing case of the re-run test, its control and the module docstring follow the rebuild, and any control whose anchor moved is re-pointed.
+    - file: tests/test_suite_census.py
+      stage: tester
+      reason: The census carry-forward, on its shared-directory workflow, beside a control without it.
+    - file: tests/test_stage_baseline.py
+      stage: tester
+      reason: Only where a control anchored in the stage loop's turn capture has moved.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The section on turns, the run-directory anatomy and the story-270 decision bullet describe the new behaviour in place of the gaps it records.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - schemas/revert-check-result.schema.json
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - prompts/story-verifier.md, prompts/refactor-verifier.md (their sentence that a routed revert leaves a correction an earlier pass allowed, and another stage's work in the file, still there is made true in every case by this story, a stopped turn reached after other stages' turns included, so it must stay as written)
+    - prompts/story-implementer.md, prompts/story-tester.md, prompts/documenter.md, prompts/refactor-implementer.md (what each tells its stage about its changed-files record and the revert check stays true - the record still names every file the stage changed in the attempt, and the checks still judge only what the current turn changed among them)
+    - schemas/changed-files.schema.json (its statement that the checks judge only the paths the record names that the stage's current turn changed stays true, and the record's contract is unchanged)
+    - workflows/story-workflow.json, workflows/refactor-workflow.json (their revert_check and suite_census declarations name where each copy is kept and switch each check on; the rebuild, the re-base and the carry-forward read those names, and nothing the declarations say changes)
+    - README.md (its account of pausing and resuming never describes a turn's record, and stays true)
+
+verification_requirements:
+  - Confirm from the diff that the rebuild runs only at a resume, only for the stage the run stopped in, only where that stage's reference is missing and the stage was reached in the attempt the run stopped in, and that it reads the copy, or the signature where the stage declares no revert check, and never captures the copy afresh from the tree.
+  - Confirm that the re-base re-takes only the files the marking stages' records name, in both the digests and the copy, and that a mark is set only when a stage begins a turn while another stage's turn is open.
+  - Confirm that the census carry-forward copies only what the shared copy holds under the census's paths, only where the census's own directory is absent, the shared copy is present and the stage has no turn reference, and before anything empties the shared copy.
+  - Confirm that a reference present and unreadable, at a resume or during its turn, and a reference deleted while its turn runs, still stop the run naming it, and that the stop says how to go on.
+  - Confirm that neither gap is stated as open in any text that carried it, and that the verifier prompts are unchanged.
+  - Confirm that each new test sits beside a control that fails without the behaviour it holds, and that each edit to an existing test either follows the missing case's changed premise or re-points a moved anchor, with no other assertion removed, skipped or loosened.
+
+constraints:
+  - The coordinator stays deterministic and calls no model. Nothing is added to state.json - the turn reference and its marks stay evidence in the run directory, and nothing routes on them.
+  - Nothing new computes a digest, lists a restricted path, copies a file or reads the records; each goes through the function the coordinator already uses for it, and the re-base's overwrite of recorded paths is shared with the signature's re-capture rather than retyped.
+  - No stage, artifact or directory name is written in the new code; each comes off the loaded workflow.
+  - The rule deciding whether an edit was needed, and the rule deciding whether a creation is allowed, are unchanged, and both still judge only the paths the stage's record names that the turn changed.
+  - The changed-files completeness check keeps its rule that a stage re-entered by a resume is held to record only what changes after the resume.
+  - A turn reference damaged or deleted while its turn runs still stops the run naming it; only a resume rebuilds a missing one.
+  - A stage whose turn ended begins its next turn with a fresh reference, whatever harness ended it.
+  - The suite census keeps comparing against what the stage first found.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-25 12:03:12
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 556
+brief_label: #556

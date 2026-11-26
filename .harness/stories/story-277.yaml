@@ -1,0 +1,281 @@
+story:
+  id: story-277
+  title: A finding whose recorded decision could not be read is counted apart, the same way, on the completion line and in every accounting event, whatever has since written over its decisions record
+  description: |
+    When a run finishes, it writes a summary line counting the problems
+    found in its own work that are being sent to the backlog, and how many
+    of those a check of the work chose to leave unfixed. Each check writes a
+    line like it at the moment it decides. What each check decided is kept
+    in a file the run writes for every attempt. When that file, or one entry
+    in it, is damaged, nothing can tell what was decided about the problems
+    it covered. So those problems are filed with a note saying their
+    decision could not be read, and the summary line counts them on their
+    own, apart from the ones a check chose to leave. That holds only while
+    the damage is still in the file. If something rewrites the file before
+    the run ends (a later check, or the step that records which fixes
+    started or which repairs were undone), the summary line counts the same
+    problems as ones a check chose to leave, while their filed notes still
+    say no decision about them could be read. The count for a file that
+    could not be read at all flips the same way once a later check sets
+    that file aside.
+
+    This story makes every count follow what each problem's own entry says.
+    A problem left because its decision could not be read is counted on its
+    own, on the summary line and on every check's line alike, however the
+    file reached its final state. To keep the summary line agreeing with the
+    latest check's line, the step that undoes a repair now writes the same
+    line a later check writes when it moves a problem from fixed to left.
+    Today it writes none, so the two lines disagree on any run where a
+    repair was undone, damaged file or not.
+
+    It leaves alone what each filed brief, the completion report and the
+    judgement log say of such a problem, which is already right. It also
+    leaves alone how the problems the checking stage raised itself are
+    counted: every line describes them as left by the run rather than by a
+    check, and that stays true.
+
+    Planned from the brief filed under 557.
+
+    Today `_assemble` in orchestration/story_inspection.py counts these
+    findings off the decisions record's state at completion. `damaged_count`
+    comes from `decided_about_nothing(decided)[0]`, which reads
+    `RecordReading.left_out` and so is empty once any writer has written the
+    record over. Story-252's `unreadable_count` counts only while the final
+    attempt's record cannot be read. Meanwhile the left entries still carry
+    `DAMAGED_DECISION_GROUND` or `UNREADABLE_DECISIONS_GROUND` as their
+    reason, which `declined_grounds` hands to the brief, the completion
+    report and the judgement log. The accounting events count those
+    findings among "left by it". A later verdict's amendment counts its
+    whole remainder. The first verdict's split, written after
+    `_keep_unreadable_decisions` has kept an unreadable record aside, counts
+    the findings it leaves on the unreadable-record ground among those
+    "declined with a reason", because `_left_entry` sets `reason_given` from
+    any reason.
+
+    The developer chose to count by the ground; brief 557 offered a choice
+    between counting apart by the ground and counting as the latest
+    accounting event counts. Each left entry recorded on one of the two
+    grounds carries a mark of its own saying which ground it is. The mark is
+    set wherever such an entry is built: `_answered_decisions` for a damaged
+    record, `_decide`'s first-verdict default where `default_ground` is the
+    reason it uses, and `declined_grounds` for a record that cannot be read.
+    It is declared in schemas/decisions-record.schema.json. The mark is the
+    explicit field the architecture document's rule asks for: "Both
+    markers, `dropped` and `abandoned`, are explicit fields and never a
+    reading of any reason's prose". So a verdict's own reason that happens
+    to repeat a ground's words is still a verdict's reason.
+
+    The mark is written only on the entries it marks. An entry without it
+    is read as left by a verdict, which is also how an entry written before
+    the mark existed is read. Writing it as false on every other entry would
+    distinguish nothing this story reads, and would change every left entry
+    the suite compares literally. Every writer carries a left entry forward
+    whole, so the mark survives every rewrite: a later verdict keeps the
+    prior entry of a finding it says nothing about, or leaves for a cause
+    the coordinator decided; `_record_started_fixes` copies `declined` as it
+    is; and `_record_undone_repairs` touches only findings recorded as acted
+    on. A decline by name replaces the entry with the verdict's own, and the
+    finding then counts as left by the verdict.
+
+    Every place that states the split reads it from one derivation: the
+    record's own declined-with and declined-without counts, built in
+    `accounting_record`; the first verdict's split event, `_say_split`,
+    which today recounts them from the entries itself; the amendment event's
+    "now" clause; and both of the completion line's counting paths in
+    `_assemble`. The ground clauses' words are stated once and used by the
+    line and the events alike. On the completion line today they read
+    "routed to an attempt whose record of what the verifications decided
+    could not be read" and "routed findings whose recorded decision could
+    not be read, an entry of that record being damaged". Each clause is said
+    only where there is such a finding, so every line of a run without one
+    is written as before.
+
+    Further paths are made to move in step. `_record_undone_repairs` moves a
+    finding from acted on to left, with the coordinator's refusal as its
+    ground, and writes no accounting event, so on any run with an undone
+    repair the completion line's "left by the verdict" disagrees with the
+    attempt's latest event. The plan story-240 ran from (brief 451) said the
+    amendment is made "as a spent allowance already amends it", and a spent
+    allowance's amendment goes through `account_after_verdict` and says an
+    amendment event. The record of undone repairs now says one too, on the
+    terms a later verdict's amendment does: each finding moved, its ground,
+    the counts the record then holds, and nothing where nothing moved. And a
+    later verdict that declines by name, without dropping it, a finding left
+    on one of the two grounds changes that finding's count without
+    recording a move today: `_decide` answers "declined" over a prior entry
+    that is not None, and `_account_after_verdict` records that as a move
+    only where `_drop_moved` says the drop changed. It becomes a move the
+    amendment event names.
+
+    The agreement this buys is exact wherever the final attempt's decisions
+    record was neither damaged nor made unreadable after its latest
+    accounting event. No event could have counted damage made after that
+    event. In that case the completion line counts what the damage cost
+    apart, and either the filing's line naming what it could not read, or
+    the note said when a writer went over the damage, names the entry and
+    each finding it cost.
+
+    What the change would break, asked before the tasks and criteria were
+    written:
+
+    - A second implementation: found. `_say_split` recounts declined-with
+      and declined-without from the entries beside `accounting_record`'s
+      derivation of the same counts, and the ground clauses would otherwise
+      be written once for the line and again for the events; the plan makes
+      each single, one derivation and one composition. In the validation
+      machinery the helpers that read these lines already exist, and the new
+      tests build on them: `every_path.COMPLETION`, `completion_line` and
+      `left_by_each_verdict` in
+      tests/test_what_became_of_a_finding_is_true_on_every_path.py;
+      `inspected.accounting_events`; `completion_counts`, `damaged_split`
+      and `AMENDMENTS` in
+      tests/test_a_damaged_decisions_entry_costs_only_the_finding_it_was_about.py;
+      `damaged_after_the_last_verdict` and `damaging_at` in
+      tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py;
+      and the run driver `drive` and the `undone` fixture in
+      tests/test_a_gap_in_the_storys_own_code_is_finished_under_a_recorded_decision.py.
+      `left_by_each_verdict` reads each attempt's first event, so the
+      agreement criterion needs the latest event read beside it, not a
+      second parser.
+    - Another path doing the same job: found. The first verdict's split and
+      a later verdict's amendment both state the split, and both change. The
+      record of undone repairs amends the record the way they do but says no
+      event, which is folded in. The completion line's two counting paths,
+      one off the findings record and one off the decisions record's lists,
+      both count by the mark. The record of started fixes amends the record
+      too, but it changes no count any line states, so it goes on writing no
+      event. Looked in: the sweep's places, the coordinator's call sites of
+      every writer of the record, the installed copies of the harness plugin
+      under ~/.claude/plugins, and the developer's main checkout, which is
+      at the same commit.
+    - Second time through: found. On every later verdict the amendment
+      counts by the mark, which survives each rewrite because every writer
+      carries a left entry forward whole; a decline by name replaces the
+      entry, which is the move folded in above. A retry counts its own final
+      attempt's record. A resumed run counts the current entry's final
+      attempt and names earlier entries' findings only as "from earlier
+      entries", attributing them to no verdict. The record of undone repairs,
+      called again with nothing to move, writes nothing and says nothing.
+    - Validation that could pass either way: found. The agreement test that
+      exists compares the line with each attempt's first event, which an
+      undone repair's amendment never reaches; the new criterion compares
+      the line with the latest event. Each new test drives the rewrite that
+      flips the count today, beside the same run without the damage, so it
+      fails on today's code. Those rewrites are each writer going over a
+      damaged record, and a later verdict going over an unreadable one. The
+      test of a verdict whose reason repeats a ground's words fails on any
+      implementation that matches the words.
+    - A written statement made untrue: found. In
+      orchestration/story_inspection.py, the comments and docstrings that
+      tie the two counts to the record's state (the comment over `affected`,
+      the counting-path comments in `_assemble`, the `_Assembly`
+      descriptions of `remainder_count`, `unreadable_count` and
+      `damaged_count`, `_file_at_completion`'s clause comments and
+      `file_at_completion`'s docstring) and the texts that say only a
+      verdict writes an accounting event (`ACCOUNTING_EVENT`'s comment and
+      `_say`'s docstring), with `record_undone_repairs`' docstring. In
+      schemas/decisions-record.schema.json, the descriptions of `remainder`,
+      `remainder_slugs` and the declined-with and declined-without counts.
+      In .harness/docs/ARCHITECTURE.md, story-252's paragraph on the filing
+      meeting an unreadable record, story-271's "Said at completion", "A
+      later verdict writes only what moved, and says so", and story-240's
+      paragraph on a repair that does not stand. Looked in: the source
+      directories, the architecture document and the tests; then every
+      tracked file outside them, including README.md and the verifier
+      prompts, whose statements stay true; then the installed plugin copies
+      and the main checkout.
+
+    The question about a value that is absent, unwritable or unreadable
+    found nothing: an entry with no mark counts as left by the verdict, as
+    today, which covers any verdict's own decline and any entry written
+    before the mark existed; a record that cannot be read at completion is
+    answered with each routed finding marked by the reading, so that count
+    is unchanged; and the undone repair's event is written after its record,
+    through the same guarded append every accounting event uses, while a
+    record write that fails raises into the existing guard before any event
+    is said.
+  workflow: story-workflow
+
+tasks:
+  - (implementer) Mark each left entry recorded on one of the two grounds with which ground it was, in a field of its own, wherever such an entry is built - the reading of a damaged decisions record, a verdict accounting as the first after keeping an unreadable record aside, and the filing's reading of a record that cannot be read - and declare the field, and what each split field counts, in schemas/decisions-record.schema.json.
+  - (implementer) Count by that mark everywhere the split is stated, from one derivation of it and one composition of the two ground clauses - the decisions record's own counts, the first verdict's split event, a later verdict's amendment event, and both of the completion line's counting paths in `_assemble`.
+  - (implementer) Have a later verdict that declines by name, without dropping it, a finding left on either ground name that finding in its amendment event as one whose count moved.
+  - (implementer) Have the record of undone repairs say the amendment it makes as an accounting event, on the terms a later verdict's amendment says one.
+  - (implementer) Amend the comments and docstrings in orchestration/story_inspection.py that tie the two counts to the record's state or say that only a verdict writes an accounting event, as the description lists them.
+  - (tester) Write tests/test_a_finding_whose_decision_could_not_be_read_is_counted_the_same_on_every_line.py holding the acceptance criteria, each beside a control, built on the existing drivers and helpers the description names, and adapt any existing test the change forces without loosening what it asserts.
+  - (documenter) Record the rule in .harness/docs/ARCHITECTURE.md in a section of its own, and amend the passages the description lists as made untrue.
+
+acceptance_criteria:
+  - At the filing at completion, a routed finding of the final attempt that is left because an entry of its decisions record was damaged is counted in the completion line's clause for such findings and not among the findings the verdict left, whether the damaged entry is still in the record or a later verdict's accounting, the record of started fixes or the record of undone repairs has written the record over since.
+  - At the filing at completion, a routed finding of the final attempt that is left because the attempt's decisions record could not be read is counted in the completion line's clause for such findings and not among the findings the verdict left, whether that record still cannot be read or a later verdict has kept it aside and recorded that ground itself.
+  - The first verdict's accounting event and every amendment event count the findings left on either ground apart from the findings the verdict left, each ground in a clause of its own said only where there is such a finding and in the same words the completion line uses for the same count, and the first verdict's event does not count such findings among those declined with a reason.
+  - The decisions record's own counts of left findings declined with a reason and declined without one count only findings a verdict left, so they agree with the breakdown the first verdict's accounting event gives of the same record.
+  - Where the record of undone repairs moves a finding from acted on to left, it writes an accounting event of the amendment kind naming each finding it moved and the coordinator's ground, with the counts the record then holds; a call that moves nothing writes nothing and says nothing.
+  - A later verdict that declines by name, without dropping it, a finding left on either ground writes an amendment event naming that finding as now left by the verdict, with the counts the record then holds.
+  - Where the final attempt's decisions record was neither damaged nor made unreadable after that attempt's latest accounting event, the completion line's number left by the verdict and its counts on the two grounds are the latest accounting event's - on a run in which the coordinator undid a repair, on a run whose damaged record a later verdict wrote over, and on a run in which neither happened.
+  - A verdict's decline whose reason repeats one of the two grounds' words exactly is counted among the findings the verdict left, on the completion line and in the accounting event alike.
+  - What each brief, the completion report and the judgement log say of a finding left on either ground is what they said before this story, whether or not its record was written over.
+  - A run that meets no damaged or unreadable decisions record and undoes no repair writes the same completion line and the same accounting events as before, word for word.
+
+technical_plan:
+  implementation_steps:
+    - Declare the mark in schemas/decisions-record.schema.json under each left-entry shape (`declined` and `own_left`), typed as a string whose values are names story_inspection declares, as `unreadable` is, and rewrite the descriptions of `remainder`, `remainder_slugs` and the declined-with and declined-without counts to say which findings each counts.
+    - Give `_left_entry` the mark as a keyword written only where it is given, saying in its docstring why this field alone is not written on every entry; pass it from `_answered_decisions` for each costed finding, from `_decide`'s first-verdict default where `default_ground` is the reason used, and from `declined_grounds` for a record that cannot be read.
+    - Derive the split once, in `accounting_record` or beside it, and have `_say_split`, the amendment event's "now" clause and both of `_assemble`'s counting paths read it, replacing `affected` and the `decided.unreadable` test with the mark; compose the two ground clauses in one place that `_file_at_completion` and the events use.
+    - In `_account_after_verdict`, record a decline by name over a marked prior entry as a move of its own and name it in the event through `_move_clauses`.
+    - In `record_undone_repairs`, after the write and only where something moved, say an amendment event under `ACCOUNTING_EVENT` naming each key moved and its ground, with the "now" clause and the routed and acted-on fields, keeping the written-over note where the write went over a damaged record.
+    - Amend the comments and docstrings the description lists under the question about written statements.
+  likely_file_changes:
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The mark, counting by it from one derivation and one composition, the decline-by-name move, the undone-repair amendment event, and the comments and docstrings the change makes untrue.
+    - file: schemas/decisions-record.schema.json
+      stage: implementer
+      reason: Declares the mark on each left-entry shape and says what the split fields count.
+    - file: tests/test_a_finding_whose_decision_could_not_be_read_is_counted_the_same_on_every_line.py
+      stage: tester
+      reason: A new module holding the acceptance criteria, each beside a control, built on the existing drivers and helpers.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: A new section recording the rule, and the passages the change makes untrue amended.
+
+scope:
+  modify:
+    - orchestration/story_inspection.py
+    - schemas/decisions-record.schema.json
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/story_coordinator.py (it calls the accounting after each verdict, the record of started fixes and the record of undone repairs as bare statements, and its account of an undone repair - the accounting amended so the finding is left - stays true when the amendment is also said; the event is said inside story_inspection, so no call site changes.)
+    - schemas/cross-run-history.schema.json (its description of an accounting record - routed, acted on, nothing filed or dropped, told apart by its fields - stays as true of the amendment the record of undone repairs now writes as of a later verdict's, and no field or kind is added.)
+    - schemas/execution-history.schema.json (it declares the accounting kind every new line is written under and names both grounds among the coordinator's judgement words, and neither changes.)
+    - schemas/verification-result.schema.json (what it tells a verifier its decline and drop put in the accounting and the inspection-accounted line stays true; the clauses this story adds are about findings no verdict decided.)
+    - prompts/story-verifier.md (it tells the verifier what its decline puts in the accounting and the brief - its reason, or that none was given - which is unchanged, and the count of findings no verdict decided is not the verifier's to act on.)
+    - prompts/refactor-verifier.md (the same passage for the refactor workflow's verifier, which the parity tests hold equal to the story verifier's.)
+    - README.md (its account that every routed finding is fixed, filed or named in the run's accounting stays true, and it states no count this story changes.)
+
+verification_requirements:
+  - Each acceptance criterion is held by a test in the new module beside a control, and the coordinator's suite run and clean-clone check passed on the final tree.
+  - Nothing in the change tells the two grounds apart by comparing a left entry's reason with a ground's words, and the mark is declared in the decisions-record schema under each left-entry shape.
+  - The decisions record, the first verdict's event, the amendment event and the completion line read the split from one derivation, and the two ground clauses' words are stated once.
+  - The existing tests that hold what briefs, the completion report and the judgement log say of these findings, and the lines of runs without them, pass without their assertions being loosened, and any test the change forced to change still asserts the behaviour it held.
+  - .harness/docs/ARCHITECTURE.md carries the new section and the passages the description lists as made untrue, amended.
+
+constraints:
+  - What each brief, the completion report and the judgement log say of a finding left on either ground stays as it is - its closing passage, its clause and ground in the report, and its judgement words.
+  - The completion line's and the amendment event's counts of the checking stage's own findings stay as they are.
+  - Which ground a left finding carries is read from its entry's mark, never by matching its reason's words, by the rule the architecture document states for drops and abandonments.
+  - write_accounting stays the decisions record's one writer and accounting_record its one derivation, and the reading still answers a damaged record as its writer would write it.
+  - The record of started fixes goes on writing no accounting event, because it changes no count a line states.
+  - Tests read the grounds, the mark's values and the clause words from where story_inspection declares them, or check what a text states, and never hold a typed copy of a declared value.
+  - The new tests build on the existing drivers and helpers the description names rather than on drivers or parsers of their own.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-25 11:55:42
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 557
+brief_label: #557

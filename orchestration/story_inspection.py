@@ -179,11 +179,15 @@ MAX_FILES_KEY = "inspect_after_story_max_files"
 INSPECTION_EVENT = inspection.INSPECTION_EVENT
 MODE = inspection.MODE_NARROW
 
-#: The kind the accounting after a verdict is appended under. It is a second
-#: record about one attempt's inspection rather than a second inspection, so it
-#: has a kind of its own: a reader counting `INSPECTION_EVENT` lines counts
+#: The kind the accounting after a verdict is appended under: the first
+#: verdict's split, each later verdict's amendment, and the amendment the
+#: record of undone repairs makes when it moves a finding — every line that
+#: says what an attempt's decisions record now holds. It is a second record
+#: about one attempt's inspection rather than a second inspection, so it has a
+#: kind of its own: a reader counting `INSPECTION_EVENT` lines counts
 #: inspections, and this line says what became of what one of them routed.
-#: Which cross-run log it reaches is the declaration's to say, as above.
+#: The record of started fixes moves no finding between the counts and writes
+#: none. Which cross-run log it reaches is the declaration's to say, as above.
 ACCOUNTING_EVENT = "inspection-accounted"
 
 #: The kind the filing a run makes at completion is appended under: the one
@@ -670,8 +674,9 @@ def _say(run_dir: Path, message: str, *, kind: str,
          routed: int | None = None, acted_on: int | None = None,
          min_severity: int | None = None) -> str:
     """Write one of the two records this module writes that are not
-    inspections: the accounting after the verdict, and the filing at
-    completion.
+    inspections: the accounting — after the first verdict, at each later
+    verdict's amendment and at the amendment the record of undone repairs
+    makes — and the filing at completion.
 
     The accounting carries `routed` and `acted_on` and no cost, no invocation
     count and no dedupe verdict — it made no invocation and asked no query.
@@ -2130,16 +2135,21 @@ def _inspect_before_stage(run_dir: Path, target_root: Path, config: dict,
         _note(run_dir, f"inspection record of {story_id} NOT written: "
                        f"{write_problem}")
     # Last, so a failure to write the record cannot cost the holding above it.
-    # What the judging stage is given is each finding about the story's own
-    # change exactly as the Inspector wrote it — title, body, severity and
-    # paths unchanged — with one addition where the Inspector named no
-    # workflow: the workflow the inspection supplied and the mark saying it was
-    # supplied. Nothing is appended to the body. The sentence a filed brief
-    # carries about a supplied workflow is written for someone planning the
-    # brief, so it is appended where a finding becomes a filed brief, and a
-    # routed finding the verdict leaves is filed with it then; nothing here
-    # rewrites, rates or summarises a finding, because what the stage is being
-    # given is the Inspector's reading rather than the coordinator's.
+    # What this record holds is each finding about the story's own change
+    # exactly as the Inspector wrote it — title, body, severity and paths
+    # unchanged — with one addition where the Inspector named no workflow: the
+    # workflow the inspection supplied and the mark saying it was supplied.
+    # Nothing is appended to the body. The sentence a filed brief carries
+    # about a supplied workflow is written for someone planning the brief, so
+    # it is appended where a finding becomes a filed brief, and a routed
+    # finding the verdict leaves is filed with it then; nothing here rewrites,
+    # rates or summarises a finding, because every finding the stage is given
+    # is the Inspector's reading rather than the coordinator's. What the stage
+    # is handed is composed from this record by `findings_handed_over`: the
+    # findings it keeps, unchanged, and — only where the reading left entries
+    # out, or could not read the record at all — a statement of the
+    # coordinator's own in a field the Inspector never writes, beside the
+    # findings or in place of the record.
     if inspection.was_made(result.dropped):
         write_findings(
             run_dir, artifact, attempt, story_id, ran=True,
@@ -2572,7 +2582,7 @@ def _left_entry(slug: str, *, reason: str = "", not_worth_filing: str = "",
                 abandoned_because: str = "", refused_files=(),
                 decision_rejected: bool = False,
                 wrong_on_the_evidence: str = "", restatement=None,
-                unreadable=()) -> dict:
+                unreadable=(), decision_unread: str = "") -> dict:
     """The one shape of a left finding's entry, whichever verdict left it.
 
     Every writer of the accounting builds its entries here, so the fields a
@@ -2592,6 +2602,14 @@ def _left_entry(slug: str, *, reason: str = "", not_worth_filing: str = "",
     `dropped_as_wrong`. An entry written before these fields existed carries
     none of them, and every reader takes their absence as a false, an empty
     list and no restatement.
+
+    `decision_unread`, the mark saying a finding was left because what the
+    verifications decided about it could not be read and on which ground, is,
+    unlike every marker above, written only where it is given, never as an
+    empty value on every entry. Its absence already says what an empty value would — left by
+    a verdict or by a cause the coordinator decided — and that is how an
+    entry written before the field existed must be read, so writing it on
+    every entry would only change what every untouched run writes.
     """
     entry = {"slug": slug, "reason_given": bool(reason)}
     if reason:
@@ -2613,6 +2631,8 @@ def _left_entry(slug: str, *, reason: str = "", not_worth_filing: str = "",
     if restatement is not None:
         entry["restatement"] = restatement
     entry["unreadable"] = [one for one in _FIELD_READERS if one in set(unreadable)]
+    if decision_unread:
+        entry[DECISION_UNREAD_FIELD] = decision_unread
     return entry
 
 
@@ -3326,7 +3346,7 @@ def _answered_decisions(kept: dict, failed: list, attempt: int):
     declined_out: list = []
     for key in remainder_out:
         if key in costed:
-            declined_out.append(_left_entry(key, reason=DAMAGED_DECISION_GROUND))
+            declined_out.append(_left_on_ground(key, ENTRY_DAMAGED))
             continue
         match = next((one for one in unmatched if one["slug"] == key), None)
         if match is not None:
@@ -3334,7 +3354,7 @@ def _answered_decisions(kept: dict, failed: list, attempt: int):
             declined_out.append(match)
     declined_out.extend(one for one in unmatched if one["slug"] not in costed)
     own_left_out = ([one for one in own_left if one["slug"] not in gone]
-                    + [{**_left_entry(key, reason=DAMAGED_DECISION_GROUND),
+                    + [{**_left_on_ground(key, ENTRY_DAMAGED),
                         "finding": words} for key, words in own_cost.items()])
     own_acted_out = [one for one in own_acted if one["slug"] not in gone]
     not_started_out = [one for one in not_started
@@ -3583,6 +3603,130 @@ DAMAGED_DECISION_GROUND = (
     "though they decided nothing"
 )
 
+#: The field a left entry carries, and only such an entry, when its finding
+#: was left on one of the two grounds above — because what the verifications
+#: decided about it could not be read — and saying which. It is an explicit
+#: field and never a reading of the reason's prose, as the drop and the
+#: abandonment are, so a verdict's own reason that happens to repeat a
+#: ground's words is still a verdict's reason. `_left_entry` writes it only
+#: where it is given, and every writer of the record carries a left entry
+#: forward whole, so the mark survives every rewrite.
+DECISION_UNREAD_FIELD = "decision_unread"
+
+#: The mark's two values: the attempt's whole record of decisions could not
+#: be read, or an entry of it that could have been part of the finding's
+#: decision was damaged.
+RECORD_UNREADABLE = "record_unreadable"
+ENTRY_DAMAGED = "entry_damaged"
+
+#: Each value of the mark, in the order every line counts them, with the
+#: ground an entry so marked records as its reason.
+UNREAD_DECISION_GROUNDS = {
+    RECORD_UNREADABLE: UNREADABLE_DECISIONS_GROUND,
+    ENTRY_DAMAGED: DAMAGED_DECISION_GROUND,
+}
+
+#: The words each ground's count is said in, stated once: the completion
+#: line, the first verdict's accounting event and every amendment event all
+#: say a ground's count through `ground_clauses`, so the three cannot word
+#: the same count two ways.
+GROUND_CLAUSES = {
+    RECORD_UNREADABLE: ("routed to an attempt whose record of what the "
+                        "verifications decided could not be read"),
+    ENTRY_DAMAGED: ("routed findings whose recorded decision could not be "
+                    "read, an entry of that record being damaged"),
+}
+
+
+def ground_mark(entry) -> str:
+    """Which ground a left entry's finding was left on, read off its mark
+    alone — one of `UNREAD_DECISION_GROUNDS` — or "" where it carries none, or
+    carries a value that is not one of those, which is a finding left by a
+    verdict or by a cause the coordinator decided.
+    """
+    if not isinstance(entry, dict):
+        return ""
+    mark = entry.get(DECISION_UNREAD_FIELD)
+    return mark if isinstance(mark, str) and mark in UNREAD_DECISION_GROUNDS else ""
+
+
+@dataclass(frozen=True)
+class LeftSplit:
+    """The left findings of one decisions record, split by the mark.
+
+    `by_verdict` is every left slug whose entry carries no mark — left by a
+    verdict, or by a cause the coordinator decided — in the order the record
+    leaves them; `with_reason` and `without_reason` count the unmarked left
+    entries carrying a reason and carrying none; `on_ground` maps each value
+    of the mark to the left slugs carrying it, every value present.
+    """
+
+    by_verdict: tuple
+    with_reason: int
+    without_reason: int
+    on_ground: dict
+
+    @property
+    def ground_counts(self) -> dict:
+        """How many left slugs carry each value of the mark."""
+        return {mark: len(slugs) for mark, slugs in self.on_ground.items()}
+
+
+def left_split(left_slugs, declined) -> LeftSplit:
+    """The one derivation of how a record's left findings split.
+
+    `left_slugs` are the slugs left — a record's `remainder_slugs`, or the
+    slugs of the left findings a caller holds — and `declined` their left
+    entries. A slug is counted on a ground where its entry carries the mark,
+    the first entry naming a slug winning, and among the findings the verdict
+    left otherwise; a slug with no entry, or none at all, is the verdict's.
+    The record's own declined-with and declined-without counts, the first
+    verdict's accounting event, the amendment event's account of what the
+    record then holds, and both of the completion line's counting paths read
+    this, so none of them counts the split another way.
+    """
+    entries = [one for one in declined or () if isinstance(one, dict)]
+    marks: dict = {}
+    for one in entries:
+        slug = one.get("slug")
+        if isinstance(slug, str) and slug and slug not in marks:
+            marks[slug] = ground_mark(one)
+    on_ground: dict = {mark: [] for mark in UNREAD_DECISION_GROUNDS}
+    by_verdict: list = []
+    for slug in left_slugs or ():
+        mark = marks.get(slug, "") if isinstance(slug, str) else ""
+        if mark:
+            on_ground[mark].append(slug)
+        else:
+            by_verdict.append(slug)
+    unmarked = [one for one in entries if not ground_mark(one)]
+    with_reason = sum(1 for one in unmarked if one.get("reason_given"))
+    return LeftSplit(
+        by_verdict=tuple(by_verdict), with_reason=with_reason,
+        without_reason=len(unmarked) - with_reason,
+        on_ground={mark: tuple(slugs) for mark, slugs in on_ground.items()},
+    )
+
+
+def ground_clauses(counts) -> str:
+    """The clause each ground's count is said in, in `GROUND_CLAUSES`' words
+    and order, each only where its count is above zero — so a line counting
+    no finding on either ground reads exactly as it did before the clauses
+    existed. `counts` maps each value of the mark to its count.
+    """
+    return "".join(
+        f"; {counts[mark]} {GROUND_CLAUSES[mark]}"
+        for mark in UNREAD_DECISION_GROUNDS if counts.get(mark))
+
+
+def _left_on_ground(key: str, mark: str) -> dict:
+    """A left entry for a finding left on one of the two grounds: the ground
+    as its reason and the mark beside it, built by `_left_entry` like every
+    other.
+    """
+    return _left_entry(key, reason=UNREAD_DECISION_GROUNDS[mark],
+                       decision_unread=mark)
+
 
 #: The name the decisions record's shape is loaded by: the one statement of
 #: its fields, their types and the shape of an entry of each of its lists.
@@ -3635,7 +3779,11 @@ def accounting_record(story_id: str, attempt: int, *, routed, acted_on,
     """
     if declined is None:
         declined = declined_accounting(remainder, {})
-    with_reason = sum(1 for one in declined if one.get("reason_given"))
+    # Declined with and without a reason count the entries the verdict left,
+    # read off the one split: an entry marked as left because what was
+    # decided about it could not be read is counted on its ground, in
+    # neither.
+    split = left_split([_slug_of(one) for one in remainder], declined)
     drops = dropped_findings(declined)
     dropped_by_verdict = [one.slug for one in drops]
     dropped_as_wrong = [one.slug for one in drops
@@ -3653,8 +3801,8 @@ def accounting_record(story_id: str, attempt: int, *, routed, acted_on,
         "remainder": len(remainder),
         "remainder_slugs": [_slug_of(one) for one in remainder],
         "declined": declined,
-        "declined_with_reason": with_reason,
-        "declined_without_reason": len(declined) - with_reason,
+        "declined_with_reason": split.with_reason,
+        "declined_without_reason": split.without_reason,
         # A left finding a drop field asked to drop and could not be read
         # for is filed as declined, and said here beside where the record
         # already says a decline carried no reason.
@@ -3701,7 +3849,9 @@ def write_accounting(run_dir: Path, artifact: str, attempt: int,
     unanswered. Beside them, `declined` records for each finding the verdict
     left the reason its `declined_findings` gave for the slug, or that none
     was given — see `declined_accounting` for the shape — and the two counts
-    say how many were declined each way; a caller passing none records every
+    say how many were declined each way, read off `left_split`, so an entry
+    marked as left because what was decided about it could not be read is
+    counted on its ground and in neither; a caller passing none records every
     left finding as declined without a reason, which is what a verdict
     carrying no `declined_findings` means. Beside them `dropped_slugs` names
     the left findings the verdict dropped, by either drop, which the filing at
@@ -3813,34 +3963,87 @@ def findings_slugs(run_dir: Path, artifact: str, attempt: int, *,
     return tuple(dict.fromkeys(kept + routed))
 
 
+#: The field the coordinator adds, beside the findings it hands the judging
+#: stage, naming each entry the reading left out of the findings record and
+#: what failed — in `LeftOut.said`, the words the first verdict's events.log
+#: note names it in. The Inspector never writes it, and the record's writer
+#: never writes it, so a finding handed to the stage and the run's own
+#: statement about the record cannot be mistaken for each other. Declared once
+#: here; the verifier prompts name it and the tests read it from here.
+HANDED_LEFT_OUT_FIELD = "coordinator_left_out"
+
+#: The field of the statement the coordinator hands the judging stage in place
+#: of a findings record that is present and cannot be read, carrying the
+#: reading's own words for why — `RecordReading.problem` — or, where composing
+#: what is handed itself failed, what failed. Nothing of the record's text is
+#: in it. Declared once here, on `HANDED_LEFT_OUT_FIELD`'s terms.
+HANDED_UNREADABLE_FIELD = "coordinator_could_not_read"
+
+#: Both fields, so whatever holds each shipped prompt to naming them reads
+#: them from here rather than from a list of its own.
+HANDED_STATEMENT_FIELDS = (HANDED_LEFT_OUT_FIELD, HANDED_UNREADABLE_FIELD)
+
+
+def _could_not_read_statement(words: str) -> str:
+    """The statement handed in place of a findings record the run could not
+    read: one object carrying `words` under `HANDED_UNREADABLE_FIELD`, and
+    nothing of the record's text.
+    """
+    return json.dumps({HANDED_UNREADABLE_FIELD: words}, indent=2) + "\n"
+
+
 def findings_handed_over(run_dir: Path, artifact: str, attempt: int, *,
                          shape: BriefShape | None = None) -> str | None:
-    """The findings record's text as the judging stage is handed it, or None
-    where no record is there.
+    """What the judging stage is handed of the attempt's findings record, or
+    None where no record is there.
 
-    Read through `read_findings` with `shape`, the reading every reader of
-    the record shares, so what the stage reviews is exactly what the run
-    accounts for and files: where the reading left entries out, the record
-    is handed without them, written as its writer writes it. Where it left
-    nothing out, or the record cannot be read at all, the record's text is
-    handed exactly as it stands, bytes that are not text replaced so a record
-    damaged that way reaches the stage as text. Raises nothing: a failure
-    anywhere here hands the text as it stands, so this read cannot stop the
-    run.
+    Composed from the one reading, `read_findings` with `shape` — the brief
+    schema filled from the target's list of kinds, the reading every reader of
+    the record shares — so what the stage reviews is exactly what the run
+    accounts for and files, and what it is handed says what the run did with
+    the record:
+
+    - Where the reading left entries out, the record without them, written
+      as before, with `HANDED_LEFT_OUT_FIELD` added beside the findings,
+      naming each entry left out and what failed, in `LeftOut.said`. A
+      record whose every finding was left out is therefore never handed as
+      an empty findings list alone, which is what an inspection that found
+      nothing is handed.
+    - Where the record is present and cannot be read, for any reason the
+      reading gives — its text unreadable, not parsing, not an object, a list
+      field holding something else, or a finding to judge under a list of
+      kinds that cannot be loaded — a statement in place of the record's
+      text, carrying the reading's own words for why under
+      `HANDED_UNREADABLE_FIELD` and nothing of the text itself.
+    - Where the reading left nothing out, the record's text exactly as it
+      stands, byte for byte as before, with nothing beside it.
+
+    Both fields are the coordinator's and never the Inspector's, and the
+    verifier prompts say what each means. Raises nothing: a failure anywhere
+    in composing what is handed hands the could-not-read statement naming what
+    failed, never the record's text unread, so this cannot stop the run.
     """
     path = Path(run_dir) / findings_artifact_file(artifact, attempt)
-    if not path.is_file():
-        return None
     try:
+        if not path.is_file():
+            return None
         reading = read_findings(run_dir, artifact, attempt, shape=shape)
-        if reading.left_out and reading.record is not None:
-            return json.dumps(reading.record, indent=2) + "\n"
-    except Exception:  # noqa: BLE001 - the hand-off may not stop the run
-        pass
-    try:
+        if reading.absent:
+            return None
+        if reading.unreadable:
+            return _could_not_read_statement(reading.problem)
+        if reading.left_out:
+            handed = dict(reading.record)
+            handed[HANDED_LEFT_OUT_FIELD] = [one.said for one in reading.left_out]
+            return json.dumps(handed, indent=2) + "\n"
         return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
+    except Exception as error:  # noqa: BLE001 - the hand-off may not stop the run
+        try:
+            return _could_not_read_statement(
+                f"composing what the judging stage is handed failed: "
+                f"{type(error).__name__}: {error}")
+        except Exception:  # noqa: BLE001 - not even the statement may raise
+            return None
 
 
 def slugs_routed_before(run_dir: Path, artifact: str, *,
@@ -4014,18 +4217,20 @@ def declined_grounds(directory: Path, artifact: str, attempt: int, *,
     known, so every routed finding of the attempt — read off its findings
     record through `read_findings` with `shape`, so none where that record is
     missing or cannot be read either, and none the reading left out of it —
-    is a left entry carrying `UNREADABLE_DECISIONS_GROUND`, built by
-    `_left_entry` like every other. A record one of whose lists holds
-    something that is not a list is such a record, so no list here is
-    iterated that is not one. A record holding a damaged entry is not: the
-    reading leaves the entry out, and each routed finding it cost is a left
-    entry carrying `DAMAGED_DECISION_GROUND`, read off the record the reading
-    answers like any other.
+    is a left entry carrying `UNREADABLE_DECISIONS_GROUND` and marked
+    `RECORD_UNREADABLE`, built by `_left_entry` like every other, so the
+    completion line counts it on that ground by its mark. A record one of
+    whose lists holds something that is not a list is such a record, so no
+    list here is iterated that is not one. A record holding a damaged entry
+    is not: the reading leaves the entry out, and each routed finding it cost
+    is a left entry carrying `DAMAGED_DECISION_GROUND` and marked
+    `ENTRY_DAMAGED`, read off the record the reading answers like any other.
+    An entry a writer marked keeps its mark here, as every field it wrote.
     """
     reading = read_decisions(directory, artifact, attempt)
     if reading.unreadable:
         return {
-            slug: _left_entry(slug, reason=UNREADABLE_DECISIONS_GROUND)
+            slug: _left_on_ground(slug, RECORD_UNREADABLE)
             for slug in (_slug_of(one) for one in _findings_in(
                 read_findings(directory, artifact, attempt,
                               shape=shape).record))
@@ -4323,11 +4528,13 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
     # The ground a routed finding this verdict leaves without naming it is
     # left on: none, as a first verdict has always left one, unless the record
     # of the attempt's earlier decisions was kept aside unread, when what is
-    # known of it is that those decisions could not be read.
-    unnamed_ground = ""
+    # known of it is that those decisions could not be read — which its entry
+    # then says by its mark as well as by its reason, so it is counted on
+    # that ground whatever later writes over the record.
+    unnamed_mark = ""
     if reading.unreadable:
         _keep_unreadable_decisions(run_dir, reading, label)
-        unnamed_ground = UNREADABLE_DECISIONS_GROUND
+        unnamed_mark = RECORD_UNREADABLE
     accounting = reading.record
     first = accounting is None
     # Read with the brief schema filled from the target's own list of kinds,
@@ -4418,12 +4625,19 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
             else:
                 prior = None
             entry, cause = _decide(slug, prior, default=first, facts=facts,
-                                   default_ground=unnamed_ground)
+                                   default_mark=unnamed_mark)
             decided_here[slug] = entry
             if cause == "named":
                 named_here.append(slug)
             if not first and (prior is None) != (entry is None):
                 moves.append(_Move(slug, entry is not None, cause, prior))
+            elif (not first and cause == "declined" and prior is not None
+                    and ground_mark(prior) and not ground_mark(entry)):
+                # Left before because what was decided about it could not be
+                # read, and now declined by name: still left, but counted
+                # among the findings the verdict left, so the event names it
+                # as one whose count moved — whatever its drop now is.
+                moves.append(_Move(slug, True, cause, prior, ground_left=True))
             elif (not first and cause == "declined" and prior is not None
                     and _drop_moved(prior, entry)):
                 moves.append(_Move(slug, True, cause, prior, drop_changed=True))
@@ -4545,19 +4759,40 @@ def _account_after_verdict(run_dir: Path, target_root: Path, config: dict,
         # out; it reads cleanly now, so this is the one place they are said.
         _say_written_over(run_dir, label, reading)
     if moves:
-        now = (f"; now {len(acted)} acted on by the verdict, "
-               f"{len(remainder)} left by it")
-        # Said of the checking stage's own only where one of them moved, so an
-        # event about routed findings alone reads exactly as it did.
-        if any(one.own for one in moves):
-            now += (f", and of the checking stage's own {len(own_acted)} acted "
-                    f"on and {len(own_left)} left")
-        _say(run_dir,
-             f"{label}: amended after attempt {attempt} was accounted; "
-             + "; ".join(_move_clauses(moves, facts))
-             + now + "; 0 filed, 0 dropped",
-             kind=ACCOUNTING_EVENT, routed=len(routed), acted_on=len(acted),
-             filed=0, dropped=0)
+        _say_amendment(run_dir, label, attempt, moves, facts, routed=routed,
+                       acted=acted, remainder=remainder, declined=declined,
+                       own_acted=own_acted, own_left=own_left)
+
+
+def _say_amendment(run_dir: Path, label: str, attempt: int, moves,
+                   facts, *, routed, acted, remainder, declined, own_acted,
+                   own_left) -> None:
+    """Say one amendment of an attempt's decisions record as an accounting
+    event: each finding that moved, with why, then what the record now holds.
+
+    A later verdict and the record of undone repairs both say theirs here, so
+    an amendment reads the same whichever wrote it. What the record now holds
+    is counted off `left_split`, the derivation the record's own counts, the
+    first verdict's event and the completion line read: the routed findings
+    the verdict left, then — only where one of them moved, so an event about
+    routed findings alone reads exactly as it did — the checking stage's own,
+    then each ground's count in `ground_clauses`' words, only where it is
+    above zero, so a record holding no finding left on either ground is said
+    exactly as before.
+    """
+    split = left_split([_slug_of(one) for one in remainder], declined)
+    now = (f"; now {len(acted)} acted on by the verdict, "
+           f"{len(split.by_verdict)} left by it")
+    if any(one.own for one in moves):
+        now += (f", and of the checking stage's own {len(own_acted)} acted "
+                f"on and {len(own_left)} left")
+    now += ground_clauses(split.ground_counts)
+    _say(run_dir,
+         f"{label}: amended after attempt {attempt} was accounted; "
+         + "; ".join(_move_clauses(moves, facts))
+         + now + "; 0 filed, 0 dropped",
+         kind=ACCOUNTING_EVENT, routed=len(routed), acted_on=len(acted),
+         filed=0, dropped=0)
 
 
 def _keep_unreadable_decisions(run_dir: Path, reading: RecordReading,
@@ -4607,9 +4842,15 @@ def _keep_unreadable_decisions(run_dir: Path, reading: RecordReading,
 
 def _say_split(run_dir: Path, label: str, attempt: int, routed, acted,
                remainder, declined) -> None:
-    """The first verdict's line: the split, in the words it has always had."""
-    with_reason = sum(1 for one in declined if one["reason_given"])
-    without_reason = len(declined) - with_reason
+    """The first verdict's line: the split, in the words it has always had.
+
+    The findings left are split by `left_split`, the derivation the record's
+    own counts read: those the verdict left, with and without a reason, and
+    then each ground's count in `ground_clauses`' words, only where it is
+    above zero — so a verdict that left nothing on either ground writes
+    exactly the line it wrote before the clauses existed.
+    """
+    split = left_split([_slug_of(one) for one in remainder], declined)
     # The drops are counted off the one derivation the accounting artifact's
     # lists and the filing's report read, so the line and the artifact cannot
     # disagree about which findings were dropped.
@@ -4628,9 +4869,10 @@ def _say_split(run_dir: Path, label: str, attempt: int, routed, acted,
     # the word changed what it was about. Both sets are held for the
     # completion; only one of them is what `held` counts.
     line = (f"{label}: {len(routed)} routed on attempt {attempt}; "
-            f"{len(acted)} acted on by the verdict, {len(remainder)} left by it "
-            f"for the run's completion, of which {with_reason} declined with a "
-            f"reason and {without_reason} declined without one")
+            f"{len(acted)} acted on by the verdict, {len(split.by_verdict)} "
+            f"left by it for the run's completion, of which "
+            f"{split.with_reason} declined with a reason and "
+            f"{split.without_reason} declined without one")
     # Named only where the verdict dropped something, so a verdict carrying the
     # field nowhere writes exactly the line it wrote before this clause existed.
     if dropped_by_verdict:
@@ -4653,6 +4895,10 @@ def _say_split(run_dir: Path, label: str, attempt: int, routed, acted,
     if abandoned_count:
         line += (f"; {abandoned_count} of those a spent pass allowance "
                  f"abandoned, so no pass was run for them")
+    # The findings left because what was decided about them could not be
+    # read, counted apart from those the verdict left, in the words the
+    # completion line counts them in.
+    line += ground_clauses(split.ground_counts)
     _say(run_dir, line + "; 0 filed, 0 dropped",
          kind=ACCOUNTING_EVENT, routed=len(routed), acted_on=len(acted),
          filed=0, dropped=0)
@@ -4829,19 +5075,27 @@ def record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
     entries the undone repair carried, so a finding of the checking stage's
     own is left in the words that described it.
 
+    The amendment is said as an accounting event, on the terms a later
+    verdict's amendment is, because it moves findings between the counts the
+    completion line reads: it names each finding it moved with its ground,
+    then says the counts the record then holds, counted off `left_split` like
+    every other. It says nothing where nothing moved — an undone repair whose
+    finding the record no longer holds as acted on — and a finding it moves
+    is left by the coordinator's ground and carries no mark, so it is never
+    counted on either ground of a decision that could not be read: a routed
+    finding it moves is counted among the findings the verdict left, and one
+    of the checking stage's own among the checking stage's own left.
+
     Total, on the terms `record_started_fixes` is: a failure is printed and
     noted, and the run goes on. A record holding a damaged entry is amended
     as the reading answers it and, where that write goes over it, said on
-    `record_started_fixes`' terms.
+    `record_started_fixes`' terms, before the amendment's event, so the
+    damage the file held is said where it is lost and the counts after it.
     """
     try:
-        written_over = _record_undone_repairs(
+        _record_undone_repairs(
             run_dir, artifact=artifact, attempt=attempt, undone=undone,
             findings=findings)
-        if written_over is not None:
-            _say_written_over(
-                run_dir, f"the accounting for attempt {attempt}, amended with "
-                         f"the repairs the coordinator undid", written_over)
     except Exception as error:  # noqa: BLE001 - the totality is the guarantee
         print(f"the accounting of an undone repair could not be amended: "
               f"{error}", file=sys.stderr)
@@ -4854,18 +5108,22 @@ def record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
 
 
 def _record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
-                           undone, findings=()):
-    """The body of the above, so the guard has one thing to guard. Answers,
-    as `_record_started_fixes` does, the reading of a record it wrote over
-    where that reading left entries out, and None otherwise.
+                           undone, findings=()) -> None:
+    """The body of the above, so the guard has one thing to guard.
+
+    It says what it amended only once the record is written, as the
+    accounting after a verdict does: the written-over note first, where the
+    record it wrote over held entries its reading left out, then the
+    amendment's event, where a finding moved. Neither saying can raise, so a
+    failure the guard reports is always one of reading or writing the record.
     """
     grounds = {key: ground for key, ground in dict(undone or {}).items()
                if isinstance(key, str) and key}
     if not grounds:
-        return None
+        return
     reading = read_decisions(run_dir, artifact, attempt)
     if reading.absent:
-        return None
+        return
     if reading.unreadable:
         raise ValueError(
             f"the decisions record {reading.path.name} cannot be read: "
@@ -4885,14 +5143,20 @@ def _record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
                    if isinstance(one, dict)]
     carried = [one for one in findings or () if isinstance(one, dict)]
     changed = False
+    moves: list = []
     for key, ground in grounds.items():
         entry = _left_entry(key, reason=str(ground or ""))
+        # The words the event moves the finding with: the coordinator's
+        # ground, as the entry records it.
+        said = (str(ground or "") or "the coordinator refused the decision "
+                "behind its repair and records no ground")
         if key in acted:
             acted.remove(key)
             if key not in remainder:
                 remainder.append(key)
             declined = [one for one in declined if one.get("slug") != key]
             declined.append(entry)
+            moves.append(_Move(key, True, "undone", None, said=said))
             changed = True
             continue
         own = next((one for one in own_acted if one.get("slug") == key), None)
@@ -4906,24 +5170,36 @@ def _record_undone_repairs(run_dir: Path, *, artifact: str, attempt: int,
         if isinstance(words, dict):
             own_left = [one for one in own_left if one.get("slug") != key]
             own_left.append({**entry, "finding": words})
+            moves.append(_Move(key, True, "undone", None, own=True, said=said))
         changed = True
     if not changed:
-        return None
+        return
     not_started = [one for one in not_started
                    if one.get("slug") not in grounds]
+    story_id = str(record.get("story_id") or "")
+    routed = [{"slug": one} for one in record.get("routed_slugs") or ()
+              if isinstance(one, str)]
+    acted_on = [{"slug": one} for one in acted]
+    left = [{"slug": one} for one in remainder]
     write_accounting(
-        run_dir, artifact, attempt, str(record.get("story_id") or ""),
-        routed=[{"slug": one} for one in record.get("routed_slugs") or ()
-                if isinstance(one, str)],
-        acted_on=[{"slug": one} for one in acted],
-        remainder=[{"slug": one} for one in remainder],
-        declined=declined,
+        run_dir, artifact, attempt, story_id,
+        routed=routed, acted_on=acted_on, remainder=left, declined=declined,
         filed=int(record.get("filed") or 0),
         dropped=int(record.get("dropped") or 0),
         reason=str(record.get("reason") or ""),
         own_left=own_left, not_started=not_started, own_acted_on=own_acted,
     )
-    return reading if reading.left_out else None
+    if reading.left_out:
+        _say_written_over(
+            run_dir, f"the accounting for attempt {attempt}, amended with "
+                     f"the repairs the coordinator undid", reading)
+    if moves:
+        _say_amendment(
+            run_dir,
+            f"accounting for the findings routed to {story_id or 'the story'}",
+            attempt, moves, None, routed=routed, acted=acted_on,
+            remainder=left, declined=declined, own_acted=own_acted,
+            own_left=own_left)
 
 
 def _entries_by_slug(entries) -> dict:
@@ -5093,7 +5369,7 @@ class _Facts:
 
 
 def _decide(key: str, prior, *, default: bool, facts: _Facts,
-            default_ground: str = ""):
+            default_mark: str = ""):
     """The one rule: what one verdict makes of one finding.
 
     `prior` is the finding's left entry as the accounting recorded it, or None
@@ -5102,17 +5378,23 @@ def _decide(key: str, prior, *, default: bool, facts: _Facts,
     with the cause that decided it. `default` is true on the first verdict of
     an attempt, where a routed finding the verdict says nothing about is left;
     on a later verdict a finding it says nothing about keeps what was decided
-    before. `default_ground` is the reason such a finding is left on: none, as
+    before. `default_mark` says the ground such a finding is left on: none, as
     a first verdict has always left one, unless the caller knows something of
     it — that the record of the attempt's earlier decisions was kept aside
-    unread — which it then records as the coordinator's ground, as a refusal's
-    is. A finding already left keeps the reason it was recorded with when
+    unread — when it is one of `UNREAD_DECISION_GROUNDS`, whose ground the
+    entry then records as the coordinator's, as a refusal's is, with the mark
+    beside it. The mark is written only where the ground is the reason the
+    entry records: a finding the verdict gave a reason for is the verdict's,
+    and is counted with the findings the verdict left. A finding already left
+    keeps the reason it was recorded with, and its mark, when
     this verdict leaves it again for a cause the coordinator decided; what
     moves is whether it is left, the parts of its fix still owed, and whether
     its decision was rejected. A verdict that declines it by name is the
     exception: the latest decline decides, on every verdict, as the first
     verdict's decline always did, so that verdict's words replace the earlier
-    ones and a finding an earlier verdict acted on is left by it. Its words are
+    ones and a finding an earlier verdict acted on is left by it; a finding
+    left before because what was decided about it could not be read is then
+    left by the verdict, its entry carrying no mark. Its words are
     everything `_Facts.words` reads off the decline — its reason, either drop,
     its restatement and the fields it carried that could not be read — so a
     later decline replaces an earlier drop and restatement as it replaces an
@@ -5195,9 +5477,11 @@ def _decide(key: str, prior, *, default: bool, facts: _Facts,
             **facts.words(key),
         ), "declined"
     if prior is None and default:
+        reason = facts.reasons.get(key, "")
+        mark = "" if reason else default_mark
         return _left_entry(
-            key, reason=facts.reasons.get(key, "") or default_ground,
-            **facts.words(key),
+            key, reason=reason or UNREAD_DECISION_GROUNDS.get(mark, ""),
+            decision_unread=mark, **facts.words(key),
         ), ""
     return prior, ""
 
@@ -5217,8 +5501,19 @@ class _Move:
     or the judgement log, or why, moved with it.
 
     `own` marks a finding of the checking stage's own rather than a routed
-    one. Only a later decline moves one into the event, and it is named in a
-    clause of its own, so the routed findings' clauses read as they did.
+    one. Only a later decline, or a repair the coordinator undid, moves one
+    into the event, and it is named in a clause of its own, so the routed
+    findings' clauses read as they did.
+
+    `ground_left` marks a routed finding that was left because what the
+    verifications decided about it could not be read — its prior entry
+    carries the mark — and that a later verdict has declined by name: it is
+    left still, but now among the findings the verdict left, so the counts
+    moved and the event names it. It is told by the mark alone.
+
+    `said` is the finding's own words for why it moved, where the mover holds
+    them rather than a verdict: the record of undone repairs passes the
+    coordinator's ground here.
     """
 
     slug: str
@@ -5227,6 +5522,8 @@ class _Move:
     prior: object
     drop_changed: bool = False
     own: bool = False
+    ground_left: bool = False
+    said: str = ""
 
 
 #: The words an amendment's event names each cause by, said once so the event
@@ -5240,6 +5537,17 @@ _CAUSE_WORDS = {
                   "of them"),
     "declined": ("a later verification of the attempt declined some of them "
                  "by name"),
+    "undone": ("the coordinator refused the decision the repair of some of "
+               "them rested on, so no repair of theirs stands"),
+}
+
+#: How an amendment's event says which ground a finding a later decline has
+#: taken over was left on before, keyed by the mark it carried.
+_GROUND_BEFORE = {
+    RECORD_UNREADABLE: ("the attempt's record of what the verifications "
+                        "decided could not be read"),
+    ENTRY_DAMAGED: ("its entry in the attempt's record of what the "
+                    "verifications decided was damaged"),
 }
 
 
@@ -5256,21 +5564,55 @@ def _leaving_cause(facts: _Facts, slug: str) -> str:
     return "declined"
 
 
-def _move_clauses(moves, facts: _Facts) -> list:
+def _move_clauses(moves, facts: _Facts | None) -> list:
     """The amendment event's clauses: the routed findings moved out, with
-    why, the routed findings moved back in, with what brought each back, and
-    the routed left findings whose drop a later decline changed — then, in
-    clauses of their own, the checking stage's own findings a later decline
-    moved from acted on to left or whose drop it changed, each named by its
-    key with that decline's words.
+    why, the routed findings moved back in, with what brought each back, the
+    routed left findings whose drop a later decline changed, and the routed
+    findings left because what was decided about them could not be read that
+    a later decline has taken over, each with the ground it was left on
+    before — then, in clauses of their own, the checking stage's own findings
+    moved from acted on to left or whose drop a later decline changed, each
+    named by its key with the words that moved it.
+
+    `facts` is the verdict's, and None where no verdict moved anything — the
+    record of undone repairs — every move of which carries its own words.
     """
     routed = [one for one in moves if not one.own]
-    out = [one for one in routed if one.left and not one.drop_changed]
+    out = [one for one in routed
+           if one.left and not one.drop_changed and not one.ground_left]
     back = [one for one in routed if not one.left]
     redropped = [one for one in routed if one.drop_changed]
+    regrounded = [one for one in routed if one.ground_left]
     own_out = [one for one in moves if one.own and not one.drop_changed]
     own_redropped = [one for one in moves if one.own and one.drop_changed]
     clauses: list = []
+
+    def causes(group) -> str:
+        said: list = []
+        for one in group:
+            if _CAUSE_WORDS[one.cause] not in said:
+                said.append(_CAUSE_WORDS[one.cause])
+        return " and ".join(said)
+
+    def why(one) -> str:
+        if one.said:
+            return f"{one.slug}: {one.said}"
+        if one.cause == "rejected":
+            return f"{one.slug}: {facts.rejected[one.slug]}"
+        if one.cause == "abandoned":
+            return f"{one.slug}: {facts.abandoned[one.slug]}"
+        if one.cause == "refused":
+            reason = (facts.refusal_reasons.get(one.slug)
+                      or facts.reasons.get(one.slug))
+            return (f"{one.slug}: {reason}" if reason else
+                    f"{one.slug}: the coordinator refused part of the fix "
+                    f"for it, and the verdict records no reason")
+        if one.cause == "declined":
+            return _declined_words(one.slug, facts)
+        reason = facts.reasons.get(one.slug)
+        return (f"{one.slug}: {reason}" if reason else
+                f"{one.slug}: the repair postponed for it was left "
+                f"unanswered, so it is declined without a reason")
 
     def changed(one) -> str:
         unread = _unread_drop_clause(one.slug, facts)
@@ -5295,32 +5637,9 @@ def _move_clauses(moves, facts: _Facts) -> list:
                 f"sent to the backlog: {reason}" + unread)
 
     if out:
-        causes: list = []
-        for one in out:
-            if _CAUSE_WORDS[one.cause] not in causes:
-                causes.append(_CAUSE_WORDS[one.cause])
-
-        def why(one) -> str:
-            if one.cause == "rejected":
-                return f"{one.slug}: {facts.rejected[one.slug]}"
-            if one.cause == "abandoned":
-                return f"{one.slug}: {facts.abandoned[one.slug]}"
-            if one.cause == "refused":
-                reason = (facts.refusal_reasons.get(one.slug)
-                          or facts.reasons.get(one.slug))
-                return (f"{one.slug}: {reason}" if reason else
-                        f"{one.slug}: the coordinator refused part of the fix "
-                        f"for it, and the verdict records no reason")
-            if one.cause == "declined":
-                return _declined_words(one.slug, facts)
-            reason = facts.reasons.get(one.slug)
-            return (f"{one.slug}: {reason}" if reason else
-                    f"{one.slug}: the repair postponed for it was left "
-                    f"unanswered, so it is declined without a reason")
-
         clauses.append(
             f"{len(out)} moved from acted on to left for the run's completion "
-            f"because {' and '.join(causes)} — "
+            f"because {causes(out)} — "
             + "; ".join(why(one) for one in out)
         )
     if back:
@@ -5345,12 +5664,21 @@ def _move_clauses(moves, facts: _Facts) -> list:
             f"changed because {_CAUSE_WORDS['declined']} — "
             + "; ".join(changed(one) for one in redropped)
         )
+    if regrounded:
+        clauses.append(
+            f"{len(regrounded)} left for the run's completion now by the "
+            f"verdict, no longer because what the verifications decided about "
+            f"them could not be read, as {_CAUSE_WORDS['declined']} — "
+            + "; ".join(
+                f"{_declined_words(one.slug, facts)} (left before because "
+                f"{_GROUND_BEFORE[ground_mark(one.prior)]})"
+                for one in regrounded)
+        )
     if own_out:
         clauses.append(
             f"{len(own_out)} of the checking stage's own moved from acted on "
-            f"to left for the run's completion because "
-            f"{_CAUSE_WORDS['declined']} — "
-            + "; ".join(_declined_words(one.slug, facts) for one in own_out)
+            f"to left for the run's completion because {causes(own_out)} — "
+            + "; ".join(why(one) for one in own_out)
         )
     if own_redropped:
         clauses.append(
@@ -5745,7 +6073,9 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
     to that attempt are filed with `UNREADABLE_DECISIONS_GROUND`, except any
     that a record of the run counts as dropped or that a later entry of the
     run counts as repaired. The completion line counts the final attempt's
-    apart from the ones a verdict left. A held record of an attempt it files
+    apart from the ones a verdict left, and goes on counting them apart once
+    a later verdict has written a readable record over it, each finding that
+    verdict left on that ground carrying the mark that says so. A held record of an attempt it files
     from that cannot be read costs whatever it held about files beside the
     change, and the area suggestions it carried; a findings record of one that
     cannot be read, or that is missing while the attempt's decisions record
@@ -5760,10 +6090,18 @@ def file_at_completion(run_dir: Path, target_root: Path, config: dict,
     been about: each is filed with `DAMAGED_DECISION_GROUND`, as though the
     verifications decided nothing about it, and every other finding is filed
     as the record says. The completion line counts the final attempt's
-    routed findings so costed apart from the ones a verdict left, and the
+    routed findings so costed apart from the ones a verdict left — whether
+    the damaged record is still there or a later verdict, the record of
+    started fixes or the record of undone repairs has written over it since,
+    every one of which carries the costed finding's mark forward — and the
     line naming what could not be read names each record holding such an
     entry, each entry left out with what failed, and what each finding it
-    cost became.
+    cost became. Each ground is counted off the mark a finding's left entry
+    carries, never off the record's present reading or a reason's words,
+    through the derivation the accounting events count the same findings
+    through, and said in the words those events say them in, so the
+    completion line and the accounting events cannot count or word a ground
+    two ways.
     A finding the verifications left whose entry was left out of a findings
     record that reads costs the same as one whose record could not be read:
     it is counted among what the verdict left and, apart, among those the
@@ -5830,8 +6168,12 @@ class _Assembly:
     #: finding whose fix that verdict asked for and the run never started is
     #: not among the ones the verdict left, since the accounting event counts
     #: it as acted on; it is counted in `never_started_count` instead, and one
-    #: a damaged entry of its decisions record cost is counted in
-    #: `damaged_count` rather than among the ones the verdict left. Where
+    #: whose left entry is marked as left because what was decided about it
+    #: could not be read is counted on its ground, in `unreadable_count` or
+    #: `damaged_count`, rather than among the ones the verdict left, by its
+    #: mark alone and through `left_split`, the derivation the accounting
+    #: events count it through, so the line and the events agree however
+    #: the record has since been written over. Where
     #: the attempt's findings record is missing or cannot be read, or reads
     #: and left entries out, what its verdict left and the fixes never started
     #: are counted off its decisions record's own lists, whether or not their
@@ -5909,11 +6251,15 @@ class _Assembly:
     #: report and the judgement log read through this same reading and say
     #: nothing of which records could not be read.
     unreadable: tuple = ()
-    #: How many routed findings of the final attempt were sent on because its
-    #: decisions record could not be read. They are not among the ones the
-    #: verdict left, and are counted apart so the completion line can say so;
-    #: where that attempt's findings record could not be read either, none
-    #: could be sent on and this is 0.
+    #: How many routed findings of the final attempt are left because its
+    #: decisions record could not be read: those whose left entry carries
+    #: `RECORD_UNREADABLE` — every routed finding, where the record cannot be
+    #: read now, and where a later verdict has written a readable record over
+    #: one that could not be read, each finding that verdict left on that
+    #: ground and has not since declined by name. They are not among the ones
+    #: the verdict left, and are counted apart so the completion line can say
+    #: so; where the record cannot be read now and the attempt's findings
+    #: record could not be read either, none could be sent on and this is 0.
     unreadable_count: int = 0
     #: Each held or findings record the reading could not read, each an
     #: `UnreadRecord` saying what it cost: a held or findings record of an
@@ -5952,10 +6298,22 @@ class _Assembly:
     #: ground and say nothing of which records held damaged entries.
     decisions_left_out: tuple = ()
     #: How many routed findings of the final attempt are left because what
-    #: the verifications decided about them could not be read. They are not
-    #: among the ones the verdict left, and are counted apart so the
-    #: completion line can say so in a clause of its own.
+    #: the verifications decided about them could not be read, an entry of
+    #: the decisions record being damaged: those whose left entry carries
+    #: `ENTRY_DAMAGED`, whether the damaged record is still there or has been
+    #: written over since by a later verdict, the record of started fixes or
+    #: the record of undone repairs, each of which carries the entry forward
+    #: with its mark. They are not among the ones the verdict left, and are
+    #: counted apart so the completion line can say so in a clause of its own.
     damaged_count: int = 0
+
+    @property
+    def ground_counts(self) -> dict:
+        """The two counts above keyed by the mark, as `ground_clauses` says
+        them.
+        """
+        return {RECORD_UNREADABLE: self.unreadable_count,
+                ENTRY_DAMAGED: self.damaged_count}
 
 
 #: The two kinds of record an `UnreadRecord` is, as what is said of it names
@@ -6498,14 +6856,23 @@ def _assemble(run_dir: Path, artifact: str, *,
     decided = read_decisions(run_dir, artifact, attempt) if attempts else None
     final_findings = (read_findings(run_dir, artifact, attempt, shape=shape)
                       if attempts else None)
-    # The routed findings of the final attempt whose recorded decision could
-    # not be read, because an entry of its decisions record that could have
-    # been part of it was damaged: the reading records them as left, so they
-    # are read back with the remainder and sent on, but no verdict is known to
-    # have left them, so they are counted apart, as the fixes never started
-    # are, and "left by the verdict" stays what a verdict left.
-    affected = (frozenset(decided_about_nothing(decided)[0])
-                if attempts else frozenset())
+    # The routed findings of the final attempt left because what the
+    # verifications decided about them could not be read — the attempt's
+    # whole decisions record not reading, or an entry of it that could have
+    # been part of a finding's decision being damaged — are read back with
+    # the remainder and sent on, but no verdict is known to have left them, so
+    # they are counted apart, as the fixes never started are, and "left by the
+    # verdict" stays what a verdict left. Which they are is read off the mark
+    # each one's left entry carries, through `left_split`, the derivation the
+    # record's own counts and both accounting events read: never off the
+    # present reading of the record, which a later verdict, the record of
+    # started fixes or the record of undone repairs may have written over
+    # since, and never off a reason's words. The entries are the final
+    # attempt's `declined_grounds`, read once here and kept for the account
+    # below, which carry a writer's mark as written and mark every routed
+    # finding of a record that cannot be read.
+    final_grounds = (declined_grounds(run_dir, artifact, attempt, shape=shape)
+                     if attempts else {})
     if (attempts and decided.record is not None
             and (final_findings.record is None or final_findings.left_out)):
         # The findings' text is not at hand, or not all of it — the record
@@ -6516,26 +6883,20 @@ def _assemble(run_dir: Path, artifact: str, *,
         # the same attempt counted them from, a finding whose entry was left
         # out among them. The clause the line adds counts those the filing
         # could not file for it.
-        left_slugs = [one for one in decided.record.get(
-            "remainder_slugs") or () if isinstance(one, str)]
-        damaged_count = len([one for one in left_slugs if one in affected])
-        remainder_count = len(left_slugs) - damaged_count
+        split = left_split(
+            [one for one in decided.record.get("remainder_slugs") or ()
+             if isinstance(one, str)], final_grounds.values())
         never_started_count = len(owed)
-        unreadable_count = 0
     else:
-        never_started_count = sum(
-            1 for one in remainder if _slug_of(one) in owed)
-        # The routed findings of an attempt whose decisions record cannot be
-        # read are read back with the remainder, so they are sent on, but no
-        # verdict is known to have left them: they are counted apart, as the
-        # fixes never started are, so "left by the verdict" stays what a
-        # verdict left.
-        unreadable_count = (
-            len(remainder) if attempts and decided.unreadable else 0)
-        damaged_count = sum(1 for one in remainder
-                            if _slug_of(one) in affected)
-        remainder_count = (len(remainder) - never_started_count
-                           - unreadable_count - damaged_count)
+        # What was read back is counted: the fixes never started first, then
+        # every other finding split by its mark.
+        rest = [_slug_of(one) for one in remainder
+                if _slug_of(one) not in owed]
+        never_started_count = len(remainder) - len(rest)
+        split = left_split(rest, final_grounds.values())
+    remainder_count = len(split.by_verdict)
+    unreadable_count = split.ground_counts[RECORD_UNREADABLE]
+    damaged_count = split.ground_counts[ENTRY_DAMAGED]
     held_count = len(held)
 
     held = [one for one in held if _slug_of(one) not in dropped_by_verdict]
@@ -6569,8 +6930,7 @@ def _assemble(run_dir: Path, artifact: str, *,
     if attempts:
         beside.update(_slug_of(one) for one in held_findings(
             run_dir, artifact, attempt, shape=shape))
-        grounds.update(declined_grounds(run_dir, artifact, attempt,
-                                        shape=shape))
+        grounds.update(final_grounds)
         abandoned.update(abandoned_slugs(run_dir, artifact, attempt))
         found_here = _records_not_read(run_dir, run_dir, artifact, attempt,
                                        not_to_file=dropped_by_verdict,
@@ -7255,19 +7615,17 @@ def _file_at_completion(run_dir: Path, target_root: Path, config: dict,
     if read.never_started_count:
         head += (f"; {read.never_started_count} named for a fix the run never "
                  f"started")
-    # Named only where the final attempt's decisions record could not be read,
-    # so a run whose records all read writes exactly the line it wrote before.
-    if read.unreadable_count:
-        head += (f"; {read.unreadable_count} routed to an attempt whose record "
-                 f"of what the verifications decided could not be read")
-    # Named only where the final attempt's decisions record read and left
-    # entries out that cost routed findings, so a run whose decisions records
-    # leave nothing out writes exactly the line it wrote before. These are
-    # sent on with the ones the verdict left, and not counted among them.
-    if read.damaged_count:
-        head += (f"; {read.damaged_count} routed findings whose recorded "
-                 f"decision could not be read, an entry of that record being "
-                 f"damaged")
+    # The routed findings of the final attempt left because what the
+    # verifications decided about them could not be read, one clause per
+    # ground — the attempt's whole decisions record not reading, then an
+    # entry of it being damaged — each counted off its mark, whatever has
+    # since written over the record, and each named only where its count is
+    # above zero, so a run that left no finding on either ground writes
+    # exactly the line it wrote before. These are sent on with the ones the
+    # verdict left, and not counted among them. Said through
+    # `ground_clauses`, the one composition both accounting events say the
+    # same counts through, so the three lines word each ground alike.
+    head += ground_clauses(read.ground_counts)
     # Named only where the final attempt's findings record could not be read,
     # is missing while its decisions record names findings left, or reads and
     # left out the entries of findings its decisions record names left, so a
