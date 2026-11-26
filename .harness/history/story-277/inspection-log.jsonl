@@ -1,0 +1,4 @@
+{"story_id": "story-277", "mode": "narrow", "position": "pre-stage", "cost_usd": 7.068258599999998, "scope_files": 60, "invocations": 1, "timestamp": "2026-11-25 13:59:35", "findings": 1, "filed": 0, "dropped": 0, "dedupe_ran": true, "inspection_made": true, "min_severity": 2}
+{"story_id": "story-277", "timestamp": "2026-11-25 14:17:20", "filed": 0, "dropped": 0, "routed": 1, "acted_on": 1}
+{"story_id": "story-277", "mode": "narrow", "position": "pre-stage", "cost_usd": 6.781959200000001, "scope_files": 60, "invocations": 1, "timestamp": "2026-11-25 15:49:03", "findings": 1, "filed": 0, "dropped": 0, "dedupe_ran": true, "inspection_made": true, "min_severity": 2}
+{"story_id": "story-277", "timestamp": "2026-11-25 16:01:12", "filed": 0, "dropped": 0, "routed": 1, "acted_on": 1}
