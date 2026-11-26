@@ -381,20 +381,19 @@ def test_a_stage_confined_to_several_prefixes_is_governed_only_outside_both():
 
     Read for its own sake because the built workflow names one prefix and so
     cannot exhibit it: being confined to two directories means being governed
-    outside *both*, and a restriction that spoke for its own prefix alone
-    would claim a path its sibling covers.
+    outside *both*, and no single one of them is the rule. So the declaration
+    is one restriction carrying both, in the order it named them, and that
+    restriction decides every path on both sides of both.
     """
-    restrictions = story_coordinator.restrictions_on(
-        {"name": "somewhere", story_coordinator.CONFINEMENT: ["one/", "two/"]})
+    declared = ["one/", "two/"]
+    (restriction,) = story_coordinator.restrictions_on(
+        {"name": "somewhere", story_coordinator.CONFINEMENT: declared})
 
-    # One restriction per declared prefix, so a reader meets each in its own
-    # wording, and every one of them agrees about what is governed.
-    assert [restriction.prefix for restriction in restrictions] == ["one/",
-                                                                    "two/"]
-    for restriction in restrictions:
-        assert not restriction.governs("one/a.py")
-        assert not restriction.governs("two/b.py")
-        assert restriction.governs("three/c.py")
+    assert restriction.sense == story_coordinator.CONFINEMENT
+    assert list(restriction.paths) == declared
+    assert not restriction.governs("one/a.py")
+    assert not restriction.governs("two/b.py")
+    assert restriction.governs("three/c.py")
 
 
 def test_a_stage_declaring_the_key_nowhere_is_governed_by_nothing():

@@ -193,7 +193,9 @@ def workflow_context(workflow: dict, rules: dict) -> dict[str, str | None]:
     The restrictions are read through story_coordinator.stage_restrictions and
     rendered in each restriction's own wording, so a create restriction and a
     confinement are distinguishable in a rendered prompt and neither sense is
-    spelled here. The placeholder is named for what a restriction is rather
+    spelled here. One line per restriction, so a stage confined to several
+    paths has one line naming all of them and no line naming one of them
+    alone. The placeholder is named for what a restriction is rather
     than for one of its senses, because rendering a confinement under a
     creation label would state the rule wrongly to every agent that reads it.
     """

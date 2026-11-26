@@ -117,8 +117,8 @@ FIXTURE_STAGES = [
 ]
 FIXTURE_RESTRICTIONS = story_coordinator.stage_restrictions(FIXTURE_STAGES)
 FIXTURE_RESTRICTION, = FIXTURE_RESTRICTIONS
-FIXTURE_STAGE, FIXTURE_PREFIX = (FIXTURE_RESTRICTION.stage,
-                                 FIXTURE_RESTRICTION.prefix)
+FIXTURE_STAGE, (FIXTURE_PREFIX,) = (FIXTURE_RESTRICTION.stage,
+                                    FIXTURE_RESTRICTION.paths)
 FIXTURE_FREE_STAGE = next(
     stage["name"] for stage in FIXTURE_STAGES
     if stage["name"] not in {restriction.stage
@@ -855,7 +855,7 @@ def test_no_workflow_and_no_rule_file_names_the_field(tmp_path: Path):
 
 RUN_STAGES = RUN_WORKFLOW["stages"]
 RUN_RESTRICTION, = story_coordinator.stage_restrictions(RUN_STAGES)
-RUN_STAGE, RUN_PREFIX = RUN_RESTRICTION.stage, RUN_RESTRICTION.prefix
+RUN_STAGE, (RUN_PREFIX,) = RUN_RESTRICTION.stage, RUN_RESTRICTION.paths
 
 #: The two governed paths these runs use: one the target already holds and the
 #: unforced edit lands in, and one no commit holds, which the stage creates.
@@ -1014,12 +1014,17 @@ def test_the_planner_prompt_still_names_no_stage_and_no_restricted_prefix():
     prompt = PLANNER_PROMPT.read_text(encoding="utf-8")
     shipped_names = [stage["name"] for stage in SHIPPED_STAGES]
 
+    shipped_paths = [path for restriction
+                     in story_coordinator.stage_restrictions(SHIPPED_STAGES)
+                     for path in restriction.paths]
+    assert shipped_paths, "the shipped workflow restricts no path"
+
     for name in shipped_names:
         assert not re.search(rf"\b{re.escape(name)}\b", prompt), name
-    for restriction in story_coordinator.stage_restrictions(SHIPPED_STAGES):
-        assert restriction.prefix not in prompt, restriction.prefix
+    for path in shipped_paths:
+        assert path not in prompt, path
 
     for planted in shipped_names:
         assert re.search(rf"\b{re.escape(planted)}\b", f"{prompt}\n{planted}\n")
-    for restriction in story_coordinator.stage_restrictions(SHIPPED_STAGES):
-        assert restriction.prefix in f"{prompt}\n{restriction.prefix}\n"
+    for path in shipped_paths:
+        assert path in f"{prompt}\n{path}\n"

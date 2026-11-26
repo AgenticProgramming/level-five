@@ -35,8 +35,10 @@ restrictions injected under [Workflow facts] and ask whether any restriction
 confines a stage of the workflow this session was started for to the tests
 directory — the directory the same section names as the target's tests
 directory, not one you recognise from the prefix a restriction happens to
-carry; a stage confined there exists to write validation. Where that directory
-is rendered as None the target declares no tests directory, so no confinement
+carry; a stage confined there exists to write validation. A restriction
+confines a stage to the tests directory whether it names that directory alone
+or among other paths, so a line naming the tests directory beside other paths
+answers yes as well. Where that directory is rendered as None the target declares no tests directory, so no confinement
 to it can be recognised and the answer is no — and there no rerun of
 `l5-plan --workflow` under another workflow definition helps, because every
 definition is refused on that same ground. The remedy that exists in that

@@ -1784,6 +1784,20 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "beside the other inspection keys. Neither is a claim a fixture "
         "configuration could make, because both are claims about the files "
         "this repository ships",
+    "test_a_confinement_to_several_paths_is_stated_once.py":
+        "the restrictions, their wording, the rendered list, the plan refusal "
+        "and the runs are all asked of a workflow it builds, whose stages are "
+        "confined to paths invented there, because the declarations are "
+        "inputs to how a confinement is worded. What it resolves live is the "
+        "subject of the one assertion that reads it: the shipped prompt "
+        "templates under prompts/, because the claim is that every template "
+        "carrying the restriction list — among them the documenter's, the "
+        "tester's and the planner's — renders it whole, one line naming every "
+        "path of a confinement; the planner template's opening check is read "
+        "for the same reason, the claim being what that sentence says. A "
+        "fixture template would show only what the module had just written "
+        "into it, and could say nothing about what this repository's stages "
+        "are shown",
     "test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py":
         "every run it drives goes through a workflow it derives from the "
         "sibling modules' built ones and a target it constructs, because the "

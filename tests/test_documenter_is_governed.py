@@ -577,10 +577,11 @@ def spliced_documenter(name: str, documents) -> dict:
 
 
 def prefixes_by_sense(restrictions) -> dict[str, list[str]]:
-    """Restriction prefixes grouped by sense, in the order they came."""
+    """Every path the restrictions carry, grouped by sense, in the order they
+    came — so a confinement carrying several paths contributes all of them."""
     grouped: dict[str, list[str]] = {}
     for restriction in restrictions:
-        grouped.setdefault(restriction.sense, []).append(restriction.prefix)
+        grouped.setdefault(restriction.sense, []).extend(restriction.paths)
     return grouped
 
 
@@ -777,7 +778,7 @@ def test_a_module_edit_the_suite_is_red_without_is_routed_not_kept(target):
     confinements = [restriction for restriction
                     in story_coordinator.restrictions_on(loaded)
                     if restriction.sense == story_coordinator.CONFINEMENT
-                    and restriction.prefix == DOCUMENT]
+                    and DOCUMENT in restriction.paths]
     assert confinements, f"no confinement on {DOCUMENTING} names {DOCUMENT}"
     assert record["routed"] == confinements[0].wording
     assert record["reverted"]["restored"] == [APP]
@@ -820,7 +821,7 @@ def test_a_documenter_creating_outside_the_documents_escalates(target):
     wordings = [restriction.wording for restriction
                 in story_coordinator.stage_restrictions(runner.stages)
                 if restriction.stage == DOCUMENTING
-                and restriction.prefix == DOCUMENT]
+                and DOCUMENT in restriction.paths]
     assert wordings, f"no restriction on {DOCUMENTING} names {DOCUMENT}"
     wording = wordings[0]
     summary = (run_dir / "escalation-summary.md").read_text(encoding="utf-8")

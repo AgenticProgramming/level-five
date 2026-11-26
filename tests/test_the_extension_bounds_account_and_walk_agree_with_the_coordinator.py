@@ -217,24 +217,35 @@ def tree_of(run_dir: Path) -> Path:
 
 
 # ==========================================================================
-# The table beside _ROUTES_NECESSARY_EDITS, read through the property
+# The one statement both properties read, since #307
 # ==========================================================================
+
+#: The statement whether each sense confines the stage's work, which since
+#: #307 is the one place both `governs_modifications` and
+#: `routes_necessary_edits` answer from.
+TABLE = "_CONFINES_THE_WORK"
+
+#: The two properties that read it, named off the properties themselves.
+TABLE_READERS = tuple(sorted(
+    getattr(story_coordinator.StageRestriction, name).fget.__name__
+    for name in ("governs_modifications", "routes_necessary_edits")))
 
 
 def test_the_table_is_keyed_as_the_senses_are_and_the_property_reads_it():
-    senses = set(story_coordinator._SENSES)
-    assert set(story_coordinator._GOVERNS_MODIFICATIONS) == senses
-    assert set(story_coordinator._ROUTES_NECESSARY_EDITS) == senses
-    assert story_coordinator._GOVERNS_MODIFICATIONS[
-        story_coordinator.CREATE_RESTRICTION] is False
-    assert story_coordinator._GOVERNS_MODIFICATIONS[
-        story_coordinator.CONFINEMENT] is True
-    for restriction in (*create_restrictions(),
-                        extended.confinement_of(extended.WRITING)):
-        assert restriction.governs_modifications == \
-            story_coordinator._GOVERNS_MODIFICATIONS[restriction.sense]
+    """The statement is keyed exactly as the senses are, both properties
+    answer from it for each sense, and the answers are what they were before
+    #307: a create restriction governs no modification and routes no
+    necessary edit, and a confinement does both."""
+    table = getattr(story_coordinator, TABLE)
+    assert set(table) == set(story_coordinator._SENSES)
+    confinement = extended.confinement_of(extended.WRITING)
+    for restriction in (*create_restrictions(), confinement):
+        assert restriction.governs_modifications == table[restriction.sense]
+        assert restriction.routes_necessary_edits == table[restriction.sense]
     assert not any(one.governs_modifications for one in create_restrictions())
-    assert extended.confinement_of(extended.WRITING).governs_modifications
+    assert not any(one.routes_necessary_edits for one in create_restrictions())
+    assert confinement.governs_modifications
+    assert confinement.routes_necessary_edits
 
 
 def function_named(source: str, name: str) -> ast.FunctionDef:
@@ -259,12 +270,17 @@ def test_the_check_compares_no_sense_and_the_scan_would_report_one():
         "    if one.sense == CONFINEMENT:\n"
         "        return True\n")
     assert len(sense_reads_in(planted.body[0])) == 1
-    # And the property itself is the only reader of the table.
-    readers = [node for node in ast.walk(ast.parse(COORDINATOR_SOURCE))
-               if isinstance(node, ast.Name)
-               and node.id == "_GOVERNS_MODIFICATIONS"
-               and isinstance(node.ctx, ast.Load)]
-    assert len(readers) == 1
+    # And the two properties are the only readers of the one statement, each
+    # reading it once: every load of it sits inside one of them.
+    tree = ast.parse(COORDINATOR_SOURCE)
+    loads = [node for node in ast.walk(tree)
+             if isinstance(node, ast.Name) and node.id == TABLE
+             and isinstance(node.ctx, ast.Load)]
+    readers = sorted(function.name for function in ast.walk(tree)
+                     if isinstance(function, ast.FunctionDef)
+                     for node in ast.walk(function) if node in loads)
+    assert readers == list(TABLE_READERS)
+    assert len(loads) == len(readers)
 
 
 # ==========================================================================

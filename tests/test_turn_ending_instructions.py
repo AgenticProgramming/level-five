@@ -90,7 +90,7 @@ def implementing_stage(workflow: dict) -> dict:
     barred = [restriction.stage for restriction
               in story_coordinator.stage_restrictions(workflow["stages"])
               if restriction.sense == story_coordinator.CREATE_RESTRICTION
-              and restriction.prefix == tests_dir]
+              and tests_dir in restriction.paths]
     assert barred, f"no stage is barred from creating under {tests_dir}"
     return next(stage for stage in workflow["stages"]
                 if stage["name"] in barred)

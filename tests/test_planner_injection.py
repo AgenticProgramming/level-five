@@ -668,7 +668,8 @@ def test_the_template_names_no_workflow_stage_of_its_own():
 def test_the_template_names_no_restricted_prefix_of_its_own():
     text = PLACEHOLDER.sub("", planner_template())
     for restriction in declared_restrictions():
-        assert restriction.prefix not in text, restriction.prefix
+        for path in restriction.paths:
+            assert path not in text, path
 
 
 def test_the_template_carries_the_three_workflow_placeholders():
@@ -1018,7 +1019,8 @@ def test_l5_plan_names_the_tests_directory_the_target_configures(
     deployed = harness_config.load_workflow(
         REPO_ROOT, "story-workflow", harness_config.load_config(project))
     deployed_restrictions = story_coordinator.stage_restrictions(deployed["stages"])
-    assert PROBE_TESTS_DIR in {r.prefix for r in deployed_restrictions}
+    assert PROBE_TESTS_DIR in {path for r in deployed_restrictions
+                               for path in r.paths}
     assert missing_restrictions(prompt, deployed_restrictions) == set()
     assert PLACEHOLDER.search(prompt) is None
 

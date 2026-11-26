@@ -3904,8 +3904,8 @@ SENSES = (CREATE_RESTRICTION, CONFINEMENT)
 def sense_phrase(sense: str) -> str:
     """The words a rendered line carries for one sense, taken from the wording
     the coordinator composes rather than restated: a probe restriction with an
-    empty stage and prefix leaves exactly the phrase between them."""
-    return StageRestriction(stage="", prefix="", sense=sense, prefixes=()).wording.strip()
+    empty stage and no paths leaves exactly the phrase between them."""
+    return StageRestriction(stage="", sense=sense, paths=()).wording.strip()
 
 
 def rendered_facts(workflow: str | dict, config: dict | None = None,
@@ -3959,19 +3959,32 @@ def dashed_items(rendered: str | None) -> list[str]:
 
 def restriction_facts(rendered: dict) -> list[tuple[str, str, str]]:
     """The rendered stage_path_restrictions read back into (stage, sense,
-    prefix) facts — what a reader of the prompt can know about who may write
-    where, and nothing the definition itself was consulted for."""
+    paths) facts — what a reader of the prompt can know about who may write
+    where, and nothing the definition itself was consulted for. `paths` is the
+    whole of the line after the sense's words, read whole: a confinement to
+    several paths is one line naming all of them, and no one of them is the
+    restriction, so the line is not split back into paths here."""
     facts = []
     for item in dashed_items(rendered["stage_path_restrictions"]):
         for sense in SENSES:
             phrase = f" {sense_phrase(sense)} "
             if phrase in item:
-                stage, prefix = item.split(phrase, 1)
-                facts.append((stage, sense, prefix))
+                stage, paths = item.split(phrase, 1)
+                facts.append((stage, sense, paths))
                 break
         else:
             raise AssertionError(f"no sense wording in the rendered line {item!r}")
     return facts
+
+
+def names_path(paths: str, path: str) -> bool:
+    """Whether a rendered line's paths name `path` as one of them — alone, or
+    among others — rather than as part of a longer path. Nothing that could
+    continue a path, a word character, a dot, a hyphen or a slash, may sit on
+    either side of it, so the reading needs none of the words the paths are
+    joined with."""
+    return re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w./-])",
+                     paths) is not None
 
 
 def backstop_refuses(rendered: dict) -> bool:
@@ -3979,14 +3992,15 @@ def backstop_refuses(rendered: dict) -> bool:
     rendered facts: where the finished work will assert something new, refuse
     unless some restriction confines a stage to the tests directory — the
     directory the rendering itself names as `tests_dir`, which is the only
-    place the planner is told it. A rendering naming none (the value is None)
+    place the planner is told it — whether the line names that directory
+    alone or among other paths. A rendering naming none (the value is None)
     admits no confinement to it, so the rule refuses whatever restrictions
     the rendering carries."""
     tests_dir = rendered["tests_dir"]
     if tests_dir is None:
         return True
-    return not any(sense == CONFINEMENT and prefix == tests_dir
-                   for _, sense, prefix in restriction_facts(rendered))
+    return not any(sense == CONFINEMENT and names_path(paths, tests_dir)
+                   for _, sense, paths in restriction_facts(rendered))
 
 
 def configured_tests_dir() -> str:
@@ -4038,9 +4052,10 @@ def backstop_root(tmp_path: Path) -> Path:
 
 
 def confinements_to_the_tests_directory(rendered: dict) -> list[str]:
-    """The stages a rendering confines to the tests directory it names."""
-    return [stage for stage, sense, prefix in restriction_facts(rendered)
-            if sense == CONFINEMENT and prefix == rendered["tests_dir"]]
+    """The stages a rendering confines to the tests directory it names, alone
+    or among other paths."""
+    return [stage for stage, sense, paths in restriction_facts(rendered)
+            if sense == CONFINEMENT and names_path(paths, rendered["tests_dir"])]
 
 
 def test_the_backstop_refuses_the_refactor_workflow_and_admits_the_story_workflow(
