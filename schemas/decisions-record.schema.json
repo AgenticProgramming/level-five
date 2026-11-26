@@ -32,11 +32,11 @@
     },
     "remainder": {
       "type": "integer",
-      "description": "How many routed findings the verdicts left. Recounted by every write from remainder_slugs."
+      "description": "How many routed findings are left: every slug of remainder_slugs, those left because what was decided about them could not be read included. Recounted by every write from remainder_slugs."
     },
     "remainder_slugs": {
       "type": "array",
-      "description": "The slugs of the routed findings the verdicts of the attempt left, which the filing at the run's completion sends on unless it drops them. Each has its left entry under declined.",
+      "description": "The slugs of the routed findings left for the run's completion, which the filing then sends on unless it drops them. Each has its left entry under declined. One whose entry carries decision_unread is left because what the verifications decided about it could not be read, and is counted apart from the others on the completion line and in every accounting event, and its entry is counted in neither declined_with_reason nor declined_without_reason, while remainder counts every slug here, this one included; every other one was left by a verdict, or by a cause the coordinator decided.",
       "items": {"type": "string"}
     },
     "declined": {
@@ -67,17 +67,18 @@
               "title": {"type": "string", "description": "The restated title, where one was given."}
             }
           },
-          "unreadable": {"type": "array", "description": "The names of the fields of the decline that were present and could not be read.", "items": {"type": "string"}}
+          "unreadable": {"type": "array", "description": "The names of the fields of the decline that were present and could not be read.", "items": {"type": "string"}},
+          "decision_unread": {"type": "string", "description": "Which of the two grounds the finding was left on when it was left because what the verifications decided about it could not be read: one of the names story_inspection declares for them, the attempt's whole record of decisions not reading, or an entry of it being damaged. Written only on such an entry, wherever one is built, and carried forward with it by every writer of the record, so the finding is counted on its ground however the record reached its final state. An entry without it was left by a verdict or by a cause the coordinator decided, which is also how an entry written before the field existed is read; a verdict's own reason that repeats a ground's words is still a verdict's reason."}
         }
       }
     },
     "declined_with_reason": {
       "type": "integer",
-      "description": "How many left entries carry a reason. Recounted by every write."
+      "description": "How many left entries without decision_unread carry a reason: the findings a verdict, or a cause the coordinator decided, left with one. An entry carrying decision_unread is counted in neither this nor declined_without_reason. Recounted by every write."
     },
     "declined_without_reason": {
       "type": "integer",
-      "description": "How many left entries carry none. Recounted by every write."
+      "description": "How many left entries without decision_unread carry no reason. Recounted by every write."
     },
     "unreadable_drop_slugs": {
       "type": "array",
@@ -156,7 +157,8 @@
               "title": {"type": "string", "description": "The restated title, where one was given."}
             }
           },
-          "unreadable": {"type": "array", "description": "The names of the fields of the decline that were present and could not be read.", "items": {"type": "string"}}
+          "unreadable": {"type": "array", "description": "The names of the fields of the decline that were present and could not be read.", "items": {"type": "string"}},
+          "decision_unread": {"type": "string", "description": "Marks a finding of the checking stage's own that was left because an entry of the record was damaged and cost it. It is written only there, so it only ever holds the damaged-entry name of the two names story_inspection declares for the grounds, and it is carried forward with the entry by every writer of the record. No line counts by it: the completion line counts the checking stage's own left findings together as left by the run, and an amendment event counts them together among the checking stage's own left. An entry without it was left by a verdict or by a cause the coordinator decided, which is also how an entry written before the field existed is read; a verdict's own reason that repeats a ground's words is still a verdict's reason."}
         }
       }
     },
