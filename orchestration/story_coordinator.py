@@ -637,48 +637,63 @@ def _inside(prefix: str, path: str) -> bool:
 class StageRestriction:
     """One declared restriction on where a stage may write, and what it means.
 
-    A restriction carries its stage, the prefix it is named for, its sense, and
+    A restriction carries its stage, its sense, the paths it speaks for, and
     the predicate deciding whether it governs a given path — so every reader
-    asks `governs` rather than matching a prefix itself, and neither the
+    asks `governs` rather than matching a path itself, and neither the
     coordinator's enforcement path nor the plan-time checks need a conditional
     on which sense they are looking at. Adding a sense is adding a member of
-    `_SENSES` below; no reader changes.
+    `_SENSES` and a row of `_CONFINES_THE_WORK` below; no reader changes.
 
-    `prefixes` is the whole list the declaration this restriction came from
-    named, because a confinement is a statement about that list rather than
-    about any one of its members: a stage confined to two directories is
-    governed only outside *both*, while the restriction is still reported once
-    per declared prefix so a reader meets each one in its own wording.
+    What `paths` holds is decided by the sense, and it is the reason a
+    confinement and a create restriction come out of `restrictions_on` in
+    different numbers. The create restriction is the one sense whose paths are
+    each a rule of their own, governing beneath itself alone, so a create
+    declaration is one restriction per path and each carries that one path.
+    Every other sense — a confinement, and any sense added beside it — is read
+    by `governs` and by `baseline_pathspecs` as governed outside all of its
+    paths at once, so it is a statement about the whole list its declaration
+    named rather than about any one member of it: a stage confined to two
+    documents is governed only outside *both*, and no single path of the two is
+    the rule. So such a declaration is one restriction carrying every path it
+    names, in the order it names them, and it is worded, refused and reported
+    once, naming all of them. `restrictions_on` decides between the two shapes
+    by the same test those readers use, whether the sense is the create
+    restriction, so the three cannot come to disagree about a sense.
+
+    No restriction offers a single path a reader could take for the whole of
+    a confinement. Every reader that decides from a restriction's paths reads
+    all of them, whatever the sense — which for a create restriction is its
+    one path, and for a confinement is the whole declaration.
     """
 
     stage: str
-    prefix: str
     sense: str
-    prefixes: tuple[str, ...]
+    paths: tuple[str, ...]
 
     def governs(self, path: str) -> bool:
         """Whether this restriction has anything to say about this path.
 
-        A create restriction speaks for its own prefix alone: a stage
-        restricted from two directories is governed beneath each of them
-        independently, and reading the group would make one prefix's
-        restriction claim a path only its sibling covers. A confinement is the
-        opposite and has to read the group, because being confined to two
-        directories means being governed only outside *both*.
+        A create restriction is governed beneath each path it carries — one,
+        since a create declaration yields one restriction per path, so a stage
+        restricted from two directories is governed beneath each of them by a
+        restriction of its own, and neither claims a path only the other
+        covers. A confinement is the opposite and reads every path it carries,
+        because being confined to two directories means being governed only
+        outside *both*.
 
-        A prefix not ending in a slash is exactly that file, not a directory
-        whose name it happens to be: `.harness/docs/ARCHITECTURE.md` confines a
-        stage to that one file, so `.harness/docs/ARCHITECTURE.md.bak` is
-        governed rather than read as inside it. That is the meaning `grant_covers`
-        already gives a slash-less value and the meaning the `:(exclude,top)`
-        pathspec the baseline capture builds already has; a prefix ending in a
-        slash keeps its directory meaning. A confinement decides `inside` per
-        prefix rather than by `startswith`, so a slash-less prefix admits only
-        the identical path.
+        A confinement path not ending in a slash is exactly that file, not a
+        directory whose name it happens to be: `.harness/docs/ARCHITECTURE.md`
+        confines a stage to that one file, so `.harness/docs/ARCHITECTURE.md.bak`
+        is governed rather than read as inside it. That is the meaning
+        `grant_covers` already gives a slash-less value and the meaning the
+        `:(exclude,top)` pathspec the baseline capture builds already has; a
+        path ending in a slash keeps its directory meaning. A confinement
+        decides `inside` per path rather than by `startswith`, so a slash-less
+        path admits only the identical path.
         """
         if self.sense == CREATE_RESTRICTION:
-            return path.startswith(self.prefix)
-        return not any(_inside(prefix, path) for prefix in self.prefixes)
+            return any(path.startswith(own) for own in self.paths)
+        return not any(_inside(own, path) for own in self.paths)
 
     @property
     def wording(self) -> str:
@@ -686,9 +701,12 @@ class StageRestriction:
 
         Composed here so a prompt, a plan-time refusal and a run-time
         escalation state the same restriction identically rather than in three
-        spellings that agree today.
+        spellings that agree today. It names every path the restriction
+        carries, joined as ordinary English by `_joined`, so a confinement to
+        several paths is one sentence naming all of them and a restriction
+        carrying one path reads exactly as it always did.
         """
-        return f"{self.stage} {_SENSES[self.sense]} {self.prefix}"
+        return f"{self.stage} {_SENSES[self.sense]} {_joined(self.paths)}"
 
     @property
     def routes_necessary_edits(self) -> bool:
@@ -698,58 +716,73 @@ class StageRestriction:
         The check asks whether an edit was needed; whether the stage was
         entitled to make it is a different question, and the answer depends on
         the sense. A confinement says the stage's work is what lies inside its
-        prefixes, so a necessary edit outside them is another stage's work
-        that this stage did — needed by the tree, and not this stage's to
-        leave standing. A create restriction says only what the stage may not
-        add; a modification it was forced into is maintenance of something it
-        may own, and stands. Read off `_ROUTES_NECESSARY_EDITS` so no call
-        site compares the sense; adding a sense is adding a row there.
+        paths, so a necessary edit outside them is another stage's work that
+        this stage did — needed by the tree, and not this stage's to leave
+        standing. A create restriction says only what the stage may not add; a
+        modification it was forced into is maintenance of something it may
+        own, and stands. Answered from `_CONFINES_THE_WORK`, the one statement
+        `governs_modifications` answers from too, so no call site compares the
+        sense and the two answers cannot come to disagree.
         """
-        return _ROUTES_NECESSARY_EDITS[self.sense]
+        return _CONFINES_THE_WORK[self.sense]
 
     @property
     def governs_modifications(self) -> bool:
         """Whether this restriction governs a change to a file that exists.
 
-        A confinement governs every write outside its prefixes, whether the
-        file is there or not: modifying an existing file outside the lane is
+        A confinement governs every write outside its paths, whether the file
+        is there or not: modifying an existing file outside the lane is
         exactly what it forbids. A create restriction governs only a creation,
-        so a change to a file that already exists beneath its prefix is
+        so a change to a file that already exists beneath its path is
         maintenance the stage may own — which is the reading the ownership
         check and the revert check already take, since the first reads
         `created` alone and the second decides a modification by reverting
         it. The scope-extension bound reads this so it asks the same question
         the enforcement asks, rather than treating a stage forbidden to create
-        somewhere as forbidden to change anything there. Read off
-        `_GOVERNS_MODIFICATIONS` so no call site compares the sense; adding a
-        sense is adding a row there.
+        somewhere as forbidden to change anything there. Answered from
+        `_CONFINES_THE_WORK`, the one statement `routes_necessary_edits`
+        answers from too, so no call site compares the sense and the two
+        answers cannot come to disagree.
         """
-        return _GOVERNS_MODIFICATIONS[self.sense]
+        return _CONFINES_THE_WORK[self.sense]
 
 
 #: How each sense reads in prose, keyed by the workflow key that declares it.
 #: The one place a restriction's words are written; `StageRestriction.wording`
-#: is its only reader.
+#: is its only reader, and joins the paths it names through `_joined` below.
 _SENSES = {
     CREATE_RESTRICTION: "may not create files under",
     CONFINEMENT: "may only change files under",
 }
 
-#: Whether a necessary edit under each sense is routed rather than permitted,
-#: keyed as `_SENSES` is. `StageRestriction.routes_necessary_edits` is its
-#: only reader, and a sense declared in one table and not the other fails
-#: loudly there rather than falling through to either disposition.
-_ROUTES_NECESSARY_EDITS = {
-    CREATE_RESTRICTION: False,
-    CONFINEMENT: True,
-}
 
-#: Whether each sense governs a modification of a file that already exists,
-#: keyed as `_SENSES` is. A confinement does; a create restriction governs
-#: only a creation. `StageRestriction.governs_modifications` is its only
-#: reader, and a sense declared in `_SENSES` and not here fails loudly there
-#: rather than falling through to either reading.
-_GOVERNS_MODIFICATIONS = {
+def _joined(paths: tuple[str, ...]) -> str:
+    """The paths a restriction carries, named as ordinary English.
+
+    One path is itself, two are "A and B", and more are "A, B and C", in the
+    order the restriction carries them. The one joining step a restriction's
+    words go through, beside the sense words it is joined to, so no reader of
+    a restriction's wording joins paths or restates a sense's words itself.
+    """
+    if len(paths) <= 1:
+        return "".join(paths)
+    return f"{', '.join(paths[:-1])} and {paths[-1]}"
+
+
+#: Whether each sense confines the stage's work to the paths it carries,
+#: keyed as `_SENSES` is. It is one fact with two consequences, stated once so
+#: the two cannot be given different answers for a sense declared later. A
+#: sense that confines the work says everything outside its paths is another
+#: stage's: so it governs a modification of a file that exists as well as a
+#: creation (`StageRestriction.governs_modifications`), and a governed edit the
+#: revert check finds necessary is routed to the stage that owns it rather
+#: than left standing (`StageRestriction.routes_necessary_edits`). A sense that
+#: does not — a create restriction — forbids only an addition, so a
+#: modification is maintenance the stage may own and a necessary one stands.
+#: Those two properties are its only readers, and a sense declared in
+#: `_SENSES` and not here fails loudly there rather than falling through to
+#: either answer.
+_CONFINES_THE_WORK = {
     CREATE_RESTRICTION: False,
     CONFINEMENT: True,
 }
@@ -762,13 +795,37 @@ def restrictions_on(stage: dict) -> list[StageRestriction]:
     ownership check, the revert check and the baseline capture are driven by
     the same derivation plan time reads rather than by a second reading of a
     declaration key at the call site.
+
+    Which of two shapes a declaration takes is decided by the same test
+    `StageRestriction.governs` and `baseline_pathspecs` read a sense by —
+    whether it is the create restriction — so a sense is grouped, governed and
+    captured alike, including one declared later. A create declaration is one
+    restriction per path it names, because each of those paths really is a rule
+    of its own, governing beneath itself alone. Every other declaration — a
+    confinement, and any sense added beside it — is one restriction carrying
+    every path it names, in the order it names them and each once, because
+    those readers govern such a sense outside all of its paths at once: a
+    confinement to several paths is one rule, the stage is governed only
+    outside all of them, so no single path is the rule and none is worded or
+    refused on its own. Such a declaration naming no path yields no
+    restriction — as a target configuring no architecture documents resolves
+    the documenter's confinement to — since a restriction carrying no path
+    would govern every path in the repository; the stage stays unrestricted by
+    it and is shown no line.
     """
-    return [
-        StageRestriction(stage["name"], prefix, sense, tuple(prefixes))
-        for sense in _SENSES
-        for prefixes in [stage.get(sense, [])]
-        for prefix in prefixes
-    ]
+    restrictions: list[StageRestriction] = []
+    for sense in _SENSES:
+        declared = stage.get(sense, [])
+        if sense == CREATE_RESTRICTION:
+            restrictions.extend(
+                StageRestriction(stage["name"], sense, (path,))
+                for path in declared
+            )
+        else:
+            paths = tuple(dict.fromkeys(declared))
+            if paths:
+                restrictions.append(StageRestriction(stage["name"], sense, paths))
+    return restrictions
 
 
 def stage_restrictions(stages: list[dict]) -> list[StageRestriction]:
@@ -4201,18 +4258,14 @@ def _blocked_violation(run_dir: Path, record_name: str, blocked: list[str]) -> s
 class OwnershipViolation:
     """A path a stage created that one of its own restrictions governs.
 
-    The restriction travels with the path rather than only its prefix, so the
-    escalation states the rule in the workflow's own terms and a confinement
-    does not have to be reported under a creation label.
+    The restriction travels with the path whole, so the escalation states the
+    rule in the workflow's own terms through its wording: a confinement is not
+    reported under a creation label, and a confinement to several paths is
+    reported naming every one of them rather than one path standing for it.
     """
 
     path: str
     restriction: StageRestriction
-
-    @property
-    def prefix(self) -> str:
-        """The prefix the restriction is named for."""
-        return self.restriction.prefix
 
 
 def _ownership_violation(
@@ -8804,11 +8857,12 @@ def baseline_pathspecs(restrictions: list[StageRestriction]) -> list[str]:
     One list, which the capture lists a group at a time, and a confinement's
     whole tree and its exclusions are always one group: a union is the wrong
     operation for a confinement, whose whole content is a subtraction.
-    A create restriction contributes its prefix; a confinement contributes the
-    whole tree once and an exclusion per prefix it names, which is the same set
+    Every path a restriction carries is read, whatever its sense: a create
+    restriction contributes each of its paths; a confinement contributes the
+    whole tree once and an exclusion per path it carries, which is the same set
     its `governs` reports and is why neither is written twice.
 
-    Every create restriction's prefix comes first and the confinement's whole
+    Every create restriction's path comes first and the confinement's whole
     tree and its exclusions after them, so the list reads as a sequence of
     groups — each positive pathspec opening one, each exclusion joining the
     group it follows — and `capture_stage_baseline` lists each group on its own.
@@ -8822,9 +8876,11 @@ def baseline_pathspecs(restrictions: list[StageRestriction]) -> list[str]:
     confined: list[str] = []
     for restriction in restrictions:
         if restriction.sense == CREATE_RESTRICTION:
-            asked, into = [restriction.prefix], creates
+            asked, into = list(restriction.paths), creates
         else:
-            asked = [_WHOLE_TREE, f":(exclude,top){restriction.prefix}"]
+            asked = [_WHOLE_TREE] + [
+                f":(exclude,top){path}" for path in restriction.paths
+            ]
             into = confined
         for pathspec in asked:
             if pathspec not in into:

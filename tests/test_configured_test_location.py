@@ -165,11 +165,12 @@ def location_token_restrictions(tests_dir: str | None,
 
 def prefixes_under(tests_dir: str | None,
                    harness_root: Path = REPO_ROOT) -> list[str]:
-    """Just the prefixes the test location produces, for an assertion about
-    the value alone."""
-    return [restriction.prefix
+    """Just the paths the test location's restrictions carry, for an
+    assertion about the value alone."""
+    return [path
             for restriction in location_token_restrictions(tests_dir,
-                                                          harness_root)]
+                                                          harness_root)
+            for path in restriction.paths]
 
 
 DEFINITION_TEXT = (REPO_ROOT / "workflows" / f"{WORKFLOW_NAME}.json").read_text(
@@ -202,7 +203,8 @@ def test_every_declaration_naming_the_test_location_moves_with_the_config():
     """
     for location in ("spec/", "__tests__/"):
         restrictions = location_token_restrictions(location)
-        assert {restriction.prefix for restriction in restrictions} == {location}
+        assert {path for restriction in restrictions
+                for path in restriction.paths} == {location}
         assert {restriction.sense for restriction in restrictions} == {
             restriction.sense
             for restriction in location_token_restrictions(CONFIGURED)}
@@ -227,7 +229,8 @@ def test_a_target_declaring_no_test_location_carries_no_create_restriction():
     """
     unset = restrictions_under(None)
     assert [r for r in unset if r.sense == story_coordinator.CREATE_RESTRICTION] == []
-    assert CONFIGURED not in {restriction.prefix for restriction in unset}
+    assert CONFIGURED not in {path for restriction in unset
+                              for path in restriction.paths}
     assert location_token_restrictions(CONFIGURED) != []
     assert [r for r in restrictions_under(CONFIGURED) if r not in unset] \
         == location_token_restrictions(CONFIGURED)
@@ -281,8 +284,9 @@ def test_a_resolver_that_emptied_the_entry_is_reported_by_the_same_check(tmp_pat
         name="harness_config_emptying_the_entry", tmp_path=tmp_path)
 
     workflow = mutant.load_workflow(REPO_ROOT, WORKFLOW_NAME, config_with(None))
-    prefixes = [restriction.prefix for restriction
-                in story_coordinator.stage_restrictions(workflow["stages"])]
+    prefixes = [path for restriction
+                in story_coordinator.stage_restrictions(workflow["stages"])
+                for path in restriction.paths]
 
     assert "" in prefixes, prefixes
     # And that is what makes it wrong rather than merely odd.
@@ -366,7 +370,7 @@ def restricted_stage() -> str:
     stages = [restriction.stage for restriction
               in story_coordinator.stage_restrictions(stages_at(CONFIGURED))
               if restriction.sense == story_coordinator.CREATE_RESTRICTION
-              and restriction.prefix == CONFIGURED]
+              and CONFIGURED in restriction.paths]
     assert stages, (f"no stage of {WORKFLOW_NAME} is restricted from creating "
                     f"under the configured {CONFIGURED}")
     return stages[0]
@@ -1158,11 +1162,11 @@ def test_the_key_is_declared_and_the_reader_returns_it():
 def test_this_repository_declares_the_directory_the_workflow_used_to_name():
     location = conftest.repository_config()["tests_dir"]
     assert (REPO_ROOT / location).is_dir()
-    assert {restriction.prefix
-            for restriction in location_token_restrictions(location)} == {location}
-    assert location in {restriction.prefix for restriction
+    assert set(prefixes_under(location)) == {location}
+    assert location in {path for restriction
                         in story_coordinator.stage_restrictions(
-                            conftest.shipped_workflow()["stages"])}
+                            conftest.shipped_workflow()["stages"])
+                        for path in restriction.paths}
 
 
 def test_a_newly_initialized_target_declares_a_location_too():

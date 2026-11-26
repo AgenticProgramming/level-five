@@ -2695,7 +2695,8 @@ def test_architecture_docs_names_the_documents_injected_into_a_stage(tmp_path):
     # restriction the coordinator resolves rather than by a name written here.
     documenting = {restriction.stage for restriction
                    in story_coordinator.stage_restrictions(run.definition["stages"])
-                   if restriction.prefix in run.config["architecture_docs"]}
+                   if any(path in run.config["architecture_docs"]
+                          for path in restriction.paths)}
     assert documenting, "no stage is confined to a configured architecture document"
     for stage in documenting:
         assert "docs/xyzzy-architecture.md" in run.prompt_for(stage), stage
@@ -2763,15 +2764,16 @@ def test_tests_dir_is_the_location_the_workflow_and_the_prompt_are_governed_at(
     # workflow's to say; nothing here is the directory the harness used to
     # assume.
     configured = {run.config["tests_dir"], *run.config["architecture_docs"]}
-    prefixes = {restriction.prefix for restriction in restrictions}
+    prefixes = {path for restriction in restrictions
+                for path in restriction.paths}
     assert run.config["tests_dir"] in prefixes
     assert prefixes <= configured, prefixes - configured
-    assert "tests/" not in {restriction.prefix for restriction in restrictions}
+    assert "tests/" not in prefixes
     # The stage confined to the test location, which is the stage that writes
     # the tests, is told that location.
     writing_tests = [restriction.stage for restriction in restrictions
                      if restriction.sense == story_coordinator.CONFINEMENT
-                     and restriction.prefix == run.config["tests_dir"]]
+                     and run.config["tests_dir"] in restriction.paths]
     assert writing_tests, "no stage is confined to the test location"
     assert run.config["tests_dir"] in run.prompt_for(writing_tests[0])
     # The definition itself names no directory: what the restriction resolves

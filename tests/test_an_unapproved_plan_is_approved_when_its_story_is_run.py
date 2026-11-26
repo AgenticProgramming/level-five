@@ -944,7 +944,9 @@ RESTRICTION = next(
     restriction for restriction in story_coordinator.stage_restrictions(
         conftest.shipped_workflow(HARNESS_ROOT, PLANNED_WORKFLOW)["stages"])
     if restriction.sense == story_coordinator.CREATE_RESTRICTION)
-FORCED_FILE = f"{RESTRICTION.prefix}test_the_plan_forces.py"
+#: A create restriction carries the one path its declaration named for it.
+(RESTRICTED_PATH,) = RESTRICTION.paths
+FORCED_FILE = f"{RESTRICTED_PATH}test_the_plan_forces.py"
 
 
 def forcing(story_id: str) -> str:

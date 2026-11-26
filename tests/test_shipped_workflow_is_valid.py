@@ -440,7 +440,7 @@ def stages_restricted_to_the_tests_directory(sense: str) -> list[str]:
     tests_dir = conftest.repository_config()["tests_dir"]
     return [restriction.stage for restriction
             in story_coordinator.stage_restrictions(SHIPPED_STAGES)
-            if restriction.sense == sense and restriction.prefix == tests_dir]
+            if restriction.sense == sense and tests_dir in restriction.paths]
 
 
 def test_the_implementer_may_not_create_the_configured_tests_directory():

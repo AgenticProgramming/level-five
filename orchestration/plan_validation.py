@@ -345,13 +345,14 @@ def _without_quoted_pairings(entry: str, restrictions) -> str:
     counts as sitting outside every quoted span. The two halves are read off
     one restriction at a time: a span pairing one restriction's stage with
     another restriction's prefix is no pairing the clause loop would report,
-    so it is left as it is.
+    so it is left as it is. Every path a restriction carries is read, so no
+    single one of them stands for the restriction.
     """
     restrictions = list(restrictions)
 
     def blank(match: re.Match) -> str:
         span = match.group(0)
-        if any(restriction.prefix in span
+        if any(any(path in span for path in restriction.paths)
                and _names_stage(span, restriction.stage)
                for restriction in restrictions):
             return " "
@@ -409,18 +410,20 @@ def strictness_problems(story: dict, stages: list[dict]) -> list[str]:
                 if _CREATION.search(clause):
                     continue
                 for restriction in restrictions:
-                    stage, prefix = restriction.stage, restriction.prefix
-                    if (stage, prefix) in reported:
-                        continue
-                    if prefix in clause and _names_stage(clause, stage):
-                        reported.add((stage, prefix))
-                        problems.append(
-                            f"$.{field}[{index}]: {entry!r} states a restriction "
-                            f"the workflow does not. The clause "
-                            f"{clause.strip()!r} names {stage} together with "
-                            f"{prefix} without scoping it to creation, while the "
-                            f"workflow declares only: {restriction.wording}"
-                        )
+                    stage = restriction.stage
+                    for prefix in restriction.paths:
+                        if (stage, prefix) in reported:
+                            continue
+                        if prefix in clause and _names_stage(clause, stage):
+                            reported.add((stage, prefix))
+                            problems.append(
+                                f"$.{field}[{index}]: {entry!r} states a "
+                                f"restriction the workflow does not. The clause "
+                                f"{clause.strip()!r} names {stage} together with "
+                                f"{prefix} without scoping it to creation, while "
+                                f"the workflow declares only: "
+                                f"{restriction.wording}"
+                            )
     return problems
 
 
@@ -484,7 +487,9 @@ def assignment_problems(story: dict, stages: list[dict], root: Path) -> list[str
     this conflict can be stated: an entry carries an explicit file and stage
     pair, while scope.modify names paths with no stage at all and so cannot
     say who was meant to write one. One problem per offending entry and
-    restriction.
+    restriction — and a confinement is one restriction however many paths its
+    declaration names, so an entry naming a file outside all of them is
+    refused once, in a problem whose wording names every one of those paths.
 
     An entry offends when a restriction on the entry's own stage governs its
     file, no grant on that stage covers the file, and it is not a modification

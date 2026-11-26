@@ -99,7 +99,7 @@ def test_it_declares_no_stage_that_authors_validation():
     authoring = [restriction.stage for restriction
                  in story_coordinator.stage_restrictions(STORY_WORKFLOW["stages"])
                  if restriction.sense == story_coordinator.CONFINEMENT
-                 and restriction.prefix == TESTS_DIR]
+                 and TESTS_DIR in restriction.paths]
     assert authoring, "story-workflow confines no stage to the tests directory"
     for stage in authoring:
         assert stage not in REFACTOR_NAMES, stage
@@ -165,8 +165,8 @@ def test_no_refactor_stage_is_governed_on_the_tests_directory_by_the_shared_deri
     """
     refactor = story_coordinator.stage_restrictions(REFACTOR_STAGES)
     story = story_coordinator.stage_restrictions(STORY_WORKFLOW["stages"])
-    assert [r for r in refactor if r.prefix == TESTS_DIR] == []
-    assert [r for r in story if r.prefix == TESTS_DIR] != []
+    assert [r for r in refactor if TESTS_DIR in r.paths] == []
+    assert [r for r in story if TESTS_DIR in r.paths] != []
     assert set(refactor) <= set(story)
 
 

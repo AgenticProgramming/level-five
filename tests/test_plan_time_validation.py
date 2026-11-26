@@ -129,7 +129,8 @@ RESTRICTIONS = story_coordinator.stage_restrictions(STAGES)
 #: act — so the restriction these assertions are about has to be one of those.
 RESTRICTION = next(restriction for restriction in RESTRICTIONS
                    if restriction.sense == story_coordinator.CREATE_RESTRICTION)
-RESTRICTED_STAGE, RESTRICTED_PREFIX = RESTRICTION.stage, RESTRICTION.prefix
+#: A create restriction carries the one path its declaration named for it.
+RESTRICTED_STAGE, (RESTRICTED_PREFIX,) = RESTRICTION.stage, RESTRICTION.paths
 UNRESTRICTED_STAGE = next(
     name for name in STAGE_NAMES
     if name not in {restriction.stage for restriction in RESTRICTIONS}
@@ -845,13 +846,15 @@ BOTH_SENSES = {restriction.sense: restriction for restriction
 
 
 def unscoped(restriction) -> str:
-    """A sentence naming a restriction's stage beside its prefix, unscoped.
+    """A sentence naming a restriction's stage beside its paths, unscoped.
 
     Composed from the restriction rather than written per sense, so the two
     sentences differ in the stage the workflow attached each sense to and in
-    nothing else.
+    nothing else. Every path the restriction carries is named, so a
+    confinement to several paths is restated whole.
     """
-    return f"the {restriction.stage} leaves {restriction.prefix} alone entirely"
+    paths = ", ".join(restriction.paths)
+    return f"the {restriction.stage} leaves {paths} alone entirely"
 
 
 def test_a_sentence_restating_a_confinement_accurately_is_not_reported():
@@ -899,8 +902,8 @@ def test_the_module_names_no_stage_and_no_restricted_prefix():
     rather than the scanner looking for the wrong thing.
     """
     source = PLAN_VALIDATION.read_text(encoding="utf-8")
-    literals = STAGE_NAMES + [restriction.prefix
-                              for restriction in RESTRICTIONS]
+    literals = STAGE_NAMES + [path for restriction in RESTRICTIONS
+                              for path in restriction.paths]
     found = [literal for literal in literals
              if re.search(re.escape(literal), source, re.IGNORECASE)]
     assert found == []

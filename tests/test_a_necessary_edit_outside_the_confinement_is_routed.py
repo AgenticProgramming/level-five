@@ -330,12 +330,18 @@ def test_a_granted_outside_path_is_exempt_from_the_routed_disposition(
 # --------------------------------------------------------------------------
 
 
+#: The one statement, since #307, of whether each sense confines the stage's
+#: work — which both whether a necessary edit is routed and whether a change
+#: to an existing file is governed are answered from.
+TABLE = "_CONFINES_THE_WORK"
+
+
 def test_every_sense_has_a_routing_row_and_the_confinement_is_the_one_that_routes():
     """Adding a sense means adding a row: the table is keyed exactly as the
     wording table is, so a sense in one and not the other is a KeyError in
     the property rather than a silent default."""
     senses = story_coordinator._SENSES
-    table = story_coordinator._ROUTES_NECESSARY_EDITS
+    table = getattr(story_coordinator, TABLE)
     assert set(table) == set(senses)
 
     for sense in senses:
@@ -376,11 +382,16 @@ def test_flipping_the_table_row_flips_the_answer(tmp_path, monkeypatch):
     """The control for the two above: the decision is read off the table, so
     a table with the confinement's row flipped makes the property and the set
     of edits answer the other way — which they could not if either compared
-    the sense itself."""
-    flipped = dict(story_coordinator._ROUTES_NECESSARY_EDITS)
+    the sense itself.
+
+    Since #307 the same row is the one whether a change to an existing file
+    is governed is answered from, so the flip moves that answer with it: the
+    two cannot be given different answers for a sense, because there is one
+    statement for both to read."""
+    flipped = dict(getattr(story_coordinator, TABLE))
     flipped[story_coordinator.CONFINEMENT] = False
     flipped[story_coordinator.CREATE_RESTRICTION] = True
-    monkeypatch.setattr(story_coordinator, "_ROUTES_NECESSARY_EDITS", flipped)
+    monkeypatch.setattr(story_coordinator, TABLE, flipped)
 
     record_name = CONFINED_STAGE["changed_files"]
     (tmp_path / record_name).write_text(json.dumps(
@@ -390,6 +401,8 @@ def test_flipping_the_table_row_flips_the_answer(tmp_path, monkeypatch):
     (creating,) = story_coordinator.restrictions_on(CREATE_STAGE)
     assert confinement.routes_necessary_edits is False
     assert creating.routes_necessary_edits is True
+    assert confinement.governs_modifications is False
+    assert creating.governs_modifications is True
     assert story_coordinator.governed_edits(
         tmp_path, record_name, [confinement], []).routes is False
     assert story_coordinator.governed_edits(

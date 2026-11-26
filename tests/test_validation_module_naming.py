@@ -85,7 +85,7 @@ def prompt_of_the_stage_writing_tests() -> Path:
     confined = [restriction.stage for restriction
                 in story_coordinator.stage_restrictions(STAGES)
                 if restriction.sense == story_coordinator.CONFINEMENT
-                and restriction.prefix == TESTS_DIR]
+                and TESTS_DIR in restriction.paths]
     assert confined, f"no stage of {WORKFLOW['name']} is confined to {TESTS_DIR}"
     template = next(stage["prompt"] for stage in STAGES
                     if stage["name"] == confined[0])

@@ -89,10 +89,11 @@ matches does not redden when the deployment's restriction moves. It covers the
 grant decision and the existence question as a matrix rather than a row —
 three grants that cover the entry and three that do not, each against a root
 that holds the file and a root that does not — one problem per offending entry
-and per restriction, which the shipped workflow exhibits only where the
-configuration resolves one of its declarations to more than one prefix, as the
-documenter's confinement resolves to every configured architecture document,
-and the corpus as a whole rather than only the part this check reports. Where the subject really is the shipped artifact —
+and per restriction, which the shipped workflow does not exhibit because it
+restricts no stage from creating under more than one path, and a confinement
+naming several paths, as the documenter's names every configured architecture
+document, is one restriction refused once — and the corpus as a whole rather
+than only the part this check reports. Where the subject really is the shipped artifact —
 story-056's committed plan, and pre-flight's answers about the corpus — the
 shipped definition is what it reads.
 """
@@ -188,7 +189,8 @@ RESTRICTIONS = story_coordinator.stage_restrictions(STAGES)
 #: its own. The confinement gets its own section further down.
 RESTRICTION = next(restriction for restriction in RESTRICTIONS
                    if restriction.sense == story_coordinator.CREATE_RESTRICTION)
-RESTRICTED_STAGE, RESTRICTED_PREFIX = RESTRICTION.stage, RESTRICTION.prefix
+#: A create restriction carries the one path its declaration named for it.
+RESTRICTED_STAGE, (RESTRICTED_PREFIX,) = RESTRICTION.stage, RESTRICTION.paths
 RESTRICTED_STAGES = {restriction.stage for restriction in RESTRICTIONS}
 UNRESTRICTED_STAGE = next(n for n in STAGE_NAMES if n not in RESTRICTED_STAGES)
 UNDEFINED_STAGE = "cartographer"
@@ -318,18 +320,19 @@ def candidate_paths_for(stage: str) -> list[str]:
     The two fixed candidates sit outside and beneath the create restriction's
     prefix. A confinement governs the outside, so a stage confined somewhere
     neither candidate reaches — the documenter, since story-154, confined to
-    one configured document — would have nothing ungoverned to be assigned.
-    So each confinement the stage carries contributes the path inside it, read
-    off the loaded restriction rather than spelled: the prefix itself when it
-    names one file, and a file beneath it when it names a directory.
+    the configured architecture documents — would have nothing ungoverned to
+    be assigned. So each path a confinement on the stage carries contributes
+    the path inside it, read off the loaded restriction rather than spelled:
+    the path itself when it names one file, and a file beneath it when it
+    names a directory.
     """
     inside = []
     for restriction in restrictions_of(stage):
         if restriction.sense != story_coordinator.CONFINEMENT:
             continue
-        prefix = restriction.prefix
-        inside.append(prefix if not prefix.endswith("/")
-                      else f"{prefix}a_file_no_story_owns.py")
+        inside.extend(path if not path.endswith("/")
+                      else f"{path}a_file_no_story_owns.py"
+                      for path in restriction.paths)
     return [OUTSIDE_EVERY_PREFIX, STORY_031_FILE, *inside]
 
 
@@ -372,10 +375,11 @@ def test_a_file_a_restriction_on_that_stage_governs_is_reported(stage):
     It offends once for each of the stage's restrictions that governs it,
     because the check reports one problem per offending entry and restriction.
     How many that is comes off the loaded restrictions rather than being
-    written here: a declaration resolved from the configuration can name more
-    than one prefix, as the documenter's confinement names every configured
-    architecture document, and a confinement to several prefixes is one
-    restriction per prefix, each governing everything outside all of them."""
+    written here. A declaration resolved from the configuration can name more
+    than one path, as the documenter's confinement names every configured
+    architecture document, and a confinement to several paths is one
+    restriction naming all of them, so it is refused once, in words naming
+    every one of those paths."""
     restrictions = restrictions_of(stage)
     governed = next(
         candidate for candidate in candidate_paths_for(stage)
@@ -473,8 +477,8 @@ def literals_named(text: str) -> list[str]:
     """Every stage name and restricted prefix appearing in executable source."""
     body = executable_source(text)
     found = [name for name in STAGE_NAMES if name in body]
-    found += [restriction.prefix for restriction in RESTRICTIONS
-              if restriction.prefix in body]
+    found += [path for restriction in RESTRICTIONS
+              for path in restriction.paths if path in body]
     return found
 
 
@@ -1129,16 +1133,17 @@ def test_the_enforced_list_reaches_both_checks_unshortened(
         original = getattr(story_coordinator, name)
 
         # The two readers take the stage's restrictions rather than bare
-        # prefixes since story-106, so what the spy records is the prefix each
-        # restriction is named for — which is the list this assertion has
-        # always been about, arriving inside the restriction that carries it.
+        # prefixes since story-106, so what the spy records is every path the
+        # restrictions carry — which is the list this assertion has always
+        # been about, arriving inside the restrictions that carry it.
         # Since story-270 the stage loop also hands both what the stage's turn
         # changed, as a keyword; the spy forwards whatever keywords arrive, so
         # what it records is still the list and the grant, and the call it
         # passes on is the call the loop made.
         def spy(run_dir, record_name, restrictions, granted, _o=original,
                 _n=name, **keywords):
-            seen.append((_n, [r.prefix for r in restrictions], list(granted)))
+            seen.append((_n, [path for r in restrictions for path in r.paths],
+                         list(granted)))
             return _o(run_dir, record_name, restrictions, granted, **keywords)
 
         monkeypatch.setattr(story_coordinator, name, spy)
@@ -1255,7 +1260,8 @@ def test_the_planner_prompt_still_names_no_stage_and_no_restricted_prefix():
     for name in STAGE_NAMES:
         assert not re.search(rf"\b{re.escape(name)}\b", prompt), name
     for restriction in RESTRICTIONS:
-        assert restriction.prefix not in prompt, restriction.prefix
+        for path in restriction.paths:
+            assert path not in prompt, path
 
     # Control: the same two readings over the same text with each planted.
     for planted in (RESTRICTED_STAGE, UNRESTRICTED_STAGE):
@@ -1803,7 +1809,8 @@ def test_the_module_names_no_stage_and_no_prefix_in_its_prose_either():
     for name in STAGE_NAMES:
         assert not re.search(rf"\b{re.escape(name)}\b", module), name
     for restriction in RESTRICTIONS:
-        assert restriction.prefix not in module, restriction.prefix
+        for path in restriction.paths:
+            assert path not in module, path
 
     for planted in (RESTRICTED_STAGE, UNRESTRICTED_STAGE):
         assert re.search(rf"\b{re.escape(planted)}\b", module + f"\n{planted}\n")
@@ -2188,8 +2195,9 @@ def test_no_run_calls_either_plan_time_function(target: Path, harness_root: Path
 #     cover the entry and three that do not, each against a root that holds
 #     the file and a root that does not;
 #   * one problem per offending entry *and restriction*, which the shipped
-#     workflow exhibits only where the configuration resolves a declaration to
-#     more than one prefix, so whether it does is a deployment fact;
+#     workflow does not exhibit, since it restricts no stage from creating under
+#     more than one path and a confinement naming several paths is one
+#     restriction;
 #   * the committed corpus stays runnable as a whole, not only the part of it
 #     this check reports.
 #
@@ -2214,8 +2222,8 @@ FIXTURE_STAGES = [
 ]
 FIXTURE_RESTRICTIONS = story_coordinator.stage_restrictions(FIXTURE_STAGES)
 FIXTURE_RESTRICTION, = FIXTURE_RESTRICTIONS
-FIXTURE_STAGE, FIXTURE_PREFIX = (FIXTURE_RESTRICTION.stage,
-                                 FIXTURE_RESTRICTION.prefix)
+FIXTURE_STAGE, (FIXTURE_PREFIX,) = (FIXTURE_RESTRICTION.stage,
+                                    FIXTURE_RESTRICTION.paths)
 FIXTURE_FREE_STAGE = next(
     stage["name"] for stage in FIXTURE_STAGES
     if stage["name"] not in {restriction.stage
@@ -2223,8 +2231,9 @@ FIXTURE_FREE_STAGE = next(
 )
 
 #: A second fixture workflow, whose one stage is restricted under a prefix and
-#: under a directory inside it. The shipped workflow declares a single prefix
-#: per stage and so cannot exhibit an entry that offends against two
+#: under a directory inside it. The shipped workflow restricts no stage from
+#: creating under more than one path, and a confinement naming several paths
+#: is one restriction, so it does not exhibit an entry that offends against two
 #: restrictions at once, which is the "one problem per entry and restriction"
 #: half of the check's contract.
 FIXTURE_NESTED_STAGES = [
@@ -2439,13 +2448,14 @@ def test_an_entry_offending_against_two_restrictions_is_reported_for_each(
         tmp_path: Path, root_name: str):
     """One problem per (entry, restriction), each naming its own prefix.
 
-    The nested fixture workflow declares both prefixes for one stage. The
-    shipped workflow does so only where the configuration resolves one of its
-    declarations to more than one prefix — the documenter's confinement, once
-    more than one architecture document is configured — so this half of the
-    contract is driven here, where it holds whatever the deployment declares.
-    The control is the same entry against the single-restriction fixture,
-    which is reported once.
+    The nested fixture workflow declares both prefixes for one stage, under
+    the create sense, where each prefix is a restriction of its own. The
+    shipped workflow declares no such pair — a confinement naming several
+    paths, as the documenter's names every configured architecture document,
+    is one restriction and refused once — so this half of the contract is
+    driven here, where it holds whatever the deployment declares. The control
+    is the same entry against the single-restriction fixture, which is
+    reported once.
     """
     root = dict(zip(("holding", "empty"), fixture_roots(tmp_path)))[root_name]
     story = fixture_plan((FIXTURE_DEEP_FILE, FIXTURE_STAGE))
@@ -2455,9 +2465,9 @@ def test_an_entry_offending_against_two_restrictions_is_reported_for_each(
 
     assert len(problems) == 2, problems
     declared = story_coordinator.stage_restrictions(FIXTURE_NESTED_STAGES)
-    assert [fault_in(problem, restriction.prefix)
-            for problem, restriction in zip(problems, declared)]
     for problem, restriction in zip(problems, declared):
+        (own,) = restriction.paths
+        assert fault_in(problem, own)
         assert restriction.wording in problem
 
     assert len(plan_validation.assignment_problems(
