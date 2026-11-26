@@ -1,0 +1,187 @@
+story:
+  id: story-274
+  title: The judging stage is told when the findings it is handed are not all the Inspector found, so an empty list still means the Inspector found nothing
+  description: |
+    Before the reviewing stage judges a story's work, the run hands it what the Inspector found wrong with the story's own change, and the stage's instructions tell it how to read that record. One thing they say is that an inspection that ran and lists no findings means the Inspector looked and found nothing. Since an earlier story, the run first removes from that record every finding that lacks the shape a brief must have, and tells the reviewing stage nothing about it. So when every finding is removed, the stage is handed exactly what its instructions call "found nothing", and it judges the change as one the Inspector had no complaint about, while the run's own log says the findings were left out. A record the run cannot read at all goes the other way. The stage is handed its raw text and told that any finding there it leaves will be filed, though the run files nothing from such a record. The completion report has the same flaw: when the run could use nothing the inspection found, the report still tells the developer the inspection found nothing.
+
+    This story makes what the reviewing stage is handed say what the run did with the record. Where findings were removed, the record the stage gets carries a note, written by the run rather than by the Inspector, naming each removed finding and what was wrong with it. Where the record cannot be read, the stage gets a short statement that it could not be read and why, instead of the record's text, so it treats its inspection evidence as missing, as it already does for an inspection that was not made. Both reviewing-stage instructions say what these notes mean. The completion report's sentence for a run whose account names no finding is reworded so it is true whatever happened.
+
+    It leaves alone which findings the stage is handed, still only those the run accounts for and files; how each finding is judged; the record's text, handed exactly as it stands wherever nothing was removed; and everything the run's log already tells the developer about removed findings and unreadable records. Each of those is correct as it stands.
+
+    This story was planned from brief 547. Line numbers below are as of main at 2b32109.
+
+    **Choices this plan makes.**
+
+    - **A record that cannot be read is handed a statement in place of its text.** The developer chose this over keeping the raw text with a warning. The findings in such a record are hidden from the reviewing stage, so it cannot fix them. The run never accounted or filed them anyway, and the completion line already names them as lost. In ordinary operation only a damaged file reaches this case: the Inspector's own check holds each finding to the same brief schema and the same list of kinds moments before the hand-off, and a list of kinds that cannot be loaded at inspection makes the inspection one that was not made.
+    - **Removed findings are named in a field of the run's own.** The record's `reason` is not reused, because it already means "why no inspection was made", and a `reason` beside `ran` true would be a second meaning for the prompts to explain.
+    - **The report gets one rewording, true in every case.** It is not given a sentence per cause. That keeps the report's account deciding nothing new. Which records could not be read, and which entries were left out, stays the filing's to say, as story-267 decided.
+
+    **How it works today.**
+
+    - **What the reading keeps.** `read_inspection_record` judges each entry of a findings record against the brief schema filled from the target's list of kinds. It answers a record whose judged list is cut to the entries that passed (orchestration/story_inspection.py:3043-3046), and that list may be empty. A record holding a finding to judge is unreadable wherever the target's list of kinds cannot be loaded (:3028-3032).
+    - **What the hand-off hands.** `findings_handed_over` (:3418) hands `json.dumps(reading.record, indent=2)` where entries were left out (:3438-3439). Otherwise, and where the record cannot be read, it hands the file's text read with `errors="replace"` (:3443), which is also its fallback on any exception (:3440-3441). `ran` stays true and `reason` empty, as `write_findings` wrote them (:1201-1227).
+    - **How it reaches the prompts.** The stage loop passes that text as `inspection_findings` (orchestration/story_coordinator.py:18257-18266) into `{{inspection_findings}}` (orchestration/context_assembler.py:454-465). That slot closes the inspection passage of prompts/story-verifier.md (:546-590) and prompts/refactor-verifier.md (:552-596).
+    - **What the prompts say.** They read `ran` true with an empty `findings` list as the Inspector having found nothing (:558-560 and :564-566). They call what follows the findings routed to this story, and say each one the verification leaves is filed.
+    - **What the developer is told.** The first verdict notes in events.log a findings record that cannot be read, and each entry left out of one that reads (orchestration/story_inspection.py:3925-3941). The filing at completion names both in its line.
+    - **What the report says.** `_findings_account_section` writes "This run's inspection found nothing to route to the story and nothing to send on." wherever the account names nothing (orchestration/story_coordinator.py:15353-15357). It writes the same where every finding was left out, where the record could not be read and no verdict accounted it, and where the inspection was not made.
+
+    **What changes.**
+
+    - **The hand-off.** `findings_handed_over` composes what it hands from the one reading. Where the reading left entries out, it hands the kept record, serialized as now, with one field added that the Inspector never writes; that field names each left-out entry by `LeftOut.said`, the words the first verdict's events.log note uses. Where the record is present and cannot be read, it hands, in place of the text, a statement whose field carries the reading's own words for why. Where nothing was left out, it hands the file's text exactly as now, and where no file is there, it hands nothing. A failure anywhere inside it hands the unreadable statement naming what failed, never the record's text unread. The field names are declared once, beside `findings_handed_over`, and the prompts and the tests take them from there.
+    - **The prompts.** Both verifier prompts' inspection passage gains, in the same words, what each statement means and the names of its fields. Its reading of an empty `findings` list is qualified so that it holds only where no left-out entry is named beside it.
+    - **The report.** `_findings_account_section`'s sentence for an account naming nothing is reworded so it says nothing about what the inspection found that is untrue of any of those cases, and says where the run records what its inspection found.
+
+    **What the change would break, question by question.**
+
+    *Another path doing the same job.*
+
+    - **The hand-off has no twin.** It is one function, called from one place in the stage loop, and both workflows' verifiers are handed through it.
+    - **The two prompts move in step.** The parity walk in tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py holds their inspection passages identical.
+    - **The other readers hand nothing to a stage.** The accounting, the coordinator's slug readers, the filing at completion and the judgement log already say what they could not read: the first verdict's note and the completion line.
+    - **The completion report is the other path telling a reader what the inspection found.** Its fallback sentence makes the same false claim in the same cases, so it is reworded here.
+    - **What hands nothing on.** The post-story inspection and `l5-inspect` file from the Inspector's output. The resume record and the correction-pass and repair-pass records carry the verdict's entries, never the findings record.
+    - **Where I looked:** orchestration/, scripts/, prompts/, schemas/, workflows/, hooks/, templates/, plugin/, README.md, .harness/docs/ARCHITECTURE.md and tests/.
+
+    *The second time through.*
+
+    - **Every entry reads afresh.** The hand-off reads the record again on every entry of the judging stage within an attempt: the first, a self-route, and a return from a correction or repair pass. What it hands is that moment's reading.
+    - **Retries and resumes.** A retry writes and reads its own attempt's record. An escalated resume moves the records into the ended entry's directory and inspects again, and a paused resume before the first verdict sets them aside and inspects again. The re-run of a stopped stage's first iteration renders no prompt.
+    - **A returning verification can see a different reading.** The record may now leave out, or fail to read, a finding the first verdict already accounted as routed: the target's list of kinds changed in between, or the file was damaged. So what the prompts say of a named entry or an unreadable record must be true then too. It is not handed and cannot be filed from the record as it stands, and the prompts never say it was not accounted.
+    - **A later verdict's accounting.** It is left as story-267 left it.
+
+    *Whether the validation can fail.* Each case sits beside its control.
+
+    - **Every finding left out.** A record whose every finding is left out is set beside a record of an inspection that truly found nothing. Today's code hands both the same empty list, so a test that the first carries the statement and the second is handed as its text stands fails against it.
+    - **A record that cannot be read.** A record unreadable each way, and one made unreadable by a list of kinds that cannot be loaded, is handed the statement and none of its text. A slug planted in it is absent from what is handed, while the same record readable hands that slug. Today's code hands the raw text, so this fails.
+    - **Whole runs.** They render the statement into the verifier's prompt, beside the run whose records read whole.
+    - **The field names.** A test reads them from their declaration and holds that each shipped prompt names them, and it fails where the coordinator renames a field the prompts do not. It asserts for itself that it has names to check.
+    - **The report.** The rewording needs no new test, because the testing standard leaves the removal of wording to be established from the diff. The existing report tests' `NOTHING_TO_ROUTE` constant is rewritten to the new sentence.
+
+    *Absent, unwritable or unreadable values.*
+
+    - **A missing record** is still handed nothing, and the prompts' reading of an absent record stays.
+    - **A record that cannot be read** is handed the statement with the reading's cause. That covers every cause the reading gives: its text unreadable, not parsing, not an object, a list field holding something else, or a finding to judge under a list of kinds that cannot be loaded.
+    - **A failure inside the hand-off** hands the statement naming what failed, and still cannot stop the run.
+    - **Who is told:** the reviewing stage, by the statement, and the developer, by the first verdict's events.log note and the completion line, which already say so.
+
+    *Written statements the change makes untrue.* These are the files listed under "Modify" in the sweep below. Each listed text there is one this change makes untrue, and nothing else in those files is.
+
+    *The question about a second implementation found nothing.*
+
+    - **The system.** I searched orchestration/ for everything that composes what the judging stage is handed, and for every naming of a left-out entry or an unreadable record. The statement reuses the reading's own `LeftOut.said` and `RecordReading.problem`, so no second naming is written.
+    - **The machinery that validates it.** I searched tests/ for every helper and fixture that plants a findings record, damages one, builds a target whose list of kinds cannot be loaded, drives a whole run, or reads what the judging stage was handed. The new tests build on those: `written`, `with_list`, `KEEPING_THE_SLUG`, `planted_as_inspected`, `handed` and `what_the_run_did` in tests/test_a_damaged_finding_costs_only_itself.py; `DAMAGES`, `done_to`, `leave` and `whole_run` in tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py; `kinds_target` in tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py; and `rendered_findings` in tests/test_inspection_findings_reach_the_story.py.
+
+    **Sweep: every file that states or consumes the rule, and where it lands.**
+
+    Modify:
+
+    - **orchestration/story_inspection.py**: the hand-off and the declaration of its field names; `findings_handed_over`'s docstring; the comment above the findings record's write (:2123-2132), where it says what the judging stage is given is the Inspector's reading rather than the coordinator's.
+    - **orchestration/story_coordinator.py**: the comment above the hand-off (:18257-18262); the report's sentence for an account naming nothing (:15353-15357), and the clause of `_findings_account_section`'s docstring naming a run "whose inspection found nothing to route" (:15192-15195).
+    - **orchestration/context_assembler.py**: limited to the comment on `inspection_findings` (:454-464), whose first sentence calls the value the Inspector's reading of the diff.
+    - **prompts/story-verifier.md and prompts/refactor-verifier.md**: the inspection passage, in the same words in both.
+    - **.harness/docs/ARCHITECTURE.md**: "The record is written on every path" (:2871), its sentence listing what the verifier prompts say each case means; "The account is a report and never a decision" (:3059), "a run whose inspection found nothing to route does get the section and says so in it"; "The completion report and the assistant read the drops" (:3968), "only a section that names none says the inspection found nothing to route"; story-254's "The verdict path and the stage loop" (:4273), on `errors="replace"` and bytes reaching the verifier as text, and its "Where it is held" (:4275), on "a findings record whose bytes are not text reaching the judging stage"; story-267's "What the verifier is handed" (:4293), on an unreadable record handed as its text, the fallback, and the sentence saying the verifier prompts "stay true"; and a new section for this story.
+    - **tests/**: a new module, tests/test_the_judging_stage_is_told_what_the_run_could_not_use.py. In tests/test_a_damaged_finding_costs_only_itself.py, the hand-off test (:1416), which holds that an unreadable record is handed as its text and a left-out record as the kept record alone; the `handed` entry of the whole-run comparison (:1529, :1540), which holds the hand-off equal to the control's; and the hand-off assertion of the unloadable-list test (:1754). In tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py, the non-text record test (:2323) and its bullet in the module docstring (:67-68). In tests/test_a_completed_run_says_what_became_of_its_findings.py, `NOTHING_TO_ROUTE` (:418) and the tests reading it. Each rewritten test holds behaviour this story deliberately changes, so it is rewritten to the new rule rather than loosened.
+
+    Left alone, each for the reason its do_not_modify entry gives: orchestration/inspection.py, orchestration/schema_validator.py, schemas/story-brief.schema.json, workflows/story-workflow.json, workflows/refactor-workflow.json, README.md, tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py, tests/test_an_inspection_that_was_not_made.py and tests/test_inspection_findings_reach_the_story.py.
+
+    Searched, nothing found: scripts/, schemas/ beyond the brief schema, hooks/, templates/ and plugin/ say nothing about what the verifier is handed or what the report says of an empty account.
+  workflow: story-workflow
+
+tasks:
+  - Make the hand-off say what the run did with the findings record. Where the reading left entries out, hand the kept record with a field of the coordinator's own naming each left-out entry and what failed, in the reading's own words. Where the record is present and cannot be read, hand a statement of the coordinator's in place of its text, carrying the reading's words for why. Where nothing was left out, hand the text exactly as now, and where there is no record, hand nothing. Where anything inside the hand-off fails, hand the unreadable statement naming what failed. Declare the field names once in orchestration/story_inspection.py.
+  - Tell the judging stage what each statement means, in the same words in the inspection passage of both verifier prompts, naming the fields as declared, and qualify the passage's reading of an empty findings list.
+  - Reword the completion report's sentence for an account naming no finding so it is true whatever the inspection found or could not do.
+  - Correct the docstrings and comments the description lists.
+  - Write the tests the criteria name in a new module named for the behaviour. Rewrite to the new rule the tests the description lists as holding the hand-off's old behaviour, and the report tests' constant for the reworded sentence.
+  - Correct the statements in .harness/docs/ARCHITECTURE.md the description lists, and describe the change in a section of its own.
+
+acceptance_criteria:
+  - Where the reading of a findings record left entries out, the judging stage is handed the record without them, with the findings beside them exactly as today. Beside them is a statement in a field the Inspector never writes, naming each entry left out, by its slug where it carries a usable one and by its position otherwise, with what failed, as the first verdict's events.log note names it. This holds however many entries were left out, every finding of the record included, so a record whose every finding was left out is never handed without the statement.
+  - Where the findings record is present and cannot be read, for any reason the reading gives, the target's list of kinds that cannot be loaded among them, the judging stage is handed a statement written by the coordinator in place of the record's text. The statement says the record could not be read, gives the reading's own words for why, and carries nothing of the record's text.
+  - Where the reading left nothing out, the judging stage is handed the record's text exactly as it stands, byte for byte as before, with nothing beside it. Where no record is there, it is handed nothing, as before.
+  - The hand-off raises nothing and cannot stop the run. A failure anywhere in composing what it hands is handed as a record that could not be read, naming what failed, and never as the record's text unread.
+  - The names of the fields the coordinator writes its statements in are declared once, and each shipped verifier prompt names each of them.
+  - Both verifier prompts say, in the same words, what each statement means. The entries named are not among the findings handed to the stage, and none of them can be filed from the record as it stands. A record the run could not read gives the stage no finding to act on, and none is filed from it. Either statement, like `ran` false, is about the evidence the stage has and not about the work. And `ran` true with an empty findings list means the Inspector found nothing only where no left-out entry is named beside it. What the prompts say holds on a verification returning within the same attempt as well as on the first.
+  - Across a whole run, the judging stage's rendered prompt carries the statement wherever the record left entries out or could not be read. The findings beside a left-out entry are handed, accounted, filed, reported and kept exactly as in the same run whose record never held it. A run whose findings record's bytes are not text still stops nothing and ends as the readable run ends.
+  - Where the completion report's account names no finding, the sentence it writes instead is true in every case, whether the run's inspection found nothing, could not be made, wrote a findings record the run could not read, or wrote one whose every finding the reading left out. It does not say the inspection found nothing, and it says where the run records what its inspection found. A report whose account names a finding is unchanged.
+  - Every text the description lists as made untrue says what the code now does, and every text it lists as left alone still reads true.
+
+technical_plan:
+  likely_file_changes:
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The hand-off's statements, the declaration of their field names, the docstring of findings_handed_over, and the comment above the findings record's write.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The comment above the hand-off, and the report's sentence for an account naming nothing with its docstring clause.
+    - file: orchestration/context_assembler.py
+      stage: implementer
+      reason: The comment on the inspection_findings value, and nothing else in the file.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: The inspection passage, saying what each statement means, naming its fields, and qualifying the reading of an empty list.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same passage, in the same words.
+    - file: tests/test_the_judging_stage_is_told_what_the_run_could_not_use.py
+      stage: tester
+      reason: New module holding the criteria, each case beside its control, built on the drivers the description names.
+    - file: tests/test_a_damaged_finding_costs_only_itself.py
+      stage: tester
+      reason: The hand-off test, the whole-run comparison's handed entry and the unloadable-list hand-off assertion, rewritten to the new rule.
+    - file: tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py
+      stage: tester
+      reason: The non-text record test and its bullet in the module docstring, rewritten to the new rule.
+    - file: tests/test_a_completed_run_says_what_became_of_its_findings.py
+      stage: tester
+      reason: NOTHING_TO_ROUTE and the tests reading it, for the reworded sentence.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The statements the description lists, and a section for this story.
+
+scope:
+  modify:
+    - orchestration/story_inspection.py
+    - orchestration/story_coordinator.py
+    - orchestration/context_assembler.py
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/inspection.py (its judge of each finding and the drops it records decide what the findings record holds, and every producer files through it. This story changes only what the judging stage is handed from that record, so none of its behaviour may change.)
+    - orchestration/schema_validator.py (the words a schema problem is reported in are the words a left-out entry is named with, and they are shared by every schema check in the harness. The statement reuses them as they are.)
+    - schemas/story-brief.schema.json (the shape every finding is held to. This story changes what the judging stage is told about entries that fail it, never what it requires.)
+    - workflows/story-workflow.json (its inspection declaration names the artifact the inspection writes for the verifier and says it is evidence rather than a verdict. This story changes neither the artifact nor that, and the coordinator reads the declaration as it stands.)
+    - workflows/refactor-workflow.json (the same declaration for the refactor workflow's verifier, which must stay as the coordinator reads it for the same reason.)
+    - README.md (its inspection paragraph says a finding about the story's own change is handed to the verifier as evidence, and that an inspection whose process died is told apart from one that found nothing. Both stay true.)
+    - tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py (its parity walk holds the inspection passage identical in both verifier prompts, with the phrases it reads there present. The prompts' edit is made in the same words in both and keeps those phrases, so its assertions must pass as they stand.)
+    - tests/test_an_inspection_that_was_not_made.py (it holds that an inspection that produced nothing writes ran false with its reason, the shape the verifier goes on reading as before. Its assertions must pass as they stand.)
+    - tests/test_inspection_findings_reach_the_story.py (its runs hand the judging stage records that read whole, whose text must reach the stage exactly as before. Its assertions must pass as they stand.)
+
+verification_requirements:
+  - Confirm each criterion is held by a test that fails when the behaviour is wrong, and name the test. Confirm each assertion of an absence carries a control showing the same check finding what it exists to catch.
+  - Confirm by reading that the tests of a record whose every finding is left out, and of a record that cannot be read, would fail against the code before the change, which hands the empty list alone and the raw text.
+  - Confirm by reading that the statement names a left-out entry through the reading's own naming, and an unreadable record's cause through the reading's own words, and that no second naming of either is written.
+  - Confirm by reading that both verifier prompts say the same thing about the statements, name the fields as declared, and say nothing of a left-out entry or an unreadable record that is untrue on a verification returning within the same attempt.
+  - Confirm by reading that each text the description lists as made untrue was corrected, and each it lists as left alone still reads true.
+  - Confirm the suite passes in a clean clone.
+
+constraints:
+  - The findings record on disk, its writer and every other reader stay as they are, namely the reading and its per-entry judgement, the accounting, the coordinator's slug readers, the filing at completion and its line, the judgement log, and the first verdict's events.log note. The record gains no field, state.json gains no field, and no event is added.
+  - The judging stage is still handed only the findings the run accounts for and files. No entry left out, and nothing of a record that cannot be read, is handed beyond the statement's naming of it.
+  - Where the reading leaves nothing out, what the judging stage is handed, and so its rendered prompt, is byte for byte what it is today.
+  - The two verifier prompts' inspection passages read the same as each other after the change, as the parity walk holds them.
+  - The completion report's account names exactly the findings it names today, and only the sentence for an account naming none changes.
+  - No test pins a declared value. The coordinator's field names are read from where they are declared, and stage and artifact names from the workflow the test builds. No test bounds wall-clock time.
+  - A new test module is named for the behaviour it validates.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-25 06:35:39
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 547
+brief_label: #547
