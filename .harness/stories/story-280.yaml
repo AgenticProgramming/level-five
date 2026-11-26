@@ -1,0 +1,306 @@
+story:
+  id: story-280
+  title: A stage confined to several paths is told, refused and stopped in words naming every path it may change
+  description: |
+    A workflow can confine a stage to a set of files or directories, and outside
+    that set the stage's edits are watched and undone. This repository's
+    documenter is confined to its two configured architecture documents, and the
+    harness enforces that correctly: an edit to either document is inside the
+    lane. But everything that puts the rule into words splits it into one
+    sentence per file. The documenter's prompt shows "documenter may only change
+    files under .harness/docs/ARCHITECTURE.md" and, on the next line, the same
+    sentence naming the other document, and the prompt says each line is a
+    complete restriction, so each line, read as instructed, forbids the other
+    document. The same one-file sentence is what a developer reads when a plan
+    is refused at the end of planning, when a run is stopped for a file the
+    stage created, and when a fix is refused for reaching outside the stage's
+    lane.
+
+    This story states a confinement as one rule naming every path it allows,
+    so the documenter's two lines become one sentence naming both documents,
+    wherever the rule is shown: the restriction lists in the documenter's,
+    tester's and planner's prompts, plan-time refusals, run-time stops, refused
+    fixes, and the revert check's records. It also folds in #307: two tables in
+    the same code record one fact about each kind of restriction, and they
+    become one statement.
+
+    It leaves alone what is already right. Which edits are watched, undone or
+    refused does not change. A restriction that only forbids creating files
+    under a path keeps one sentence per path, because each of those paths really
+    is a rule of its own. The words each kind of restriction uses ("may not
+    create files under", "may only change files under") stay as they are; only
+    how a confinement's paths are named changes.
+
+    This story was planned from brief #581, and it folds in brief #307.
+
+    Where the two readings part. `StageRestriction.governs` in
+    orchestration/story_coordinator.py reads the whole declared list for a
+    confinement, while `StageRestriction.wording` reads only its own prefix,
+    and `restrictions_on` builds one restriction per declared prefix, which the
+    class docstring records as deliberate ("reported once per declared prefix
+    so a reader meets each one in its own wording"). That holds for a create
+    restriction, where each prefix governs on its own, and not for a
+    confinement, where no single prefix is the rule. Rendering either shipped
+    workflow's `stage_path_restrictions` through
+    `context_assembler.workflow_context` against this repository's
+    configuration gives two documenter lines, each naming one document. Every
+    other reader of `.wording` quotes one restriction alone: the run-time stop
+    for a created file quotes `ownership.restriction.wording`, the
+    scope-extension bound quotes `governing.wording`, the revert check's events
+    and its record's `routed` key join the wordings of the restrictions that
+    matched, and `plan_validation.assignment_problems` reports one problem per
+    restriction, so a plan assigning the documenter a third file is refused
+    twice, each problem naming a different document as its only one.
+
+    The change. A confinement declaration becomes one restriction carrying
+    every path it names, in the order it names them; a create declaration stays
+    one restriction per path; a confinement declaration naming no path, as a
+    target configuring no architecture documents resolves the documenter's to,
+    yields no restriction. `wording` names every path the restriction carries,
+    joined as ordinary English ("A and B", "A, B and C"), composed in the one
+    place a restriction's words are composed, with `_SENSES` unchanged. No
+    restriction offers a single path any more: every reader that decides from a
+    restriction's paths reads all of them whatever its sense, which reaches
+    `governs`, `baseline_pathspecs` (a confinement's exclusions) and the
+    plan-time strictness scan and quoted-pairing blanking in
+    orchestration/plan_validation.py, and `OwnershipViolation.prefix`, which
+    nothing reads, goes. Everything that quotes `.wording` then names a
+    confinement whole with no change at the quoting site: the list rendered
+    into prompts/documenter.md, prompts/story-tester.md and prompts/planner.md,
+    the plan-time assignment refusal, the ownership stop, the scope-extension
+    refusal, and the revert check's revert-check-reverted, revert-check-permitted
+    and revert-check-routed events and its record's `routed` key. What each
+    restriction governs is not changed by any of this.
+
+    From #307. `_ROUTES_NECESSARY_EDITS` and `_GOVERNS_MODIFICATIONS` hold the
+    same rows for the same reason, and nothing compares them, so a sense
+    declared later could be given two answers that disagree. The story states
+    the fact once, so `routes_necessary_edits` and `governs_modifications`
+    answer from one statement, with both answers unchanged for both senses.
+
+    The planner's opening check. prompts/planner.md asks, before an interview,
+    whether a restriction confines a stage to the tests directory. With one
+    line per path, a confinement naming the tests directory beside other paths
+    showed a line naming the tests directory alone; after the change it shows
+    one line naming every path, so the sentence says such a confinement
+    confines the stage to the tests directory, which is the answer the planner
+    reaches today. tests/test_planner_receives_the_standards.py models that rule
+    mechanically over rendered lines, and its reader of a rendered line reads
+    the line's paths whole.
+
+    Validation, by the tester. A new module,
+    tests/test_a_confinement_to_several_paths_is_stated_once.py, holds the
+    multi-path wording at each place it is shown, with a create declaration
+    naming several paths and a confinement naming none as controls. The test in
+    tests/test_confined_stage_edits.py asserting one restriction per path of a
+    two-path confinement is rewritten to the new behaviour. The tests and
+    helpers that read a restriction's single path or build a restriction
+    directly are adapted, and so are the tests of the two tables #307 merges.
+    The docstrings and comments in tests/test_plan_assignment_refusal.py saying
+    the documenter's confinement is refused once per document are corrected;
+    its count, `len(problems) == len(governing)`, keeps reading the loaded
+    restrictions. The documenter brings .harness/docs/ARCHITECTURE.md into
+    line.
+
+    This run's own stages render prompts and run coordinator code from the
+    installed harness, so until this story merges the documenter of this run is
+    shown the old two lines; the constraints say how to read them.
+
+    What the change breaks. Another path that must move with it: the baseline
+    capture builds a confinement's exclusions from each restriction's single
+    path and must read all of a confinement's paths; the plan-time strictness
+    scan reads a create restriction's path; the tests' backstop helper parses a
+    rendered line back into one path; the two sense tables are #307; and the
+    planner's opening check reads the rendered list, which the planner-prompt
+    sentence keeps answering as today. I looked in the source directories, the
+    architecture documents and tests/, and beyond them in README.md,
+    templates/config.yaml, .harness/config.yaml, plugin/ and
+    .github/workflows/. An absent value: a confinement whose configuration
+    reference resolves to no path must give no restriction, because one
+    carrying no path would govern every path in the repository, and the plan
+    holds it to giving none, so the stage stays unconfined and is shown no
+    line, as today. Validation that can fail: the new tests use a confinement
+    naming two invented paths, for which today's code gives two restrictions,
+    two one-path lines and two refusals, so each fails against it; the controls
+    are a create declaration naming two paths, which still gives two
+    restrictions, and a confinement naming none, which gives none. Written
+    statements made untrue: the restriction class's docstring, the docstring of
+    `restrictions_on`, `OwnershipViolation`'s accessor and docstring, and in
+    .harness/docs/ARCHITECTURE.md the account of the restriction value as
+    carrying "the prefix", "reported once per declared prefix", the story-278
+    paragraph's "refused once for each of them" and, if the backstop helper's
+    reader changes, the account of it reading lines back into (stage, sense,
+    prefix); the docstrings and comments in tests/test_plan_assignment_refusal.py
+    and tests/test_confined_stage_edits.py; and, already untrue, the
+    architecture document's description of `context_assembler.py`, which still
+    names the list's old placeholder `{{stage_create_restrictions}}` with one
+    line per create pair. I looked in the same places as for another path.
+    Nothing was found for a second implementation or for the second time
+    through: for the first I searched the system (orchestration/, scripts/,
+    prompts/, schemas/, workflows/, hooks/, templates/) and the machinery that
+    validates it (tests/, the helpers in tests/conftest.py, the fixtures and
+    tests/history-fixtures/), and only the restriction's own wording composes
+    the words, the one test helper needing a sense's words taking them from a
+    probe restriction; for the second, the words are composed from the loaded
+    workflow at every render, so a retry, a resume or a later entry words the
+    rule the same way, and a run resumed across the merge writes the new words
+    beside the old ones in its events log, which nothing reads to route.
+  workflow: story-workflow
+
+tasks:
+  - Build a confinement declaration as one restriction carrying every path it names, in the order it names them; keep a create declaration as one restriction per path; give a confinement declaration naming no path no restriction.
+  - Word a restriction from every path it carries, in the one place a restriction's words are composed, so the prompts' lists, the plan-time refusal, the run-time stop for a created file, the scope-extension refusal and the revert check's events and record name a confinement whole.
+  - Make every reader that decides from a restriction's paths read all of them whatever its sense - the baseline capture's exclusions for a confinement and the plan-time strictness scan's reading of a create restriction among them - so that no restriction offers a single path that could stand for the whole of a confinement, and remove the ownership violation's single-path accessor, which nothing reads.
+  - From #307, state once whether each sense governs a change to an existing file and whether a necessary edit under it is routed, so the two properties answer from one statement.
+  - In the planner prompt's opening check, say that a confinement naming the tests directory confines a stage to it whether it names it alone or among other paths.
+  - Correct the statements in orchestration/story_coordinator.py and orchestration/plan_validation.py that the change makes untrue.
+  - Write the validation for a confinement naming several paths - the restriction, its wording, the rendered lists, a plan-time refusal, a run-time stop, a refused scope extension and the revert check's record - with a create declaration naming several paths and a confinement naming none as controls.
+  - Rewrite the test asserting one restriction per path of a confinement, adapt the tests and helpers that read a restriction's single path or build one directly and the tests of the two tables #307 merges, and correct the test docstrings and comments saying a confinement is reported or refused once per path.
+  - Describe the change in .harness/docs/ARCHITECTURE.md, correct its statements of the old behaviour, and correct its description of context_assembler.py, which names the restriction list's old placeholder.
+
+acceptance_criteria:
+  - A stage whose confinement declaration names several paths is held to exactly one confinement restriction, whose wording names every path the declaration names, each once, in the order the declaration names them.
+  - A confinement declaration naming one path is worded as it was before this story.
+  - A create declaration naming several paths still yields one restriction per path, and each one's wording names only its own path.
+  - A confinement declaration naming no path, including one whose configuration reference resolves to nothing, yields no restriction, so the stage is unconfined and the rendered list carries no line for it.
+  - What each restriction governs is unchanged - a confinement governs every path outside all of its paths and no path inside any of them, and a create restriction governs every path at or beneath its own path - and the ownership check, the revert check and its dispositions, the baseline capture, the stage-exception cross-check, the scope-extension bound and the plan-time checks decide every path as they did before this story.
+  - The restriction list rendered into the documenter's, tester's and planner's prompts carries one line per restriction, so a stage confined to several paths has one line naming all of them, and no line names one of those paths alone.
+  - A plan assigning a confined stage a file outside all of its paths is refused once, in a problem naming every path of the confinement.
+  - When a run is stopped because a confined stage created a file outside all of its paths, events.log and the escalation summary name every path of the confinement in the restriction's wording.
+  - A scope extension refused for reaching outside a confinement names every path of the confinement.
+  - The revert check's events and record for a confined stage's edit outside its confinement carry that confinement's wording once, naming every path, whether the edit is refused, permitted or routed.
+  - Whether a sense governs a change to an existing file, and whether a necessary edit under it is routed rather than permitted, come from one statement, so a sense declared later cannot be given different answers by the two, and both answers are what they were before this story for both senses.
+  - The planner prompt's opening check says that a confinement naming the tests directory among several paths confines that stage to the tests directory.
+  - No restriction offers a single path that a reader could take for the whole of a confinement.
+  - Each new test fails against the code as it stood before this story.
+  - The statements this story makes untrue are corrected, and so is the architecture document's description of context_assembler.py, which names the restriction list's old placeholder.
+
+technical_plan:
+  implementation_steps:
+    - Give a restriction the paths it speaks for - its own path for a create restriction, the declaration's whole list for a confinement - and have restrictions_on build one confinement restriction per declaration that names at least one path.
+    - Compose wording from every path the restriction carries through one joining step beside _SENSES, leaving the sense words as they are.
+    - Read a restriction's paths in governs, in baseline_pathspecs, and in plan_validation's strictness scan and quoted-pairing blanking, and drop OwnershipViolation.prefix.
+    - Fold _ROUTES_NECESSARY_EDITS and _GOVERNS_MODIFICATIONS into one statement both properties read.
+    - Add the clause to the planner prompt's opening check, then correct the docstrings and comments the change makes untrue.
+    - Write the validation and adapt the tests after the change, and the architecture document last, from the change as made.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The restriction's paths, its derivation and its wording, the one statement from #307, the baseline capture reading all of a confinement's paths, the removal of the unread accessor on the ownership violation, and the docstrings.
+    - file: orchestration/plan_validation.py
+      stage: implementer
+      reason: The strictness scan and quoted-pairing blanking read a create restriction's path through the new shape, and the docstrings stop speaking of one path per restriction.
+    - file: prompts/planner.md
+      stage: implementer
+      reason: The opening check counts a confinement naming the tests directory among several paths.
+    - file: tests/test_a_confinement_to_several_paths_is_stated_once.py
+      stage: tester
+      reason: The validation of a multi-path confinement's wording at each place it is shown, with its controls.
+    - file: tests/test_confined_stage_edits.py
+      stage: tester
+      reason: Its test asserting one restriction per path of a two-path confinement becomes one restriction naming both.
+    - file: tests/test_plan_assignment_refusal.py
+      stage: tester
+      reason: Docstrings and comments saying the documenter's confinement is refused once per document, and the candidate-path helper reading a confinement's single path.
+    - file: tests/test_documenter_is_governed.py
+      stage: tester
+      reason: Helpers and filters reading a confinement's single path.
+    - file: tests/test_planner_receives_the_standards.py
+      stage: tester
+      reason: The probe restriction built directly, and the reader parsing a rendered line back into one path.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: Reads the documenter's restrictions by a single path.
+    - file: tests/test_the_extension_bounds_account_and_walk_agree_with_the_coordinator.py
+      stage: tester
+      reason: Tests of the two tables #307 merges.
+    - file: tests/test_a_necessary_edit_outside_the_confinement_is_routed.py
+      stage: tester
+      reason: Tests of the two tables #307 merges.
+    - file: tests/test_configured_test_location.py
+      stage: tester
+      reason: Reads restrictions by a single path.
+    - file: tests/test_refactor_workflow.py
+      stage: tester
+      reason: Reads restrictions by a single path.
+    - file: tests/test_shipped_workflow_is_valid.py
+      stage: tester
+      reason: Reads restrictions by a single path.
+    - file: tests/test_turn_ending_instructions.py
+      stage: tester
+      reason: Reads restrictions by a single path.
+    - file: tests/test_validation_module_naming.py
+      stage: tester
+      reason: Reads restrictions by a single path.
+    - file: tests/test_planner_injection.py
+      stage: tester
+      reason: Reads restrictions by a single path.
+    - file: tests/test_plan_time_validation.py
+      stage: tester
+      reason: Reads restrictions by a single path.
+    - file: tests/test_forced_adaptation_declaration.py
+      stage: tester
+      reason: Reads restrictions by a single path.
+    - file: tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+      stage: tester
+      reason: Reads a restriction by a single path.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The account of a confinement as one restriction naming every path, the corrected statements of the old behaviour, and the description of context_assembler.py.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/plan_validation.py
+    - orchestration/context_assembler.py
+    - prompts/planner.md
+    - tests/test_a_confinement_to_several_paths_is_stated_once.py
+    - tests/test_confined_stage_edits.py
+    - tests/test_plan_assignment_refusal.py
+    - tests/test_documenter_is_governed.py
+    - tests/test_planner_receives_the_standards.py
+    - tests/test_config_keys_are_obeyed.py
+    - tests/test_the_extension_bounds_account_and_walk_agree_with_the_coordinator.py
+    - tests/test_a_necessary_edit_outside_the_confinement_is_routed.py
+    - tests/test_configured_test_location.py
+    - tests/test_refactor_workflow.py
+    - tests/test_shipped_workflow_is_valid.py
+    - tests/test_turn_ending_instructions.py
+    - tests/test_validation_module_naming.py
+    - tests/test_planner_injection.py
+    - tests/test_plan_time_validation.py
+    - tests/test_forced_adaptation_declaration.py
+    - tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - prompts/documenter.md and prompts/story-tester.md (the paragraphs around the injected list already say each line is one restriction and that a confinement governs every path outside all the paths it names, which is what the list will now show; that account is what must be kept)
+    - orchestration/harness_config.py (it resolves the architecture-documents and tests-directory references into lists of paths in configured order, and the change is in how a resolved list becomes restrictions rather than in the resolution)
+    - workflows/ (the declarations are unchanged, since one confinement declaration was always one rule, and the reason strings that mention a confinement stay true)
+    - schemas/revert-check-result.schema.json (its account of the routed key as the wording of the restriction governing the edits stays true when that wording names every path)
+    - .harness/docs/model-accounts.md (a design document whose planned sections describe nothing this story builds, so they stay as written)
+    - tests/history-fixtures/ (frozen copies of what the coordinator once was, kept as evidence of the old shape)
+    - README.md (its governance paragraph describes the confinements without repeating any restriction's words, and stays true)
+
+verification_requirements:
+  - Render both shipped workflows' restriction lists against this repository's configuration and confirm the documenter is shown one line naming both configured documents, with every other stage's line as it was.
+  - Confirm from the diff that a restriction's words are composed in one place only, that no reader joins paths or restates a sense's words, and that what each restriction governs is unchanged.
+  - Confirm each new test would fail against the code before this story.
+  - Confirm no test holds the joining words or a sense's words to a typed copy, the expectations coming from the test's own invented paths and from the restriction's own wording.
+  - Confirm the rewritten per-path test and the adapted #307 tests still assert the behaviour they covered.
+  - Confirm .harness/docs/ARCHITECTURE.md no longer says a confinement is reported once per path or refused once per document, and that its description of context_assembler.py names the current placeholder.
+
+constraints:
+  - Enforcement is unchanged - every check that reads a restriction decides every path as it did before this story.
+  - A restriction's words are composed in one place; no reader joins its paths or restates the words a sense uses, and those words stay as they are.
+  - New validation drives runs through the fixtures the suite already has for a confined stage's run, a plan refusal and a scope extension, rather than a second copy of that scaffolding.
+  - Until this story merges, the installed harness shows the documenter one line per configured document; read those lines together - the documenter may change either configured document, and this story's documentation work is in .harness/docs/ARCHITECTURE.md.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-25 20:53:13
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 581
+brief_label: #581
