@@ -16386,11 +16386,18 @@ def _findings_account_section(account) -> str:
     and which recorded no decision: such a run has nothing to account for, and
     its report is byte for byte what it was before this section existed. Every
     run under a workflow declaring an inspection gets the section, including
-    one whose inspection found nothing to route: a report that omitted the
-    account there would be indistinguishable from one written before the
-    account existed. A run under a workflow declaring none that did record a
-    decision gets the section with the decisions alone, and says nothing about
-    an inspection it did not make.
+    one whose account names no finding: a report that omitted the account
+    there would be indistinguishable from one written before the account
+    existed. That section says so in one sentence true whatever lies behind
+    it — an inspection that found nothing, one switched off or otherwise not
+    made, a findings record the run could not read, or one whose every
+    finding the reading left out. It does not say the inspection found
+    nothing: it names the inspection's findings record in the run directory,
+    written on every path, as where the run records whether the inspection
+    was made, and names events.log and the inspection log only for what was
+    recorded there. A run under a workflow declaring none that did record a
+    decision gets the section with the decisions alone, and says nothing
+    about an inspection it did not make.
 
     Each finding is named by the slug it is filed under, because a count says
     which outcome was reached and not which defect reached it. The checking
@@ -16547,9 +16554,26 @@ def _findings_account_section(account) -> str:
                 "in the story's inspection log under the committed history."
             )
         else:
+            # Worded so it is true whatever lies behind an account naming no
+            # finding: an inspection that found nothing, one switched off or
+            # otherwise not made, a findings record the run could not read, or
+            # one whose every finding the reading left out. The one place it
+            # names unconditionally is the inspection's findings record in the
+            # run directory, which the inspection writes on every path, the
+            # switched-off one included. events.log and the inspection log are
+            # named only for what was recorded there, because a switched-off
+            # inspection records nothing in either. Which case it was is the
+            # inspection's and the filing's to say, where this points.
             body.append(
-                "This run's inspection found nothing to route to the story "
-                "and nothing to send on."
+                "This run's account names no finding, so none was repaired, "
+                "left by a verification or sent on. The run records whether "
+                "its inspection was made, and why where it was not, in the "
+                "inspection's findings record in this run's directory, which "
+                "is written on every path; anything more it recorded of the "
+                "inspection, such as what it found or anything in its records "
+                "the run could not use, is in this run's events.log, and the "
+                "inspection's own record, where one was written, is in the "
+                "story's inspection log under the committed history."
             )
     # The decisions close the section whatever the workflow declares. An
     # account that could not be derived carries none, so a run whose account
@@ -19529,10 +19553,13 @@ def run_story(
                 )
             # Handed through the one reading every reader of the record
             # shares, judged against the brief schema filled from this
-            # target's list of kinds: without the entries it leaves out, so
-            # what the stage reviews is what the run accounts for and files,
-            # and as the text stands where it leaves none out or the record
-            # cannot be read. Raises nothing.
+            # target's list of kinds, so what the stage reviews is what the
+            # run accounts for and files: where the reading left entries out,
+            # the record without them and the coordinator's statement naming
+            # each beside the findings; where the record cannot be read, the
+            # coordinator's statement saying why in place of its text; and
+            # the text as it stands where nothing was left out. Raises
+            # nothing.
             inspection_findings = story_inspection.findings_handed_over(
                 run_dir, declared_inspection, attempt,
                 shape=story_inspection.brief_shape(

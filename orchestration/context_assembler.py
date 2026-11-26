@@ -451,10 +451,15 @@ def build_context(
         # for the reason the self-route record beside it is: a call that omits
         # it renders exactly what it rendered before the argument existed.
         "revert_check_result": revert_check_result,
-        # The Inspector's reading of this story's own diff, made before this
-        # stage was entered. Passed in for the reason the records beside it
-        # are: the artifact's name is declared on a workflow stage and keyed by
-        # the attempt that wrote it, which is the coordinator's to compose, and
+        # The findings record of the inspection of this story's own diff, made
+        # before this stage was entered, as the coordinator hands it: the
+        # Inspector's findings about the change, with the coordinator's own
+        # statement beside them where the reading left entries out of the
+        # record, or in place of the record where it could not be read — each
+        # in a field the Inspector never writes. Passed in for the reason the
+        # records beside it are: the artifact's name is declared on a workflow
+        # stage and keyed by the attempt that wrote it, which is the
+        # coordinator's to compose, and
         # this module names no workflow-declared artifact. Optional and
         # keyword-only, so a call that omits it renders exactly what it rendered
         # before the argument existed, which is every stage of every workflow
