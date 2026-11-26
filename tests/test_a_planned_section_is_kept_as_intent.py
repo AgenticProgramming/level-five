@@ -40,8 +40,8 @@ Every absence asserted here carries a demonstration that it can fail:
     in the marks' own shape, written with other punctuation or emphasis or
     none, or written out as a status in bold — each of which it reports.
     Beside those, the ordinary prose the reading leaves alone, a sentence
-    opening with a mark's bare word and a bold sentence carrying it, is
-    planted in the same place and shown not reported.
+    opening with a mark's bare word and a bold sentence carrying it after its
+    first word, is planted in the same place and shown not reported.
 """
 from __future__ import annotations
 
@@ -459,10 +459,15 @@ def near_misses(text: str, marks: tuple[str, ...]) -> list[str]:
         them a mark's word: a status written out in emphasis, such as one
         naming itself a status before the word.
 
-    A line opening with a mark's bare word followed by more prose, or with an
-    emphasised span of more than two words, is an ordinary sentence and is
-    not reported, so the bold sentences a document opens its paragraphs with
-    are left alone even where they carry a mark's word.
+    A line whose first word is a mark's word standing alone — nothing
+    attached to it, not even a comma — followed by more prose is an ordinary
+    sentence and is not reported. So is a line opening with an emphasised
+    span of more than two words whose first word is not a mark's word, so a
+    bold sentence a document opens a paragraph with is left alone where a
+    mark's word comes later in it. A line whose first word is a mark's word
+    with emphasis or punctuation attached is reported all the same, whatever
+    follows it, because its first token is then that word with something
+    attached, which the second rule above reports.
     """
     opening = os.path.commonprefix(list(marks))
     closing = os.path.commonprefix([mark[::-1] for mark in marks])[::-1]
@@ -548,6 +553,20 @@ def test_a_configured_document_carries_the_marks_the_partial_defines():
     assert respelt not in marks
     copy = planted_in_place(text, heading, mark, respelt)
     assert heading in near_misses(copy, marks), relative
+
+    # Control: the same mark beneath the same heading of the same copy,
+    # respelt with the last letter of its word removed, is reported — and by
+    # the marks'-shape rule alone, since its letters are no mark's word, so
+    # neither the rule for a mark's word written another way nor the rule for
+    # a status written out in emphasis can report it. The swapcase control
+    # above does not show this rule at work: the rule for a mark's word
+    # written another way compares letters without regard to case, so it
+    # reports that respelling too.
+    shortened = opening + inner[:-1] + closing
+    assert shortened not in marks, shortened
+    assert letters_of(shortened) not in mark_words(marks), shortened
+    copy = planted_in_place(text, heading, mark, shortened)
+    assert heading in near_misses(copy, marks), (relative, shortened)
 
     # Control, for each mark a configured document carries: the same mark
     # rewritten in each other form a line meant as a mark takes, planted in
