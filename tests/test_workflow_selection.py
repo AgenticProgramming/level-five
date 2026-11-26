@@ -1104,24 +1104,27 @@ def plan(planning: Planning, harness: Path, *args: str,
     that lets them reach those checks at all.
 
     One test asks for `terminal=False`, because a missing terminal is its
-    subject rather than an obstacle to it.
+    subject rather than an obstacle to it. Its stdin is an empty pipe, which no
+    system takes for a terminal, where Windows answers that the null device is
+    one.
     """
     command = [sys.executable, str(harness / "scripts" / "l5-plan"), *args]
     if not terminal:
         return subprocess.run(
             command, cwd=planning.root, env=planning.env(**stub),
-            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            input="", capture_output=True, text=True, encoding="utf-8",
         )
-    with conftest.a_terminal_for_stdin() as stdin:
-        return subprocess.run(
-            command, cwd=planning.root, env=planning.env(**stub),
-            stdin=stdin, capture_output=True, text=True,
-        )
+    return conftest.run_at_a_terminal(
+        command, cwd=planning.root, env=planning.env(**stub),
+        capture_output=True, text=True, encoding="utf-8",
+    )
 
 
 def session_prompt(planning: Planning) -> str:
     argv = planning.session()["argv"]
-    return argv[argv.index("--append-system-prompt") + 1]
+    # Since story-279 the session is handed its prompt in a file.
+    return Path(argv[argv.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
 
 
 def carries(prompt: str, workflow: dict) -> bool:

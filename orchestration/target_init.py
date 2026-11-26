@@ -44,7 +44,10 @@ def initialize(target: Path, test_command: str = DEFAULT_TEST_COMMAND,
 
     config = (templates / "config.yaml").read_text(encoding="utf-8")
     config = config.replace("{test_command}", test_command)
-    (harness_dir / "config.yaml").write_text(config, encoding="utf-8")
+    # Unix line endings on every system, so the configuration a Windows
+    # developer initializes is the file a Mac developer would have.
+    (harness_dir / "config.yaml").write_text(config, encoding="utf-8",
+                                             newline="\n")
 
     _install(templates / "standards", "*.md", harness_dir / "standards")
 
@@ -79,11 +82,14 @@ def _install(source: Path, pattern: str, destination: Path,
     `destination`, in name order, and give each `mode` where one is named.
 
     The one copy loop: the starter standards and the reference tracker
-    commands both go through it, so installing a file is written once.
+    commands both go through it, so installing a file is written once. Each
+    is copied byte for byte, so a template keeps its Unix line endings on
+    every system: a tracker command Git Bash runs on Windows would fail on a
+    carriage return at the end of each line.
     """
     for template in sorted(source.glob(pattern)):
         installed = destination / template.name
-        installed.write_text(template.read_text(encoding="utf-8"), encoding="utf-8")
+        installed.write_bytes(template.read_bytes())
         if mode is not None:
             installed.chmod(mode)
 

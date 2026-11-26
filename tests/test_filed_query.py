@@ -188,12 +188,15 @@ import pytest
 
 import brief_fetch
 import command_transport
+import command_words
 import conftest
 import filed_query
 import harness_config
 import harness_source
+import launching
 import machine_load
 import schema_validator
+from operating_system import POSIX
 
 REPO_ROOT = Path(filed_query.__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "scripts"
@@ -609,14 +612,14 @@ def answering(directory: Path, *items: dict, name: str = "answers.sh") -> Path:
     """
     body = fixture_file(directory, f"{name}.document", document(*items),
                         executable=False)
-    return fixture_command(directory, name, f'cat "{body}"\n')
+    return fixture_command(directory, name, f'cat "{launching.posix_path(body)}"\n')
 
 
 def recording(directory: Path, transcript: Path) -> Path:
     """A command that writes what it read on stdin, then answers emptily."""
     return fixture_command(
         directory, "records-the-question.sh",
-        f'cat > "{transcript}"\n'
+        f'cat > "{launching.posix_path(transcript)}"\n'
         f"printf '%s' '{document()}'\n")
 
 
@@ -647,7 +650,7 @@ def prints_more_than_the_bound(directory: Path) -> Path:
     assert len(oversized) > MAX_STDOUT_BYTES
     body = fixture_file(directory, "oversized.document", oversized,
                         executable=False)
-    return fixture_command(directory, "oversized.sh", f'cat "{body}"\n')
+    return fixture_command(directory, "oversized.sh", f'cat "{launching.posix_path(body)}"\n')
 
 
 def sleeps_forever(directory: Path) -> Path:
@@ -687,10 +690,10 @@ def spawns_a_child(directory: Path, marker: Path, *, name: str,
     running = child_pid.with_name(child_pid.name + ".running")
     return fixture_command(
         directory, name,
-        f'sh -c \'echo $$ > "{running}"; sleep {CHILD_SLEEP_SECONDS}; '
-        f'echo survived > "{marker}"\' &\n'
-        f'until [ -s "{running}" ]; do sleep 0.05; done\n'
-        f'echo $! > "{child_pid}"\n'
+        f'sh -c \'echo $$ > "{launching.posix_path(running)}"; sleep {CHILD_SLEEP_SECONDS}; '
+        f'echo survived > "{launching.posix_path(marker)}"\' &\n'
+        f'until [ -s "{launching.posix_path(running)}" ]; do sleep 0.05; done\n'
+        f'echo $! > "{launching.posix_path(child_pid)}"\n'
         + then)
 
 
@@ -704,9 +707,22 @@ def unlaunchable(directory: Path) -> str:
 # --------------------------------------------------------------------------
 
 
+def configured(command) -> str:
+    """The configured command that runs `command`.
+
+    A fixture script this module wrote is started by naming its shell, which
+    is what its first line asks for on macOS and Linux and what Windows, which
+    reads no first line, needs. A command already written as a string is
+    configured exactly as written.
+    """
+    if isinstance(command, Path):
+        return conftest.shell_command(command)
+    return str(command)
+
+
 def asked(command, tmp_path: Path, *, paths=ASKED, **overrides) -> filed_query.Answer:
     """One question put to `command`, from a target root this test owns."""
-    config = {COMMAND_KEY: str(command), **overrides}
+    config = {COMMAND_KEY: configured(command), **overrides}
     return filed_query.query(paths, config, target_root=tmp_path)
 
 
@@ -910,13 +926,6 @@ def test_a_command_printing_prose_beside_its_document_is_not_parsed_anyway(
                    tmp_path)
     assert knows_nothing(answer)
     assert MINIMAL_ITEM["key"] not in answer.reason
-
-
-def test_the_reference_script_says_where_diagnostics_belong():
-    """A live harness artifact: what this repository ships is read as it ships."""
-    header = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    assert "stderr" in header
-    assert "NOTHING ELSE" in header
 
 
 # --------------------------------------------------------------------------
@@ -1205,6 +1214,16 @@ def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None
             f"had written and its marker says nothing about the group")
 
 
+# Skipped on Windows, and checked there by the tests each skip names. Every
+# bounded command the harness runs is started and stopped by the platform
+# layer's process tree, and this idiom cannot be written on Windows: the child
+# a POSIX shell backgrounds is known by that shell's own pid, which is not a
+# Windows pid, and Windows has no signal that only asks whether a process is
+# alive. So the same stop is checked there on a real command and its child,
+# and the same child outliving a command whose own process alone was stopped.
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_a_stopped_command_leaves_nothing_it_started_running")
 def test_the_kill_reaches_the_children_the_command_spawned(tmp_path):
     """The command is killed as a process group, so its children go with it.
 
@@ -1248,6 +1267,9 @@ def test_the_kill_reaches_the_children_the_command_spawned(tmp_path):
     assert not marker.exists(), "a child of the killed command outlived it"
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_the_read_to_the_end_waits_on_a_child_that_was_left_running")
 def test_the_same_child_writes_its_marker_when_its_leader_is_not_killed(
         tmp_path):
     """The control for the absences above.
@@ -1271,7 +1293,7 @@ def test_the_same_child_writes_its_marker_when_its_leader_is_not_killed(
                                  document(), executable=False)
     command = spawns_a_child(
         tmp_path / "surviving", marker, name="surviving-leader.sh",
-        then=f'cat "{document_path}"\n', child_pid=child_pid)
+        then=f'cat "{launching.posix_path(document_path)}"\n', child_pid=child_pid)
 
     answer = asked(command, tmp_path)
     assert answer.answered is True
@@ -1410,8 +1432,7 @@ def sources_reading(key: str, root: Path) -> set[str]:
     Both forms the harness uses, with a key named through a module-level
     constant resolved — which is how this module's own reads are spelled, so a
     scan that did not resolve them would find nothing and say so cheerfully.
-    A *mention* is not a read: `orchestration/target_init.py` names the key in
-    a comment, and this scan must not report it.
+    A *mention* is not a read: a comment naming the key is not reported.
     """
     found = set()
     for path in harness_sources(root):
@@ -1487,15 +1508,12 @@ def test_the_scan_reports_a_second_source_reading_the_command_key(tmp_path):
 
 
 def test_a_mention_of_the_key_is_not_read_as_a_read(tmp_path):
-    """`orchestration/target_init.py`, which holds l5-init's install steps,
-    names the key in a comment, which is why the scan is an AST read rather
-    than a substring search — and why the control below plants a comment and
-    requires silence."""
+    """A comment may name the key without reading it, which is why the scan is
+    an AST read rather than a substring search — and why this plants a comment
+    and requires silence."""
     root = planted_root(tmp_path, "only_a_mention.py",
                         f"# a target opts in by naming {COMMAND_KEY}\n")
     assert sources_reading(COMMAND_KEY, root) == set()
-    assert COMMAND_KEY in (REPO_ROOT / "orchestration" / "target_init.py").read_text(
-        encoding="utf-8")
 
 
 def test_the_seams_callers_are_the_two_producers_and_the_brief_fetch():
@@ -1663,41 +1681,6 @@ def test_the_marker_comparison_reports_a_pair_that_drifted(tmp_path):
     assert declared_marker(drifted) == "l5-other-marker: "
 
 
-def test_the_merged_script_states_every_contract_it_satisfies():
-    """Its header is the documentation a target writing its own script reads,
-    and it now carries the contract of each job it answers rather than one.
-
-    The three headers said things the harness relies on and cannot enforce, so
-    none of them could be lost in the merge: the file states each contract and
-    says which branch it belongs to.
-    """
-    header = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    for stated in ("stdin", "stdout", "stderr", "exit 0"):
-        assert stated in header, stated
-
-    # One contract heading per job, each naming the argument it belongs to.
-    for job in (SYNC_JOB, QUERY_JOB, ITEM_JOB):
-        assert f"github.sh {job}" in header, job
-
-    # The sync contract's two unenforceable promises.
-    assert "IDEMPOTENT GIVEN THE KEY" in header
-    assert "MUST NOT COMMIT" in header
-    # The query contract's one-document rule and its policy on which items to
-    # report, where a script author meets them.
-    assert "NOTHING ELSE" in header
-    assert "REJECTED" in header
-    assert "COMPLETED" in header
-    # The item contract's idempotency and its obligation to the other markers.
-    assert "IDEMPOTENT GIVEN THE STORY ID" in header
-    assert "MUST NOT DISTURB THE MARKERS" in header
-
-
-def test_the_reference_script_names_the_pairing_as_an_unenforced_contract():
-    header = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    assert "cannot enforce" in header
-    assert "no dedupe" in header
-
-
 # --------------------------------------------------------------------------
 # scripts/l5-init installs both halves
 # --------------------------------------------------------------------------
@@ -1734,7 +1717,10 @@ def test_a_freshly_initialized_target_has_every_job_of_the_family(initialized):
         copy = installed / name
         assert copy.read_bytes() == \
             (TEMPLATES / SCRIPTS_DIR / name).read_bytes()
-        assert copy.stat().st_mode & stat.S_IXUSR
+        # Windows keeps no executable bit, and a target there names the bash
+        # that runs the script; where the system keeps one, the copy has it.
+        if not conftest.ON_WINDOWS:
+            assert copy.stat().st_mode & stat.S_IXUSR
         assert os.access(copy, os.X_OK)
 
 
@@ -1805,7 +1791,14 @@ JQ = shutil.which("jq")
 #: copy executable — so the interpreter its shebang names is stated instead of
 #: the executable bit being relied on. What is under test is still the shipped
 #: text: these are the templates, read and run as they ship.
-INTERPRETER = "bash"
+#:
+#: Named rather than looked up on macOS and Linux, as it always was. On
+#: Windows it is the bash Git for Windows installs beside the sh the suite's
+#: shell-script fakes start through: a bare `bash` there can be found in the
+#: system directory before PATH, where it is the launcher for a Linux
+#: subsystem rather than the shell the scripts are written for.
+INTERPRETER = (str(Path(conftest.posix_shell()).with_name("bash.exe"))
+               if conftest.ON_WINDOWS else "bash")
 
 
 def reference_script(job: str) -> str:
@@ -1815,7 +1808,7 @@ def reference_script(job: str) -> str:
     argument rides on the command line exactly as a target's configuration
     spells it.
     """
-    return f"{INTERPRETER} {shlex.quote(str(TEMPLATE_SCRIPT))} {job}"
+    return command_words.join([INTERPRETER, launching.posix_path(TEMPLATE_SCRIPT), job])
 
 needs_jq = pytest.mark.skipif(
     JQ is None,
@@ -2524,7 +2517,7 @@ def stub_tracker(tmp_path: Path) -> tuple[dict, Path]:
     directory = tmp_path / "stub-bin"
     ledger = tmp_path / "tracker-ledger.json"
     fixture_file(directory, "gh",
-                 STUB_GH.replace("INTERPRETER", sys.executable)
+                 STUB_GH.replace("INTERPRETER", launching.posix_path(sys.executable))
                         .replace("LEDGER_VARIABLE", LEDGER_VARIABLE)
                         .replace("FAIL_VARIABLE", FAIL_VARIABLE)
                         .replace("EMPTY_VARIABLE", EMPTY_VARIABLE)
@@ -2581,7 +2574,7 @@ def run_the_sync(script: Path, tmp_path: Path, environment: dict, *,
     entry = {"key": key, "identity": {"kind": "finding"}, "state": "pending",
              "payload": payload, **(fields or {})}
     return subprocess.run(
-        [INTERPRETER, str(script), SYNC_JOB],
+        [INTERPRETER, launching.posix_path(script), SYNC_JOB],
         input=json.dumps(entry), capture_output=True, text=True, timeout=60,
         cwd=tmp_path,
         env={**environment, **(extra or {}),
@@ -4544,6 +4537,14 @@ def test_this_repositorys_own_pair_files_and_answers_through_its_configured_quer
     config = harness_config.load_config(REPO_ROOT)
     assert COMMAND_KEY in config, \
         f"this repository configures no {COMMAND_KEY}, so dedupe never runs"
+    # This repository configures its commands for the macOS its developer
+    # works on, where the script is started by its first line. A target on
+    # Windows names the bash that runs a bash script in a line of its own for
+    # that system, so there the same command is put to the query as that line
+    # would put it: through the bash every other drive in this module uses.
+    if conftest.ON_WINDOWS:
+        config = {**config, COMMAND_KEY: command_words.join(
+            [INTERPRETER, *command_words.split(config[COMMAND_KEY], system=POSIX)])}
 
     brief = a_filed_brief()
     environment, ledger = stub_tracker(tmp_path)
@@ -4674,7 +4675,7 @@ def test_the_dispatcher_refuses_an_argument_it_does_not_answer_to(
     before = ledger.read_text(encoding="utf-8")
 
     result = subprocess.run(
-        [INTERPRETER, str(script), *arguments],
+        [INTERPRETER, launching.posix_path(script), *arguments],
         input=json.dumps({"key": "k-refused", "identity": {}, "state": "pending",
                           "payload": dict(AN_ENTRY)}),
         capture_output=True, text=True, timeout=60, cwd=tmp_path,

@@ -105,6 +105,7 @@ import agent_runner
 import conftest
 import filed_query
 import harness_config
+import launching
 import item_update
 import machine_load
 import outbox_sweep
@@ -135,6 +136,7 @@ from test_a_moved_tracker_command_is_named import (
     Stages,
     command,
 )
+from test_a_moved_tracker_command_is_named import configured as held_command
 from test_branch_base import (
     LONGER_THAN_ANY_BOUND,
     STALL_BOUND_SECONDS,
@@ -271,7 +273,7 @@ class ItemCommand:
     journal: Path
 
     def install(self, target: Target) -> None:
-        tip = (f'tip=$(git --git-dir="{target.bare}" rev-parse --verify '
+        tip = (f'tip=$(git --git-dir="{launching.posix_path(target.bare)}" rev-parse --verify '
                f'--quiet "refs/heads/{target.branch}")\n'
                if target.bare is not None else 'tip=""\n')
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -279,7 +281,7 @@ class ItemCommand:
             "#!/bin/sh\n"
             "question=$(cat)\n"
             + tip +
-            f'printf "%s\\t%s\\n" "$tip" "$question" >> "{self.journal}"\n'
+            f'printf "%s\\t%s\\n" "$tip" "$question" >> "{launching.posix_path(self.journal)}"\n'
             "exit 0\n",
             encoding="utf-8")
         self.path.chmod(0o755)
@@ -330,12 +332,14 @@ def a_target(tmp_path: Path, name: str, *, remote: str = "origin",
     if inspected:
         keys[story_inspection.MAX_FILES_KEY] = ROOMY_CAP
     if item is not None:
-        keys[item_update.COMMAND_KEY] = str(item.path)
+        # Named by its shell, which is what its first line asks for on macOS
+        # and Linux and what Windows, which reads no first line, needs.
+        keys[item_update.COMMAND_KEY] = conftest.shell_command(item.path)
     if held_item is not None:
         journal = tmp_path / f"{name}-launched.txt"
         command(root, ITEM_HELD, journal, "exit 0\n")
         command(root, ITEM_NOW, journal, "exit 0\n")
-        keys[item_update.COMMAND_KEY] = held_item
+        keys[item_update.COMMAND_KEY] = held_command(held_item)
     build_target(root, **keys)
     config = harness_config.load_config(root)
     if item is not None or held_item is not None:
@@ -519,6 +523,22 @@ def as_written(target: Target) -> str:
         "\n" + story_coordinator.branch_section(target.remote, target.branch))
 
 
+class Spawned(list):
+    """An argument list a process was started with, carrying the environment
+    it was given, which is where a remote git command's prompt setting has
+    been since story-279."""
+
+    def __init__(self, words, env):
+        super().__init__(words)
+        self.env = env
+
+
+def prompting_disabled(environment) -> bool:
+    """Whether a spawn's environment turns git's terminal prompting off."""
+    return all((environment or {}).get(key) == value
+               for key, value in launching.NO_TERMINAL_PROMPT.items())
+
+
 def spawned_commands(patch) -> list[list[str]]:
     """Every argument list a process was started with while `patch` holds."""
     seen: list[list[str]] = []
@@ -527,7 +547,8 @@ def spawned_commands(patch) -> list[list[str]]:
     class Recording(real):
         def __init__(self, argv, *rest, **kwargs):
             if isinstance(argv, (list, tuple)):
-                seen.append([str(word) for word in argv])
+                seen.append(Spawned([str(word) for word in argv],
+                                    kwargs.get("env")))
             super().__init__(argv, *rest, **kwargs)
 
     patch.setattr(story_coordinator.subprocess, "Popen", Recording)
@@ -870,8 +891,7 @@ def test_a_push_the_platform_would_not_start_is_reported_with_its_refusal(
 
         def refusing(argv, *rest, **kwargs):
             words = list(argv) if isinstance(argv, (list, tuple)) else []
-            if words[:1] == [story_coordinator.NO_TERMINAL_PROMPT[0]] \
-                    and PUSH in words:
+            if prompting_disabled(kwargs.get("env")) and PUSH in words:
                 raise OSError(SPAWN_REFUSED)
             return real(argv, *rest, **kwargs)
 
@@ -1508,7 +1528,8 @@ def test_the_moved_item_command_line_is_inside_the_completion_commit(
                       held_item=ITEM_HELD)
 
     ran = a_completed_run(target, harness, monkeypatch, capsys,
-                          runner=Stages(target.root, {key: (ITEM_HELD, ITEM_NOW)}))
+                          runner=Stages(target.root, {key: (
+                              held_command(ITEM_HELD), held_command(ITEM_NOW))}))
 
     assert ran.code == 0
     moved = [line for line in messages(target.root)
@@ -1562,12 +1583,11 @@ def test_the_push_and_its_read_back_cannot_prompt_and_cannot_force(
     assert pushed.landed is True
     assert remote_refs(bare)["refs/heads/unshared"] \
         == git_out(root, "rev-parse", "unshared")
-    prefix = list(story_coordinator.NO_TERMINAL_PROMPT)
     pushes = remote_commands(seen, PUSH)
     reads = remote_commands(seen, READ_BACK)
     assert len(pushes) == 1 and len(reads) == 1, seen
     for argv in pushes + reads:
-        assert argv[:len(prefix)] == prefix, argv
+        assert prompting_disabled(argv.env), argv
     push = pushes[0]
     assert not {"-f", "--force", "--force-with-lease", "-u",
                 "--set-upstream"} & set(push), push
@@ -1619,6 +1639,9 @@ def a_pre_push_hook(root: Path, marker: Path, child_pid: Path, then: str) -> Non
     hook.chmod(0o755)
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_a_stopped_command_leaves_nothing_it_started_running")
 def test_the_kill_reaches_every_process_the_push_started(tmp_path, monkeypatch):
     """A pre-push hook that never finishes: the push is killed at its bound
     together with the hook and the child the hook started, and the push is
@@ -1657,6 +1680,9 @@ def test_the_kill_reaches_every_process_the_push_started(tmp_path, monkeypatch):
     assert not marker.exists(), "a child of the killed push outlived it"
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_the_read_to_the_end_waits_on_a_child_that_was_left_running")
 def test_that_same_child_survives_a_push_that_is_not_killed(
         tmp_path, monkeypatch):
     """The control for the absences above: the same hook starting the same

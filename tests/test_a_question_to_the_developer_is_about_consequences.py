@@ -9,7 +9,11 @@ implementation. Three subjects, each asserted at the altitude it lives at:
     artifact and what this story adds to it is a fact about what this
     repository ships, so it is read as the subject rather than stood in for by
     a fixture: the widened scope sentence, the count entry beneath it carried
-    across unchanged, and the conversational entry's four statements.
+    across unchanged, and the conversational entry's four statements. Since
+    story-281 it also holds the paragraph directly after the count entry's
+    habit, saying that a count sitting in a text whose wording the testing
+    standards say no test is needed to check is left out, and that the layer
+    restates none of the standards' criteria for a test that is not needed.
   * **the worked pair.** The pair is what teaches the rule, so it is extracted
     from the layer rather than searched for by its wording: the two indented
     example blocks, the citation they share, and where in each half that
@@ -38,7 +42,10 @@ Every absence asserted here carries a demonstration that it can fail:
     seeing anything is told apart from a layer that says it, and so is a
     statement that turns out to be made somewhere else as well;
   * "the worked pair carries both halves" sits beside the same extraction over
-    a copy with each half removed in turn, which reports both.
+    a copy with each half removed in turn, which reports both;
+  * "the layer restates no criterion of the testing standards" sits beside
+    the same reading over a copy of the layer with the standard's own last
+    criterion planted into it, which reports it.
 
 What this module no longer holds, and where those facts live instead. How the
 partial resolves and where it reaches is the subject of
@@ -64,10 +71,19 @@ from pathlib import Path
 import pytest
 
 from conftest import load_mutant, load_script
+from test_the_assist_agent_files_a_brief import as_on_posix
 import conftest
 
 import context_assembler
 import harness_config
+from test_a_test_copying_a_declared_value_fails_verification import (
+    planted,
+    repository_testing_standard,
+    restated,
+)
+from test_which_tests_are_not_needed_is_the_standards_to_say import (
+    criteria_items,
+)
 
 REPO_ROOT = Path(context_assembler.__file__).resolve().parents[1]
 PROMPTS = REPO_ROOT / "prompts"
@@ -200,6 +216,63 @@ def test_the_count_entry_still_precedes_what_this_story_added_beneath_it():
     block = carried_across()
 
     assert text.index(block) + len(block) <= text.index(CONVERSATIONAL_OPENS)
+
+
+# --------------------------------------------------------------------------
+# A count no test may hold
+# --------------------------------------------------------------------------
+
+#: What the paragraph story-281 added directly after the habit must say, in
+#: the form the collapsing produces: where the testing standards say no test
+#: is needed to check the wording of the text a count would sit in, nothing
+#: holds the count, so it is left out.
+UNHELD_COUNT_STATES = (
+    "where the repository's testing standards say no test is needed to check "
+    "the wording of the text a count would sit in",
+    "nothing holds the count",
+    "it is left out",
+)
+
+
+def the_paragraph_after_the_habit(text: str) -> str:
+    """The paragraph directly after the last of the carried-across block,
+    which is the habit of holding a count with a test."""
+    blocks = paragraphs(text)
+    habit = paragraphs(carried_across())[-1]
+    (at,) = [index for index, block in enumerate(blocks) if block == habit]
+    assert at + 1 < len(blocks), blocks
+    return blocks[at + 1]
+
+
+def test_a_count_no_test_may_hold_is_left_out():
+    """Story-281: directly after the paragraph saying a count not adjacent to
+    what it counts is held with a test, the layer says that where the
+    repository's testing standards say no test is needed to check the wording
+    of the text a count would sit in, nothing holds the count, so it is left
+    out — and it says so ahead of the entry on asking and explaining to a
+    person, which the carried-across block still precedes."""
+    text = prose_layer()
+    added = the_paragraph_after_the_habit(text)
+    said = collapsed(added)
+    for phrase in UNHELD_COUNT_STATES:
+        assert phrase in said, (phrase, said)
+    assert text.index(added) < text.index(CONVERSATIONAL_OPENS)
+
+
+def test_the_layer_restates_no_criterion_of_the_testing_standards():
+    """An absence: the paragraph above points at the testing standards for
+    which texts no test checks the wording of, so no criterion the standards
+    state for a test that is not needed appears anywhere in the layer — each
+    read from this repository's standard as its stages receive it, by the
+    reading the criteria module holds the prompts to. The control plants the
+    standard's own last criterion into a copy of the whole layer, directly
+    before the added paragraph, and the same reading reports it."""
+    items = criteria_items(repository_testing_standard())
+    text = prose_layer()
+    assert restated(text, items) == []
+
+    copy = planted(text, the_paragraph_after_the_habit(text), items[-1])
+    assert restated(copy, items) == [items[-1]]
 
 
 # ==========================================================================
@@ -504,6 +577,7 @@ def launched(monkeypatch, argv: list[str], *, harness_root: Path | None = None,
     if harness_root is not None:
         monkeypatch.setattr(module, "HARNESS_ROOT", Path(harness_root))
     monkeypatch.setenv(module.HARNESS_ROOT_VARIABLE, "a value no launcher wrote")
+    as_on_posix(monkeypatch, module)
     monkeypatch.setattr(module.os, "execvp",
                         lambda file, args: recorded.update(file=file,
                                                            args=list(args)))
@@ -514,9 +588,11 @@ def launched(monkeypatch, argv: list[str], *, harness_root: Path | None = None,
 
 
 def appended(args: list[str]) -> str:
-    """The prompt an argument list hands to --append-system-prompt."""
-    assert "--append-system-prompt" in args, args
-    return args[args.index("--append-system-prompt") + 1]
+    """The prompt an argument list hands over in --append-system-prompt-file,
+    the file the session's prompt is written to since story-279."""
+    assert "--append-system-prompt-file" in args, args
+    return Path(args[args.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
 
 
 def carries_the_partial(prompt: str, harness_root: Path = REPO_ROOT) -> bool:
@@ -626,12 +702,13 @@ def planner_prompt(tmp_path: Path) -> str:
     argv_path = tmp_path / "argv.json"
     stub = bin_dir / "claude"
     stub.write_text(
-        "#!/usr/bin/env python3\n"
         "import json, sys\n"
         f"open({str(argv_path)!r}, 'w').write(json.dumps(sys.argv))\n",
         encoding="utf-8")
     stub.chmod(0o755)
-    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    # Named as the command started in place of `claude` and run through the
+    # interpreter, the shared fake both systems start.
+    env = conftest.fake_claude_environment(stub, dict(os.environ))
     result = subprocess.run(
         # The session states the workflow it renders against: since story-072
         # an invocation with no terminal and no --workflow is refused rather
@@ -641,7 +718,9 @@ def planner_prompt(tmp_path: Path) -> str:
         env=env, capture_output=True, text=True, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     argv = json.loads(argv_path.read_text(encoding="utf-8"))
-    return argv[argv.index("--append-system-prompt") + 1]
+    # Since story-279 the session is handed its prompt in a file.
+    return Path(argv[argv.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
 
 
 def test_the_planner_prompt_still_carries_the_resolved_partial(planner_prompt):

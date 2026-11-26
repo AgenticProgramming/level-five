@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import per_system_config
 import schema_validator
 
 # The declaration of which keys the harness reads, beside the artifact
@@ -42,9 +43,21 @@ def undeclared_config_problems(
     listed = ", ".join(declared)
     return [
         f"'{key}' is not a key the harness reads; it reads: {listed}"
+        + _per_system_hint(key)
         for key in config
         if key not in declared
     ]
+
+
+def _per_system_hint(key: str) -> str:
+    """What a key carrying a per-system suffix that cannot apply is told."""
+    base, suffix = per_system_config.split_key(key)
+    if suffix is None:
+        return ""
+    written = " or ".join(
+        f"{base}{per_system_config.SEPARATOR}{name}"
+        for name in per_system_config.SUFFIXES.values())
+    return f" (a line for one system is written {written})"
 
 
 def target_root(start: Path) -> Path | None:
@@ -99,7 +112,24 @@ def load_config(target_root: Path) -> dict:
             else:
                 config[key] = []
                 current_list = key
-    return config
+    return _for_this_system(config)
+
+
+def _for_this_system(config: dict) -> dict:
+    """`config` with each `key@windows` and `key@posix` line resolved for here.
+
+    The choice is `per_system_config`'s, made once at load so no reader of the
+    loaded configuration knows a suffix exists. A suffixed key naming neither
+    system, or on a key the harness does not read, is left as written, so
+    `undeclared_config_problems` refuses the run naming it. Where the declared
+    keys cannot be read, every well-formed suffix is resolved, and a base the
+    harness does not read is refused by that same check under its own name.
+    """
+    try:
+        declared = declared_config_keys()
+    except ValueError:
+        declared = None
+    return per_system_config.resolve_lines(config, declared=declared)
 
 
 @dataclass(frozen=True)
@@ -396,6 +426,12 @@ def plugin_dir(harness_root: Path) -> Path:
 #: themselves where it is unset. It is put into those sessions' environments and
 #: no other: the short classifying turn l5-plan runs first is given no skill.
 HARNESS_ROOT_VARIABLE = "L5_HARNESS_ROOT"
+
+#: The variable those same two sessions are started with holding the
+#: interpreter running the harness, beside the root, so a skill starts an
+#: entry point through it on every system rather than by the entry point's
+#: shebang, which Windows does not read.
+INTERPRETER_VARIABLE = "L5_INTERPRETER"
 
 
 #: Where a target keeps the raw output of the agents a run invokes when it says

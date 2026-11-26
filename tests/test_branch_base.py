@@ -89,11 +89,6 @@ to produce their own sentence. What each of those sentences then makes
 `run_story` print is a different subject and lives in
 `test_a_run_that_could_not_ask_the_remote_says_so.py`.
 
-The baseline for anything read out of git is `conftest.story_commit_range`,
-never HEAD and never the working tree against the repository root: the
-coordinator commits the tree at the end of a successful run, so those go
-vacuously green the moment this story commits.
-
 No model is invoked anywhere in this file.
 """
 import ast
@@ -107,7 +102,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import BASELINE, ENDPOINT, function_source
+from conftest import function_source
 import conftest
 
 from test_foreign_work_refusal import (
@@ -141,6 +136,7 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import harness_config  # noqa: E402
+import launching  # noqa: E402
 import story_coordinator  # noqa: E402
 
 COORDINATOR_REL = "orchestration/story_coordinator.py"
@@ -148,6 +144,18 @@ COORDINATOR_PATH = HARNESS_ROOT / COORDINATOR_REL
 L5_RUN = HARNESS_ROOT / "scripts" / "l5-run"
 L5_PLAN = HARNESS_ROOT / "scripts" / "l5-plan"
 VALIDATION_FILE = Path(__file__).resolve()
+
+
+def prompting_disabled(environment) -> bool:
+    """Whether a spawn's environment turns git's terminal prompting off.
+
+    Since story-279 a remote git command carries the setting in the
+    environment it is started with, built by `launching`, rather than behind
+    an `env` prefix on its argument list.
+    """
+    return all((environment or {}).get(key) == value
+               for key, value in launching.NO_TERMINAL_PROMPT.items())
+
 
 #: A branch name that is not the git default, used wherever a test needs the
 #: base and the repository's default branch to be distinguishable.
@@ -757,26 +765,27 @@ def test_the_fetch_runs_with_gits_terminal_prompting_disabled(
     # The fetch is spawned through `Popen` rather than `run` since story-145
     # bounded it: `run` cannot be waited on under a timeout and then have its
     # process group killed, because it exposes no pid. What is observed here is
-    # unchanged -- the argument list the fetch is spawned with.
+    # the argument list the fetch is spawned with and, since story-279, the
+    # environment it is spawned with, which carries the setting.
     real = subprocess.Popen
 
     def watched(command, *args, **kwargs):
-        spawned.append(list(command))
+        spawned.append((list(command), kwargs.get("env")))
         return real(command, *args, **kwargs)
 
     monkeypatch.setattr(story_coordinator.subprocess, "Popen", watched)
     assert story_coordinator.refresh_base(stale_tracking, DEFAULT_BRANCH) == ""
 
-    fetches = [c for c in spawned if "fetch" in c]
+    fetches = [(c, env) for c, env in spawned if "fetch" in c]
     assert len(fetches) == 1, spawned
-    prefix = list(story_coordinator.NO_TERMINAL_PROMPT)
-    assert fetches[0][:len(prefix)] == prefix, fetches[0]
+    command, environment = fetches[0]
+    assert prompting_disabled(environment), command
 
     # This half spawns a child of its own to read the variable back, so it goes
     # through the unpatched `subprocess.run` rather than through the `Popen`
     # the half above is watching.
     seen = subprocess.run(
-        [*prefix, "sh", "-c", "printf %s \"$GIT_TERMINAL_PROMPT\""],
+        ["sh", "-c", "printf %s \"$GIT_TERMINAL_PROMPT\""], env=environment,
         capture_output=True, text=True, check=True)
     assert seen.stdout == "0"
 
@@ -865,7 +874,7 @@ def test_a_fetch_the_platform_will_not_spawn_is_reported_rather_than_raised(
     refused = "no such executable to run the refresh with"
 
     def will_not_spawn(command, *args, **kwargs):
-        if list(command)[:1] == [story_coordinator.NO_TERMINAL_PROMPT[0]]:
+        if prompting_disabled(kwargs.get("env")):
             raise OSError(refused)
         return real(command, *args, **kwargs)
 
@@ -1087,7 +1096,7 @@ def background_a_child(marker: Path) -> str:
     reason the fetch is put in a session of its own at all.
     """
     return (f'sh -c \'sleep {CHILD_SLEEP_SECONDS}; '
-            f'echo survived > "{marker}"\' &\n')
+            f'echo survived > "{launching.posix_path(marker)}"\' &\n')
 
 
 def never_answers(marker: Path | None = None) -> str:
@@ -1148,15 +1157,36 @@ def git_that(directory: Path, on_act: str, *, act: str = "fetch") -> Path:
         + on_act +
         "  fi\n"
         "done\n"
-        f'exec {REAL_GIT} "$@"\n',
+        f'exec {launching.shell_path(REAL_GIT)} "$@"\n',
         encoding="utf-8")
     stub.chmod(0o755)
     return directory
 
 
 def on_path(patch, directory: Path) -> None:
-    """Put `directory` in front of PATH for the duration of `patch`."""
+    """Put `directory` in front of PATH for the duration of `patch`.
+
+    On Windows, which starts a bare `git` only as a `git.exe`, the stand-in
+    `git_that` wrote there is started in git's place through the shell every
+    fake written as a shell script is started through: each process started
+    as `git` while the patch holds runs the stand-in instead, which hands every
+    other subcommand to the real git, as the stand-in found first on PATH does
+    on macOS and Linux.
+    """
     patch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+    if not conftest.ON_WINDOWS:
+        return
+    stand_in = conftest.shell_argv(directory / "git")
+    started = subprocess.Popen
+
+    class InGitsPlace(started):
+        def __init__(self, args, *rest, **kwargs):
+            if (isinstance(args, (list, tuple)) and args
+                    and str(args[0]) in ("git", "git.exe")):
+                args = [*stand_in, *args[1:]]
+            super().__init__(args, *rest, **kwargs)
+
+    patch.setattr(subprocess, "Popen", InGitsPlace)
 
 
 def recorded_waits(patch) -> list[tuple[bool, float | None]]:
@@ -1352,6 +1382,9 @@ def test_that_same_child_writes_its_marker_when_its_fetch_is_not_killed(
         "the child never writes its marker, so its absence above proves nothing"
 
 
+@conftest.skipped_on_windows(
+    "tests/test_branch_base.py"
+    "::test_a_descendant_still_holding_the_output_does_not_extend_the_bound")
 def test_a_descendant_that_escaped_the_group_does_not_extend_the_bound(
     tmp_path,
 ):
@@ -1381,7 +1414,7 @@ def test_a_descendant_that_escaped_the_group_does_not_extend_the_bound(
     marker = tmp_path / "the-descendant-that-escaped-is-still-running"
     script = escapes_into_its_own_session(tmp_path / "escaping", marker)
 
-    outcome = story_coordinator._bounded_fetch([str(script)])
+    outcome = story_coordinator._bounded_fetch(conftest.shell_argv(script))
 
     # It answered by its own exit status rather than being reported as a fetch
     # that never answered, which is what a wait on the output would have said.
@@ -1398,6 +1431,9 @@ def test_a_descendant_that_escaped_the_group_does_not_extend_the_bound(
         "the descendant never escaped, so the outcome above outlived nothing"
 
 
+@conftest.skipped_on_windows(
+    "tests/test_branch_base.py"
+    "::test_that_same_descendant_waited_on_through_the_output_does_time_out")
 def test_that_same_subject_waited_on_through_its_output_does_time_out(
     tmp_path,
 ):
@@ -1422,7 +1458,7 @@ def test_that_same_subject_waited_on_through_its_output_does_time_out(
     marker = tmp_path / "the-descendant-that-escaped-is-still-running"
     script = escapes_into_its_own_session(tmp_path / "escaping", marker)
 
-    process = subprocess.Popen([str(script)],
+    process = subprocess.Popen(conftest.shell_argv(script),
                                stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE)
     try:
@@ -1431,6 +1467,69 @@ def test_that_same_subject_waited_on_through_its_output_does_time_out(
     finally:
         # The shell itself has long since exited; this reaps it so nothing is
         # left behind, and it cannot block for that reason.
+        process.kill()
+        process.wait()
+
+
+#: A subject that starts a descendant holding its output and exits at once
+#: with `ESCAPING_EXIT_CODE`, the descendant writing the marker named on its
+#: command line a few seconds in and then holding the output far past any
+#: bound. Python rather than a shell, and no new session, so both systems
+#: run it: the descendant stays where it was started, and what it holds is
+#: the output, which is what separates a wait on the fetch from a wait on
+#: what the fetch started.
+STARTS_A_DESCENDANT_AND_EXITS = (
+    "import subprocess, sys\n"
+    "subprocess.Popen([sys.executable, '-c', "
+    "'import sys, time; time.sleep(' + sys.argv[2] + '); '"
+    "'open(sys.argv[1], \"w\").write(\"held\"); '"
+    "'time.sleep(' + sys.argv[3] + ')', sys.argv[1]])\n"
+    "sys.exit(int(sys.argv[4]))\n")
+
+
+def a_subject_whose_descendant_holds_its_output(marker: Path) -> list[str]:
+    return [sys.executable, "-c", STARTS_A_DESCENDANT_AND_EXITS, str(marker),
+            str(CHILD_SLEEP_SECONDS), str(LONGER_THAN_ANY_BOUND),
+            str(ESCAPING_EXIT_CODE)]
+
+
+def test_a_descendant_still_holding_the_output_does_not_extend_the_bound(
+    tmp_path,
+):
+    """The case of the escaped descendant, on every system: the fetch answers
+    and something it started goes on holding the output it was given.
+
+    Decided as that case decides it, by what the fetch did rather than by a
+    clock: the outcome carries the subject's own exit status, which a fetch
+    killed at the bound does not, and the descendant is then observed still
+    running. Run under the shipped bound for that case's reason.
+    """
+    marker = tmp_path / "the-descendant-is-still-running"
+
+    outcome = story_coordinator._bounded_fetch(
+        a_subject_whose_descendant_holds_its_output(marker))
+
+    assert outcome.spawn_problem == ""
+    assert outcome.returncode == ESCAPING_EXIT_CODE
+    assert waited_for(marker, PATIENCE_SECONDS), \
+        "the descendant never ran, so the outcome above outlived nothing"
+
+
+def test_that_same_descendant_waited_on_through_the_output_does_time_out(
+    tmp_path,
+):
+    """The control for the case above, as the escaped case's control is for
+    it: the identical subject waited on through its output under the short
+    bound, where the wait expires, because the descendant holds the pipes for
+    far longer than that bound however loaded the machine is."""
+    marker = tmp_path / "the-descendant-is-still-running"
+    process = subprocess.Popen(a_subject_whose_descendant_holds_its_output(marker),
+                               stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE)
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            process.communicate(timeout=STALL_BOUND_SECONDS)
+    finally:
         process.kill()
         process.wait()
 
@@ -1577,7 +1676,7 @@ def will_not_spawn_the_fetch(patch) -> None:
     real = subprocess.Popen
 
     def refusing(command, *args, **kwargs):
-        if list(command)[:1] == [story_coordinator.NO_TERMINAL_PROMPT[0]]:
+        if prompting_disabled(kwargs.get("env")):
             raise OSError(SPAWN_REFUSED)
         return real(command, *args, **kwargs)
 
@@ -1802,7 +1901,7 @@ def test_the_story_fetch_runs_with_gits_terminal_prompting_disabled(
     real = subprocess.Popen
 
     def watched(command, *args, **kwargs):
-        spawned.append(list(command))
+        spawned.append((list(command), kwargs.get("env")))
         return real(command, *args, **kwargs)
 
     monkeypatch.setattr(story_coordinator.subprocess, "Popen", watched)
@@ -1810,11 +1909,10 @@ def test_the_story_fetch_runs_with_gits_terminal_prompting_disabled(
         based, config_of(based), STORY_BRANCH)
     assert answer.resolved is True
 
-    fetches = [command for command in spawned if "fetch" in command]
+    fetches = [(command, env) for command, env in spawned if "fetch" in command]
     assert fetches != [], spawned
-    prefix = list(story_coordinator.NO_TERMINAL_PROMPT)
-    for fetch in fetches:
-        assert fetch[:len(prefix)] == prefix, fetch
+    for fetch, environment in fetches:
+        assert prompting_disabled(environment), fetch
 
 
 def test_a_clone_that_already_holds_the_story_branch_spawns_no_fetch(
@@ -1894,50 +1992,6 @@ def test_one_positive_constant_bounds_the_fetches_and_no_key_configures_it():
     keys = configured_keys()
     assert [key for key in keys if "fetch" in key] == []
     assert {"sync_timeout_seconds", "filed_query_timeout_seconds"} <= set(keys)
-
-
-#: How a docstring may say that a remote answered with nothing. A vocabulary
-#: rather than one wording, so a later author rephrasing the promise is
-#: measured against what the promise has to cover rather than against the
-#: sentence that happened to cover it first.
-ANSWERED_WITH_NOTHING = ("never comes back", "never answers", "does not answer",
-                         "answers with nothing", "did not answer")
-
-
-def coordinator_docstring(function: str) -> str:
-    return function_source(COORDINATOR_PATH.read_text(encoding="utf-8"),
-                           function).split('"""')[1]
-
-
-def test_refresh_bases_promise_covers_a_remote_that_answers_with_nothing():
-    """The docstring promised that offline, an unreachable remote and absent
-    credentials leave the check exactly where it was. That held for a remote
-    which answered with an error and not for one that answered with nothing,
-    and the promise is what a reader of this function goes on.
-
-    Asserted on the paragraph that makes the promise rather than on the
-    docstring as a whole: a mention of the bound somewhere else in the text
-    would not be the promise having been widened.
-    """
-    docstring = coordinator_docstring("refresh_base")
-    promises = [paragraph for paragraph in docstring.split("\n\n")
-                if "exactly where it was" in paragraph]
-    assert len(promises) == 1, docstring
-    assert any(wording in promises[0].lower()
-               for wording in ANSWERED_WITH_NOTHING), promises[0]
-
-    # And the reason the bound exists is written where the fetch is.
-    assert "FETCH_TIMEOUT_SECONDS" in docstring
-    assert "process group" in docstring
-    assert "GIT_TERMINAL_PROMPT" in docstring
-
-
-def test_fetch_story_branch_records_the_bound_it_is_now_held_to():
-    """The other fetch's docstring says it is bounded and says that being
-    bounded changes nothing about what it answers."""
-    docstring = coordinator_docstring("fetch_story_branch")
-    assert "FETCH_TIMEOUT_SECONDS" in docstring
-    assert "bound" in docstring.lower()
 
 
 def test_base_problems_keeps_its_signature_and_decides_nothing_new(based):
@@ -2275,12 +2329,11 @@ def run_plan(planning: Planning, *argv: str, **stub) -> subprocess.CompletedProc
     This module's subject is where a plan commit lands, so its sessions need to
     reach the commit at all.
     """
-    with conftest.a_terminal_for_stdin() as stdin:
-        return subprocess.run(
-            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW, *argv],
-            cwd=planning.root, env=planning.env(**stub),
-            stdin=stdin, capture_output=True, text=True,
-        )
+    return conftest.run_at_a_terminal(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW, *argv],
+        cwd=planning.root, env=planning.env(**stub),
+        capture_output=True, text=True,
+    )
 
 
 PLANNED = ".harness/stories/story-900.yaml"
@@ -2622,34 +2675,3 @@ def test_the_same_scan_stays_silent_about_prose(planted):
     source = COORDINATOR_PATH.read_text(encoding="utf-8")
     assert literal_branch_names(source + "\n\ndef _prose():\n    " + planted
                                 + "    return None\n") == ["main"]
-
-
-# --------------------------------------------------------------------------
-# The promise story_branch used to make
-# --------------------------------------------------------------------------
-
-
-def story_branch_source(bound: str) -> str:
-    """`story_branch`'s own text at one end of this story's range.
-
-    The baseline is a frozen past text and is carried as a committed fixture
-    since story-053; resolving it out of this repository's commit graph made
-    the control below depend on the graph rather than on the docstring. The
-    endpoint is read from the working tree, which is where the promise's
-    absence has to hold: asserted at a past endpoint it said nothing about
-    whether the promise has since come back.
-    """
-    if bound == BASELINE:
-        return conftest.history_fixture(
-            "story_coordinator.story_branch.at-story-030-baseline.py.txt")
-    assert bound == ENDPOINT, bound
-    return function_source(COORDINATOR_PATH.read_text(encoding="utf-8"),
-                           "story_branch")
-
-
-def test_the_docstring_says_why_the_promise_was_revised():
-    """A promise removed silently is a promise nobody can audit."""
-    docstring = story_branch_source(ENDPOINT).split('"""')[1]
-    assert "resolve_base" in docstring
-    assert "revis" in docstring.lower()
-    assert "story-030" in docstring

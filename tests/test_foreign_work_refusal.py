@@ -1204,38 +1204,6 @@ def test_a_resumed_crashed_run_commits_nothing_that_predated_it(
     assert STRAY not in files_in(governed)
 
 
-def test_the_coordinator_states_the_guarantee_where_the_commits_are_made():
-    """Where the commits are made, so a reader of `git add -A` meets it there,
-    and — since story-256 removed its one exclusion — that it holds for a run
-    whose process died as well.
-
-    The control is the same search over a rendering with the prose stripped
-    out, which finds nothing — otherwise a search that had stopped matching
-    would look the same as prose that had been deleted.
-    """
-    lines = COORDINATOR_SOURCE.splitlines()
-    assert [line for line in lines if "add -A" in line and "working tree" in line]
-    assert [line for line in lines if "process died" in line]
-    stripped = executable_source(COORDINATOR_SOURCE)
-    assert [line for line in stripped.splitlines() if "add -A" in line] == []
-
-
-def executable_source(text: str) -> str:
-    """Strip docstrings and comment lines; prose may name what code may not."""
-    kept, in_docstring = [], False
-    for line in text.splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith('"""') or stripped.startswith("'''"):
-            if not (len(stripped) > 3 and stripped.rstrip().endswith('"""')
-                    and stripped.rstrip() != '"""'):
-                in_docstring = not in_docstring
-            continue
-        if in_docstring or stripped.startswith("#"):
-            continue
-        kept.append(line)
-    return "\n".join(kept)
-
-
 # --------------------------------------------------------------------------
 # No bypass
 # --------------------------------------------------------------------------

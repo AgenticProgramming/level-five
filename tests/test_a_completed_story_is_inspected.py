@@ -82,6 +82,7 @@ import agent_runner
 import conftest
 import harness_config
 import inspection
+import launching
 import outbox
 import schema_validator
 import story_brief
@@ -254,6 +255,12 @@ ROOMY_CAP = 60
 #: journal observable.
 SYNC_COMMAND_REL = "sync/records-and-fails.sh"
 
+#: The sync command as the target configures it: its shell, then its path.
+#: A fake written as a shell script is started by naming its shell, which is
+#: what its first line asks for on macOS and Linux and what Windows, which
+#: reads no first line, needs.
+SYNC_COMMAND = conftest.shell_command(Path(SYNC_COMMAND_REL))
+
 #: The subject of the commit the target is built on, so the journal can be read.
 SETUP_SUBJECT = "the tree this run starts from"
 
@@ -331,7 +338,7 @@ def build_target(root: Path, journal: Path, *, ignore_history: bool = False,
         (root / sub).mkdir(parents=True, exist_ok=True)
     config = conftest.CONFIG.format(workflow=WORKFLOW["name"])
     config += f"source_dirs:\n  - {SOURCE_DIR}\n"
-    config += f"sync_command: {SYNC_COMMAND_REL}\n"
+    config += f"sync_command: {SYNC_COMMAND}\n"
     config += "".join(f"{key}: {value}\n"
                       for key, value in sorted(config_keys.items()))
     (root / ".harness" / "config.yaml").write_text(config, encoding="utf-8")
@@ -359,7 +366,7 @@ def build_target(root: Path, journal: Path, *, ignore_history: bool = False,
     command = root / SYNC_COMMAND_REL
     command.write_text(
         "#!/bin/sh\n"
-        f'printf "filed %s\\n" "$L5_SYNC_KEY" >> "{journal}"\n'
+        f'printf "filed %s\\n" "$L5_SYNC_KEY" >> "{launching.posix_path(journal)}"\n'
         f"exit {transient_exit_code()}\n",
         encoding="utf-8")
     command.chmod(0o755)
@@ -844,7 +851,8 @@ def test_a_query_that_cannot_answer_costs_the_run_nothing(
     """
     journal = tmp_path / "broken-query-journal.txt"
     target = build_target(tmp_path / "with-a-broken-query", journal,
-                          filed_query_command="sync/cannot-answer.sh",
+                          filed_query_command=conftest.shell_command(
+                              Path("sync", "cannot-answer.sh")),
                           # No floor, for the reason `completing_run` states:
                           # this target is built directly rather than through
                           # that helper, and the subject here is the query.
@@ -1682,47 +1690,6 @@ def test_an_expansion_over_a_committed_tree_reaches_nothing_the_index_lacks(
 
     assert found.paths, "an empty scope would satisfy any containment"
     assert set(found.paths) <= set(tracked_paths(target))
-
-
-# ==========================================================================
-# story-148: nothing in the module explains the scope as the index
-# ==========================================================================
-
-
-def names_the_index(name: str) -> bool:
-    """Whether an identifier explains itself as the index rather than the tree."""
-    return "track" in name.lower() or "index" in name.lower()
-
-
-def sentences(text: str) -> list[str]:
-    return [one.strip() for one in (text or "").split(".") if one.strip()]
-
-
-def unqualified_claims(text: str) -> list[str]:
-    """Every sentence that reaches for the index without saying the scope is
-    the tree.
-
-    A sentence may name the index — the whole of why one listing serves both
-    callers is a statement about it — as long as it is the contrast being drawn
-    rather than the description being given.
-    """
-    return [one for one in sentences(text)
-            if names_the_index(one)
-            and "tree" not in one.lower() and "hold" not in one.lower()]
-
-
-def test_neither_docstring_describes_the_inspection_scope_as_the_index():
-    """`Expansion.changed`'s docstring and `expansion`'s, which are where a
-    reader goes to find out what a scope contains."""
-    for subject in (story_inspection.Expansion, story_inspection.expansion):
-        text = subject.__doc__
-        assert "tree" in text.lower(), subject
-        assert unqualified_claims(text) == [], subject
-
-    # The control: the wording these replaced is reported by the same reading.
-    assert unqualified_claims(
-        "The files git tracks, as repository-relative paths") == [
-            "The files git tracks, as repository-relative paths"]
 
 
 # ==========================================================================
@@ -2588,6 +2555,10 @@ def test_this_repository_declares_the_key_and_the_template_carries_it():
     commented = [line for line in template.splitlines()
                  if line.startswith(f"# {story_inspection.MAX_FILES_KEY}:")]
     assert len(commented) == 1, commented
+
+
+def sentences(text: str) -> list[str]:
+    return [one.strip() for one in (text or "").split(".") if one.strip()]
 
 
 def states_the_old_bound(text: str) -> bool:

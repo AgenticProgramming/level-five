@@ -20,13 +20,19 @@ pause, laid out along what the story turned on:
   * **what the pause says and records.** Its console line, its events.log line
     and its pause commit name the login, carry what the CLI said, say how to
     continue, point to the login section of the harness's README by the
-    heading README.md gives it, and claim nothing about capacity; it is
-    recorded under a kind of its own, and reaches the cross-run execution log;
+    heading the coordinator declares for it, which README.md carries, and
+    claim nothing about capacity; it is recorded under a kind of its own, and
+    reaches the cross-run execution log;
   * **how it resumes.** Through the capacity pause's own resume, in a fresh
     process, with the resumed line naming no kind of pause;
   * **what reaches the agent.** The environment `l5-run` started from, unchanged,
     which is how the long-lived token the README describes reaches every stage;
-  * **what the README tells a newcomer.**
+  * **what the README carries.** The section the pause's messages name, under
+    the heading the coordinator declares, linked from Prerequisites by its
+    anchor; and no token, personal path or account. What the README says in
+    that section and about pausing is not held here: story-281 removed those
+    checks of its wording, under the testing standard's criterion for a test
+    that checks the wording of documentation prose.
 
 The runs here are built from `tests/test_capacity_pause.py`'s own fakes — its
 workflow, its target builder, its runner and its stand-in for `Popen` — so a
@@ -556,10 +562,10 @@ def what_a_login_pause_text_leaves_out(text: str, said: str) -> list[str]:
     to continue, and where the guidance on a long-lived token is.
 
     Where the guidance is means the harness's README by the name its title
-    gives the harness, and the section by the heading README.md gives it,
-    both read off README.md: the harness runs against other repositories, so
-    a text saying only "the README" would send a developer to the target's
-    own, which has no such section.
+    gives the harness, read off README.md, and the section by the heading
+    the coordinator declares, which README.md must carry: the harness runs
+    against other repositories, so a text saying only "the README" would send
+    a developer to the target's own, which has no such section.
     """
     lowered = text.lower()
     asked = {
@@ -617,8 +623,9 @@ def test_everything_a_login_pause_says_names_the_login_and_how_to_continue(
     """The console, events.log and the pause commit each say the agent could
     not log in, carry what the CLI said, say that logging in again or
     replacing the token and running `l5-run` continues the run, point to the
-    login section of the harness's README by the heading README.md gives it,
-    and claim nothing about capacity.
+    login section of the harness's README by the heading the coordinator
+    declares, which README.md carries as a second-level heading, and claim
+    nothing about capacity.
 
     The controls are the same two checks over what a capacity pause says on
     the same fixture: it names capacity, and it leaves out what a login pause
@@ -886,7 +893,7 @@ def test_a_variable_present_where_the_run_starts_reaches_the_agent_unchanged(
 
 
 # --------------------------------------------------------------------------
-# What the README tells a newcomer
+# The README's login section, and what the README must not carry
 #
 # The README is the subject here, so it is read as shipped.
 # --------------------------------------------------------------------------
@@ -916,57 +923,29 @@ SECTIONS = readme_sections(README)
 
 
 def login_section_heading() -> str:
-    [heading] = [one for one in SECTIONS if "log in" in one.lower()]
+    """The heading of the README's section on how runs log in: the one the
+    coordinator declares and every text a login pause writes names, which the
+    README must carry as a second-level heading for that pointer to reach
+    anything. Read from the coordinator rather than found by searching the
+    headings for words, so a heading renamed in step with the code is the one
+    looked for, and a README carrying no second-level heading equal to it
+    fails here, naming the heading."""
+    heading = story_coordinator.LOGIN_SECTION_HEADING
+    assert heading in SECTIONS, (
+        f"README.md carries no second-level heading {heading!r}, the section "
+        f"a login pause's messages name; its second-level headings are "
+        f"{sorted(SECTIONS)}")
     return heading
 
 
-#: What the criterion asks the section to tell a reader new to the harness,
-#: each beside the words that tell it.
-THE_SECTION_TELLS = {
-    "that an interactive login expires, which is why runs need their own":
-        "expire",
-    "how to create the token": "claude setup-token",
-    "the variable runs are given it in": "CLAUDE_CODE_OAUTH_TOKEN",
-    "that it goes where l5-plan starts": "l5-plan",
-    "that it goes where l5-run starts": "l5-run",
-    "the macOS secret store": "Keychain",
-    "a Secret Service tool on Linux": "secret-tool",
-    "a file only the user can read": "600",
-    "that it never goes in a repository": "repository",
-    "that it never goes in the configuration": ".harness/config.yaml",
-    "what happens when it is revoked": "revoked",
-}
-
-
-def what_the_section_leaves_out(section: str) -> list[str]:
-    return sorted(told for told, words in THE_SECTION_TELLS.items()
-                  if words not in section)
-
-
 def test_the_readme_has_a_section_on_how_runs_log_in_and_prerequisites_points_to_it():
-    """One section, and the Prerequisites list links to it by its anchor."""
+    """The README carries the section the pause's messages name, under the
+    heading the coordinator declares, and the Prerequisites list links to it
+    by its anchor."""
     heading = login_section_heading()
     prerequisites = next(text for name, text in SECTIONS.items()
                          if name.lower() == "prerequisites")
     assert f"(#{anchor(heading)})" in prerequisites
-
-
-def test_the_section_tells_a_newcomer_what_the_criterion_asks():
-    """Why, how to create the token, where to hand it to runs, where to keep
-    it, where it must never go, and what to do when it expires or is revoked.
-
-    The control is the same reading over the section with the command that
-    creates the token removed, which reports it — so the empty answer is the
-    section carrying every one rather than a reading that finds nothing
-    missing in anything.
-    """
-    section = SECTIONS[login_section_heading()]
-    assert what_the_section_leaves_out(section) == []
-
-    without_the_command = section.replace(
-        THE_SECTION_TELLS["how to create the token"], "")
-    assert what_the_section_leaves_out(without_the_command) == [
-        "how to create the token"]
 
 
 #: What a real credential, a personal path or an account detail looks like in
@@ -994,20 +973,3 @@ def test_the_readme_carries_no_token_personal_path_or_account():
         "    cat /Users/someone/.config/l5/claude-token\n"
         "Logged in as someone@example.com\n")
     assert secrets_in(planted) == sorted(SECRET_SHAPES)
-
-
-def paragraphs(text: str) -> list[str]:
-    return [" ".join(block.split()) for block in re.split(r"\n\s*\n", text)
-            if block.strip()]
-
-
-def test_the_readmes_statements_about_pausing_include_a_login_pause():
-    """The opening says a run pauses when an agent cannot log in, and the
-    paragraph on pausing says so too and says the interrupted inspection is
-    made again."""
-    opening = next(one for one in paragraphs(README) if "pause" in one)
-    pausing = next(one for one in paragraphs(README)
-                   if one.startswith("**Pausing and resuming.**"))
-    assert "log in" in opening
-    assert "log in" in pausing
-    assert "inspection" in pausing

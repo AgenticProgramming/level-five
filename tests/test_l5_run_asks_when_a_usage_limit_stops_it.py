@@ -30,28 +30,40 @@ more than one, is a failure.
 The control for "the question was shown on the terminal" is the same run with
 no terminal, which shows no question, reads nothing and stops at once.
 """
+import functools
+import io
 import json
 import os
-import pty
 import subprocess
 import sys
 from pathlib import Path
 
 import conftest
-import machine_load
+
+# A module that exists on macOS and Linux only, bound where it exists so this
+# module loads on Windows too; a test using it there fails naming it.
+pty = conftest.module_where_it_exists("pty")
+
+import machine_load  # noqa: E402
 import test_capacity_pause as capacity
 from test_a_usage_limit_offers_to_wait_stop_or_restart import choices_taken
 from test_plan_commit import drain, wait_for_the_pty_to_say
+from test_terminal_keys_and_timed_answers_are_read_on_each_system import Console
 
 import agent_runner
+import plan_approval
 import story_coordinator
+import terminal_input
 import usage_limit_question
+from brief_key import STORY_OPTION
+from operating_system import WINDOWS
 
 STORY_ID = capacity.STORY_ID
 WRITING = capacity.WRITING
 PAUSED = story_coordinator.PAUSE_EXIT_CODE
 STOP = usage_limit_question.STOP
 RESTART = usage_limit_question.RESTART
+CHOICES = (usage_limit_question.WAIT, STOP, RESTART)
 LETTER = usage_limit_question.LETTERS
 
 #: What the CLI said on 2026-11-20, which the stub says on every invocation.
@@ -75,9 +87,9 @@ ASKED = usage_limit_question.message(
 ).splitlines()[-1]
 
 #: A stub `claude`: it reads the prompt, counts itself, prints the events it
-#: was handed and exits as a refused invocation does.
+#: was handed and exits as a refused invocation does. It is started through
+#: the interpreter, named as the command started in place of `claude`.
 STUB = '''\
-#!/usr/bin/env python3
 import json
 import os
 import sys
@@ -110,14 +122,13 @@ class Setting:
         capacity._init(self.harness, "harness")
         self.target = capacity.build_target(tmp_path / "target",
                                             bound=ANSWER_WINDOW)
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        stub = bin_dir / "claude"
+        stub = tmp_path / "claude_stand_in.py"
         stub.write_text(STUB, encoding="utf-8")
-        stub.chmod(0o755)
         self.calls = tmp_path / "calls"
-        self.env = dict(os.environ)
-        self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
+        # The stub named as the command started in place of `claude` and run
+        # through the interpreter, the shared fake both systems start; nothing
+        # is put on PATH, which Windows would not start a fake from.
+        self.env = conftest.fake_claude_environment(stub)
         self.env["L5_STUB_CALLS"] = str(self.calls)
         self.env["L5_STUB_EVENTS"] = json.dumps(REFUSAL)
 
@@ -136,13 +147,73 @@ class Setting:
                             "--porcelain")
 
 
+class AConsoleStream(io.StringIO):
+    """A standard stream at a Windows console: a terminal, never read, since
+    the console is read through `msvcrt`."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def test_l5_run_hands_its_question_to_the_run_and_on_windows_it_reads_the_console(
+        target_root, monkeypatch):
+    """The Windows counterpart of the run on a pseudo-terminal below, which
+    Windows has none of: there the question reads the console. `l5-run`'s own
+    entry, at a terminal, hands the run its terminal question; the question,
+    reading a console that holds restart typed while the run was working and
+    stop typed after, can ask, shows its message there, discards the restart
+    and reads stop. The run is a stand-in asking as the run asks — show, then
+    read within the bound — and what the run does with each answer is the
+    subject of tests/test_a_usage_limit_offers_to_wait_stop_or_restart.py,
+    which runs on every system. Driven on every system, the terminal module
+    told to take its Windows half."""
+    console = Console(typed=f"{LETTER[STOP]}\r", ahead=f"{LETTER[RESTART]}\r")
+    monkeypatch.setitem(sys.modules, "msvcrt", console)
+    for name in ("discard_typed_ahead", "timed_line", "in_the_background"):
+        monkeypatch.setattr(terminal_input, name,
+                            functools.partial(getattr(terminal_input, name),
+                                              system=WINDOWS))
+    script = conftest.load_script("l5-run", name="l5_run_asks_at_a_console")
+    monkeypatch.setattr(script.plan_approval, "approve_waiting_plan",
+                        lambda *args, **keywords: plan_approval.Outcome(True))
+    asked = []
+
+    def run_story(story_id, harness_root, target_root, runner=None,
+                  start_stage=None, base=None, question=None):
+        asked.append(question)
+        question.show(ASKED)
+        asked.append(question.read(ANSWER_WINDOW))
+        return PAUSED
+
+    monkeypatch.setattr(script.story_coordinator, "run_story", run_story)
+    stdout = AConsoleStream()
+    monkeypatch.setattr(sys, "stdin", AConsoleStream())
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "argv", ["l5-run", STORY_OPTION, conftest.SAMPLE_STORY_ID])
+    monkeypatch.chdir(target_root)
+
+    status = script.main()
+
+    question, answer = asked
+    assert status == PAUSED
+    assert isinstance(question, usage_limit_question.TerminalQuestion)
+    assert question.can_ask()
+    assert ASKED in stdout.getvalue()
+    assert console.ahead == []
+    assert usage_limit_question.choice_of(answer, CHOICES) == STOP
+
+
+@conftest.skipped_on_windows(
+    "tests/test_l5_run_asks_when_a_usage_limit_stops_it.py"
+    "::test_l5_run_hands_its_question_to_the_run_and_on_windows_it_reads_the_console")
 def test_l5_run_asks_at_its_terminal_and_acts_on_the_answer(tmp_path):
     """Restart is typed while the run is still working, the question appears,
     and stop is typed: the run says what stopped it and offers the choices on
     that terminal, takes stop and not the restart typed ahead of the
     question, stops paused naming the command that restarts it, and leaves
     nothing uncommitted. The stub was invoked once, so the stage was never
-    re-entered on the line typed ahead."""
+    re-entered on the line typed ahead. Driven on a pseudo-terminal and a
+    session of its own, which Windows has neither of."""
     setting = Setting(tmp_path)
     master, slave = pty.openpty()
     os.write(master, f"{LETTER[RESTART]}\n".encode())

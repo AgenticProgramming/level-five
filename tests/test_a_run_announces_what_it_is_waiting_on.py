@@ -52,6 +52,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import launching
 import outbox
 import outbox_sweep
 import story_coordinator
@@ -584,9 +585,10 @@ def observing_target(tmp_path, name: str, journal: Path) -> Path:
         # The line the module this fixture comes from reads: what was filed,
         # and what the target's HEAD was when it was filed.
         f'printf "filed %s at %s\\n" "$L5_SYNC_KEY" "$(git log -1 --format=%s)"'
-        f' >> "{journal}"\n'
-        f'if [ -f "{events}" ]; then\n'
-        f'  sed "s/^/{SNAPSHOT_LABEL}/" "{events}" >> "{journal}"\n'
+        f' >> "{launching.posix_path(journal)}"\n'
+        f'if [ -f "{launching.posix_path(events)}" ]; then\n'
+        f'  sed "s/^/{SNAPSHOT_LABEL}/" "{launching.posix_path(events)}"'
+        f' >> "{launching.posix_path(journal)}"\n'
         f'fi\n'
         f"exit {sweeping.conftest_transient_exit_code()}\n",
         encoding="utf-8")
@@ -717,11 +719,11 @@ def recording_command(root: Path, journal: Path) -> dict:
     command.parent.mkdir(parents=True, exist_ok=True)
     command.write_text(
         "#!/bin/sh\n"
-        f'printf "filed %s\\n" "$L5_SYNC_KEY" >> "{journal}"\n'
+        f'printf "filed %s\\n" "$L5_SYNC_KEY" >> "{launching.posix_path(journal)}"\n'
         f"exit {sweeping.conftest_transient_exit_code()}\n",
         encoding="utf-8")
     command.chmod(0o755)
-    return {outbox_sweep.COMMAND_KEY: sweeping.SYNC_COMMAND_REL}
+    return {outbox_sweep.COMMAND_KEY: sweeping.SYNC_COMMAND}
 
 
 def attempted(journal: Path) -> list[str]:
@@ -870,6 +872,32 @@ def test_a_limit_the_sweep_cannot_obey_files_nothing_and_promises_nothing(tmp_pa
     assert opening_lines(tmp_path / "unobeyable-run") == []
 
 
+def test_a_queue_whose_listing_is_refused_is_still_swept_and_reported_on_every_system(
+        tmp_path, monkeypatch):
+    """The test below on every system: the queue's listing is refused as a
+    directory without read permission refuses it, which Windows' modes cannot
+    make."""
+    root = tmp_path / "unlistable"
+    queue = outbox.queue_dir(root)
+    sweeping.seeded_pending(queue)
+    config = recording_command(root, tmp_path / "unlisted.txt")
+    sweeping.listing_refused(monkeypatch, queue)
+    with pytest.raises(OSError):
+        list(queue.iterdir())
+    run_dir = tmp_path / "unlisted-run"
+
+    summary = swept_into(root, config, run_dir)
+
+    assert isinstance(summary, outbox.Summary)
+    assert "could not be listed" in " | ".join(summary.notes)
+    assert opening_lines(run_dir) == []
+    assert any("could not be listed" in entry["message"]
+               for entry in history_in(run_dir))
+
+
+@conftest.skipped_on_windows(
+    "tests/test_a_run_announces_what_it_is_waiting_on.py"
+    "::test_a_queue_whose_listing_is_refused_is_still_swept_and_reported_on_every_system")
 def test_a_queue_that_cannot_be_counted_is_still_swept_and_reported(
         tmp_path, unlistable_queue):
     """Counting may not become the failure: the queue cannot be listed, so

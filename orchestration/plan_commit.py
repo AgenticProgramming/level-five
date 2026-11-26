@@ -52,6 +52,8 @@ def _git(target_root: Path, *args: str) -> subprocess.CompletedProcess:
         ["git", "-C", str(target_root), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
 
 
@@ -129,7 +131,7 @@ def commit_artifacts(
     whatever the developer had staged stays staged. No branch is chosen,
     created or switched.
     """
-    relative = tuple(str(a.relative_to(target_root)) for a in artifacts)
+    relative = tuple(a.relative_to(target_root).as_posix() for a in artifacts)
     subject = commit_subject(artifacts, harness_root)
     return _commit_exactly(target_root, relative, subject, unstage_if_refused=False)
 
@@ -145,7 +147,7 @@ def commit_paths(
     fails the paths are unstaged again, so the index is left as the commit
     found it and the caller can put the files back.
     """
-    relative = tuple(str(Path(path).relative_to(target_root)) for path in paths)
+    relative = tuple(Path(path).relative_to(target_root).as_posix() for path in paths)
     return _commit_exactly(target_root, relative, subject, unstage_if_refused=True)
 
 

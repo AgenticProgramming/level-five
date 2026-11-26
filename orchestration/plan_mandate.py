@@ -233,7 +233,8 @@ def git_identity(target_root: Path) -> str:
 
 def _git(target_root: Path, *args: str) -> str:
     finished = subprocess.run(
-        ["git", "-C", str(target_root), *args], capture_output=True, text=True
+        ["git", "-C", str(target_root), *args], capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     )
     return finished.stdout.strip() if finished.returncode == 0 else ""
 
@@ -321,7 +322,7 @@ def confer(
     ending = "" if text.endswith("\n") else "\n"
     path.write_text(
         text + ending + block(conferred_by, conferred_at, recorded_by),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     return Mandate(
         path,
@@ -406,11 +407,9 @@ def commit_records(target_root: Path, directory: Path, conferred) -> Commit:
     paths = tuple(
         sorted(
             {
-                str(
-                    (
-                        harness_config.history_segment(directory, one.story_id) / log
-                    ).relative_to(target_root)
-                )
+                (
+                    harness_config.history_segment(directory, one.story_id) / log
+                ).relative_to(target_root).as_posix()
                 for one in conferred
                 for log in _logs_holding([one])
             }
@@ -424,6 +423,8 @@ def commit_records(target_root: Path, directory: Path, conferred) -> Commit:
         ["git", "-C", str(target_root), "add", "--", *paths],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if staged.returncode != 0:
         return Commit(paths, subject, False, staged.stderr.strip())
@@ -431,6 +432,8 @@ def commit_records(target_root: Path, directory: Path, conferred) -> Commit:
         ["git", "-C", str(target_root), "commit", "-m", subject, "--", *paths],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if committed.returncode != 0:
         return Commit(paths, subject, False, committed.stderr.strip())

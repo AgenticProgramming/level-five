@@ -107,6 +107,7 @@ import pytest
 
 import conftest
 import disk_faults
+import launching
 import story_coordinator
 import harness_config
 import agent_runner
@@ -651,7 +652,11 @@ def refusing_commits(repository: Path, ran: Path, *,
     hook = hooks / "pre-commit"
     letting_through = (f"if ! {{ {when}; }}; then exit 0; fi\n"
                        if when is not None else "")
-    hook.write_text(f"#!/bin/sh\n{letting_through}echo ran >> '{ran}'\n"
+    # Git starts a hook through its own shell on every system, Windows
+    # included, so the hook stays a shell script, the path it appends to
+    # written with forward slashes, which that shell reads everywhere.
+    hook.write_text(f"#!/bin/sh\n{letting_through}echo ran >> "
+                    f"'{launching.posix_path(ran)}'\n"
                     f"echo '{HOOK_WORDS}' >&2\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
 

@@ -283,12 +283,19 @@ class Subject:
         self.harness = harness
 
     def command(self, name: str) -> Path:
-        return self.machine / name
+        """The program the target names for `name`, started as one word.
+
+        Its absence is made by removing it, which must leave nothing that
+        starts, so it is a program of its own on every system rather than a
+        shell started on a script that is gone.
+        """
+        return conftest.shell_program(self.machine / name)
 
     def provide(self, name: str, body: str | None = None) -> None:
-        path = self.command(name)
+        path = self.machine / name
         write(path, f"#!/bin/sh\n{MACHINE[name] if body is None else body}\n")
         path.chmod(0o755)
+        self.command(name)
 
     def withdraw(self, name: str) -> None:
         self.command(name).unlink()
@@ -345,9 +352,9 @@ def make(tmp_path: Path, harness: Path):
         config = root / ".harness" / "config.yaml"
         text = config.read_text(encoding="utf-8").replace(
             "test_command: echo tests-ok",
-            f"test_command: {machine / SUITE} --all")
-        text += (f"verification_runner: {machine / RUNNER}\n"
-                 f"census_command: {machine / CENSUS}\n")
+            f"test_command: {conftest.shell_program(machine / SUITE)} --all")
+        text += (f"verification_runner: {conftest.shell_program(machine / RUNNER)}\n"
+                 f"census_command: {conftest.shell_program(machine / CENSUS)}\n")
         write(config, text)
         conftest.commit_setup(root, "the target these runs start from")
         subject = Subject(root, machine, harness)

@@ -1,0 +1,351 @@
+story:
+  id: story-281
+  title: No test checks the wording of documentation prose, except that it leaks no secret, that its references resolve and that a required piece of it is present
+  description: |
+    Many tests in the suite check the exact wording of prose that describes
+    the harness: the README, the docstrings and comments in its code, the
+    header of the tracker script, a command's usage text, and the reasons
+    written beside budgets in the workflow files. They don't test what the
+    harness does. They test how something about it is phrased, so rewording
+    the prose fails the suite even when what it says is still true. That
+    happened when the README was shortened for a public release, and the
+    shorter text had to be padded back out with the phrases the tests looked
+    for. Whether such prose is true is already judged on every run, by the
+    verifier and the Inspector.
+
+    This story adds a rule to the testing standard, both this repository's and
+    the starter a new target receives. A test that checks the wording of
+    documentation prose is not needed, and the rule says what counts as
+    documentation prose. Text an agent is given to act on (prompts, standards,
+    skills, schemas) is not documentation, and neither is what the harness
+    prints or records while it runs. A check that documentation leaks no
+    secret, that a reference in it resolves, or that a required piece of it is
+    present is not a check of its wording. The story then removes the existing
+    tests the rule covers. Where a test also checks something else, only its
+    wording checks come out. Each removal is recorded with the rule it meets.
+    Two texts are brought into line with the rule as well. The writing
+    guidance every stage is given stops asking for a test to protect a count
+    in prose that no test may check. The tracker script's comments drop a
+    count of fields that no test will hold any more.
+
+    It leaves the README's wording as it is, because every statement in it is
+    true and it can be edited by hand afterwards. It leaves the reasons in the
+    workflow files as written, and a test still requires each to be there. It
+    leaves untouched the tests of prompts, standards, skills and schema
+    descriptions, and of what the harness prints while running, because those
+    are what agents act on or what the harness does.
+
+    Planned from the brief filed under 584.
+
+    The rule is a sixth entry in the list of criteria in the bullet of
+    .harness/standards/testing.md and templates/standards/testing.md that opens
+    "A test is not needed when". It sits in that list rather than in a bullet
+    of its own because the account of weakening allows a removal only under one
+    of those criteria, and because every stage that writes or judges tests
+    already takes what is not needed from that bullet: the tester, implementer,
+    verifier and Inspector prompts defer to the standards and restate none of
+    the criteria, which tests/test_which_tests_are_not_needed_is_the_standards_to_say.py
+    holds. Sentences after the list say what documentation prose is and is
+    not, and which checks of it are not checks of its wording. The bullet on
+    what stays however it looks gains that what documentation prose says is
+    not a behaviour in the sense of its first sentence. Story-249 recorded in
+    .harness/docs/ARCHITECTURE.md that "behaviour" there includes documents,
+    and left that way the new criterion and the stays rule would contradict
+    each other.
+
+    Several kinds of check that read prose are deliberately outside the rule.
+    Schema descriptions are part of the contract an agent is handed. A scan
+    that holds source, code and prose alike, to a rule about what that source
+    may name is a design rule about the system: that nothing in the harness
+    names a target's stack, that the authentication flag is spelled only in
+    the agent runner, that plan_validation names no stage or prefix. A check
+    that a reason sits beside a declared budget, ceiling or effort level, or
+    that a key is offered in the starter configuration, checks presence. A
+    test that a misused command prints its usage checks behaviour.
+
+    prompts/prose-layer.md tells every writer that a count which is not
+    adjacent to what it counts is held with a test. A paragraph after that one
+    says that where the repository's testing standards say no test is needed
+    to check the wording of the text a count would sit in, nothing holds the
+    count, so it is left out. The three paragraphs on counts stay byte for
+    byte, which tests/test_a_question_to_the_developer_is_about_consequences.py
+    holds. The tracker script's comments, in templates/scripts/github.sh and
+    its installed copy .harness/scripts/github.sh, count the classification
+    field names and the board fields. A test this story removes held those
+    counts, so they come out of both copies identically.
+
+    Two kept README checks in tests/test_a_run_whose_agent_cannot_log_in_pauses.py
+    find the login section by searching second-level headings for the words
+    "log in". They are rewritten to read story_coordinator.LOGIN_SECTION_HEADING,
+    the heading the pause's message names, so a renamed heading moved in step
+    with the code passes and a heading missing from the README fails, naming
+    it. test_the_module_names_no_stage_and_no_prefix_in_its_prose_either in
+    tests/test_plan_assignment_refusal.py scans plan_validation.py for the same
+    names as test_the_module_names_no_stage_and_no_restricted_prefix in
+    tests/test_plan_time_validation.py, case-sensitively and by whole word
+    where the other ignores case and word boundaries. The other fails in every
+    case it does, so it is removed under the existing criterion for a test
+    another test fully covers.
+
+    The tests to remove or narrow are named in the tasks, grouped by what they
+    read. A control that backed only a removed check goes with it, recorded
+    under the criterion for a test of a test helper, as story-249 recorded its
+    controls. The run records every removal and narrowing in
+    test-results.json's removed_tests, which the completion report renders.
+
+    What the change would break, by the questions planning works through. A
+    second place doing the same job: the starter standard carries the same
+    criteria for a new target, so it gets the same rule; the writing guidance
+    tells writers to hold a count with a test, which the rule forbids for
+    documentation, so it gets the paragraph above; the tracker script has two
+    copies that must stay identical apart from their constants. Written
+    statements the change makes untrue: the stays rule and story-249's recorded
+    reading of it, the writing guidance's habit paragraph, the tracker
+    comments' field counts, the architecture document's account of the
+    criteria, which lists five, its passages describing tests this story
+    removes or narrows, and the docstrings and banners of the touched test
+    modules. Each is fixed by a task. I looked in both standards
+    directories, prompts/, schemas/, orchestration/, scripts/, workflows/,
+    templates/, plugin/skills/, .harness/scripts/, README.md, both
+    architecture documents and tests/. Whether the validation can fail: the
+    criteria test reads both standards as their stages receive them and
+    refuses a list whose entries do not each match one criterion it knows, so
+    it fails until the new criterion is added to it and again if either
+    standard loses or merges it; the rewritten heading lookup fails when the
+    README lacks the heading the coordinator names; the removals get no
+    standing test, by the standard's own rule, and the verifier judges them
+    from the diff and the record. A value that is absent: a missing README
+    already fails the login module at import, and a missing heading fails the
+    lookup by name rather than passing quietly; a target whose standard lacks
+    the criterion gets prompts with nothing to act on, as for every criterion.
+    The questions about a second implementation and about the second time
+    through found nothing. The criterion joins the existing list, the
+    removals use the existing removed_tests record, the criteria test is
+    extended rather than copied, and the lookup reads the coordinator's
+    existing constant. For a second implementation I searched the system (the
+    standards, prompts, schemas, orchestration, scripts, workflows and
+    templates) and the machinery that validates it (tests/conftest.py, the
+    criteria module's sentence and bullet readers, the login module's README
+    readers, and the shared reason readers in
+    tests/test_shipped_workflow_is_valid.py). On a retry, resume or later
+    entry the tester writes its whole list of removals again, and the
+    verifier judges against the same tasks on every verdict.
+  workflow: story-workflow
+
+tasks:
+  - In .harness/standards/testing.md, add to the list in the bullet opening "A test is not needed when" a further criterion, that a test is not needed when it checks the wording of documentation prose, as one more entry of that same sentence so a removal can be recorded under it in the standard's own words. Directly after that sentence say what documentation prose is, which is prose describing the system to whoever reads it, namely the README and the other documents kept for people to read, a docstring or a comment, the usage text a command prints, and a reason or note a definition or configuration file carries for its reader. Say what it is not, which is what an agent is handed to act on, namely a prompt, a standard, a skill or a schema, and what the program composes from what happened, such as a message, a log line or a commit. Say that checking its wording is holding which words or sentences it carries or leaves out, that whether it is true is for the stage that judges the run to establish, and that such a check not being a copy under the rule on copies does not make it needed. Say that checking that it carries no secret, such as a token, a personal path or an account, that a reference in it resolves, such as a heading a message names, an anchor a link uses or a path a document names, or that a piece of it is present where a convention puts one, is not checking its wording, and neither is a scan that holds source, code and prose alike, to a rule about what that source may name.
+  - In the same standard's bullet on what stays however it looks, say beside the sentence keeping the only test that would fail if a behaviour broke that what documentation prose says is not a behaviour in that sense.
+  - Make the same two changes to templates/standards/testing.md, worded for any target, naming no language, toolchain or directory, and with an example of a forbidden name that is not this harness's own.
+  - In prompts/prose-layer.md, add a paragraph directly after the one saying that a count which is not adjacent to what it counts is held with a test, saying that where the repository's testing standards say no test is needed to check the wording of the text a count would sit in, nothing holds the count, so it is left out. Leave the count entry, its exception and that paragraph exactly as they are, ahead of the entry on asking and explaining to a person.
+  - In templates/scripts/github.sh and .harness/scripts/github.sh, rewrite the comment listing what is genuinely per-job and the comment introducing the classification the payload carries so that neither states how many classification field names or board fields there are, making the identical edit in both copies.
+  - Remove or narrow the tests of the README and of usage text. In tests/test_a_run_whose_agent_cannot_log_in_pauses.py remove test_the_section_tells_a_newcomer_what_the_criterion_asks and test_the_readmes_statements_about_pausing_include_a_login_pause. In tests/test_a_resume_enters_where_the_verifier_said_the_work_picks_up.py remove test_the_usage_text_and_the_readme_say_where_an_escalated_run_resumes. In tests/test_capacity_pause.py remove test_the_run_script_says_both_statuses_resume. In tests/test_l5_prune.py remove test_the_script_names_why_the_prune_belongs_on_the_default_branch, and narrow test_the_entry_point_hands_the_found_target_to_orchestration_and_takes_no_arguments by taking out its check that the printed usage says default branch, keeping its check that the usage is printed.
+  - Remove or narrow the tests of docstrings and comments in the harness's code, first part. In tests/test_a_brief_follows_its_story.py narrow test_both_descriptions_of_the_contract_say_what_a_failure_leaves_behind by taking out its item_update docstring case, keeping the configuration schema's case, and remove test_the_comment_above_the_publish_states_the_cost_that_was_realised. In tests/test_a_brief_names_its_area.py remove test_the_filters_docstring_no_longer_concedes_the_schema_refused_first. In tests/test_a_brief_moves_to_planning_when_planning_starts.py narrow test_no_contract_text_counts_the_moments_and_each_list_names_the_planning_move to the three schemas it reads. In tests/test_a_completed_run_says_what_became_of_its_findings.py narrow test_each_text_this_story_brings_into_line_says_the_new_rule_instead and test_the_texts_declaring_the_count_say_which_findings_it_covers by taking out the two coordinator docstrings, keeping the schema descriptions. In tests/test_a_completed_story_is_inspected.py remove test_neither_docstring_describes_the_inspection_scope_as_the_index. In tests/test_a_filed_query_answers_against_a_tracker_of_any_size.py remove test_the_query_modules_docstring_says_the_page_size_bounds_the_cost. In tests/test_branch_base.py remove test_refresh_bases_promise_covers_a_remote_that_answers_with_nothing, test_fetch_story_branch_records_the_bound_it_is_now_held_to and test_the_docstring_says_why_the_promise_was_revised. In tests/test_documented_claim_support.py remove test_the_comment_beside_the_pattern_states_the_new_boundary and test_the_exclusion_is_reasoned_beside_the_set_rather_than_left_to_be_found. In tests/test_escalation_resume.py remove test_the_coordinator_states_that_where_the_commits_are_made. In tests/test_foreign_work_refusal.py remove test_the_coordinator_states_the_guarantee_where_the_commits_are_made. In tests/test_filed_query.py narrow test_a_mention_of_the_key_is_not_read_as_a_read by taking out its check that orchestration/target_init.py names the key. In tests/test_forced_adaptation_declaration.py remove test_both_passages_name_the_forced_adaptation_beside_the_two_they_had and test_the_docstring_says_plan_time_cannot_compute_which_category_it_is. In tests/test_inspection.py narrow test_nothing_the_inspector_ships_reaches_the_hand_written_briefs by taking out its check of the module docstring.
+  - Remove or narrow the tests of docstrings and comments in the harness's code, second part. In tests/test_no_target_stack_in_harness_source.py remove test_the_module_states_what_it_does_not_catch and its control test_a_missing_limit_is_reported_by_the_same_check. In tests/test_opportunistic_sweep.py remove test_the_sweep_module_says_that_this_sweep_may_not_refuse and test_both_coordinator_call_sites_say_it_too. In tests/test_plan_assignment_refusal.py remove test_the_module_docstring_distinguishes_the_structural_check_from_the_scan, test_the_new_check_states_why_likely_file_changes_is_its_subject and test_the_docstring_states_the_rule_as_it_now_stands, and remove test_the_module_names_no_stage_and_no_prefix_in_its_prose_either under the criterion for a test another test fully covers, naming test_the_module_names_no_stage_and_no_restricted_prefix in tests/test_plan_time_validation.py as that test. In tests/test_plan_commit.py narrow test_no_other_prompt_or_script_asks_an_agent_to_commit_the_artifact to the prompts. In tests/test_plan_time_validation.py remove test_the_docstring_says_what_a_quoted_span_is_and_why_it_is_exempt, test_the_module_states_the_seventh_class_and_why_it_is_plan_time_only, test_the_module_states_the_eighth_and_ninth_classes_and_why_each_is_plan_time_only, test_the_committed_artifact_the_ninth_class_s_reason_names_plans_blocked_work and test_the_module_states_the_two_classes_it_does_not_catch, and narrow test_no_prompt_or_script_asks_anyone_to_run_a_validation_command to the prompts, keeping its check that no validation script ships. In tests/test_rerun_refusal.py remove test_the_check_says_in_the_code_that_the_evidence_is_a_finished_run. In tests/test_resume_guard.py remove test_the_rejected_alternative_is_recorded_at_the_comparison, and narrow test_the_exemption_sits_at_the_call_site_and_not_in_the_guard by taking out what the guard's prose and the call site's comments say, keeping where the exemption's code sits. In tests/test_revert_baseline.py narrow test_the_granularity_limit_is_still_stated_in_the_schema_and_the_docstring by taking out its coordinator docstring half. In tests/test_revert_check.py narrow test_the_granularity_limit_is_stated_where_the_check_is_defined, test_the_residual_false_permit_risk_is_recorded_beside_the_check and test_the_top_level_description_states_the_routed_disposition_beside_the_others, each keeping its schema description and losing its docstring. In tests/test_schema_directed_parsing.py remove test_the_parser_docstring_warns_that_the_dialect_is_not_yaml. In tests/test_suite_census.py remove test_this_repositorys_census_says_in_its_own_docstring_what_it_cannot_see, narrow test_the_limit_is_stated_in_each_place_a_reader_meets_the_verdict by taking out the census script and the coordinator's comment section, keeping the schema description, and narrow test_the_census_says_it_counts_a_run_time_skip_as_unskipped by taking out its check of the census's text, keeping the census's behaviour. In tests/test_suite_run_shadow.py remove test_the_docstring_states_the_rule_and_states_the_limit and its control test_the_same_reading_rejects_a_docstring_that_states_the_rule_alone. In tests/test_the_outbox_belongs_to_the_repository.py remove test_the_statement_names_the_queue_as_the_repositorys and its control test_that_reading_reports_a_statement_describing_a_per_tree_queue. In tests/test_the_resume_guard_asks_about_the_tree_the_harness_is_read_from.py remove test_the_prose_at_the_leg_says_which_two_trees_it_compares, test_the_prose_at_the_leg_says_what_it_decides_now and test_same_repository_says_it_decides_one_working_tree.
+  - Remove the tests of the tracker script's header and comments. In tests/test_a_brief_names_its_area.py remove test_the_comments_counting_the_classification_fields_agree_with_them. In tests/test_a_filed_query_answers_against_a_tracker_of_any_size.py remove test_the_limits_comment_says_it_decides_whether_the_fallback_runs, its control test_that_scan_reports_the_old_description_put_back, and test_the_batching_passages_carry_this_storys_measurement_beside_story_131s, whose check that the two copies' passages match is held by test_the_installed_copy_differs_from_its_template_only_in_constant_values in tests/test_filed_query.py. In tests/test_command_transport.py remove test_the_reference_script_states_the_contract_it_satisfies. In tests/test_filed_query.py remove test_the_reference_script_says_where_diagnostics_belong, test_the_merged_script_states_every_contract_it_satisfies and test_the_reference_script_names_the_pairing_as_an_unenforced_contract.
+  - Remove or narrow the tests of what the reasons beside budgets in the workflow definitions say, keeping every check that a reason is present. In tests/test_shipped_workflow_is_valid.py remove test_a_recorded_reason_states_the_number_it_is_explaining, test_no_self_route_reason_this_deployment_ships_stands_in_for_a_fix, and the controls of the number reading test_a_budget_reason_states_its_number_only_where_the_number_stands_alone and test_a_ceiling_reason_states_its_number_only_where_the_number_stands_alone; narrow to presence test_every_ceiling_this_deployment_declares_is_recorded_that_way_too and its control test_that_reading_reports_a_ceiling_whose_reason_does_not_state_it, whose case of a reason silent about its own number goes, test_the_split_budget_is_recorded_where_a_reader_meets_the_number, and test_every_shipped_definition_declares_a_repair_pass_it_can_take, whose check holding the reason to its number goes. In tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py narrow test_each_pass_budget_records_that_it_guards_against_runaway_processing and test_the_checking_stage_declares_a_send_back_budget_of_its_own by taking out what each reason says, keeping that the passes and budgets are declared. In tests/test_a_stage_declares_how_hard_its_agent_thinks.py narrow to presence test_every_level_a_shipped_definition_declares_states_itself_in_its_reason and its control test_that_reading_reports_a_level_whose_reason_does_not_state_it, whose case of a reason silent about its own level goes, and remove test_the_reading_matches_the_level_as_a_word_and_not_as_a_substring, a control of the level reading that goes. In tests/test_refactor_workflow.py narrow test_every_declared_ceiling_records_that_this_workflow_has_no_corpus_yet by taking out what the reasons say, keeping that each stage and the run declare a ceiling.
+  - Record every removal and narrowing in test-results.json's removed_tests with the criterion it meets in the standard's own words and why. A removal or narrowing of a wording check is recorded under the new criterion, a control that backed only a removed check under the criterion for a test of a test helper, and test_the_module_names_no_stage_and_no_prefix_in_its_prose_either under the criterion for a test another test fully covers.
+  - In each test module the run touches, take out with the removed checks the module docstring's account of them, every banner left with nothing under it, and every helper, constant, import and history fixture that only removed checks used, among them tests/history-fixtures/story_coordinator-docstring.at-story-019-baseline.txt and tests/history-fixtures/story_coordinator.story_branch.at-story-030-baseline.py.txt. Rename a narrowed test whose name described only what was taken out for what it still checks, its removed_tests entry giving both names. A test the tasks do not name may be removed or narrowed the same way only where every assertion it loses checks the wording of documentation prose as the new criterion defines it, and is recorded the same way.
+  - In tests/test_a_run_whose_agent_cannot_log_in_pauses.py, find the README's login section by the heading story_coordinator.LOGIN_SECTION_HEADING declares rather than by searching headings for words, failing with that heading named where the README carries no second-level heading equal to it, so the test that the pause's messages name the section and the test that Prerequisites links to it read the heading the code names.
+  - Extend tests/test_which_tests_are_not_needed_is_the_standards_to_say.py so it holds the new criterion in both standards as their stages receive them, with what each says documentation prose is and is not, which checks of it are not checks of its wording, and the sentence in what stays. Write the validation for the writing guidance's new paragraph.
+  - In .harness/docs/ARCHITECTURE.md, in the section "A test that is not needed is the testing standard's to name", make the account of the criteria name the sixth with what it counts as documentation prose and what not, which checks of it are not checks of its wording, and the sentence added to what stays; say beside the account of how story-249 read "behaviour" that since this story what documentation prose says is not a behaviour there; and add a subsection for this story saying what it removed and narrowed and where the list is, the writing guidance's new paragraph, the counts taken out of the tracker script's comments, the login heading lookup and the duplicate removed under the second criterion. Wherever the document describes a check this story removed or narrowed, say that story-281 removed or narrowed it and under which criterion, leaving what the earlier story did as written.
+
+acceptance_criteria:
+  - Both testing standards, this repository's as the assembler renders it and the starter as the installer puts it into a new target, state among the criteria for a test that is not needed that a test checking the wording of documentation prose is not needed, as an entry of that same list.
+  - Each standard says what documentation prose is and is not, that checking its wording is holding which words or sentences it carries or leaves out while its truth is for the judging stage, that such a check not being a copy does not make it needed, and that checking for a secret, a reference that resolves or a required piece being present, and a scan holding source, code and prose alike, to a rule about what it may name, are not checks of its wording. The starter's text names no language, toolchain or directory.
+  - In each standard, the rule on what stays however it looks no longer keeps a test for being the only one that fails when what documentation prose says changes.
+  - The writing guidance every stage receives tells a writer that where the repository's testing standards say no test is needed to check the wording of the text a count would sit in, the count is left out, and its count entry, that entry's exception and the paragraph on holding a count with a test are unchanged and still precede the entry on asking and explaining to a person.
+  - Neither copy of the tracker script's comments states how many classification field names or board fields the script writes, and the two copies still differ only in their constant values.
+  - Every test the tasks name is removed or narrowed as they say, a narrowed test still asserts everything it asserted that the tasks do not name, and test-results.json's removed_tests lists each with the criterion it meets in the standard's own words and why.
+  - No test the tasks do not name loses an assertion, except where every assertion it loses checks the wording of documentation prose as the new criterion defines it and the removal is recorded the same way.
+  - In every test module the run touched, no docstring, banner, helper, constant, import or history fixture describes or serves only a removed check, and no narrowed test keeps a name that describes only what was taken out.
+  - The two kept README checks read the heading the coordinator's login message names. The pause's console line, events.log line and pause commit name that heading and the README's title, Prerequisites links to that heading by its anchor, and a README carrying no second-level heading equal to it fails both checks, naming the heading.
+  - The criteria test fails where either standard loses the new criterion, merges it into another entry, or loses what it says documentation prose is and is not, which checks are not checks of wording, or the sentence in what stays.
+  - The kinds of test the constraints keep each still make every assertion they made before the run.
+  - The architecture document's account of the criteria names the sixth with its account of documentation prose, its exceptions and the sentence in what stays; a subsection for this story says what was removed and narrowed and where the list is; and each passage describing a check this story removed or narrowed says so and under which criterion.
+
+technical_plan:
+  implementation_steps:
+    - Implementer, first. Add the criterion and its account to both testing standards, the sentence in what stays to both, the paragraph to the writing guidance, and take the counts out of both tracker script copies. A wording for this repository's standard, for guidance only, is the following, after the list. Documentation prose is prose that describes the system to whoever reads it, the README and the other documents kept for people to read, a docstring or a comment, the usage text a command prints, and a reason or note a definition or configuration file carries for its reader. It is not what an agent is handed to act on, a prompt, a standard, a skill or a schema, nor what the program composes from what happened, such as a message, a log line or a commit. To check its wording is to hold which words or sentences it carries or leaves out; whether it is true is for the stage that judges the run to establish, and that such a check is not a copy, as the rule on copies says, does not make it needed. Checking that it carries no secret, that a reference in it resolves or that a piece of it is present where a convention puts one is not checking its wording; nor is a scan that holds source, code and prose alike, to a rule about what that source may name.
+    - Implementer. The writing guidance's new paragraph, for guidance only, can read that where the repository's testing standards say no test is needed to check the wording of the text a count would sit in, nothing holds the count, so leave it out. It must not quote the criterion's own words, because the criteria test reports any prompt that restates a criterion.
+    - Tester, next. Until it adds the new criterion to what the criteria test knows, that test refuses both standards' lists, and the suite first runs after the tester's turn. Make the removals and narrowings, recording each; rewrite the login heading lookup; extend the criteria test; then sweep each touched module.
+    - Documenter, last. Update the architecture document as the last task says. No test module is deleted whole, so no tests/ path the document names stops existing.
+  likely_file_changes:
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: The new criterion, its account of documentation prose and the sentence in what stays.
+    - file: templates/standards/testing.md
+      stage: implementer
+      reason: The same, worded for any target.
+    - file: prompts/prose-layer.md
+      stage: implementer
+      reason: The paragraph saying a count nothing may hold is left out.
+    - file: templates/scripts/github.sh
+      stage: implementer
+      reason: Two comments lose their field counts.
+    - file: .harness/scripts/github.sh
+      stage: implementer
+      reason: The identical edit to the installed copy.
+    - file: tests/test_a_run_whose_agent_cannot_log_in_pauses.py
+      stage: tester
+      reason: Two README wording tests removed; the login heading lookup reads the coordinator's heading.
+    - file: tests/test_a_resume_enters_where_the_verifier_said_the_work_picks_up.py
+      stage: tester
+      reason: The README and usage text test removed.
+    - file: tests/test_capacity_pause.py
+      stage: tester
+      reason: A usage text test removed.
+    - file: tests/test_l5_prune.py
+      stage: tester
+      reason: A usage text test removed and one narrowed.
+    - file: tests/test_a_brief_follows_its_story.py
+      stage: tester
+      reason: A docstring case and a comment test removed.
+    - file: tests/test_a_brief_names_its_area.py
+      stage: tester
+      reason: A docstring test and the field-count comment test removed.
+    - file: tests/test_a_brief_moves_to_planning_when_planning_starts.py
+      stage: tester
+      reason: A sweep narrowed to the schemas.
+    - file: tests/test_a_completed_run_says_what_became_of_its_findings.py
+      stage: tester
+      reason: Two tests narrowed to the schema descriptions.
+    - file: tests/test_a_completed_story_is_inspected.py
+      stage: tester
+      reason: A docstring test removed.
+    - file: tests/test_a_filed_query_answers_against_a_tracker_of_any_size.py
+      stage: tester
+      reason: Docstring and tracker comment tests removed.
+    - file: tests/test_branch_base.py
+      stage: tester
+      reason: Docstring tests removed, with the helper only they used.
+    - file: tests/test_command_transport.py
+      stage: tester
+      reason: A tracker header test removed.
+    - file: tests/test_documented_claim_support.py
+      stage: tester
+      reason: Comment tests removed.
+    - file: tests/test_escalation_resume.py
+      stage: tester
+      reason: A comment test removed.
+    - file: tests/test_foreign_work_refusal.py
+      stage: tester
+      reason: A comment test removed.
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: Tracker header tests removed and one test narrowed.
+    - file: tests/test_forced_adaptation_declaration.py
+      stage: tester
+      reason: Docstring and comment tests removed.
+    - file: tests/test_inspection.py
+      stage: tester
+      reason: One test narrowed.
+    - file: tests/test_no_target_stack_in_harness_source.py
+      stage: tester
+      reason: A docstring test and its control removed.
+    - file: tests/test_opportunistic_sweep.py
+      stage: tester
+      reason: Docstring and comment tests removed.
+    - file: tests/test_plan_assignment_refusal.py
+      stage: tester
+      reason: Docstring tests removed, and the duplicate stage-name scan under the second criterion.
+    - file: tests/test_plan_commit.py
+      stage: tester
+      reason: A sweep narrowed to the prompts.
+    - file: tests/test_plan_time_validation.py
+      stage: tester
+      reason: Docstring tests removed and a sweep narrowed to the prompts.
+    - file: tests/test_rerun_refusal.py
+      stage: tester
+      reason: A comment test removed.
+    - file: tests/test_resume_guard.py
+      stage: tester
+      reason: A prose test removed and one narrowed.
+    - file: tests/test_revert_baseline.py
+      stage: tester
+      reason: One test loses its docstring half.
+    - file: tests/test_revert_check.py
+      stage: tester
+      reason: Three tests lose their docstring halves.
+    - file: tests/test_schema_directed_parsing.py
+      stage: tester
+      reason: A docstring test removed.
+    - file: tests/test_suite_census.py
+      stage: tester
+      reason: A docstring test removed and two narrowed.
+    - file: tests/test_suite_run_shadow.py
+      stage: tester
+      reason: A docstring test and its control removed.
+    - file: tests/test_the_outbox_belongs_to_the_repository.py
+      stage: tester
+      reason: A comment test and its control removed.
+    - file: tests/test_the_resume_guard_asks_about_the_tree_the_harness_is_read_from.py
+      stage: tester
+      reason: Docstring and comment tests removed.
+    - file: tests/test_shipped_workflow_is_valid.py
+      stage: tester
+      reason: Reason wording tests and their controls removed, presence kept.
+    - file: tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
+      stage: tester
+      reason: Two tests lose their reason wording checks.
+    - file: tests/test_a_stage_declares_how_hard_its_agent_thinks.py
+      stage: tester
+      reason: Effort reason wording checks removed, presence kept.
+    - file: tests/test_refactor_workflow.py
+      stage: tester
+      reason: One test loses its reason wording checks.
+    - file: tests/test_which_tests_are_not_needed_is_the_standards_to_say.py
+      stage: tester
+      reason: Holds the new criterion in both standards.
+    - file: tests/history-fixtures/story_coordinator-docstring.at-story-019-baseline.txt
+      stage: tester
+      reason: Deleted; only the docstring half taken out of test_revert_baseline.py read it.
+    - file: tests/history-fixtures/story_coordinator.story_branch.at-story-030-baseline.py.txt
+      stage: tester
+      reason: Deleted; only the helper of a removed test_branch_base.py check named it.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sixth criterion, this story's subsection, and the accounts of the checks it removed or narrowed.
+
+scope:
+  modify:
+    - .harness/standards/testing.md
+    - templates/standards/testing.md
+    - prompts/prose-layer.md
+    - templates/scripts/github.sh
+    - .harness/scripts/github.sh
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - README.md (its wording as the developer last edited it; every statement in it is true, and this story changes which tests read it, not what it says)
+    - prompts/ other than prose-layer.md (the testing standard as the one statement of the criteria; the stage prompts already defer to it and restate none of them)
+    - schemas/ (the shape of the removed_tests record, which already carries a test, its criterion and why, and the schema descriptions, which stay outside the rule)
+    - workflows/ (the budgets and the reasons beside them exactly as written)
+    - orchestration/ and scripts/ (the harness's behaviour; nothing it does changes, and the completion report already lists removed tests)
+    - .harness/docs/model-accounts.md (its planned sections, which describe none of this)
+
+verification_requirements:
+  - Read both testing standards as their stages receive them and confirm the new criterion, its account of documentation prose, the checks it says are not checks of wording, and the sentence in what stays are there, and that the starter's text names no language, toolchain or directory.
+  - Confirm from the diff that every test removed or narrowed is one the tasks name, or one whose every lost assertion checks the wording of documentation prose as the new criterion defines it; that each narrowed test still asserts everything else it asserted; and that removed_tests records each with its criterion and why.
+  - Confirm from the diff that no test of the kinds the constraints keep lost an assertion.
+  - Confirm the writing guidance's count entry, its exception and its paragraph on holding a count with a test are unchanged, and that the new paragraph follows them and does not restate a criterion.
+  - Confirm neither tracker script copy's comments state a field count and the two copies differ only in their constant values.
+  - Confirm the touched modules keep no docstring, banner, helper, constant, import or history fixture serving only a removed check, and no narrowed test keeps a name describing only what was taken out.
+  - Confirm the architecture document's updates the last task asks for.
+
+constraints:
+  - No code under orchestration/ or scripts/, no schema, no workflow definition and no prompt other than prompts/prose-layer.md changes.
+  - The writing guidance's count entry, its exception and its paragraph on holding a count with a test stay byte for byte, ahead of the entry on asking and explaining to a person.
+  - Each testing standard changes only by the additions the tasks name.
+  - The two copies of the tracker script are edited identically.
+  - These tests keep every assertion. The README secrets scan test_the_readme_carries_no_token_personal_path_or_account. The two login-section checks, whose lookup alone changes. The check that every tests/ path the architecture documents name exists, and the check that the configured documents carry the section-status marks the partial defines. Every check that a reason is present beside a declared budget, ceiling or effort level, that a reason comment sits beside the planning script's declared levels and mode, and that the starter configuration offers every declared key. Every scan holding source, code and prose alike, to a rule about what it may name, among them the target-stack scans, the scan holding the authentication flag to the agent runner, test_the_module_names_no_stage_and_no_restricted_prefix, the census section's scan for framework words, the template's scans for a project, field or column, and the scans holding the criteria out of prompts, schemas and modules. Every test of a prompt, partial, standard, skill, schema description or program output, and every test that a misused command prints its usage.
+  - A test is removed or narrowed only as the tasks say, and never to get a run through.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-25 22:49:10
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 584
+brief_label: #584

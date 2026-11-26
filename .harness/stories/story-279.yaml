@@ -1,0 +1,812 @@
+story:
+  id: story-279
+  title: The harness runs natively on Windows, each operating-system difference held in one small platform module
+  description: |
+    The harness runs only on macOS and Linux. On Windows it stops at startup,
+    because it loads parts of Python that exist only on Unix. Get past that and
+    almost everything else fails in turn: git fetches and pushes, the commands
+    it stops at a timeout, the planning session (whose instructions are three
+    times longer than Windows lets a command line be), its questions at the
+    terminal, and the links it makes to a virtual environment. Someone who
+    wants to adopt the harness works on Windows, so this is what stands between
+    them and using it.
+
+    This story makes the harness run on Windows natively, without WSL, and
+    leaves what it does on macOS and Linux as it is. Most fixes are written once
+    in a form every system accepts: text is always UTF-8 with Unix line endings,
+    the harness's own scripts are started through the Python that is running
+    it, long instructions reach Claude Code in a file, and git is told not to
+    prompt through its environment. The few mechanisms that really differ -
+    taking a lock, reading the keyboard, stopping a command and everything it
+    started, keeping the machine awake, finding and starting programs, splitting
+    a configured command into words, linking a directory, replacing a file
+    another program has open, and choosing between per-system configuration
+    lines - each live in one small module that alone checks which system it is
+    on, and a new scan keeps every other module from asking. A team on mixed
+    systems can write a configuration line per system. A Windows job in CI runs
+    the whole suite, which is ported so it can, and the README explains Windows
+    setup.
+
+    It leaves alone what a target's own configured commands do: a target whose
+    test or tracker command is a bash script still needs bash on Windows, and
+    the README says how to name it. This repository's own configuration keeps
+    the Mac paths its developer uses.
+
+    This story is planned from the brief filed under 564.
+
+    What fails on Windows today. The brief's evidence holds, with line numbers
+    moved slightly: fcntl in orchestration/exclusive_lock.py; termios, tty and
+    select on stdin in orchestration/story_picker.py and
+    orchestration/usage_limit_question.py; the env program in
+    story_coordinator.NO_TERMINAL_PROMPT; os.killpg and SIGKILL in
+    story_coordinator._kill_group, which suite_pass reuses, and in copies of it
+    in command_transport, filed_query and item_update; shebang launches of the
+    hooks, l5-check and l5-run; a bare "claude" and os.execvp in
+    scripts/l5-assist; POSIX shlex.split at every site that splits a configured
+    command; symlinked build state; os.replace and os.link refused on a file
+    held open; no explicit encodings; the guard splitting command names on /
+    only; keep_awake with no Windows branch. Planning found more. The planning
+    prompt is 94,778 characters and the assist prompt 30,274, both passed on
+    the command line, where Windows caps a whole command line at 32,767
+    characters and Linux caps one argument at 131,072 bytes, so planning cannot
+    start on Windows and the planning prompt is at 73% of the Linux limit. The
+    planning session and the workflow-selection turn put the request text on
+    the command line too, and a brief's body may run to GitHub's 65,536
+    characters. tests/conftest.py imports pty at the top, so the suite cannot
+    load on Windows. Claude Code on Windows runs its Bash tool and hook commands
+    through Git Bash and offers a separate PowerShell tool, on by default, that
+    the Bash guard and the allowlist never see. Text Python writes on Windows
+    gets CRLF line endings, including atomic_write's whole-file writes and the
+    write_text sites that append the mandate and the brief key to an artifact,
+    and append_text opens without O_BINARY. Repository-relative paths written
+    with str() carry backslashes. Git Credential Manager prompts in a window
+    rather than the terminal. Windows looks in the current directory before
+    PATH for a bare program name, so a git.exe or claude.exe committed at a
+    repository's root would be run. l5-init copies the reference tracker script
+    as text, which gives it CRLF endings that break bash. The brief-filing
+    skill launches orchestration/brief_filing.py by its shebang. Stopping an
+    agent on Windows ends Claude Code and leaves the commands it started
+    running. The tests that stand in for Claude Code do it with a Python script
+    named claude on PATH, which Windows will not run as a program.
+
+    The platform layer. Each mechanism that differs lives in one small module,
+    and only that module checks which system it is on. The Unix half of each
+    is the code it replaces, moved unchanged, and each module can be told which
+    system to act for, so its Windows logic is testable on any system. Proposed
+    modules, which the implementer may name otherwise:
+    - exclusive_lock.py (exists): fcntl.flock, and msvcrt.locking on Windows,
+      each taken without waiting.
+    - terminal_input.py (new): keys, timed answers, discarding what was typed
+      before a question, and the background-job check; termios, tty, select and
+      os.tcgetpgrp on Unix, msvcrt on Windows with arrow keys decoded and the
+      console's VT output turned on.
+    - process_tree.py (new): starting a command so it can be stopped whole and
+      stopping it; a new session and killpg on Unix, a new process group and a
+      job object on Windows, falling back to taskkill /T /F and then to the
+      process alone.
+    - keep_awake.py (exists): caffeinate or systemd-inhibit, and
+      SetThreadExecutionState on Windows.
+    - launching.py (new): the harness's own scripts started through the running
+      interpreter, Claude Code found and started, the environments children
+      get, printed commands, handing over the terminal, and the startup call
+      every entry point makes.
+    - command_words.py (new): splitting a configured command into words and
+      joining words back; shlex on Unix, Windows command-line rules written in
+      plain Python on Windows.
+    - directory_link.py (new): a symlink, or on Windows a directory junction
+      where a symlink cannot be made, reporting which.
+    - atomic_write.py (exists): replace, link and unlink, retried for a bounded
+      time on Windows when another program holds the file open.
+    - per_system_config.py (new): which of a key's @windows and @posix lines
+      applies here.
+    Every caller goes through the layer: every bounded spawn and kill and the
+    agent stop on Windows, every command split and the joins used for recorded
+    and printed commands, both terminal readers and plan_run_offer's background
+    check, build-state linking, and every whole-file write, kept version and
+    put-back. The copies of the kill become one.
+
+    Fixes written once for every system. The hooks, l5-check (its command line
+    and its grant), approve-and-run's l5-run and the brief-filing skill's entry
+    point are launched through the interpreter running the harness; the skill
+    reaches it through a variable the planning and assist sessions set beside
+    L5_HARNESS_ROOT. Hook and stage commands are quoted for a POSIX shell,
+    because that is what runs them everywhere - sh on Unix, Git Bash on Windows
+    - with paths written with forward slashes; today the hook paths are not
+    quoted at all. The planning and assist sessions hand their system prompts
+    over with --append-system-prompt-file, which Claude Code documents as
+    working in interactive sessions, in a file written outside every working
+    tree for that session and never committed; the workflow selector's prompt
+    is under 10,000 characters and stays inline. Request text that would make
+    the planning session's or the selection turn's command line longer than the
+    system allows reaches Claude Code another way, which on macOS and Linux no
+    brief is long enough to need. Remote git commands get GIT_TERMINAL_PROMPT=0
+    through their environment, built in the launching module so
+    story_coordinator.py still names no environment reader, and on Windows also
+    GCM_INTERACTIVE=never. Every file, pipe, standard stream and hook payload
+    the harness reads or writes is UTF-8, with a configured command's output
+    decoded with replacement; every text file it writes has Unix line endings;
+    repository-relative paths written as text use forward slashes; a
+    .gitattributes checks this repository out with LF on every system; l5-init
+    installs the tracker script byte for byte. Every entry point starts with
+    one call that makes its standard streams UTF-8 and, on Windows, keeps the
+    current directory out of program lookup. The Bash guard recognises a
+    command named by a Windows path or with an .exe suffix, compares suite
+    words without regard to / and \, reads its payload as UTF-8 as the stop
+    check does, and stays deny-only and fail-open.
+
+    Claude Code on Windows, established in planning from Claude Code's setup,
+    hooks, tools-reference, CLI-reference and environment-variable
+    documentation. Its Bash tool and hook commands run through Git Bash, so Git
+    for Windows is a documented prerequisite, which nothing checks before a
+    run. The harness starts only claude.exe found on PATH, never one in the
+    current directory; where only a batch-file launcher such as npm's
+    claude.cmd is found, it refuses before starting anything, naming what it
+    found and how to install the native build, because Windows runs a batch
+    file through cmd.exe and the planning session puts the brief's text on the
+    command line. L5_CLAUDE_COMMAND names the command started in place of
+    claude on every system and is held to the same refusal: a person may keep
+    Claude Code off PATH, and without it the tests that stand in a fake Claude
+    Code could not run on Windows. l5-assist hands over the terminal by exec on
+    Unix and, on Windows, which has no exec, runs the session as a child and
+    exits with its status. Stage invocations and the Inspector's run on Windows
+    with the PowerShell tool off, through the documented
+    CLAUDE_CODE_USE_POWERSHELL_TOOL=0, so every command an agent runs goes
+    through the Bash tool the allowlist and the guard are written for; on macOS
+    and Linux an agent still starts with the environment it was started from,
+    unchanged.
+
+    Per-system configuration. A key written key@windows takes the place of key
+    on Windows, and key@posix does on macOS and Linux, list keys included. The
+    choice is made once, when the file is read, so every reader sees one value.
+    A suffix naming neither system, or a suffixed key the harness does not
+    read, refuses the run on every system, naming the key, so a Mac user also
+    catches a mistyped Windows line. The configuration schema's description
+    and the template document the form.
+
+    The suite on Windows, and CI. .github/workflows/tests.yml gains a Windows
+    job running the whole suite on Python 3.10 on every pull request and push
+    to main, with long paths turned on for git; it trusts no pass recorded
+    elsewhere and records none, because a pass made on a Mac says nothing about
+    Windows. The suite is ported so it can run there: nothing imports a
+    Unix-only module when a test module loads, fake programs are ones both
+    systems run, with one shared helper giving a fake Claude Code through
+    L5_CLAUDE_COMMAND and fake configured commands run through the interpreter,
+    and assumptions about separators and line endings go. A test is skipped on
+    Windows only where another test checks the same thing on Windows, and the
+    skip names that test; the testing standard gains that rule and a scan holds
+    it. A second scan holds the platform layer's rule, which the architecture
+    standard gains: no module outside the layer checks which system it is on,
+    imports a module that exists on one system only, or names a
+    process-creation setting only one system honours. Each scan has planted
+    controls.
+
+    Documents. The README gains Windows prerequisites (Python 3.10+, Git for
+    Windows and why, Claude Code's native build and why not npm's launcher,
+    long paths), the token on Windows, running the scripts there (py
+    scripts\l5-run 464), per-system lines, naming Git Bash's bash for a
+    bash-script command, printed commands written for PowerShell on Windows,
+    PATH-only lookup, and L5_CLAUDE_COMMAND. ARCHITECTURE.md gains a section on
+    the platform layer and has each statement this story makes untrue
+    corrected.
+
+    Where the sweep looked and where each text landed. The texts stating or
+    consuming the changed rules are the modules in the platform table and their
+    callers, scripts/l5-*, orchestration/brief_filing.py, both hooks and
+    hooks/settings.json; prompts/harness-layer.md, which carries l5-check only
+    through the injected {{output_check_command}};
+    plugin/skills/file-a-brief/SKILL.md; the timeout keys in
+    schemas/harness-config.schema.json and the comments in templates/config.yaml
+    and .harness/config.yaml, which say the kill reaches a process group; the
+    README, ARCHITECTURE.md and model-accounts.md, whose planned sections name
+    this layer; .harness/standards/; .github/workflows/tests.yml; and the tests
+    reading --append-system-prompt, the hook command, the l5-check grant,
+    NO_TERMINAL_PROMPT, launch_run, the picker's and the usage-limit question's
+    terminal reads and the assist exec, with the coordinator's environment scan
+    in tests/test_foreign_work_refusal.py and the stack-token scan in
+    tests/test_no_target_stack_in_harness_source.py. Each lands in modify
+    except those under do_not_modify, each with its reason.
+
+    What the change would break, asked before the tasks were written.
+    A second implementation: the story removes duplication rather than adding
+    it. One process-tree module replaces the copies of the kill and the
+    new-session spawns go with them, one command-words module replaces the
+    splits, and one terminal module replaces both readers and the background
+    check. The new environments for git and for agents are built once, in the
+    launching module; command_transport and item_update keep the copies that
+    add their own key, which carry nothing platform-specific. In the machinery
+    that validates the system, test helpers that stop a child's process group
+    stop it through the platform module wherever the test must run on Windows
+    rather than through a Windows kill of their own, and fakes come from one
+    shared helper in tests/conftest.py rather than a copy per module. Searched:
+    the source directories, and tests/ with its helpers, fixtures and
+    conftest.py.
+    Another path doing the same job: the places the harness launches its own
+    Python files move together - hooks, l5-check, l5-run and the skill's entry
+    point - as do the places Claude Code is started - the agent runner, the
+    planning session, the workflow selector and the assist session, where the
+    selector keeps an inline system prompt that stays correct at its size - and
+    every configured-command split, every bounded spawn, both lock users, both
+    terminal readers, both kinds of text write, and every printed command:
+    run_command, go_back_command and l5-plan's retype hint. Searched: the
+    places the sweep covered, plus plugin/ and .github/, and the installed
+    .harness/scripts/github.sh, which needs nothing.
+    The second time through: locks are released on exit on both systems and
+    taken again on a resume; each spawn gets a job object of its own and
+    nothing persists; a second link call over the same tree does nothing,
+    because a junction to an existing directory exists; a prompt file is
+    written fresh for each session, --resume included; per-system lines are
+    resolved on every read of the configuration, a resume's included; and the
+    Windows CI job tests again on every run.
+    Whether the validation can fail: the logic of each Windows half is tested
+    on the Mac by telling the module it is on Windows, so it can fail in the
+    run; tests of what calls Windows itself are skipped on the Mac and pass
+    there either way, so the verifier reads them and they first run in the
+    Windows CI job on the story's pull request; both scans have planted
+    controls.
+    A missing, unwritable or unreadable value: Claude Code missing, or only a
+    batch launcher found, is refused before anything starts, named, with
+    install guidance; a junction that cannot be made links nothing and is
+    reported as a failed link is today; a replace still refused after the
+    retry is raised as today, naming the write; keep-awake refused is said
+    once; VT output unavailable gives plain output; a malformed per-system key
+    is refused, naming it; a prompt file that cannot be written refuses before
+    the session starts, naming the path; a job object that cannot be made falls
+    back to taskkill and then to the process alone and never raises; Git Bash
+    missing is a documented prerequisite Claude Code itself reports.
+    Statements made untrue: the README's platform paragraph, token setup and
+    examples; ARCHITECTURE.md's fcntl.flock lock sections, keep-awake, the base
+    check's env GIT_TERMINAL_PROMPT=0 prefix, the process-group kills in the
+    bounded-remote, command-transport, item-update, filed-query and suite-pass
+    sections, l5-check invoked by its shebang, build-state symlinks and the
+    orchestration component entries; the configuration schema's timeout
+    descriptions and its undeclared-key rule; the template's and
+    .harness/config.yaml's comments; the docstrings of exclusive_lock,
+    keep_awake, _kill_group with its note that the copies are a separate story,
+    NO_TERMINAL_PROMPT, output_check.entry_point's invoked by its own shebang,
+    guard_settings, plan_run_offer, story_picker, usage_limit_question,
+    link_build_state and atomic_write; the skill's launch instruction; and the
+    CI comment that there is one job. Searched beyond the sweep: plugin/,
+    .github/, .harness/config.yaml and model-accounts.md, which stays as
+    written because it is planned.
+
+    How this is checked, and its size. This is the largest story the harness
+    has run, and the implementer and the tester will probably each use their
+    second attempt. The run happens on a Mac, so no stage can execute the parts
+    that call Windows - the lock, killing a process tree, reading the console,
+    keep-awake and junctions; their first real run is the Windows CI job on the
+    pull request, where a round of fixes should be expected. Everything else
+    is checked in the run: the Windows logic tested by naming the system, the
+    scans, and the unchanged behaviour on macOS.
+  workflow: story-workflow
+
+tasks:
+  - Build the platform layer. Give exclusive_lock, keep_awake and atomic_write
+    their Windows halves, and create the process-tree, terminal, launching,
+    command-words, directory-link and per-system-configuration modules. Each
+    Unix half is the code it replaces, moved unchanged, and each module can be
+    told which system to act for.
+  - Route every caller through the layer and remove the copies of the kill and
+    every POSIX split of a configured command - the lock users;
+    story_picker, usage_limit_question and plan_run_offer's background check;
+    the bounded spawns in command_transport, filed_query, item_update,
+    suite_pass and the coordinator's remote git; the agent stop on Windows;
+    every configured-command split and the joins that record or print a
+    command; build-state linking; and whole-file writes, kept versions and
+    put-backs.
+  - Launch the harness's own scripts through the running interpreter - the
+    hooks, through the hooks/settings.json placeholders and agent_runner's
+    rendering, POSIX-quoted with forward-slash paths; l5-check's command line
+    and grant; approve-and-run's l5-run; and the brief-filing skill's entry
+    point, through an interpreter variable the planning and assist sessions
+    set beside L5_HARNESS_ROOT. Printed commands stay as they are on Unix and
+    are written for PowerShell, with the interpreter named, on Windows.
+  - Start Claude Code through the launching module - on Unix as today; on
+    Windows claude.exe from PATH only, refusing a batch launcher with
+    guidance; and L5_CLAUDE_COMMAND on every system, held to the same refusal.
+    Hand the planning and assist system prompts over in a file, and pass
+    request text another way where it would make a command line longer than
+    the system allows. On Windows, l5-assist hands over the terminal as a child
+    with its exit status, and stage and Inspector invocations run with the
+    PowerShell tool off.
+  - Give remote git commands GIT_TERMINAL_PROMPT=0 through an environment the
+    launching module builds, with GCM_INTERACTIVE=never on Windows, and give
+    every entry point a startup call that makes its standard streams UTF-8 and,
+    on Windows, keeps the current directory out of program lookup.
+  - Make text portable - UTF-8 for every file, pipe, standard stream and hook
+    payload, with a configured command's output decoded with replacement; Unix
+    line endings for every text file the harness writes; forward slashes for
+    repository-relative paths written as text; a .gitattributes that checks
+    the repository out with LF; and a byte-for-byte install of the tracker
+    script by l5-init.
+  - Make the Bash guard recognise command names written as a Windows path or
+    with .exe, compare suite words without regard to the separator, and read
+    its payload as UTF-8, and have the stop check read its payload the same
+    way.
+  - Resolve @windows and @posix configuration lines once at load, refuse a
+    malformed suffix or a suffixed key the harness does not read on every
+    system, and document the form in schemas/harness-config.schema.json and
+    templates/config.yaml.
+  - Add the platform-layer rule to .harness/standards/architecture.md and the
+    Windows-skip rule to .harness/standards/testing.md.
+  - Add the Windows job to .github/workflows/tests.yml - the whole suite,
+    Python 3.10, every pull request and push to main, long paths for git, and
+    no pass trusted or recorded - and correct the existing job's comment.
+  - Update the README with the Windows setup the description lists, keeping
+    the sentences the suite reads wherever they stay true.
+  - Adapt the existing tests the implementation's own changes break on the
+    Mac, without weakening them - sessions given their prompt in a file, hooks
+    and l5-check launched through the interpreter, NO_TERMINAL_PROMPT's env
+    prefix gone, launch_run's argv, the moved terminal reads, the assist
+    hand-over, the build-state result naming how each name was linked, and the
+    stack-token list entries for edited lines.
+  - Write the validation - tests of each platform module's Windows half, the
+    logic on every system and what calls Windows on Windows only; the two
+    scans with planted controls; and tests of the per-system configuration
+    form, the Claude Code lookup and refusal, prompt and request delivery at
+    any length, UTF-8 and line endings, and the guard's names. Port the suite
+    so it loads and runs on Windows - conftest.py importing pty only where it
+    is used, shared fakes both systems run, scripts launched through the
+    interpreter, skips under the new rule naming their counterparts, and no
+    separator or line-ending assumptions - and classify any new timeout in the
+    load guard and any new stack-token mention in the scan's permanent list.
+  - Give ARCHITECTURE.md a section on the platform layer and correct every
+    statement this story makes untrue there.
+
+acceptance_criteria:
+  - On Windows, every scripts/l5-* entry point, orchestration/brief_filing.py
+    and both hooks import and start without loading a module that exists only
+    on Unix.
+  - The planning lock and the run lock behave on Windows as on Unix - a second
+    taker is told at once that another process holds the lock, the lock is
+    released when its holder exits however it exits, and any other failure is
+    reported in words.
+  - A configured command, a remote git command and the runner-version query
+    that run past their bound are stopped together with every process they
+    started, on every system, and the stop never raises. On Windows, an agent
+    the run stops is stopped with every process it started. One module holds
+    the stop.
+  - Every git command sent to a remote runs with git's terminal prompting off
+    without the env program, and on Windows with Git Credential Manager's
+    interactive prompts off too. story_coordinator.py still names no
+    environment reader.
+  - A configured command is split into the words the system it runs on would
+    hand the program, so a Windows path's backslashes survive, and a recorded
+    or printed command is joined back by the same system's rules.
+  - Hooks, l5-check, approve-and-run's l5-run and the brief-filing skill's
+    entry point are each launched through the interpreter running the harness,
+    not by shebang. The commands a hook shell or a stage runs are read
+    correctly by a POSIX shell whatever characters their paths contain, and
+    the l5-check grant permits exactly the command the stage is told to run.
+  - On Windows, Claude Code is started only as an executable found on PATH,
+    never one in the current directory; where the only launcher found is a
+    batch file, the harness refuses before starting anything, naming what it
+    found and how to install the native build. L5_CLAUDE_COMMAND names the
+    command started in its place on every system and is held to the same
+    refusal. On macOS and Linux, without the override, Claude Code is found as
+    today.
+  - On Windows, a bare program name the harness starts is never found in the
+    current directory.
+  - The planning and assist sessions receive their whole system prompt
+    whatever its length, in a file written outside every working tree and
+    never committed, and the planning worktree still holds only the artifact.
+    On every system the planning session and the workflow-selection turn start
+    whatever the length of the request they are given. On Windows, l5-assist
+    ends with the session's exit status once the session ends.
+  - On Windows, every stage invocation and the Inspector's run with Claude
+    Code's PowerShell tool off. On macOS and Linux, every agent starts with the
+    environment the harness was started from, unchanged.
+  - The Bash guard recognises a command written as a Windows path or with an
+    .exe suffix as the command it names, recognises a suite invocation whose
+    path separators differ from the configured command's, reads its payload
+    as UTF-8 as the stop check does, and stays deny-only and fail-open.
+  - Every text the harness reads or writes is UTF-8 on every system - files,
+    the pipes to and from the commands it runs, its standard streams and hook
+    payloads - and a configured command's output that is not valid UTF-8 never
+    stops a run. Every text file the harness writes has Unix line endings on
+    every system, l5-init installs the tracker script byte for byte, and the
+    repository checks out with Unix line endings on every system.
+  - Every repository-relative path the harness writes as text - into a record,
+    a comparison or a git argument - uses forward slashes on every system.
+  - Where a build-state directory cannot be linked by a symlink on Windows, it
+    is linked by a directory junction and the run says which was used.
+    Removing the worktree or clone removes the link and never what it points
+    at.
+  - On Windows, a whole-file write, a kept previous version and a put-back
+    that the system refuses because another program has the file open are
+    tried again for a bounded time before the failure is raised as today.
+  - On Windows, a long command holds the machine from idle sleep while its
+    process lives and releases the hold when it exits however it exits, and
+    where it cannot hold it says so once, as on the other systems.
+  - On Windows, the story list l5-run shows reads arrow keys, Enter, Escape and
+    Ctrl-C and redraws correctly in the classic console and in Windows
+    Terminal; the usage-limit question discards keys typed before it appeared
+    and reads one answer within its bound; the terminal is left as found on
+    every exit; and the background-job check answers no.
+  - A configuration key written with @windows or @posix takes the place of the
+    plain key on that system, and every reader sees the one value. A suffix
+    naming neither, or a suffixed key the harness does not read, refuses the
+    run on every system, naming the key.
+  - No module outside the platform layer checks which system it is on, imports
+    a module that exists on one system only, or names a process-creation
+    setting only one system honours. The architecture standard states the
+    rule, and a scan with planted controls holds it across orchestration/,
+    scripts/ and hooks/.
+  - The suite loads on Windows. A test is skipped on Windows only where another
+    test checks the same thing on Windows, and the skip names that test. The
+    testing standard states the rule, and a scan with a planted control holds
+    it.
+  - Each platform module's Windows half has a test. The logic that only decides
+    - which half runs, how a Windows command line splits, how a Windows key
+    decodes, what environment a child gets, how a command is printed, which
+    configuration line applies - is tested on every system by telling the
+    module which system it is on, and what calls Windows itself is tested on
+    Windows.
+  - .github/workflows/tests.yml runs the whole suite on Windows, on the oldest
+    supported interpreter, on every pull request and push to main, and that
+    job neither trusts a pass recorded elsewhere nor records one.
+  - On macOS and Linux nothing the harness does changes except that its own
+    scripts launch through the running interpreter and the planning and assist
+    system prompts are handed over in a file; every printed command, every
+    message, the lock, the kill, keep-awake, the terminal and command
+    splitting behave as before.
+  - The README says the harness runs on macOS, Linux and Windows, and gives the
+    Windows prerequisites and why each is needed, token setup and running the
+    scripts on Windows, per-system lines, bash-script commands on Windows,
+    PowerShell as the shell printed commands are written for there, PATH-only
+    lookup and L5_CLAUDE_COMMAND.
+  - ARCHITECTURE.md describes the platform layer, and every statement this
+    story makes untrue there is corrected; the planned sections of
+    model-accounts.md are unchanged.
+
+technical_plan:
+  implementation_steps:
+    - Create the platform modules and give the existing ones their Windows halves, each taking the system as an argument that defaults to the running one, with each Unix half moved unchanged from the code it replaces.
+    - Move every caller onto the layer, deleting each copy of the kill and each direct shlex.split of a configured command, and moving plan_run_offer's background check into the terminal module.
+    - Render the hook commands, the l5-check command line and its grant, approve-and-run's launch and the skill's entry point through the launching module, and set the interpreter variable beside L5_HARNESS_ROOT where the planning and assist sessions start.
+    - Start every Claude Code process through the launching module; write the planning and assist system prompts to a file outside the working tree; move request text off a command line the system could not carry; give stage and Inspector invocations the Windows agent environment; replace l5-assist's exec with the launching module's hand-over.
+    - Build the remote git environment in the launching module and remove NO_TERMINAL_PROMPT's env prefix; add the startup call to every entry point.
+    - Sweep the text sites - encodings, newline handling, O_BINARY on the append, forward slashes in repository-relative text, the byte copy in target_init - and add .gitattributes.
+    - Teach the guard the Windows spellings and UTF-8 payload reading, and the stop check the same reading.
+    - Resolve per-system lines in the configuration loader through the per-system module and check them on every system; document the form in the schema description and the template.
+    - Write the two standards rules, the Windows CI job and the README; adapt the tests the changes break on the Mac.
+  likely_file_changes:
+    - file: orchestration/process_tree.py
+      stage: implementer
+      reason: New platform module that starts a command so it can be stopped whole, and stops it.
+    - file: orchestration/terminal_input.py
+      stage: implementer
+      reason: New platform module for keys, timed answers, discarding typed-ahead input, the background check and VT output.
+    - file: orchestration/launching.py
+      stage: implementer
+      reason: New platform module for scripts launched through the interpreter, Claude Code, child environments, printed commands, the terminal hand-over and the startup call.
+    - file: orchestration/command_words.py
+      stage: implementer
+      reason: New platform module that splits and joins configured commands by the rules of the running system.
+    - file: orchestration/directory_link.py
+      stage: implementer
+      reason: New platform module that links a directory by symlink or, on Windows, by junction.
+    - file: orchestration/per_system_config.py
+      stage: implementer
+      reason: New platform module that picks the @windows or @posix line of a configuration key.
+    - file: orchestration/exclusive_lock.py
+      stage: implementer
+      reason: Gains its Windows half.
+    - file: orchestration/keep_awake.py
+      stage: implementer
+      reason: Gains its Windows half.
+    - file: orchestration/atomic_write.py
+      stage: implementer
+      reason: Windows retry for replace, link and unlink; Unix line endings; O_BINARY on the append.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: The kill, the remote git environment, splits and joins, encodings, line endings and forward slashes go through the layer.
+    - file: orchestration/agent_runner.py
+      stage: implementer
+      reason: Claude Code lookup, the Windows agent environment, hooks launched through the interpreter, encoding, and the agent stop on Windows.
+    - file: orchestration/command_transport.py
+      stage: implementer
+      reason: Its kill, spawn and split go through the layer; encoding.
+    - file: orchestration/filed_query.py
+      stage: implementer
+      reason: Its kill, spawn and split go through the layer; encoding.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: Its kill, spawn and split go through the layer; encoding.
+    - file: orchestration/suite_pass.py
+      stage: implementer
+      reason: The runner-version query's spawn and kill go through the layer; encoding.
+    - file: orchestration/story_picker.py
+      stage: implementer
+      reason: Reads keys through the terminal module.
+    - file: orchestration/usage_limit_question.py
+      stage: implementer
+      reason: Discards typed-ahead input and reads its answer through the terminal module.
+    - file: orchestration/plan_run_offer.py
+      stage: implementer
+      reason: Launch through the interpreter, printed commands through the launching module, and the background check moved to the terminal module.
+    - file: orchestration/output_check.py
+      stage: implementer
+      reason: The l5-check command line and grant name the interpreter.
+    - file: orchestration/worktrees.py
+      stage: implementer
+      reason: Links build state through the directory-link module and reports how each name was linked; encoding.
+    - file: orchestration/target_init.py
+      stage: implementer
+      reason: Installs the tracker script byte for byte and writes text with Unix line endings.
+    - file: orchestration/harness_config.py
+      stage: implementer
+      reason: Resolves per-system lines through the per-system module and checks them on every system; the interpreter variable beside L5_HARNESS_ROOT.
+    - file: orchestration/brief_filing.py
+      stage: implementer
+      reason: The startup call every entry point makes.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: Encoding, Unix line endings and forward slashes in repository-relative text.
+    - file: orchestration/plan_commit.py
+      stage: implementer
+      reason: Encoding and forward slashes in repository-relative text.
+    - file: orchestration/plan_mandate.py
+      stage: implementer
+      reason: Encoding, Unix line endings and forward slashes in repository-relative text.
+    - file: orchestration/brief_key.py
+      stage: implementer
+      reason: Writes the artifact with Unix line endings.
+    - file: orchestration/own_brief.py
+      stage: implementer
+      reason: Writes the artifact with Unix line endings.
+    - file: orchestration/git_remote.py
+      stage: implementer
+      reason: Encoding.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: Encoding and forward slashes in repository-relative text.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: Encoding and forward slashes in repository-relative text.
+    - file: orchestration/story_ids.py
+      stage: implementer
+      reason: Encoding.
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: Encoding.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: Claude Code through the launching module, the system prompt in a file, request text that fits, the interpreter variable and the startup call.
+    - file: scripts/l5-assist
+      stage: implementer
+      reason: Claude Code and the terminal hand-over through the launching module, the system prompt in a file, the interpreter variable and the startup call.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: The startup call.
+    - file: scripts/l5-check
+      stage: implementer
+      reason: The startup call.
+    - file: scripts/l5-init
+      stage: implementer
+      reason: The startup call.
+    - file: scripts/l5-inspect
+      stage: implementer
+      reason: The startup call.
+    - file: scripts/l5-prune
+      stage: implementer
+      reason: The startup call.
+    - file: scripts/l5-status
+      stage: implementer
+      reason: The startup call.
+    - file: scripts/l5-sync
+      stage: implementer
+      reason: The startup call.
+    - file: hooks/bash_guard.py
+      stage: implementer
+      reason: Windows spellings of command names, separator-blind suite words, and a UTF-8 payload.
+    - file: hooks/stop_check.py
+      stage: implementer
+      reason: Reads its payload as UTF-8.
+    - file: hooks/settings.json
+      stage: implementer
+      reason: The hook commands launch through the interpreter.
+    - file: plugin/skills/file-a-brief/SKILL.md
+      stage: implementer
+      reason: The entry point is launched through the interpreter variable.
+    - file: schemas/harness-config.schema.json
+      stage: implementer
+      reason: The per-system form in its description, and the timeout descriptions say the kill reaches the process tree.
+    - file: templates/config.yaml
+      stage: implementer
+      reason: Documents per-system lines and naming Git Bash's bash on Windows; the kill wording.
+    - file: .harness/config.yaml
+      stage: implementer
+      reason: Its comment that the kill reaches a process group.
+    - file: .harness/standards/architecture.md
+      stage: implementer
+      reason: The rule that operating-system differences are decided in the platform layer only.
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: The rule that a test is skipped on Windows only where another test checks the same thing there, naming it.
+    - file: .github/workflows/tests.yml
+      stage: implementer
+      reason: The Windows job, and the existing job's comment.
+    - file: .gitattributes
+      stage: implementer
+      reason: New, checks the repository out with Unix line endings on every system.
+    - file: README.md
+      stage: implementer
+      reason: Windows setup and the platform paragraph.
+    - file: tests/test_planner_injection.py
+      stage: implementer
+      reason: Reads the planner prompt from the file the session is now given.
+      reverting_breaks_the_suite: The planning session receives its prompt in a file deliberately in this story, so a test reading it from --append-system-prompt finds nothing.
+    - file: tests/test_planning_runs_on_its_own_worktree.py
+      stage: implementer
+      reason: Reads the session's prompt from its file and the launch argv through the interpreter.
+      reverting_breaks_the_suite: The session's prompt moves to a file and the launch names the interpreter deliberately in this story, so the unadapted reads fail.
+    - file: tests/test_planning_declares_how_hard_it_thinks.py
+      stage: implementer
+      reason: Its whole-argument-list assertion carries the prompt-file argument.
+      reverting_breaks_the_suite: The interview's argument list carries the prompt file in place of the inline prompt deliberately in this story, so the unadapted equality fails.
+    - file: tests/test_planner_receives_the_standards.py
+      stage: implementer
+      reason: Reads the planner prompt from its file.
+      reverting_breaks_the_suite: The planning session receives its prompt in a file deliberately in this story, so the unadapted read finds nothing.
+    - file: tests/test_a_question_to_the_developer_is_about_consequences.py
+      stage: implementer
+      reason: Reads the planner and assist prompts from their files and the assist hand-over through the launching module.
+      reverting_breaks_the_suite: Both prompts move to files and the assist hand-over moves deliberately in this story, so the unadapted reads fail.
+    - file: tests/test_the_assist_agent_receives_the_brief_schema_and_the_workflows.py
+      stage: implementer
+      reason: Reads the assist prompt from its file and the hand-over through the launching module.
+      reverting_breaks_the_suite: The assist prompt moves to a file and the hand-over moves deliberately in this story, so the unadapted reads fail.
+    - file: tests/test_the_assist_agent_files_a_brief.py
+      stage: implementer
+      reason: The assist prompt file, the hand-over and the skill's interpreter-launched entry point.
+      reverting_breaks_the_suite: The assist prompt, the hand-over and the entry point's launch change deliberately in this story, so the unadapted assertions fail.
+    - file: tests/test_terminal_sessions_start_in_the_declared_permission_mode.py
+      stage: implementer
+      reason: The assist hand-over goes through the launching module.
+      reverting_breaks_the_suite: l5-assist no longer calls os.execvp directly in this story, so a test intercepting that call never sees the session start.
+    - file: tests/test_suite_run_denial.py
+      stage: implementer
+      reason: The guard's hook command names the interpreter.
+      reverting_breaks_the_suite: The hook command is launched through the interpreter deliberately in this story, so the unadapted command shape fails.
+    - file: tests/test_stage_tool_grants.py
+      stage: implementer
+      reason: The hook command and the l5-check grant name the interpreter.
+      reverting_breaks_the_suite: Both name the interpreter deliberately in this story, so the unadapted shapes fail.
+    - file: tests/test_a_stage_can_check_its_own_outputs.py
+      stage: implementer
+      reason: The l5-check command line, grant and Stop hook command name the interpreter.
+      reverting_breaks_the_suite: All three name the interpreter deliberately in this story, so the unadapted shapes fail.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: implementer
+      reason: Its proofs that read the l5-check grant or command see the interpreter named.
+      reverting_breaks_the_suite: The grant and command name the interpreter deliberately in this story, so the unadapted proofs fail.
+    - file: tests/test_branch_base.py
+      stage: implementer
+      reason: Remote git commands carry the prompt setting in their environment rather than behind an env prefix.
+      reverting_breaks_the_suite: NO_TERMINAL_PROMPT's env prefix is removed deliberately in this story, so tests building or matching it fail.
+    - file: tests/test_a_completed_run_pushes_its_branch.py
+      stage: implementer
+      reason: The push and its read-back carry the prompt setting in their environment.
+      reverting_breaks_the_suite: NO_TERMINAL_PROMPT's env prefix is removed deliberately in this story, so tests matching it fail.
+    - file: tests/test_plan_run_offer.py
+      stage: implementer
+      reason: launch_run names the interpreter and the background check moved to the terminal module.
+      reverting_breaks_the_suite: Both change deliberately in this story, so the unadapted assertions fail.
+    - file: tests/test_l5_run_offers_a_list_when_naming_no_story.py
+      stage: implementer
+      reason: Key reading moved from story_picker to the terminal module.
+      reverting_breaks_the_suite: story_picker no longer reads keys itself in this story, so tests reaching into it for select or termios fail.
+    - file: tests/test_a_usage_limit_offers_to_wait_stop_or_restart.py
+      stage: implementer
+      reason: The timed read and the discard moved to the terminal module.
+      reverting_breaks_the_suite: usage_limit_question no longer calls select or termios itself in this story, so tests reaching into it fail.
+    - file: tests/test_a_worktree_carries_its_build_state.py
+      stage: implementer
+      reason: The build-state result says how each name was linked.
+      reverting_breaks_the_suite: The result gains how each name was linked deliberately in this story, so exact-result assertions fail.
+    - file: tests/test_no_target_stack_in_harness_source.py
+      stage: implementer
+      reason: Permanent-mention entries keyed by the exact text of lines this story edits, or new mentions it adds.
+      reverting_breaks_the_suite: The scan's lists must equal what it reports, so an edited or added line carrying a stack token turns it red until its entry matches.
+    - file: tests/conftest.py
+      stage: tester
+      reason: pty imported only where it is used, and the shared fakes both systems run.
+    - file: tests/test_each_os_difference_is_decided_in_the_platform_layer.py
+      stage: tester
+      reason: New scan, with planted controls, that no module outside the platform layer checks the system.
+    - file: tests/test_a_windows_skip_names_the_test_that_checks_windows.py
+      stage: tester
+      reason: New scan, with a planted control, that each Windows skip names a counterpart that exists.
+    - file: tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py
+      stage: tester
+      reason: New validation of the process-tree module on each system.
+    - file: tests/test_a_lock_is_held_exclusively_on_each_system.py
+      stage: tester
+      reason: New validation of the lock's Windows half.
+    - file: tests/test_terminal_keys_and_timed_answers_are_read_on_each_system.py
+      stage: tester
+      reason: New validation of the terminal module's halves.
+    - file: tests/test_harness_scripts_and_claude_code_start_on_each_system.py
+      stage: tester
+      reason: New validation of the launching module, including the batch-launcher refusal, L5_CLAUDE_COMMAND and the environments children get.
+    - file: tests/test_configured_commands_split_by_the_rules_of_their_system.py
+      stage: tester
+      reason: New validation of the command-words module.
+    - file: tests/test_a_config_key_can_be_written_per_system.py
+      stage: tester
+      reason: New validation of per-system lines and their refusals.
+    - file: tests/test_build_state_falls_back_to_a_junction.py
+      stage: tester
+      reason: New validation of the directory-link module and that removal never follows a link.
+    - file: tests/test_a_file_held_open_is_replaced_after_a_bounded_retry.py
+      stage: tester
+      reason: New validation of the replace retry.
+    - file: tests/test_harness_text_is_utf8_with_unix_line_endings.py
+      stage: tester
+      reason: New validation of encodings, line endings and forward-slash path text.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: Classifies any timeout the new tests put on a child process.
+    - file: tests/test_plan_commit.py
+      stage: tester
+      reason: Ported for Windows, among the modules using pseudo-terminals, shell-script fakes, file modes, symlinks or POSIX separators.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The platform-layer section and the corrections.
+
+scope:
+  modify:
+    - orchestration/
+    - scripts/
+    - hooks/
+    - plugin/skills/file-a-brief/SKILL.md
+    - schemas/harness-config.schema.json
+    - templates/config.yaml
+    - .harness/config.yaml
+    - .harness/standards/architecture.md
+    - .harness/standards/testing.md
+    - .github/workflows/tests.yml
+    - .gitattributes
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - .harness/docs/model-accounts.md (its sections are marked planned and state the model-accounts design as intent; this story builds none of what they describe, including the per-user file location the account registry will use, so they stay as written)
+    - prompts/ (no stage prompt says anything platform-specific; a stage learns the l5-check command only through the injected output_check_command, and that single injection point is what must stay)
+    - templates/scripts/github.sh and .harness/scripts/github.sh (the reference tracker command stays a bash script whose sync, query, item and pass contract must not break; on Windows it runs under Git Bash's bash named in an @windows line, and tracker adapters replace it in 561)
+    - workflows/ (stage restrictions, budgets and routes do not depend on the operating system; what must stay is the restrictions this plan's stage assignments were made against)
+    - schemas/ other than harness-config.schema.json (no artifact's shape changes, and every shape a run validates against must stay as it is)
+    - requirements-dev.txt (pytest and pytest-xdist run on Windows as declared; the Windows job installs from it, so it stays the one declaration of what the suite needs)
+    - .harness/census.py (this repository's census runs under its own configuration on its developer's Mac and is never reached on Windows)
+    - the environment-reader scan in tests/test_foreign_work_refusal.py (it holds the coordinator to reading no environment, which this story keeps true by building the git environment elsewhere; porting that module's other tests for Windows is not barred)
+
+verification_requirements:
+  - The verifier cannot run Windows code. Judge each Windows half by reading it against the documented Windows behaviour, confirm its logic tests run and pass on the Mac by naming Windows, and confirm that tests of what calls Windows itself exist and will run in the Windows job.
+  - Confirm, from the diff against the commit the story branch was cut from, that each platform module's Unix half is the code it replaces.
+  - Confirm, from the same diff, that on macOS every printed command and message is unchanged apart from the harness's own scripts launching through the running interpreter and the planning and assist prompts being handed over in a file.
+  - Confirm that both scans fail on their planted controls and pass on the tree.
+  - Confirm that every existing test the implementer edited is an adaptation its change forced and asserts what it asserted before, and that every Windows skip names a counterpart that exists and runs on Windows.
+  - Confirm that the Windows job runs the whole suite on the same triggers as the existing job, with no lookup or record step.
+  - Confirm that the README and ARCHITECTURE.md corrections the description lists are present and that model-accounts.md is untouched.
+  - Confirm that story_coordinator.py still names no environment reader and that the scan in tests/test_foreign_work_refusal.py holds it unchanged.
+
+constraints:
+  - Standard library only; ctypes and msvcrt are part of it.
+  - Each platform module's Unix half is the code it replaces, moved unchanged. On macOS and Linux, behaviour changes only in that the harness's own scripts launch through the running interpreter and the planning and assist system prompts are handed over in a file.
+  - story_coordinator.py names no environment reader; the environment a remote git command gets is built outside it.
+  - The Bash guard stays deny-only and fail-open.
+  - A prompt file is written outside every working tree and is never committed.
+  - New harness source avoids stack-token wording where other wording serves; a mention that remains is classified as a permanent mention, with its reason, in the scan's list by the stage that wrote it.
+  - In .harness/config.yaml only the comment saying the kill reaches a process group changes; this repository's configured values stay as they are.
+  - The harness does not translate a target's configured bash command for Windows; naming bash there is the target's choice.
+  - The coordinator stays deterministic, and the scripts stay thin entry points.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-25 21:26:39
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 564
+brief_label: #564

@@ -1,0 +1,464 @@
+"""Starting programs: the harness's own scripts, Claude Code, and what children inherit.
+
+Every place the harness starts a program goes through here for the part that
+differs by system, so no other module asks which system it is on.
+
+**The harness's own scripts are started through the interpreter running the
+harness** — the hooks, `l5-check`, approve-and-run's `l5-run` and the
+brief-filing skill's entry point — never by their shebang, which Windows does
+not read. `script_argv` is that command, and `session_environment` puts the
+interpreter in the variable the planning and assist sessions are given beside
+the harness root, so a skill can name the interpreter too.
+
+**Commands a shell runs are quoted for a POSIX shell**, because that is what
+runs them everywhere: `sh` on macOS and Linux, and Git Bash — which Claude Code
+runs its Bash tool and its hook commands through on Windows — with paths
+written with forward slashes. `shell_word` and `shell_path` are that quoting.
+
+**Claude Code is found here.** On macOS and Linux it is the bare name `claude`,
+looked up on PATH by the system exactly as it always was. On Windows it is a
+`claude.exe` found on PATH and never in the current directory; where only a
+batch-file launcher such as a `claude.cmd` is found, the harness refuses
+before starting anything, because Windows runs a batch file through `cmd.exe`
+and the planning session puts a brief's text on the command line.
+`CLAUDE_COMMAND_VARIABLE` names a command started in place of `claude` on
+every system, held to the same refusal on Windows.
+
+**What children inherit is built here.** A git command sent to a remote gets
+`GIT_TERMINAL_PROMPT=0` through its environment — and on Windows
+`GCM_INTERACTIVE=never` too, since Git Credential Manager prompts in a window
+rather than at the terminal — so the coordinator needs no `env` program and
+reads no environment itself. An agent on Windows runs with Claude Code's
+PowerShell tool off, so every command it runs goes through the Bash tool the
+allowlist and the guard are written for; on macOS and Linux an agent is
+started with no environment of its own and inherits the harness's unchanged.
+
+**A command printed for a person** is joined for a POSIX shell on macOS and
+Linux, exactly as it always was, and written for PowerShell on Windows, with
+the interpreter named. **The terminal is handed over** by exec on POSIX and,
+on Windows, which has no exec, by running the session as a child and exiting
+with its status. **Long text reaches Claude Code in a file** where it would
+make a command line longer than the system allows. And `startup` is the one
+call every entry point makes first: its standard streams become UTF-8, and on
+Windows the current directory is kept out of program lookup.
+"""
+from __future__ import annotations
+
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
+from operating_system import POSIX, WINDOWS, resolve
+
+#: The variable naming a command started in place of `claude`, on every system.
+CLAUDE_COMMAND_VARIABLE = "L5_CLAUDE_COMMAND"
+
+#: Claude Code's program name.
+CLAUDE = "claude"
+
+#: What every git command sent to a remote is started with, on every system:
+#: git's terminal prompting off.
+NO_TERMINAL_PROMPT = {"GIT_TERMINAL_PROMPT": "0"}
+
+#: What a git command sent to a remote is started with on Windows as well:
+#: Git Credential Manager's interactive prompts off.
+NO_CREDENTIAL_PROMPT = {"GCM_INTERACTIVE": "never"}
+
+#: What an agent is started with on Windows: Claude Code's PowerShell tool off.
+NO_POWERSHELL_TOOL = {"CLAUDE_CODE_USE_POWERSHELL_TOOL": "0"}
+
+#: The variable that keeps the current directory out of program lookup on
+#: Windows, set by `startup`.
+NO_CURRENT_DIRECTORY = "NoDefaultCurrentDirectoryInExePath"
+
+#: The suffixes of a Windows batch file, which Windows runs through `cmd.exe`.
+BATCH_SUFFIXES = (".cmd", ".bat")
+
+#: The suffixes of a Windows program that runs without a shell.
+PROGRAM_SUFFIXES = (".exe", ".com")
+
+#: How to install Claude Code so the harness can start it on Windows.
+NATIVE_INSTALL_GUIDANCE = (
+    "Install Claude Code's native Windows build, which puts claude.exe on "
+    "PATH (see https://code.claude.com/docs/en/setup), or name the command to "
+    f"start in its place with {CLAUDE_COMMAND_VARIABLE}."
+)
+
+#: The longest command line Windows accepts, in characters, whole.
+WINDOWS_COMMAND_LINE_LIMIT = 32767
+
+#: The longest single argument Linux accepts, in bytes, and the bound taken on
+#: macOS and Linux alike.
+POSIX_ARGUMENT_LIMIT = 131072
+
+#: What a session is told where the request it was given is too long for a
+#: command line, with `{path}` the file the request was written to.
+REQUEST_IN_A_FILE = (
+    "The request for this session is too long to put on a command line, so "
+    "it was written to the file {path}. Read that whole file first and treat "
+    "its contents as the request."
+)
+
+
+class ClaudeUnavailable(OSError):
+    """Claude Code cannot be started here, with the reason and how to fix it.
+
+    An `OSError`, so every caller that already answers a `claude` that could
+    not be started answers this the same way.
+    """
+
+
+def interpreter() -> str:
+    """The interpreter running the harness."""
+    return sys.executable
+
+
+def script_argv(script: Path) -> list[str]:
+    """The command that starts one of the harness's own scripts.
+
+    Through the running interpreter on every system, never by the script's
+    shebang.
+    """
+    return [interpreter(), str(script)]
+
+
+def posix_path(path) -> str:
+    """A path written with forward slashes, as a POSIX shell reads it."""
+    return str(path).replace("\\", "/")
+
+
+def shell_word(text: str) -> str:
+    """`text` quoted as one word for a POSIX shell."""
+    return shlex.quote(str(text))
+
+
+def shell_path(path) -> str:
+    """A path quoted as one word for a POSIX shell, with forward slashes."""
+    return shlex.quote(posix_path(path))
+
+
+def shell_script_command(script: Path) -> str:
+    """A POSIX shell's command that starts one of the harness's scripts.
+
+    The interpreter and the script, each quoted and written with forward
+    slashes, so a hook shell or a stage reads them correctly whatever
+    characters their paths contain.
+    """
+    return " ".join(shell_path(word) for word in script_argv(script))
+
+
+def find_program(
+    name: str,
+    *,
+    system: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    suffixes: Iterable[str] | None = None,
+) -> str | None:
+    """Where `name` is found on PATH alone, or None.
+
+    On POSIX this is `shutil.which` over the environment's PATH, which reads no
+    directory PATH does not name. On Windows the current directory is never
+    searched: a name carrying a directory is taken as it is written, and a bare
+    name is looked for in each PATH entry in turn, trying each of `suffixes` —
+    by default the ones PATHEXT names — and the name as written.
+    """
+    environ = os.environ if environ is None else environ
+    if resolve(system) != WINDOWS:
+        return shutil.which(name, path=environ.get("PATH", os.defpath))
+    if suffixes is None:
+        pathext = environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD"
+        suffixes = [suffix for suffix in pathext.split(";") if suffix]
+    suffixes = list(suffixes)
+    if "/" in name or "\\" in name:
+        return _with_suffix(Path(name), suffixes, name)
+    for entry in (environ.get("PATH") or "").split(";"):
+        entry = entry.strip().strip('"')
+        if not entry or entry == ".":
+            continue
+        found = _with_suffix(Path(entry) / name, suffixes, name)
+        if found:
+            return found
+    return None
+
+
+def _with_suffix(candidate: Path, suffixes: list[str], name: str) -> str | None:
+    if Path(name).suffix:
+        return str(candidate) if candidate.is_file() else None
+    for suffix in suffixes:
+        option = candidate.with_name(candidate.name + suffix.lower())
+        if option.is_file():
+            return str(option)
+    return None
+
+
+def claude_command(
+    *,
+    system: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> list[str]:
+    """The words that start Claude Code, before its arguments.
+
+    `CLAUDE_COMMAND_VARIABLE`, where it is set, names the command on every
+    system, split by the system's own rules. Otherwise, on POSIX, it is the
+    bare name `claude`, found on PATH as it always was. On Windows it is a
+    program found on PATH alone — never in the current directory — and a
+    batch-file launcher is refused, naming what was found and how to install
+    the native build. Raises `ClaudeUnavailable` before anything is started.
+    """
+    import command_words
+
+    system = resolve(system)
+    environ = os.environ if environ is None else environ
+    configured = (environ.get(CLAUDE_COMMAND_VARIABLE) or "").strip()
+    if configured:
+        try:
+            words = command_words.split(configured, system=system)
+        except ValueError as error:
+            raise ClaudeUnavailable(
+                f"{CLAUDE_COMMAND_VARIABLE} ({configured!r}) cannot be split "
+                f"into words: {error}") from error
+        if not words:
+            raise ClaudeUnavailable(
+                f"{CLAUDE_COMMAND_VARIABLE} names no command.")
+        if system != WINDOWS:
+            return words
+        found = find_program(words[0], system=WINDOWS, environ=environ,
+                             suffixes=(*PROGRAM_SUFFIXES, *BATCH_SUFFIXES))
+        if found is None:
+            raise ClaudeUnavailable(
+                f"{CLAUDE_COMMAND_VARIABLE} names {words[0]!r}, which is not a "
+                f"program on PATH. {NATIVE_INSTALL_GUIDANCE}")
+        _refuse_batch(found, f"{CLAUDE_COMMAND_VARIABLE} names")
+        return [found, *words[1:]]
+    if system != WINDOWS:
+        return [CLAUDE]
+    found = find_program(CLAUDE, system=WINDOWS, environ=environ,
+                         suffixes=PROGRAM_SUFFIXES)
+    if found is not None:
+        return [found]
+    launcher = find_program(CLAUDE, system=WINDOWS, environ=environ,
+                            suffixes=BATCH_SUFFIXES)
+    if launcher is not None:
+        _refuse_batch(launcher, "The only Claude Code on PATH is")
+    raise ClaudeUnavailable(
+        f"Claude Code ({CLAUDE}.exe) is not on PATH. {NATIVE_INSTALL_GUIDANCE}")
+
+
+def _refuse_batch(found: str, said: str) -> None:
+    if Path(found).suffix.lower() in BATCH_SUFFIXES:
+        raise ClaudeUnavailable(
+            f"{said} {found}, a batch file, which Windows runs through cmd.exe "
+            f"— where a brief's text on its command line could be read as "
+            f"commands — so the harness will not start it. "
+            f"{NATIVE_INSTALL_GUIDANCE}")
+
+
+def remote_git_environment(
+    *, system: str | None = None, environ: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """The environment a git command sent to a remote is started with."""
+    environment = dict(os.environ if environ is None else environ)
+    environment.update(NO_TERMINAL_PROMPT)
+    if resolve(system) == WINDOWS:
+        environment.update(NO_CREDENTIAL_PROMPT)
+    return environment
+
+
+def agent_environment(
+    *, system: str | None = None, environ: Mapping[str, str] | None = None
+) -> dict[str, str] | None:
+    """The environment an agent is started with, or None to inherit unchanged.
+
+    None on POSIX, so an agent starts with exactly the environment the harness
+    was started from. On Windows that environment with the PowerShell tool off.
+    """
+    if resolve(system) != WINDOWS:
+        return None
+    environment = dict(os.environ if environ is None else environ)
+    environment.update(NO_POWERSHELL_TOOL)
+    return environment
+
+
+def session_environment(
+    harness_root: Path,
+    root_variable: str,
+    interpreter_variable: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+    system: str | None = None,
+) -> dict[str, str]:
+    """The environment a planning or assist session is started with.
+
+    The harness root in `root_variable` and the interpreter running the
+    harness in `interpreter_variable`, beside what the developer's environment
+    already holds, so a skill can start an entry point through that
+    interpreter. Both names are the configuration's to declare. On Windows the PowerShell tool is off, as for
+    every agent.
+    """
+    environment = dict(os.environ if environ is None else environ)
+    environment[root_variable] = str(harness_root)
+    environment[interpreter_variable] = interpreter()
+    if resolve(system) == WINDOWS:
+        environment.update(NO_POWERSHELL_TOOL)
+    return environment
+
+
+def printed_command(argv: list[str], *, system: str | None = None) -> str:
+    """A command that starts one of the harness's scripts, as a person types it.
+
+    `argv[0]` is the script. On POSIX the words are joined for a POSIX shell,
+    exactly as they always were. On Windows the command is written for
+    PowerShell, starting the script through the interpreter running the
+    harness, every word quoted where PowerShell would read it otherwise.
+    """
+    if resolve(system) != WINDOWS:
+        return shlex.join(argv)
+    words = [interpreter(), *argv]
+    return "& " + " ".join(_powershell_word(word) for word in words)
+
+
+def printed_by_name(
+    name: str,
+    script: Path,
+    words: list[str],
+    *,
+    system: str | None = None,
+) -> str:
+    """A command naming one of the harness's scripts by `name`, as a person types it.
+
+    On POSIX the script is named bare, as `name`, and the words are joined for
+    a POSIX shell, exactly as such a hint always was. On Windows PowerShell
+    cannot start a script that carries no extension, so the command starts
+    `script` by its path through the interpreter running the harness, written
+    as `printed_command` writes every command for PowerShell.
+    """
+    if resolve(system) != WINDOWS:
+        return shlex.join([name, *words])
+    return printed_command([str(script), *words], system=WINDOWS)
+
+
+def _powershell_word(word: str) -> str:
+    safe = word and all(character.isalnum() or character in "-_./\\:=+,@"
+                        for character in word)
+    if safe:
+        return word
+    return "'" + word.replace("'", "''") + "'"
+
+
+def hand_over(
+    argv: list[str],
+    *,
+    env: Mapping[str, str] | None = None,
+    system: str | None = None,
+):
+    """Give the terminal to `argv` and end with it.
+
+    On POSIX this process becomes `argv`, by exec, as it always did. On
+    Windows, which has no exec, `argv` runs as a child with the terminal
+    inherited and this process exits with the child's status once it ends.
+    """
+    if resolve(system) != WINDOWS:
+        if env is None:
+            os.execvp(argv[0], argv)
+        else:
+            os.execvpe(argv[0], argv, dict(env))
+        return
+    try:
+        completed = subprocess.run(argv, env=None if env is None else dict(env))
+    except KeyboardInterrupt:
+        sys.exit(130)
+    sys.exit(completed.returncode)
+
+
+def write_prompt_file(text: str, label: str) -> Path:
+    """Write `text` to a file of its own, outside every working tree, for one session.
+
+    The file is in a new directory under the system's temporary folder, never
+    in a repository, so nothing commits it; it is written fresh for each
+    session, `--resume` included. UTF-8 with Unix line endings. Raises
+    `OSError` naming the path where it cannot be written, which the caller
+    turns into a refusal before the session starts.
+    """
+    directory = Path(tempfile.mkdtemp(prefix="l5-prompt-"))
+    path = directory / f"{label}.md"
+    try:
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+    except OSError as error:
+        raise OSError(f"could not write the prompt file {path}: {error}") from error
+    return path
+
+
+def fits_on_a_command_line(argv: list[str], *, system: str | None = None) -> bool:
+    """Whether `argv` can be handed to a program on `system` as a command line."""
+    if resolve(system) == WINDOWS:
+        return len(subprocess.list2cmdline(argv)) < WINDOWS_COMMAND_LINE_LIMIT
+    return all(len(str(word).encode("utf-8")) < POSIX_ARGUMENT_LIMIT
+               for word in argv)
+
+
+def request_argument(
+    request: str,
+    others: list[str],
+    *,
+    system: str | None = None,
+) -> tuple[str, Path | None]:
+    """The argument that hands `request` to a session, and the file it was written to.
+
+    The request itself where the command line it completes — `others` and the
+    request — fits on `system`. Otherwise a sentence naming a file the request
+    was written to, outside every working tree, and that file's path.
+    """
+    if fits_on_a_command_line([*others, request], system=system):
+        return request, None
+    path = write_prompt_file(request, "request")
+    return REQUEST_IN_A_FILE.format(path=path), path
+
+
+def run_session(
+    argv: list[str],
+    request: str | None,
+    *,
+    cwd=None,
+    env: Mapping[str, str] | None = None,
+    system: str | None = None,
+) -> int:
+    """Run a Claude Code session as a child, the terminal inherited, and answer its status.
+
+    `request`, where there is one, is appended to `argv` as `request_argument`
+    hands it over: itself where the command line fits on `system`, and
+    otherwise a sentence naming the file it was written to. `env` is the
+    session's environment, inherited unchanged where it is None.
+    """
+    words = list(argv)
+    if request is not None:
+        handed, _ = request_argument(request, words, system=system)
+        words.append(handed)
+    return subprocess.run(
+        words, cwd=cwd, env=None if env is None else dict(env)).returncode
+
+
+def startup(*, system: str | None = None) -> None:
+    """What every entry point does first.
+
+    Its standard streams become UTF-8, whatever the locale says, so what the
+    harness prints and reads is one encoding on every system. On Windows the
+    current directory is kept out of program lookup for this process and every
+    child, so a `git.exe` or `claude.exe` committed at a repository's root is
+    never the one started.
+    """
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        encoding = (getattr(stream, "encoding", "") or "").lower()
+        if callable(reconfigure) and encoding.replace("-", "") != "utf8":
+            try:
+                reconfigure(encoding="utf-8")
+            except (OSError, ValueError, LookupError):
+                pass
+    if resolve(system) == WINDOWS:
+        os.environ[NO_CURRENT_DIRECTORY] = "1"

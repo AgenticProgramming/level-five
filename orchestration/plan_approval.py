@@ -156,7 +156,8 @@ RENAME_ADVICE = (
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True
+        ["git", "-C", str(root), *args], capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     )
 
 
@@ -912,7 +913,7 @@ def write_planning_record(
     if base is not None:
         record[BASE] = base
     try:
-        path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
     except OSError as error:
         return f"the planning record could not be written to {path}: {error}"
     return ""
@@ -1933,7 +1934,7 @@ def approve_waiting_plan(
                 f"Let the planning session finish, or the other approval end, "
                 f"and run {command} again. {nothing}",
             ))
-        session = {str(path.relative_to(waiting.worktree)) for path in waiting.artifacts}
+        session = {path.relative_to(waiting.worktree).as_posix() for path in waiting.artifacts}
         others = [path for path in _changed_paths(waiting.worktree) if path not in session]
         if others:
             return Outcome(False, story_coordinator.refuse(

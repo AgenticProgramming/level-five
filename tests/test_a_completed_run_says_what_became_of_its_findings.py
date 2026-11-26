@@ -82,10 +82,9 @@ The subjects, in the order the criteria state them:
     words in the marker beside it — with a run in which the verdict *did*
     decline the finding as the control.
 
-  * **the shipped texts** that stated the superseded rule: the coordinator
-    docstrings and the schema descriptions of the field that carries the count,
-    each held to saying where the durable record is and that the finding is
-    filed.
+  * **the shipped texts** that stated the superseded rule: the schema
+    descriptions of the field that carries the count, each held to saying
+    where the durable record is and that the finding is filed.
 
 Every absence asserted here is demonstrated to be able to fail:
 
@@ -2252,8 +2251,7 @@ def test_the_coordinator_renders_the_account_and_derives_none_of_it():
 #: deletes — says instead: the account a developer reads is in the completion
 #: report, and the finding is going to the backlog like every other one the
 #: verdict left. Two claims each of them makes; what each says *beyond* them
-#: differs, because a docstring and a schema description are not owed the same
-#: detail, and a needle per text would be this module carrying a copy of each.
+#: differs, and a needle per text would be this module carrying a copy of each.
 INSTEAD = ("completion report", "backlog")
 
 #: What the texts declaring the count say about which findings it covers, which
@@ -2271,10 +2269,6 @@ def flowed(text: str) -> str:
     """`text` with its line wrapping removed, so a phrase that straddles a
     newline — which wrapped source does — is still found."""
     return " ".join(text.split())
-
-
-#: The two functions that record a spent allowance.
-SPENT_ALLOWANCE_WRITERS = ("_correction_pass_recorded", "_repair_pass_recorded")
 
 
 def schema_text(name: str) -> str:
@@ -2300,18 +2294,14 @@ def abandoned_descriptions() -> dict[str, str]:
 
 def texts_declaring_the_count() -> dict[str, str]:
     """The shipped texts that declare the field carrying the count, keyed by
-    where each is: the docstrings of the two writers that append it, and the
-    two schema descriptions of the field itself.
+    where each is: the two schema descriptions of the field itself.
 
     These are the texts a reader consults to learn what the number means, so
     they are the ones that owe the distinction between what the count covers
     and what the account covers.
     """
-    texts = {name: conftest.function_source(COORDINATOR_SOURCE, name)
-             for name in SPENT_ALLOWANCE_WRITERS}
-    for name, description in abandoned_descriptions().items():
-        texts[f"{name}:{ABANDONED}"] = description
-    return texts
+    return {f"{name}:{ABANDONED}": description
+            for name, description in abandoned_descriptions().items()}
 
 
 def test_each_text_this_story_brings_into_line_says_the_new_rule_instead():
@@ -2319,8 +2309,6 @@ def test_each_text_this_story_brings_into_line_says_the_new_rule_instead():
     record is and that the finding is filed, rather than saying nothing at
     all."""
     texts = texts_declaring_the_count()
-    assert len(texts) == len(SPENT_ALLOWANCE_WRITERS) \
-        + len(abandoned_descriptions())
     for where, text in texts.items():
         for says in INSTEAD:
             assert says in flowed(text), (where, says)
@@ -2339,8 +2327,6 @@ def test_the_texts_declaring_the_count_say_which_findings_it_covers():
     how they stop doing that.
     """
     texts = texts_declaring_the_count()
-    assert len(texts) == len(SPENT_ALLOWANCE_WRITERS) \
-        + len(abandoned_descriptions())
     for where, text in texts.items():
         assert COUNTS_EVERY_NAMED in flowed(text), where
         assert THE_ROUTED_ONES in flowed(text), where

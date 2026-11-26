@@ -378,12 +378,12 @@ def read_then_reject(planning: Planning, **stub) -> subprocess.CompletedProcess:
     """The real script on a terminal, the menu answered by reading the full
     plan and then rejecting. Stdout is not a terminal, so the pager prints the
     full view into it."""
-    with conftest.a_terminal_for_stdin(reply=conftest.READS + conftest.REJECTS) as stdin:
-        return subprocess.run(
-            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
-             "a story request"],
-            cwd=planning.root, env=planning.env(**stub), stdin=stdin,
-            capture_output=True, text=True)
+    return conftest.run_at_a_terminal(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
+         "a story request"],
+        reply=conftest.READS + conftest.REJECTS,
+        cwd=planning.root, env=planning.env(**stub),
+        capture_output=True, text=True, encoding="utf-8")
 
 
 def test_the_full_view_prints_each_gap_whole_before_anything_is_stamped(

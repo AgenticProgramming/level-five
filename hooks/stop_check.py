@@ -43,12 +43,23 @@ def block(reason: str) -> dict:
     return {"decision": "block", "reason": reason}
 
 
+def _payload() -> str:
+    """The hook payload, read as UTF-8 whatever the locale's encoding is.
+
+    A payload that is not UTF-8 raises `ValueError`, which yields no decision.
+    """
+    raw = getattr(sys.stdin, "buffer", None)
+    if raw is None:
+        return sys.stdin.read()
+    return raw.read().decode("utf-8")
+
+
 def main() -> int:
     # Every failure below is silent by design: no decision lets the turn end,
     # and the coordinator decides afterwards as it always has. See the module
     # docstring.
     try:
-        payload = json.loads(sys.stdin.read())
+        payload = json.loads(_payload())
     except (OSError, ValueError):
         return 0
     if not isinstance(payload, dict):

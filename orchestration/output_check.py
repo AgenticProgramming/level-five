@@ -32,6 +32,7 @@ from pathlib import Path
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 
 import harness_config  # noqa: E402
+import launching  # noqa: E402
 import story_coordinator  # noqa: E402
 
 #: The thin entry point over this module. Named here rather than at each call
@@ -41,10 +42,12 @@ SCRIPT_NAME = "l5-check"
 
 
 def entry_point(harness_root: Path | None = None) -> Path:
-    """The absolute path of the command, invoked by its own shebang.
+    """The absolute path of the command.
 
-    No interpreter is named: not here, not in the rendered command line, not
-    in the appended grant and not in the hook declaration.
+    It is started through the interpreter running the harness, never by its
+    shebang, which Windows does not read: the rendered command line and the
+    appended grant both name that interpreter first, and the hook declaration
+    starts its sibling the same way.
     """
     return (harness_root or HARNESS_ROOT) / "scripts" / SCRIPT_NAME
 
@@ -55,16 +58,20 @@ def grant(harness_root: Path | None = None) -> str:
     Appended to the grants the coordinator passes for a stage invocation, so
     no target repository has to edit its configuration to make it runnable.
     """
-    return f"Bash({entry_point(harness_root)}:*)"
+    return f"Bash({launching.shell_script_command(entry_point(harness_root))}:*)"
 
 
 def command_line(harness_root: Path | None, run_dir: Path, stage: str) -> str:
     """The command a stage is invited to run, fully resolved.
 
-    The entry point's absolute path, the run directory and the stage name,
-    rather than a shape the stage has to assemble.
+    The interpreter running the harness, the entry point's absolute path, the
+    run directory and the stage name, rather than a shape the stage has to
+    assemble. Written for the POSIX shell a stage's Bash tool runs — Git
+    Bash's on Windows — so every path has forward slashes and is quoted where
+    it needs to be, and it opens with exactly the words the grant permits.
     """
-    return f"{entry_point(harness_root)} {run_dir} {stage}"
+    return (f"{launching.shell_script_command(entry_point(harness_root))} "
+            f"{launching.shell_path(run_dir)} {launching.shell_word(stage)}")
 
 
 @dataclass(frozen=True)

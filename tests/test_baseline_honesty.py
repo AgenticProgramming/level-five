@@ -1992,13 +1992,12 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "nothing else: the definitions under workflows/, because the claim is "
         "that this repository declares an effort on every stage it ships and "
         "on each verifier's inspection, and that each of those declarations "
-        "carries a reason stating the level it explains. A definition the "
-        "module built could only say back what the module wrote into it. Both "
-        "of those are absence assertions and both are controlled against "
-        "definitions built here — one declaring nothing, and one whose reason "
-        "is absent, blank, silent, or about the level whose name contains the "
-        "declared one — so neither depends on the shipped text staying silent "
-        "for a reason nobody checked",
+        "carries a reason beside it. A definition the module built could only "
+        "say back what the module wrote into it. Both of those are absence "
+        "assertions and both are controlled against definitions built here — "
+        "one declaring nothing, and one whose reason is absent or blank — so "
+        "neither depends on the shipped text staying silent for a reason "
+        "nobody checked",
     "test_a_target_declares_the_kinds_its_briefs_are_filed_under.py":
         "the shipped files are the subject of some of its claims and an input "
         "to others, and the module keeps those uses apart. Its subjects are "
@@ -2212,8 +2211,7 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "it builds, where the restricted stage and its prefix are inputs. What "
         "remains has what is shipped as its subject: the story schema this "
         "repository ships, which is where the declaration's contract is "
-        "stated; orchestration/plan_validation.py's own prose and "
-        "prompts/planner.md, whose corrected passages are the story's "
+        "stated; prompts/planner.md, whose corrected passages are the story's "
         "criterion rather than an input to one; this repository's committed "
         "stories, because the two runs the rule was reasoned from are "
         "reconstructed rather than invented; the shipped workflow, because "
@@ -2492,6 +2490,18 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "what the module wrote into it; each check is shown reporting a "
         "violation over a copy of the schema declaring one more key and over "
         "the template with lines taken out",
+    "test_the_whole_suite_runs_on_windows_in_ci.py":
+        "its subject is the CI workflow this repository ships: that "
+        ".github/workflows/tests.yml runs the whole suite on Windows, on the "
+        "interpreter the other job runs, with no condition on the job, no "
+        "pass looked up or recorded, and long paths turned on for git before "
+        "the checkout. What the job is held to is read from this repository's "
+        "own configuration rather than typed — the tests its configured test "
+        "command names and the script its configured pass command runs — "
+        "because the claim is that the Windows job runs what the harness runs "
+        "and records nothing the way the other job does. A fixture workflow "
+        "would say back only what the module had written into it; the absence "
+        "of a record step is controlled against the other job, which carries one",
     "test_undeclared_config_keys.py":
         "its subject is this repository's own configuration keys, and the "
         "runs that show a target carrying none of them reaching its stages "

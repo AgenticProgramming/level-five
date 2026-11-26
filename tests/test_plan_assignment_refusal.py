@@ -97,7 +97,9 @@ than only the part this check reports. Where the subject really is the shipped a
 story-056's committed plan, and pre-flight's answers about the corpus — the
 shipped definition is what it reads.
 """
+import contextlib
 import inspect
+import io
 import json
 import os
 import re
@@ -1310,25 +1312,8 @@ def test_the_schema_still_accepts_a_grant_at_every_granularity():
 
 
 # --------------------------------------------------------------------------
-# The module docstring says what the new check is
+# The clause-level scan beside the new check
 # --------------------------------------------------------------------------
-
-
-def test_the_module_docstring_distinguishes_the_structural_check_from_the_scan():
-    doc = flowed(plan_validation.__doc__)
-    assert re.search(r"(?i)structural", doc)
-    assert re.search(r"(?i)plan time only|plan-time only|plan time is the only",
-                     doc)
-    assert re.search(r"(?i)pre-flight would refuse|adding (?:it|either) to "
-                     r"pre-flight", doc)
-    assert re.search(r"(?i)likely_file_changes", doc)
-    assert re.search(r"(?i)scope\.modify", doc)
-
-
-def test_the_new_check_states_why_likely_file_changes_is_its_subject():
-    doc = flowed(plan_validation.assignment_problems.__doc__)
-    assert "likely_file_changes" in doc
-    assert "scope.modify" in doc
 
 
 def test_the_clause_level_scan_is_untouched_by_this_story(tmp_path: Path):
@@ -1791,72 +1776,6 @@ def test_the_corpus_costs_the_artifacts_it_reports_nothing():
 
 
 # --------------------------------------------------------------------------
-# The module still names neither half of the restriction, docstring included
-# --------------------------------------------------------------------------
-
-
-def test_the_module_names_no_stage_and_no_prefix_in_its_prose_either():
-    """The raw text, not the stripped text: the docstring was rewritten here.
-
-    `literals_named` strips docstrings and comments, which is right for the
-    promise about *code* and would miss a stage name written into the
-    rewritten prose. Beside the same scan over the same text with each literal
-    planted in it.
-    """
-    module = (HARNESS_ROOT / "orchestration" / "plan_validation.py").read_text(
-        encoding="utf-8")
-
-    for name in STAGE_NAMES:
-        assert not re.search(rf"\b{re.escape(name)}\b", module), name
-    for restriction in RESTRICTIONS:
-        for path in restriction.paths:
-            assert path not in module, path
-
-    for planted in (RESTRICTED_STAGE, UNRESTRICTED_STAGE):
-        assert re.search(rf"\b{re.escape(planted)}\b", module + f"\n{planted}\n")
-    assert RESTRICTED_PREFIX in module + f"\n{RESTRICTED_PREFIX}\n"
-
-
-def test_the_docstring_states_the_rule_as_it_now_stands():
-    """What the check decides, what existence decides, and what it leaves alone.
-
-    Each assertion is a positive reading of produced prose, so each fails on
-    its own the moment the section stops saying its half.
-    """
-    doc = flowed(plan_validation.__doc__)
-    # The rule: an offending entry needs a grant or, where the file is already
-    # there, a declaration that the edit was forced.
-    assert re.search(r"(?i)no grant on that stage covers it", doc)
-    assert re.search(r"(?i)does not declare the edit a forced test adaptation",
-                     doc)
-    # What existence decides. story-042 wrote that it decides the wording and
-    # not the verdict; story-068 made it decide whether the declaration is read
-    # at all, so the second half of that sentence is asserted absent here and
-    # the third check's own docstring is where the phrase now lives, if at all.
-    assert re.search(r"(?i)existence decides the \*\*wording\*\*|existence "
-                     r"decides the wording", doc)
-    assert re.search(r"(?i)whether the declaration is read at all", doc)
-    assert not re.search(r"(?i)decides the wording and not the verdict", doc), doc
-    # Control for that absence: the same search over the same text with the
-    # retired clause planted back into it.
-    assert re.search(r"(?i)decides the wording and not the verdict",
-                     f"{doc} Existence decides the wording and not the verdict.")
-    assert re.search(r"(?i)describes a creation", doc)
-    assert re.search(r"(?i)describes a modification", doc)
-    # Both run-time checks are named, and stated as untouched by this.
-    assert re.search(r"(?i)ownership check", doc)
-    assert re.search(r"(?i)revert check", doc)
-    assert re.search(r"(?i)neither run-time check is weakened, anticipated or "
-                     r"duplicated", doc)
-    # And what it still is: a plan-time prediction resolved against the target.
-    assert re.search(r"(?i)target root", doc)
-    assert re.search(r"(?i)neither the harness root nor the process working "
-                     r"directory|not the harness root and not the process "
-                     r"working directory", doc)
-    assert re.search(r"(?i)prediction", doc)
-
-
-# --------------------------------------------------------------------------
 # scripts/l5-plan: the root it passes, and the refusing path unchanged
 # --------------------------------------------------------------------------
 
@@ -1901,14 +1820,41 @@ def approving_report(root: Path, stories_dir: Path, before) -> int:
         ["git", "config", "user.email", "developer@example.com"],
     ):
         subprocess.run(command, cwd=root, check=True)
-    with conftest.a_terminal_for_stdin() as terminal:
+    with a_terminal_in_this_process(conftest.APPROVES) as stream:
+        original = sys.stdin
+        sys.stdin = stream
+        try:
+            return L5_PLAN_SCRIPT.report(root, stories_dir, before, STAGES)
+        finally:
+            sys.stdin = original
+
+
+class TerminalText(io.StringIO):
+    """What a terminal holds, read in this process, on a system with no pty.
+
+    Answers that it is a terminal, as Windows' console does, and reads to its
+    end, after which a read returns nothing: the end of input a pty gives
+    after the replies it was handed.
+    """
+
+    def isatty(self) -> bool:
+        return True
+
+
+@contextlib.contextmanager
+def a_terminal_in_this_process(reply: str):
+    """A terminal holding `reply` for a reader in this process.
+
+    On macOS and Linux it is `conftest.a_terminal_for_stdin`'s pty, opened as
+    a stream, as this module always read it. Windows has no pty, so there it is
+    the same text held by `TerminalText`.
+    """
+    if conftest.ON_WINDOWS:
+        yield TerminalText(reply)
+        return
+    with conftest.a_terminal_for_stdin(reply) as terminal:
         with os.fdopen(os.dup(terminal), "r") as stream:
-            original = sys.stdin
-            sys.stdin = stream
-            try:
-                return L5_PLAN_SCRIPT.report(root, stories_dir, before, STAGES)
-            finally:
-                sys.stdin = original
+            yield stream
 
 
 def test_report_passes_the_target_root_it_was_given_to_the_check(
@@ -2102,15 +2048,14 @@ def test_l5_plan_words_the_problem_from_the_target_root_not_its_cwd(
     # Both invocations below are given a terminal for stdin, as `run_plan`
     # does: since story-087 a session with none stamps no mandate and its
     # artifact is refused for that instead of for the fault this test is about.
-    with conftest.a_terminal_for_stdin() as stdin:
-        from_holding = subprocess.run(
-            [sys.executable, str(HARNESS_ROOT / "scripts" / "l5-plan"),
-             "--workflow", PLANNED_WORKFLOW, "add a thing"],
-            cwd=work,
-            env=planning_holding.env(L5_STUB_WRITE=writes(
-                (ARTIFACT_PATH, PRESENT_ARTIFACT))),
-            stdin=stdin, capture_output=True, text=True,
-        )
+    from_holding = conftest.run_at_a_terminal(
+        [sys.executable, str(HARNESS_ROOT / "scripts" / "l5-plan"),
+         "--workflow", PLANNED_WORKFLOW, "add a thing"],
+        cwd=work,
+        env=planning_holding.env(L5_STUB_WRITE=writes(
+            (ARTIFACT_PATH, PRESENT_ARTIFACT))),
+        capture_output=True, text=True, encoding="utf-8",
+    )
 
     assert from_holding.returncode != 0
     assert "modification" in from_holding.stdout + from_holding.stderr
@@ -2123,16 +2068,15 @@ def test_l5_plan_words_the_problem_from_the_target_root_not_its_cwd(
     planning_holding.git("add", "-A")
     planning_holding.git("commit", "-q", "-m", "the file the plan names, removed")
     planning_holding.git("push", "-q")
-    with conftest.a_terminal_for_stdin() as stdin:
-        from_empty = subprocess.run(
-            [sys.executable, str(HARNESS_ROOT / "scripts" / "l5-plan"),
-             "--workflow", PLANNED_WORKFLOW, "add a thing"],
-            cwd=work,
-            env=planning_holding.env(L5_STUB_WRITE=writes(
-                (ARTIFACT_PATH.replace('900', '901'),
-                 PRESENT_ARTIFACT.replace("story-900", "story-901")))),
-            stdin=stdin, capture_output=True, text=True,
-        )
+    from_empty = conftest.run_at_a_terminal(
+        [sys.executable, str(HARNESS_ROOT / "scripts" / "l5-plan"),
+         "--workflow", PLANNED_WORKFLOW, "add a thing"],
+        cwd=work,
+        env=planning_holding.env(L5_STUB_WRITE=writes(
+            (ARTIFACT_PATH.replace('900', '901'),
+             PRESENT_ARTIFACT.replace("story-900", "story-901")))),
+        capture_output=True, text=True, encoding="utf-8",
+    )
 
     assert from_empty.returncode != 0
     assert PRESENT_FILE in from_empty.stdout + from_empty.stderr

@@ -72,8 +72,10 @@ from pathlib import Path
 
 import pytest
 
+import conftest
 import filed_query
 import inspection
+import launching
 import outbox
 import story_coordinator
 import story_inspection
@@ -130,8 +132,9 @@ class Tracker:
         self.document = Path(tmp_path) / "fake-commands" / f"{name}.document"
         self.document.parent.mkdir(parents=True, exist_ok=True)
         self.holds()
-        self.command = str(producer.fixture_command(
-            tmp_path, f"{name}.sh", f'cat "{self.document}"\n'))
+        self.command = conftest.shell_command(producer.fixture_command(
+            tmp_path, f"{name}.sh",
+            f'cat "{launching.posix_path(self.document)}"\n'))
 
     def holds(self, *keys: str) -> None:
         self.document.write_text(json.dumps({"items": [

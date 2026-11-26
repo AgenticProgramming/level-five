@@ -44,6 +44,7 @@ Nothing here invokes a model.
 """
 import ast
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -56,6 +57,7 @@ import conftest
 import agent_runner
 import context_assembler
 import harness_config
+import launching
 import schema_validator
 import story_parser
 
@@ -558,7 +560,11 @@ def test_run_agent_passes_settings_registering_the_guard(monkeypatch, tmp_path):
     # names no suite command, so they come to nothing and the whole command is
     # still the path — which is the property this story kept: a stage under no
     # such declaration is registered with exactly the command line it had.
-    named = Path(commands[0])
+    # The guard is started through the interpreter running the harness, so the
+    # interpreter is named first and the guard's path after it.
+    interpreter, named = shlex.split(commands[0])
+    assert interpreter == launching.posix_path(launching.interpreter())
+    named = Path(named)
     assert named.is_absolute()
     assert named.is_file(), named
     assert named.resolve() == GUARD_PATH.resolve()

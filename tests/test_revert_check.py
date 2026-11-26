@@ -1069,19 +1069,19 @@ def test_a_single_file_mixing_a_repair_and_an_addition_is_permitted(
     assert "reverted" not in record and "routed" not in record
 
 
-def test_the_granularity_limit_is_stated_where_the_check_is_defined():
-    """In the module docstring and in the schema's own description, so a
-    reader of either the code or the artifact learns it without inferring
-    it."""
+def test_the_granularity_limit_is_stated_in_the_schema_description():
+    """In the schema's own description, so a reader of the artifact learns it
+    without inferring it. Story-281 took out the same reading of the module
+    docstring, under the criterion for a check of the wording of documentation
+    prose."""
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    for text in (story_coordinator.__doc__, schema["description"]):
-        lowered = text.lower()
-        assert any(phrase in lowered for phrase in
-                   ("whole set", "every governed path at once", "in a single run",
-                    "at once")), lowered
-        assert "in full" in lowered
-        assert "not caught" in lowered
-        assert "mixing" in lowered
+    lowered = schema["description"].lower()
+    assert any(phrase in lowered for phrase in
+               ("whole set", "every governed path at once", "in a single run",
+                "at once")), lowered
+    assert "in full" in lowered
+    assert "not caught" in lowered
+    assert "mixing" in lowered
 
 
 # --------------------------------------------------------------------------
@@ -1917,19 +1917,18 @@ def test_the_nomination_field_leaves_both_writing_stages_records_valid(
     assert (run_dir / conftest.CHANGED_FILES).is_file()
 
 
-def test_the_residual_false_permit_risk_is_recorded_beside_the_check():
-    """A reader meets this check in two places — the function that decides and
-    the schema of what it records — and both say that a test failing in
+def test_the_residual_false_permit_risk_is_recorded_in_the_schema_description():
+    """The schema of what the check records says that a test failing in
     isolation and passing inside the full suite is a false permit the applied
-    run narrows and does not close."""
+    run narrows and does not close. Story-281 took out the same reading of the
+    deciding function's docstring, under the criterion for a check of the
+    wording of documentation prose."""
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    for text in (inspect.getdoc(story_coordinator.run_nomination),
-                 schema["description"]):
-        lowered = text.lower()
-        assert "isolation" in lowered
-        assert "false permit" in lowered
-        assert "narrow" in lowered
-        assert "does not close" in lowered
+    lowered = schema["description"].lower()
+    assert "isolation" in lowered
+    assert "false permit" in lowered
+    assert "narrow" in lowered
+    assert "does not close" in lowered
 
 
 def test_the_new_fields_description_distinguishes_it_from_the_plans_declaration():
@@ -2063,18 +2062,17 @@ def test_the_reverted_description_says_the_block_is_present_for_either_reason():
 
 
 def test_the_top_level_description_states_the_routed_disposition_beside_the_others():
-    """In the coordinator docstring's terms, so a reader of the artifact and a
-    reader of the code meet the same three dispositions. The control is the
-    docstring the description was written from, which names all three."""
-    for text in (shipped_schema()["description"],
-                 story_coordinator.RevertCheckResult.__doc__):
-        lowered = text.lower()
-        assert "routed" in lowered
-        assert "permitted" in lowered
-        assert "reverted" in lowered
-        assert "one of three" in lowered
-        assert "another stage's work" in lowered
-        assert "undone anyway" in lowered
+    """The schema's top-level description names all three dispositions, the
+    routed one after the permitted one. Story-281 took out the same reading of
+    the coordinator class's docstring, under the criterion for a check of the
+    wording of documentation prose."""
+    lowered = shipped_schema()["description"].lower()
+    assert "routed" in lowered
+    assert "permitted" in lowered
+    assert "reverted" in lowered
+    assert "one of three" in lowered
+    assert "another stage's work" in lowered
+    assert "undone anyway" in lowered
     described = shipped_schema()["description"].lower()
     assert "refused" in described
     assert described.index("permitted") < described.index("routed")

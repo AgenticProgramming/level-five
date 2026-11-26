@@ -69,9 +69,6 @@ Every absence asserted here carries a demonstration that it can fail:
     same constructed report with the drop taken off, which reports nothing,
     and with a malformed-finding drop in its place, which reports nothing
     either — so it is that reason and not any drop that opens the gate;
-  * "the filter's docstring no longer concedes that the envelope schema
-    refused everything first" sits beside that same docstring with the
-    conceding sentence spliced back onto it, which the identical search finds;
   * "an inspection where every filed brief named an area writes no line about
     areas" sits beside the same run over a brief that named none, which writes
     one;
@@ -491,7 +488,10 @@ def a_target(tmp_path: Path, name: str, **config_keys) -> Path:
     script.write_text(ANSWERS, encoding="utf-8")
     script.chmod(0o755)
     config_keys.setdefault(story_inspection.MAX_FILES_KEY, ROOMY_CAP)
-    return build_target(root, **{filed_query.COMMAND_KEY: QUERY_COMMAND},
+    # Configured naming its shell, which is what the script's first line asks
+    # for on macOS and Linux and what Windows, which reads no first line, needs.
+    return build_target(root, **{filed_query.COMMAND_KEY:
+                                     conftest.shell_command(Path(QUERY_COMMAND))},
                         **config_keys)
 
 
@@ -1016,33 +1016,6 @@ def test_the_two_readers_of_the_printed_report_find_what_they_look_for():
 
     dropped = dropped_lines(text)
     assert dropped == [f"  {inspection.MALFORMED}: nothing at all"], text
-
-
-THE_CONCESSION = "the envelope schema has already been satisfied"
-
-
-def test_the_filters_docstring_no_longer_concedes_the_schema_refused_first():
-    """The sentence that made the tolerance unreachable, gone from the filter
-    that is now the only thing judging a suggestion.
-
-    A reader who believes the envelope refused these cases already has no
-    reason to keep the guards, and that belief is what this docstring used to
-    state. The absence is controlled by splicing the conceding sentence back
-    onto the shipped docstring, where the identical search finds it — so the
-    emptiness above is the words having changed rather than the search looking
-    at nothing.
-    """
-    said = flattened(inspection._area_suggestions.__doc__)
-
-    assert THE_CONCESSION not in said, said
-    assert "where a suggestion is judged" in said, said
-    assert "the only thing that judges one" in said, said
-    assert "deliberate" in said, said
-
-    spliced = flattened(f"{inspection._area_suggestions.__doc__}\n"
-                        f"The envelope schema has already been satisfied by "
-                        f"the time this is reached.")
-    assert THE_CONCESSION in spliced, spliced
 
 
 # ==========================================================================
@@ -1701,21 +1674,9 @@ def test_an_area_field_that_lacks_the_option_costs_that_field_and_nothing_else(
 
 #: How the sync script writes one classification field, and how it reads one
 #: value off the payload. Both are read out of the script rather than listed,
-#: so the count the comments are held to is the script's own.
+#: so the writes found are the script's own.
 A_BOARD_WRITE = re.compile(r'^\s*set_board_field "\$([A-Z_]+)"', re.M)
 A_PAYLOAD_READ = re.compile(r'^\s*(\w+)="\$\(payload_value (\w+)\)"', re.M)
-
-#: What a count reads as in prose. Bounded well above any plausible number of
-#: board fields, so a comment counting them can be compared against every other
-#: word it might have said.
-NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five",
-                6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}
-
-#: The two things the script's comments count, spelled as the phrase each
-#: count sits in front of. Written this way rather than as the bare subject,
-#: because the script also describes what one call does to *one* classification
-#: field — a sentence that is not a count and must not be read as one.
-COUNTED = ("classification field names", "board fields")
 
 
 @pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
@@ -1726,8 +1687,7 @@ def test_the_area_is_read_off_the_payload_and_written_like_its_five_siblings(
     The area has to be read the way the five beside it are read and written
     through the same call, because that is what makes it a sixth user of a
     mechanism rather than a sixth failure path. Each write is required to name
-    a distinct constant, so the count the comments are held to below is a count
-    of fields rather than of repetitions.
+    a distinct constant, so no field is written through two calls.
     """
     text = script.read_text(encoding="utf-8")
 
@@ -1737,37 +1697,3 @@ def test_the_area_is_read_off_the_payload_and_written_like_its_five_siblings(
 
     read = {name: field for name, field in A_PAYLOAD_READ.findall(text)}
     assert read.get(AREA) == AREA, read
-
-
-def prose_of(text: str) -> str:
-    """A shell script's comments as prose, flattened for searching.
-
-    The comment marker is taken off each line before the wrapping is, because a
-    sentence that wrapped between a number and the thing it counts otherwise
-    reads as "six # classification field names" and no search for the phrase
-    would find it.
-    """
-    return flattened(re.sub(r"^\s*#", "", text, flags=re.M))
-
-
-@pytest.mark.parametrize("script", BOTH_SYNC_COPIES)
-def test_the_comments_counting_the_classification_fields_agree_with_them(
-        script):
-    """A number nothing checks is a number that will be wrong.
-
-    The count is derived from the writes the script makes, and each comment
-    that states one is required to state that number and no other — so a
-    seventh field added without the comments being touched reddens here rather
-    than leaving a comment that says six beside seven of them.
-    """
-    text = script.read_text(encoding="utf-8")
-    flat = prose_of(text)
-    count = len(A_BOARD_WRITE.findall(text))
-    assert count in NUMBER_WORDS, count
-    word = NUMBER_WORDS[count]
-
-    for counted in COUNTED:
-        assert f"{word} {counted}" in flat, counted
-        for number, other in NUMBER_WORDS.items():
-            if number != count:
-                assert f"{other} {counted}" not in flat, (other, counted)

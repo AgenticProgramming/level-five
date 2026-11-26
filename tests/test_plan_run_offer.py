@@ -52,7 +52,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -63,10 +62,13 @@ import pytest
 import conftest
 import brief_key
 import context_assembler
+import directory_link
 import harness_config
+import launching
 import plan_approval
 import plan_mandate
 import plan_run_offer
+import process_tree
 import story_coordinator
 import worktrees
 
@@ -187,6 +189,17 @@ class Harness:
         return planning.env(L5_RUN_STUB_LOG=str(self.log), **stub)
 
 
+def link_directory(target: Path, at: Path) -> None:
+    """Link the directory `target` at `at`, as the harness links one.
+
+    A symlink, exactly as on macOS and Linux it always was; on Windows, where
+    a symlink can need a privilege a developer may not hold, a directory
+    junction in its place.
+    """
+    linked = directory_link.link(target, at)
+    assert not linked.problem, linked.problem
+
+
 def stubbed_harness(tmp_path: Path, offer_source: str | None = None,
                     approve_source: str | None = None) -> Harness:
     """A harness root whose l5-run is the stub above.
@@ -205,9 +218,9 @@ def stubbed_harness(tmp_path: Path, offer_source: str | None = None,
     root = tmp_path / "stubbed-harness"
     (root / "scripts").mkdir(parents=True)
     for name in ("prompts", "schemas", "workflows", "rules"):
-        os.symlink(HARNESS_ROOT / name, root / name)
+        link_directory(HARNESS_ROOT / name, root / name)
     if offer_source is None:
-        os.symlink(HARNESS_ROOT / "orchestration", root / "orchestration")
+        link_directory(HARNESS_ROOT / "orchestration", root / "orchestration")
     else:
         shutil.copytree(HARNESS_ROOT / "orchestration", root / "orchestration",
                         copy_function=story_coordinator.copy_with_current_access_time)
@@ -263,15 +276,25 @@ def start_without_a_terminal(harness: Harness, planning: Planning, *args: str,
     caller reads as it is written, so the caller can hear what l5-plan says
     on its way into a question before deciding anything about the wait.
 
-    Started in a session of its own, so the caller can end it and anything
-    it started together."""
+    Started through the platform layer so it can be stopped whole, so the
+    caller can end it and anything it started together: on macOS and Linux in
+    a session of its own, as it always was."""
     with open(os.devnull, "rb") as devnull:
-        return subprocess.Popen(
+        return process_tree.start(
             plan_command(harness, *args),
             cwd=planning.root, env=harness.env(planning, **stub),
             stdin=devnull, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            start_new_session=True,
         )
+
+
+def run_as_typed(command: str, **options) -> subprocess.CompletedProcess:
+    """Run a printed command as a person types it, in the shell it is written
+    for: a POSIX shell on macOS and Linux, PowerShell on Windows."""
+    if conftest.ON_WINDOWS:
+        return subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+            **options)
+    return subprocess.run(command, shell=True, **options)
 
 
 def plan_on_a_terminal(harness: Harness, planning: Planning, *args: str,
@@ -284,20 +307,32 @@ def plan_on_a_terminal(harness: Harness, planning: Planning, *args: str,
     wait in the terminal's buffer until the menu reads them. It defaults to
     approve and exit, and the end of input follows it, so a reply the menu does
     not settle is rejected rather than left waiting.
+
+    Windows has no pty a test can hand a child, so there l5-plan is started
+    at `conftest.run_at_a_terminal`'s stand-in terminal, with the reply in it
+    and its end the end of input, and stdout and stderr interleaved on one
+    pipe as a pty interleaves them.
     """
+    command = [sys.executable, str(harness.plan),
+               "--workflow", PLANNED_WORKFLOW, *args]
+    answer = EXITS if reply is None else reply
+    if conftest.ON_WINDOWS:
+        result = conftest.run_at_a_terminal(
+            command, reply=answer.decode(), cwd=planning.root,
+            env=harness.env(planning, **stub),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return result.returncode, result.stdout.decode(errors="replace")
     import pty
 
     master, slave = pty.openpty()
     process = subprocess.Popen(
-        [sys.executable, str(harness.plan),
-         "--workflow", PLANNED_WORKFLOW, *args],
+        command,
         cwd=planning.root, env=harness.env(planning, **stub),
         stdin=slave, stdout=slave, stderr=slave,
         start_new_session=True,
     )
     os.close(slave)
-    os.write(master, (EXITS if reply is None else reply)
-             + conftest.END_OF_INPUT.encode())
+    os.write(master, answer + conftest.END_OF_INPUT.encode())
     return drain(process, master)
 
 
@@ -371,6 +406,8 @@ def test_approve_and_run_starts_the_run_for_the_story_that_was_just_committed(
     assert status == 6
 
 
+@conftest.skipped_on_windows(
+    "tests/test_plan_run_offer.py::test_the_launch_passes_no_capture_or_redirect_argument")
 def test_the_run_is_given_the_terminal_l5_plan_was_given(harness: Harness,
                                                          planning: Planning):
     """Nothing captures, pipes or buffers the run's output."""
@@ -463,8 +500,8 @@ def test_the_printed_command_taken_verbatim_starts_the_story_unmodified(
     command = command_for(harness, planning, "story-900")
     assert command in output
 
-    subprocess.run(command, shell=True, cwd=planning.root,
-                   env=harness.env(planning), check=True, capture_output=True)
+    run_as_typed(command, cwd=planning.root, env=harness.env(planning),
+                 check=True, capture_output=True)
 
     assert harness.launched()["argv"] == [str(harness.run_script), STORY_OPTION, "story-900"]
 
@@ -492,13 +529,17 @@ def test_the_command_names_the_script_as_it_must_be_typed(
 
     command = plan_run_offer.run_command(harness.root, "story-900")
 
-    if expected is None:
-        assert command == f"{harness.run_script} {STORY_OPTION} story-900"
+    typed = [str(harness.run_script) if expected is None else expected,
+             STORY_OPTION, "story-900"]
+    if conftest.ON_WINDOWS:
+        # Written for PowerShell there, through the interpreter, around the
+        # same name for the script.
+        assert command == launching.printed_command(typed)
     else:
-        assert command == f"{expected} {STORY_OPTION} story-900"
+        assert command == " ".join(typed)
     environment = dict(os.environ, L5_RUN_STUB_LOG=str(harness.log))
-    subprocess.run(command, shell=True, cwd=cwd, env=environment, check=True,
-                   capture_output=True)
+    run_as_typed(command, cwd=cwd, env=environment, check=True,
+                 capture_output=True)
     assert harness.launched()["argv"][1:] == [STORY_OPTION, "story-900"]
 
 
@@ -615,6 +656,13 @@ BLOCKED_OFFER_LIMIT = 20
 AT_THE_OFFER = PLANNING_PROMPT
 
 
+# The control blocks its menu on a read from a fifo and listens for l5-plan
+# with a selector on its output pipe, and Windows has neither a fifo nor a
+# selector over a pipe. What it controls, that l5-plan without a terminal is
+# never prompted and exits, is checked on Windows by the test it controls.
+@conftest.skipped_on_windows(
+    "tests/test_plan_run_offer.py"
+    "::test_stdin_that_is_not_a_terminal_is_never_prompted_and_exits")
 def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
                                                           planning: Planning):
     """The control for the test above.
@@ -654,12 +702,9 @@ def test_a_bounded_wait_reports_an_offer_that_asks_anyway(tmp_path: Path,
         with pytest.raises(subprocess.TimeoutExpired):
             process.wait(timeout=BLOCKED_OFFER_LIMIT)
     finally:
-        # The group, named by the leader's pid, so the stub session and
-        # anything else l5-plan started go with it.
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        # The whole tree, so the stub session and anything else l5-plan
+        # started go with it.
+        process_tree.stop(process)
         process.wait()
         process.stdout.close()
         os.close(keep_open)

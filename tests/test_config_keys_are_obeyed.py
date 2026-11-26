@@ -79,6 +79,7 @@ import filed_query
 import harness_config
 import inspection
 import item_update
+import launching
 import machine_load
 import outbox
 import outbox_sweep
@@ -428,6 +429,15 @@ QUERY_PATHS = ("xyzzy-src/asked-about.py",)
 SYNC_COMMAND_REL = "xyzzy-sync/files-the-entry.sh"
 SYNC_REFERENCE = "https://tracker.example/xyzzy-issue-1"
 
+#: The command each of the four fakes above is configured as: its shell, then
+#: the path it lives at. A fake written as a shell script is started by naming
+#: its shell, which is what its first line asks for on macOS and Linux and what
+#: Windows, which reads no first line, needs; the path still carries the token.
+ITEM_COMMAND = conftest.shell_command(Path(ITEM_COMMAND_REL))
+PASS_COMMAND = conftest.shell_command(Path(PASS_COMMAND_REL))
+QUERY_COMMAND = conftest.shell_command(Path(QUERY_COMMAND_REL))
+SYNC_COMMAND = conftest.shell_command(Path(SYNC_COMMAND_REL))
+
 #: Where the fixture keeps its own list of the kinds a brief may be filed
 #: under, and what that list is: the harness's own, read from its file, less
 #: its last kind and plus one carrying the token. The kind left out is told
@@ -465,7 +475,7 @@ VARYING: dict[str, object] = {
     "branch_prefix": "xyzzy-branch/",
     "brief_categories_file": BRIEF_KINDS_REL,
     "census_command": "xyzzy-census --count",
-    "filed_query_command": QUERY_COMMAND_REL,
+    "filed_query_command": QUERY_COMMAND,
     "filed_query_max_items": str(FILED_QUERY_MAX_ITEMS),
     "filed_query_timeout_seconds": str(FILED_QUERY_TIMEOUT),
     "history_dir": ".harness/xyzzy-history",
@@ -475,7 +485,7 @@ VARYING: dict[str, object] = {
     "inspect_max_findings": str(INSPECT_MAX_FINDINGS),
     "inspect_min_severity": str(INSPECT_MIN_SEVERITY),
     "interactive_permission_mode": INTERACTIVE_MODE,
-    "item_update_command": ITEM_COMMAND_REL,
+    "item_update_command": ITEM_COMMAND,
     "item_update_timeout_seconds": str(ITEM_UPDATE_TIMEOUT),
     "logs_dir": ".harness/xyzzy-logs",
     "mandate_max_depth": str(MANDATE_DEPTH),
@@ -486,10 +496,10 @@ VARYING: dict[str, object] = {
     "source_dirs": [INSPECT_SOURCE_DIR],
     "standards_dir": ".harness/xyzzy-standards",
     "stories_dir": ".harness/xyzzy-stories",
-    "suite_pass_command": PASS_COMMAND_REL,
+    "suite_pass_command": PASS_COMMAND,
     "suite_pass_timeout_seconds": str(SUITE_PASS_TIMEOUT),
     "sweep_max_entries": str(SWEEP_MAX_ENTRIES),
-    "sync_command": SYNC_COMMAND_REL,
+    "sync_command": SYNC_COMMAND,
     "sync_timeout_seconds": str(SYNC_TIMEOUT),
     "test_command": "xyzzy-runner --all",
     "test_selection_command": "xyzzy-selector --only {test}",
@@ -1633,7 +1643,7 @@ def swept(tmp_path: Path, *, sleeps: int = 0, run: bool = True,
     """
     values = fixture_config(**overrides)
     target = build_target(tmp_path, values)
-    command = target / str(values["sync_command"])
+    command = target / SYNC_COMMAND_REL
     command.parent.mkdir(parents=True, exist_ok=True)
     command.write_text(
         "#!/bin/sh\n"
@@ -1684,7 +1694,7 @@ def test_sync_command_is_the_command_an_entry_is_filed_by_running(tmp_path):
     """
     swept_queue = swept(tmp_path, **not_about_the_sync_bound())
     assert swept_queue.problem == ""
-    assert swept_queue.transport.command == SYNC_COMMAND_REL
+    assert swept_queue.transport.command == SYNC_COMMAND
     assert swept_queue.entry["state"] == outbox.LANDED
     assert swept_queue.entry["reference"] == SYNC_REFERENCE
 
@@ -1758,12 +1768,12 @@ def counting_sync_command(target: Path, values: dict) -> Path:
     appends the key it was handed to a journal. Counting the lines is how many
     entries were *attempted*, which is what the bound bounds.
     """
-    command = target / str(values["sync_command"])
+    command = target / SYNC_COMMAND_REL
     command.parent.mkdir(parents=True, exist_ok=True)
     journal = target / "xyzzy-filing-attempts.log"
     command.write_text(
         "#!/bin/sh\n"
-        f'echo "$L5_SYNC_KEY" >> "{journal}"\n'
+        f'echo "$L5_SYNC_KEY" >> "{launching.posix_path(journal)}"\n'
         f'echo "{SYNC_REFERENCE}"\n',
         encoding="utf-8")
     command.chmod(0o755)
@@ -1833,7 +1843,7 @@ def asked_what_is_filed(tmp_path: Path, *, sleeps: int = 0, items: int = 1,
     """
     values = fixture_config(**overrides)
     target = build_target(tmp_path, values)
-    command = target / str(values["filed_query_command"])
+    command = target / QUERY_COMMAND_REL
     command.parent.mkdir(parents=True, exist_ok=True)
     answer = json.dumps({"items": [
         {"key": f"{QUERY_ITEM_KEY}-{ordinal}",
@@ -1844,7 +1854,7 @@ def asked_what_is_filed(tmp_path: Path, *, sleeps: int = 0, items: int = 1,
     command.write_text(
         "#!/bin/sh\n"
         + (f"sleep {sleeps}\n" if sleeps else "")
-        + f'cat "{document}"\n',
+        + f'cat "{launching.posix_path(document)}"\n',
         encoding="utf-8")
     command.chmod(0o755)
 
@@ -1903,7 +1913,7 @@ def test_filed_query_command_is_the_command_the_question_is_put_to(tmp_path):
 
     settings, problem = filed_query.resolve_settings(dict(VARYING))
     assert problem == ""
-    assert settings.command == QUERY_COMMAND_REL
+    assert settings.command == QUERY_COMMAND
 
 
 def test_filed_query_timeout_seconds_is_the_bound_a_query_is_held_to(tmp_path):
@@ -2005,13 +2015,13 @@ def published_from(tmp_path: Path, *, sleeps: int = 0,
     """
     values = fixture_config(**overrides)
     target = build_target(tmp_path, values)
-    command = target / str(values["item_update_command"])
+    command = target / ITEM_COMMAND_REL
     command.parent.mkdir(parents=True, exist_ok=True)
     recorded = command.parent / "published.json"
     command.write_text(
         "#!/bin/sh\n"
         + (f"sleep {sleeps}\n" if sleeps else "")
-        + f'cat > "{recorded}"\n',
+        + f'cat > "{launching.posix_path(recorded)}"\n',
         encoding="utf-8")
     command.chmod(0o755)
 
@@ -2121,13 +2131,13 @@ def published_pass_from(tmp_path: Path, *, sleeps: int = 0,
                                               config=config),
     })
 
-    command = target / str(values["suite_pass_command"])
+    command = target / PASS_COMMAND_REL
     command.parent.mkdir(parents=True, exist_ok=True)
     recorded = tmp_path / "xyzzy-published-pass.json"
     command.write_text(
         "#!/bin/sh\n"
         + (f"sleep {sleeps}\n" if sleeps else "")
-        + f'cat > "{recorded}"\n',
+        + f'cat > "{launching.posix_path(recorded)}"\n',
         encoding="utf-8")
     command.chmod(0o755)
 
@@ -3036,6 +3046,25 @@ TERMINAL_SESSION_REQUEST = "xyzzy: a story request"
 PERMISSION_MODE_FLAG = "--permission-mode"
 
 
+def plan_at_a_terminal(target, harness: Path, *args: str,
+                       reply: bytes) -> tuple[int, str]:
+    """The real `l5-plan` with a terminal, and its status and output.
+
+    On macOS and Linux this is `plan_on_a_terminal`'s pseudo-terminal for its
+    three streams, exactly as this proof always ran. Windows has no
+    pseudo-terminal a test can hand a child, so there the script is given
+    `conftest.run_at_a_terminal`'s stand-in on its standard input, with the
+    same reply, and its output is read from pipes.
+    """
+    if not conftest.ON_WINDOWS:
+        return plan_on_a_terminal(target, harness, *args, reply=reply)
+    completed = conftest.run_at_a_terminal(
+        [sys.executable, str(harness / "scripts" / "l5-plan"), *args],
+        reply=reply.decode("utf-8"), cwd=target.root, env=target.env(),
+        capture_output=True, text=True, encoding="utf-8")
+    return completed.returncode, completed.stdout + completed.stderr
+
+
 def mode_carried_by(argv: list[str]) -> str | None:
     """The permission mode a command line carries, or None where it names
     none."""
@@ -3069,7 +3098,7 @@ def test_interactive_permission_mode_is_the_mode_both_terminal_sessions_start_in
     target = build_planning(tmp_path, name="xyzzy-sessions",
                             declares=f"{key}: {VARYING[key]}\n")
 
-    _, output = plan_on_a_terminal(
+    _, output = plan_at_a_terminal(
         target, planning_harness, "--workflow", ADDING["name"],
         TERMINAL_SESSION_REQUEST, reply=b"")
     assert len(invocations(target)) == 1, output

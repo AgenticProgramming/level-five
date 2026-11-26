@@ -23,8 +23,10 @@ label `tests/test_a_fetched_brief_names_its_canonical_key_and_label.py`
 answers. A session that has to be still running is `tests/test_plan_commit.py`'s
 own stub and target, which can be told to sleep. Every reply is composed from
 the declaration of the choice it answers, through `conftest.menu_answer`, and
-is in the terminal before the child starts, through `conftest.a_terminal_for_stdin`
-or the pty helpers `tests/test_plan_commit.py` owns. The run-time approval is
+is in the terminal before the child starts, through `conftest.run_at_a_terminal`
+or the pty helpers `tests/test_plan_commit.py` owns; the cases that drive a pty
+and a process group's signal have counterparts at a stand-in terminal, which
+run on every system and are what checks them on Windows. The run-time approval is
 driven as `tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py`
 drives it, stopped by a stage no workflow defines.
 
@@ -85,6 +87,7 @@ import brief_key as brief_key_field
 import harness_config
 import plan_approval
 import plan_mandate
+import process_tree
 import story_ids
 import story_lookup
 
@@ -249,22 +252,69 @@ def plan(planning: Planning, *arguments: str, reply: str | None = "",
     """The real l5-plan, run from the target root.
 
     `reply` is what the terminal holds, followed by the end of input; None
-    gives it no terminal at all. stdout and stderr are captured apart.
+    gives it no terminal at all — an empty pipe, which no system takes for a
+    terminal, where Windows answers that the null device is one. stdout and
+    stderr are captured apart.
     """
     command = [sys.executable, str(script), *arguments]
     if reply is None:
         return subprocess.run(command, cwd=planning.root, env=planning.env(**stub),
-                              stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True)
-    with conftest.a_terminal_for_stdin(reply=reply) as stdin:
-        return subprocess.run(command, cwd=planning.root, env=planning.env(**stub),
-                              stdin=stdin, capture_output=True, text=True)
+                              input="", capture_output=True,
+                              text=True, encoding="utf-8")
+    return conftest.run_at_a_terminal(command, reply=reply, cwd=planning.root,
+                                      env=planning.env(**stub), capture_output=True,
+                                      text=True, encoding="utf-8")
+
+
+def powershell_words(command: str) -> list[str]:
+    """The words PowerShell reads in `command`: bare words, and words in single
+    quotes, where a doubled quote is one quote — the two forms the harness
+    writes a printed command's words in on Windows."""
+    words, index = [], 0
+    while index < len(command):
+        if command[index] == " ":
+            index += 1
+            continue
+        if command[index] == "'":
+            word, index = [], index + 1
+            while index < len(command):
+                if command[index] == "'":
+                    if command[index + 1:index + 2] == "'":
+                        word.append("'")
+                        index += 2
+                        continue
+                    index += 1
+                    break
+                word.append(command[index])
+                index += 1
+            words.append("".join(word))
+            continue
+        end = command.find(" ", index)
+        end = len(command) if end == -1 else end
+        words.append(command[index:end])
+        index = end
+    return words
+
+
+def typed_words(command: str) -> list[str]:
+    """The words a printed command hands the script it names, the script first.
+
+    On macOS and Linux the command is the script and its words, read by a POSIX
+    shell. On Windows it is written for PowerShell as the call operator, the
+    interpreter and then the script and its words, so the operator and the
+    interpreter are read off it and the rest is what the script is handed.
+    """
+    if not conftest.ON_WINDOWS:
+        return shlex.split(command)
+    words = powershell_words(command)
+    assert words[:1] == ["&"] and len(words) > 2, command
+    return words[2:]
 
 
 def go_back(planning: Planning, command: str, *, reply: str | None = "",
             **stub) -> subprocess.CompletedProcess:
     """Run a printed command exactly as a developer pastes it back."""
-    typed = shlex.split(command)
+    typed = typed_words(command)
     return plan(planning, *typed[1:], reply=reply, script=Path(typed[0]), **stub)
 
 
@@ -570,6 +620,9 @@ def test_a_draft_beside_a_written_story_is_gone_before_the_menu_and_trips_no_run
 # ==========================================================================
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_planning_session_that_ends_with_a_draft_can_be_gone_back_to.py"
+    "::test_while_a_session_runs_at_a_stand_in_terminal_a_run_or_a_resume_waits_for_its_end")
 def test_the_record_names_the_session_while_it_runs_and_a_run_or_a_resume_waits_for_its_end(
         tmp_path):
     """The stub sleeps inside the session, so the record read then was written
@@ -817,6 +870,9 @@ def test_each_way_of_leaving_a_draft_keeps_it_and_names_the_way_back(tmp_path, l
     assert str(plan_approval.draft_path(worktree)) in after_the_choice
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_planning_session_that_ends_with_a_draft_can_be_gone_back_to.py"
+    "::test_a_session_held_at_the_question_at_a_stand_in_terminal_holds_off_a_run_and_a_second_plan_and_an_interrupt_keeps_it")
 def test_a_session_held_at_the_question_holds_off_a_run_and_a_second_plan_and_an_interrupt_keeps_it(
         tmp_path):
     """Planned from a brief, gone back to once, and held at the second
@@ -935,6 +991,9 @@ INTERRUPTED_WINDOWS = {
 }
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_planning_session_that_ends_with_a_draft_can_be_gone_back_to.py"
+    "::test_an_interrupt_raised_after_a_draft_only_end_exits_interrupted_wherever_it_lands")
 @pytest.mark.parametrize("window", sorted(INTERRUPTED_WINDOWS))
 def test_an_interrupt_after_a_draft_only_end_exits_interrupted_wherever_it_lands(
         tmp_path, planning_harness, window):
@@ -983,6 +1042,252 @@ def test_an_interrupt_after_a_draft_only_end_exits_interrupted_wherever_it_lands
     if discards:
         return
     assert_kept(planning, story_id, printed, harness_root=harness_root)
+
+    gone_back = go_back(
+        planning, the_way_back_command(planning, story_id, harness_root=harness_root),
+        reply=DISCARDS, L5_STUB_WRITE=writes(the_draft(worktree)))
+    assert gone_back.returncode == 0, gone_back.stdout + gone_back.stderr
+    first, resumed = invocations(planning)
+    assert arguments_of(resumed) == resumed_arguments(first)
+    assert_gone(planning, story_id)
+
+
+# --------------------------------------------------------------------------
+# The same three cases on every system
+#
+# The three cases above drive l5-plan on a pty and interrupt it with a signal
+# sent to its process group, which Windows has neither of. Each is checked on
+# Windows by its counterpart below, which runs on every system: the session is
+# started through a stand-in for a terminal that the case answers as it goes,
+# it is stopped with everything it started through the platform layer's own
+# stop, and an interrupt is what Ctrl-C at a read is on every system — a
+# KeyboardInterrupt raised where the read was, or where the planted hold is.
+# --------------------------------------------------------------------------
+
+#: The line the stand-in terminal reads as Ctrl-C, raising KeyboardInterrupt
+#: at the read that reads it.
+CTRL_C = "\x03\n"
+
+#: Where `conftest.TERMINAL_STAND_IN` declares its stand-in's iteration, which
+#: the reader below is put in front of, so the stand-in is the shared one with
+#: that one method added rather than a second copy of it.
+STAND_IN_ANCHOR = "    def __iter__(self):\n"
+
+#: The reader the stand-in gains: a line, unless it is `CTRL_C`.
+READS_CTRL_C = (
+    "    def readline(self, *limit):\n"
+    "        line = self._stream.readline(*limit)\n"
+    f"        if line == {CTRL_C!r}:\n"
+    "            raise KeyboardInterrupt\n"
+    "        return line\n"
+)
+
+
+def answered_as_it_goes_stand_in() -> str:
+    """The shared stand-in terminal, reading `CTRL_C` as Ctrl-C."""
+    assert conftest.TERMINAL_STAND_IN.count(STAND_IN_ANCHOR) == 1, \
+        "the shared stand-in no longer declares the iteration this reader goes before"
+    return conftest.TERMINAL_STAND_IN.replace(
+        STAND_IN_ANCHOR, READS_CTRL_C + STAND_IN_ANCHOR)
+
+
+class AnsweredAsItGoes:
+    """A harness script at a stand-in terminal a case answers as it goes.
+
+    `command` is an interpreter and the script, then its arguments. Standard
+    input is a pipe the stand-in answers is a terminal; standard output and
+    standard error are one pipe, read as the script prints. Leaving the block
+    stops the script with everything it started, through `process_tree`, where
+    it had not ended already.
+    """
+
+    def __init__(self, command: list[str], *, cwd: Path, env: dict):
+        self.process = process_tree.start(
+            [command[0], "-c", answered_as_it_goes_stand_in(), *command[1:]],
+            cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT)
+        self.heard = b""
+        self.status: int | None = None
+
+    @property
+    def printed(self) -> str:
+        return self.heard.decode("utf-8", "replace")
+
+    def until(self, text: str, times: int = 1) -> None:
+        """Read until `text` has been printed `times` times in all; fails naming
+        what was printed where the script ends first. Reads no clock: a read
+        returns as soon as the script prints anything."""
+        while self.printed.count(text) < times:
+            chunk = os.read(self.process.stdout.fileno(), 4096)
+            if not chunk:
+                pytest.fail(f"the script ended before printing {text!r} "
+                            f"{times} time(s):\n{self.printed}")
+            self.heard += chunk
+
+    def answer(self, reply: str) -> None:
+        self.process.stdin.write(reply.encode("utf-8"))
+        self.process.stdin.flush()
+
+    def ended(self) -> tuple[int, str]:
+        """Read to the end of what the script prints and wait for it; its
+        status and everything it printed."""
+        self.heard += self.process.stdout.read()
+        self.status = self.process.wait()
+        return self.status, self.printed
+
+    def __enter__(self) -> "AnsweredAsItGoes":
+        return self
+
+    def __exit__(self, *raised) -> bool:
+        if self.status is None:
+            process_tree.stop(self.process)
+            self.ended()
+        with contextlib.suppress(OSError):
+            self.process.stdin.close()
+        return False
+
+
+def test_while_a_session_runs_at_a_stand_in_terminal_a_run_or_a_resume_waits_for_its_end(
+        tmp_path):
+    """The record, the hold-off and the resume of the case that holds its
+    session open on a pty, with the session held open at the stand-in and
+    stopped through the platform layer."""
+    planning = a_target(tmp_path)
+    story_id = next_reserved_id(planning)
+    worktree = the_worktree(planning, story_id)
+    with AnsweredAsItGoes(
+            [sys.executable, str(L5_PLAN), WORKFLOW_OPTION, PLANNED_WORKFLOW, REQUEST],
+            cwd=planning.root,
+            env=planning.env(L5_STUB_WRITE=writes(the_draft(worktree)),
+                             L5_STUB_SLEEP=600)) as session:
+        session.until("stub sleeping")
+        started = planning.session()
+        record = plan_approval.read_planning_record(worktree)
+        assert record.present and record.problems == (), record
+        assert record.session_id == session_id_of(started)
+        assert record.workflow == PLANNED_WORKFLOW
+
+        still_open = said_of(planning, story_id)
+        before = kept_state(planning, story_id)
+        held = run_l5_run(planning, story_id, None)
+        assert held.returncode != 0
+        assert UNDEFINED_STAGE not in held.stderr, held.stderr
+        assert refused_with(held, still_open) == [], held.stderr
+        waited = plan(planning, RESUME_OPTION, STORY_OPTION, story_id, reply=KEEPS)
+        assert waited.returncode != 0
+        assert planning.session() == started, waited.stdout + waited.stderr
+        assert kept_state(planning, story_id) == before
+
+    ended = said_of(planning, story_id)
+    assert ended[0] != still_open[0]
+    after = run_l5_run(planning, story_id, None)
+    assert refused_with(after, ended) == [], after.stderr
+
+    gone_back = plan(planning, RESUME_OPTION, STORY_OPTION, story_id, reply=DISCARDS,
+                     L5_STUB_WRITE=writes(the_draft(worktree)))
+    assert gone_back.returncode == 0, gone_back.stdout + gone_back.stderr
+    resumed = arguments_of(planning.session())
+    assert resumed[resumed.index(RESUMES) + 1] == record.session_id
+    assert_gone(planning, story_id)
+
+
+def test_a_session_held_at_the_question_at_a_stand_in_terminal_holds_off_a_run_and_a_second_plan_and_an_interrupt_keeps_it(
+        tmp_path):
+    """The case held at the second question on a pty, held there at the
+    stand-in instead and interrupted by Ctrl-C at that question's read."""
+    planning = a_brief_target(tmp_path)
+    story_id = next_reserved_id(planning)
+    worktree = the_worktree(planning, story_id)
+    with AnsweredAsItGoes(
+            [sys.executable, str(L5_PLAN), *PLANNING_THE_BRIEF],
+            cwd=planning.root,
+            env=planning.env(L5_STUB_WRITE=writes(the_draft(worktree)))) as session:
+        session.until(plan_approval.DISCARD_DRAFT.words)
+        session.answer(GOES_BACK)
+        session.until(plan_approval.DISCARD_DRAFT.words, times=2)
+        first, resumed = invocations(planning)
+        assert arguments_of(resumed) == resumed_arguments(first)
+        record = plan_approval.read_planning_record(worktree)
+        assert (record.workflow, record.brief_key, record.brief_label,
+                record.session_id) \
+            == (PLANNED_WORKFLOW, CANONICAL, LABEL, session_id_of(first))
+
+        still_open = said_of(planning, story_id)
+        before = kept_state(planning, story_id)
+        held = run_l5_run(planning, story_id, None)
+        again = plan(planning, *PLANNING_THE_BRIEF, reply=None)
+        for refused in (held, again):
+            assert refused.returncode != 0
+            assert refused_with(refused, still_open) == [], refused.stderr
+        assert UNDEFINED_STAGE not in held.stderr
+        assert kept_state(planning, story_id) == before
+
+        session.answer(CTRL_C)
+        status, printed = session.ended()
+
+    assert status == plan_approval.INTERRUPTED_EXIT_CODE, printed
+    assert times_asked(printed) == 2
+    assert_kept(planning, story_id, printed, key=CANONICAL)
+    assert said_of(planning, story_id)[0] != still_open[0]
+
+
+#: The lines of the planted hold that print HELD and wait for a signal, which
+#: the interrupt below takes the place of.
+WAITS_FOR_THE_SIGNAL = f"        print({HELD!r}, flush=True)\n        _signal.pause()\n"
+
+
+def an_interrupt_in(function: str) -> str:
+    """The planted hold, raising KeyboardInterrupt where it would have waited
+    for the signal — which is what an interrupt landing there raises."""
+    held = a_hold_in(function)
+    assert held.count(WAITS_FOR_THE_SIGNAL) == 1, held
+    return held.replace(WAITS_FOR_THE_SIGNAL, "        raise KeyboardInterrupt\n")
+
+
+@pytest.mark.parametrize("window", sorted(INTERRUPTED_WINDOWS))
+def test_an_interrupt_raised_after_a_draft_only_end_exits_interrupted_wherever_it_lands(
+        tmp_path, planning_harness, window):
+    """The case that interrupts a planted hold on a pty, with the interrupt
+    raised in the planted function itself and the session at the stand-in
+    terminal. The control is the same: the same planted function called where
+    nothing guards it dies of the interrupt and prints a traceback."""
+    held_in, discards = INTERRUPTED_WINDOWS[window]
+    approval = planning_harness / "orchestration" / "plan_approval.py"
+    # Written to, so it has to be the copy: a path resolving into this
+    # repository would be the shipped module.
+    assert HARNESS_ROOT not in approval.resolve().parents, approval
+    approval.write_text(approval.read_text(encoding="utf-8") + an_interrupt_in(held_in),
+                        encoding="utf-8")
+    harness_root = planning_harness.resolve()
+    script = harness_root / "scripts" / "l5-plan"
+
+    unguarded = subprocess.run(
+        [sys.executable, "-c",
+         f"import sys; sys.path.insert(0, {str(approval.parent)!r}); "
+         f"import plan_approval; plan_approval.{held_in}()"],
+        cwd=tmp_path, env={**os.environ, ARMS_THE_HOLD: "1"},
+        capture_output=True, text=True, encoding="utf-8")
+    assert unguarded.returncode not in (0, plan_approval.INTERRUPTED_EXIT_CODE), unguarded
+    assert TRACEBACK in unguarded.stderr, unguarded.stderr
+
+    planning = a_text_target(tmp_path)
+    story_id = next_reserved_id(planning)
+    worktree = the_worktree(planning, story_id)
+    interrupted = conftest.run_at_a_terminal(
+        [sys.executable, str(script), WORKFLOW_OPTION, ADDING["name"], REQUEST],
+        reply=DISCARDS if discards else "",
+        cwd=planning.root,
+        env=planning.env(L5_STUB_WRITE=writes(the_draft(worktree)),
+                         **{ARMS_THE_HOLD: "1"}),
+        capture_output=True, text=True, encoding="utf-8")
+    printed = interrupted.stdout + interrupted.stderr
+
+    assert len(invocations(planning)) == 1, printed
+    assert interrupted.returncode == plan_approval.INTERRUPTED_EXIT_CODE, printed
+    assert TRACEBACK not in printed, printed
+    if discards:
+        return
+    assert_kept(planning, story_id, interrupted.stdout, harness_root=harness_root)
 
     gone_back = go_back(
         planning, the_way_back_command(planning, story_id, harness_root=harness_root),
@@ -1144,7 +1449,7 @@ def test_the_printed_command_names_the_story_as_the_lookup_reaches_it_and_goes_b
     assert kept.returncode != 0, kept.stdout + kept.stderr
     assert_kept(planning, story_id, kept.stdout, key=case.key, base=case.base)
     command = the_way_back_command(planning, story_id, key=case.key, base=case.base)
-    typed = shlex.split(command)
+    typed = typed_words(command)
     assert typed[1:] == [*stated, RESUME_OPTION, *case.names_it(story_id)]
     if case.by_key:
         found = story_lookup.look_up(typed[-1], HARNESS_ROOT, planning.root,
@@ -1317,7 +1622,7 @@ def test_a_brief_key_holding_whitespace_is_gone_back_to_by_the_command_printed_f
         worktree, PLANNED_WORKFLOW, SPACED_KEY, session_id=session_id) == ""
 
     command = the_way_back_command(planning, story_id, key=SPACED_KEY)
-    assert shlex.split(command)[1:] == [RESUME_OPTION, SPACED_KEY], command
+    assert typed_words(command)[1:] == [RESUME_OPTION, SPACED_KEY], command
     gone_back = go_back(planning, command, reply=DISCARDS,
                         L5_STUB_WRITE=writes(the_draft(worktree)))
 

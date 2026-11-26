@@ -273,7 +273,12 @@ def test_ci_installs_from_the_file_this_repository_declares():
     """
     text = CI_WORKFLOW.read_text(encoding="utf-8")
     installed = requirement_files(text)
-    assert installed == [DECLARATION], installed
+    # Every install step, in every job, installs from the declaration: the
+    # workflow has a job per system, and each installs, so the list holds the
+    # declaration once per install step and nothing else.
+    steps = _install_arguments(text)
+    assert steps, "no pip install step was found at all"
+    assert installed == [DECLARATION] * len(steps), installed
     for name in installed:
         assert tracked(name), name
         assert (REPO_ROOT / name).is_file(), name
@@ -297,5 +302,9 @@ def test_the_same_scan_reports_a_hand_listed_install():
     mutated = text.replace(f"pip install -r {DECLARATION}", "pip install pytest")
     assert mutated != text
 
-    assert hand_listed_packages(mutated) == ["pytest"]
+    # One hand-listed install for every install step the mutation reached,
+    # which is every job's, and no requirements file left to install from.
+    reached = text.count(f"pip install -r {DECLARATION}")
+    assert reached >= 1
+    assert hand_listed_packages(mutated) == ["pytest"] * reached
     assert requirement_files(mutated) == []

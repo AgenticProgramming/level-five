@@ -397,7 +397,7 @@ def mirror_harness(tmp_path: Path, definition: dict) -> Path:
     fake = tmp_path / "harness"
     (fake / "workflows").mkdir(parents=True)
     for shared in ("prompts", "schemas", "rules"):
-        (fake / shared).symlink_to(REPO_ROOT / shared)
+        conftest.shared_into(REPO_ROOT / shared, fake / shared)
     write_json(fake / "workflows" / f"{WORKFLOW_NAME}.json", definition)
     return fake
 

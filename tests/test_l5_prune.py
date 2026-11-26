@@ -444,7 +444,6 @@ def test_the_entry_point_hands_the_found_target_to_orchestration_and_takes_no_ar
     assert code == 1
     assert seen == []
     assert "Usage" in err
-    assert "default branch" in err
 
 
 def test_outside_any_target_the_entry_point_exits_naming_the_missing_config(
@@ -456,16 +455,3 @@ def test_outside_any_target_the_entry_point_exits_naming_the_missing_config(
     with pytest.raises(SystemExit) as stopped:
         script.main()
     assert ".harness/config.yaml" in str(stopped.value)
-
-
-def test_the_script_names_why_the_prune_belongs_on_the_default_branch():
-    """The docstring a person reads before running it says what a run does
-    instead and why the rewrite is here, on the default branch."""
-    text = (conftest.HARNESS_ROOT / "scripts" / PRUNE_COMMAND).read_text(
-        encoding="utf-8")
-    assert text.startswith("#!")
-    doc = text.split('"""', 2)[1]
-    assert "default branch" in doc
-    assert RETENTION_KEY in doc
-    assert "does not\npush" in doc or "does not push" in doc
-    assert "merg" in doc

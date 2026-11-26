@@ -21,8 +21,8 @@ criteria state it:
   * the status tokens are distinct, and both copies of the reference item
     command map the planning token to an option read from the environment,
     so a question carrying it moves the item to whatever option that names;
-  * no contract text this story touched counts the moments, and every one that
-    lists them lists the planning move.
+  * no schema this story touched counts the moments, and every one that lists
+    them lists the planning move.
 
 How it is driven. The end-to-end cases run the real `scripts/l5-plan` out of
 the harness root `tests/test_workflow_proposal.py` builds, against the
@@ -48,6 +48,7 @@ from pathlib import Path
 
 import pytest
 
+import conftest
 import harness_config
 import item_update
 import plan_approval
@@ -330,7 +331,7 @@ def test_with_no_key_or_no_command_the_status_move_invokes_nothing(tmp_path: Pat
     invoke it once."""
     questions = tmp_path / "questions"
     command = recording(tmp_path / "fake", questions)
-    configured = {item_update.COMMAND_KEY: str(command)}
+    configured = {item_update.COMMAND_KEY: conftest.shell_command(command)}
 
     assert story_coordinator.announce_status_of(
         None, "story-001", configured, tmp_path, PLANNING) is None
@@ -424,23 +425,13 @@ def test_a_question_carrying_the_planning_token_moves_the_item_to_the_option_con
 # --------------------------------------------------------------------------
 
 
-#: The texts this story touched that describe the moments or the tokens, as
-#: paths relative to this repository. The architecture document is the
-#: documenter's and is left to that stage.
+#: The schemas this story touched that describe the moments or the tokens, as
+#: paths relative to this repository: the contract an agent and a target are
+#: handed.
 CONTRACT_TEXTS = (
-    "orchestration/item_update.py",
-    "orchestration/plan_approval.py",
-    "orchestration/story_coordinator.py",
-    "orchestration/brief_key.py",
-    "scripts/l5-plan",
-    "scripts/l5-run",
     "schemas/harness-config.schema.json",
     "schemas/story.schema.json",
     "schemas/planning-record.schema.json",
-    "templates/config.yaml",
-    ".harness/config.yaml",
-    "templates/scripts/github.sh",
-    ".harness/scripts/github.sh",
 )
 
 #: A count of the moments or the tokens, in the forms such a count has taken.

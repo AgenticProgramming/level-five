@@ -132,6 +132,7 @@ from test_filed_query import (  # noqa: F401 - shared fixtures and idioms
     alive,
     bodies,
     branch_source,
+    configured,
     declared_enum,
     declared_marker,
     exits,
@@ -158,6 +159,7 @@ from test_the_assist_agent_files_a_brief import imported_modules
 
 import brief_fetch
 import filed_query
+import launching
 import harness_config
 import outbox_sweep
 import own_brief
@@ -269,7 +271,7 @@ def answering(directory: Path, document: dict | str, *,
     """
     text = document if isinstance(document, str) else json.dumps(document)
     body = fixture_file(directory, f"{name}.document", text, executable=False)
-    return fixture_command(directory, name, f'cat "{body}"\n')
+    return fixture_command(directory, name, f'cat "{launching.posix_path(body)}"\n')
 
 
 def with_a_brief(directory: Path, brief: dict, **kwargs) -> Path:
@@ -288,14 +290,14 @@ def recording(directory: Path, transcript: Path, brief: dict | None = None,
     body = fixture_file(directory, f"{name}.document", answer, executable=False)
     return fixture_command(
         directory, name,
-        f'cat > "{transcript}"\n'
-        f'cat "{body}"\n')
+        f'cat > "{launching.posix_path(transcript)}"\n'
+        f'cat "{launching.posix_path(body)}"\n')
 
 
 def fetched(command, tmp_path: Path, harness: Path, key: str = ONE_KEY,
             **overrides) -> brief_fetch.Fetched:
     """One brief-fetch question put to `command`, from a root this test owns."""
-    config = {COMMAND_KEY: str(command), **overrides}
+    config = {COMMAND_KEY: configured(command), **overrides}
     return brief_fetch.fetch(key, config, tmp_path, harness)
 
 
@@ -349,7 +351,7 @@ def test_the_dedupe_question_is_what_it_was_and_carries_no_key(tmp_path,
     for_fetch = tmp_path / "fetch-question"
     command = recording(tmp_path / "fake", for_dedupe, name="dedupe.sh")
 
-    filed_query.query(ASKED, {COMMAND_KEY: str(command)}, target_root=tmp_path)
+    filed_query.query(ASKED, {COMMAND_KEY: configured(command)}, target_root=tmp_path)
     asked_for_dedupe = read_one_document(for_dedupe)
 
     fetching = recording(tmp_path / "fake", for_fetch, a_brief(),
@@ -428,7 +430,7 @@ def test_a_body_past_the_dedupe_per_field_bound_comes_back_whole(tmp_path,
 
     shortened = filed_query.query(
         ASKED,
-        {COMMAND_KEY: str(answering(
+        {COMMAND_KEY: configured(answering(
             tmp_path / "dedupe",
             {"items": [{"key": ONE_KEY, "title": "t", "summary": long_body}]},
             name="dedupe-answer.sh"))},
@@ -632,7 +634,7 @@ def bounded_reasons(command, tmp_path: Path, harness: Path,
     """
     fetch = fetched(command, tmp_path, harness, **overrides)
     query = filed_query.query(
-        ASKED, {COMMAND_KEY: str(command), **overrides}, target_root=tmp_path)
+        ASKED, {COMMAND_KEY: configured(command), **overrides}, target_root=tmp_path)
     return fetch.reason, query.reason
 
 
@@ -673,6 +675,9 @@ def test_the_fetch_obeys_the_timeout_the_dedupe_query_obeys(tmp_path, harness):
     assert query_reason in fetch_reason
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_a_stopped_command_leaves_nothing_it_started_running")
 def test_the_fetchs_kill_reaches_the_children_the_command_spawned(tmp_path,
                                                                   harness):
     """The command is killed as a process group here too, so its children go
@@ -729,6 +734,9 @@ def test_the_fetchs_kill_reaches_the_children_the_command_spawned(tmp_path,
     assert not marker.exists(), "a child of the killed command outlived it"
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_the_read_to_the_end_waits_on_a_child_that_was_left_running")
 def test_the_same_child_writes_its_marker_when_its_leader_answers(tmp_path,
                                                                   harness):
     """The control for the absences above.
@@ -784,11 +792,11 @@ def test_the_query_stays_total_over_the_commands_the_fetch_refuses(tmp_path,
     """
     commands = {
         "unlaunchable": unlaunchable(tmp_path),
-        "non-zero exit": str(exits(tmp_path / "failing", 1, "refused")),
-        "prose beside the document": str(
+        "non-zero exit": configured(exits(tmp_path / "failing", 1, "refused")),
+        "prose beside the document": configured(
             prints_prose_beside_the_document(tmp_path / "noisy")),
-        "not this shape": str(answering(tmp_path / "shape", {"brief": {}},
-                                        name="brief-not-items.sh")),
+        "not this shape": configured(answering(tmp_path / "shape", {"brief": {}},
+                                               name="brief-not-items.sh")),
     }
     for way, command in commands.items():
         answer = filed_query.query(ASKED, {COMMAND_KEY: command},
@@ -809,7 +817,7 @@ def test_a_command_answering_both_questions_serves_dedupe_and_the_fetch(
     brief = a_brief()
     dedupe = filed_query.query(
         ASKED,
-        {COMMAND_KEY: str(answering(
+        {COMMAND_KEY: configured(answering(
             tmp_path / "dedupe",
             {"items": [{"key": ONE_KEY, "title": brief["title"]}]},
             name="items.sh"))},
