@@ -161,6 +161,7 @@ from pathlib import Path
 import agent_runner
 import context_assembler
 import filed_query
+import git_words
 import harness_config
 import outbox
 import schema_validator
@@ -2080,13 +2081,6 @@ def ignored_paths(target_root: Path, paths) -> frozenset:
     return frozenset(one for one in completed.stdout.split("\0") if one)
 
 
-def _git_said(completed) -> str:
-    """What a git call said on stderr, or its exit status where it said nothing.
-    """
-    said = (completed.stderr or "").strip()
-    return said if said else f"exit status {completed.returncode}"
-
-
 def commit_record_paths(target_root: Path, paths, subject: str) -> Recorded:
     """Stage the named record paths and commit them, checking what git returned.
 
@@ -2113,6 +2107,10 @@ def commit_record_paths(target_root: Path, paths, subject: str) -> Recorded:
     is told that and nothing about tracking, because nothing about tracking
     was asked.
 
+    A failed add or commit is reported in git's words as `git_words` states
+    them: git's reason first and on one line, its warnings after, its advice
+    left out, and the exit status where git said nothing.
+
     This raises on nothing but a subprocess that cannot be spawned at all;
     each caller guards for that, because each producer may not raise.
     """
@@ -2133,7 +2131,8 @@ def commit_record_paths(target_root: Path, paths, subject: str) -> Recorded:
     if added.returncode != 0:
         return Recorded(
             written=True, committed=False,
-            detail=f"git add failed: {_git_said(added)}",
+            detail="git add failed: " + git_words.said(
+                added, f"exit status {added.returncode}"),
         )
     staged = subprocess.run(  # noqa: S603 - a fixed argument list
         [*argv, "diff", "--cached", "--quiet", "--", *paths],
@@ -2161,7 +2160,8 @@ def commit_record_paths(target_root: Path, paths, subject: str) -> Recorded:
     )
     return Recorded(
         written=True, committed=False,
-        detail=f"git commit failed: {_git_said(committed)}",
+        detail="git commit failed: " + git_words.said(
+            committed, f"exit status {committed.returncode}"),
     )
 
 

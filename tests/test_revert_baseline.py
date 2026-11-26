@@ -37,7 +37,6 @@ import copy
 import inspect
 import json
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -48,6 +47,7 @@ from conftest import (BASELINE as BASELINE_BOUND, STORY, first_retry_route,
                       repository_file_at, story_commit_range, story_diff)
 import conftest
 
+import command_words
 import harness_config
 import schema_validator
 import story_coordinator
@@ -135,8 +135,8 @@ FAIL = {
     "retry_target": first_retry_route(WORKFLOW)[0],
 }
 
-TEST_COMMAND = shlex.join([sys.executable, "-m", "pytest", "tests", "-q",
-                           "-p", "no:cacheprovider"])
+TEST_COMMAND = command_words.join([sys.executable, "-m", "pytest", "tests", "-q",
+                                   "-p", "no:cacheprovider"])
 
 CONFIG = f"""\
 workflow: {WORKFLOW['name']}

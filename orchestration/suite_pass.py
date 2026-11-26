@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import git_remote
+import git_words
 import harness_config
 import process_tree
 
@@ -111,10 +112,9 @@ def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
         capture_output=True,
     )
     if answered.returncode != 0:
-        raise _Unanswered(
-            f"git {' '.join(args)} exited {answered.returncode}: "
-            f"{answered.stderr.decode('utf-8', 'replace').strip()}"
-        )
+        opening = f"git {' '.join(args)} exited {answered.returncode}"
+        said = git_words.said(answered, "")
+        raise _Unanswered(f"{opening}: {said}" if said else opening)
     return answered.stdout
 
 

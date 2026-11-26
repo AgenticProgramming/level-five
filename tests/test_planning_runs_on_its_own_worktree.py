@@ -94,7 +94,9 @@ if log:
 for relative, text in json.loads(os.environ.get("L5_STUB_WRITE", "{}")).items():
     path = Path(relative)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    # Bytes rather than text, so the file holds exactly what it was handed:
+    # a text-mode write on Windows would turn each line ending into CRLF.
+    path.write_bytes(text.encode("utf-8"))
 sys.exit(int(os.environ.get("L5_STUB_EXIT", "0")))
 """
 

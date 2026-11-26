@@ -72,7 +72,6 @@ import contextlib
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -84,12 +83,14 @@ from typing import Callable
 import pytest
 
 import brief_key as brief_key_field
+import command_words
 import harness_config
 import plan_approval
 import plan_mandate
 import process_tree
 import story_ids
 import story_lookup
+from operating_system import POSIX
 
 import conftest
 from test_a_fetched_brief_names_its_canonical_key_and_label import (
@@ -305,7 +306,7 @@ def typed_words(command: str) -> list[str]:
     interpreter are read off it and the rest is what the script is handed.
     """
     if not conftest.ON_WINDOWS:
-        return shlex.split(command)
+        return command_words.split(command, system=POSIX)
     words = powershell_words(command)
     assert words[:1] == ["&"] and len(words) > 2, command
     return words[2:]

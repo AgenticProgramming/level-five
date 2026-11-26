@@ -44,7 +44,7 @@ Nothing here invokes a model.
 """
 import ast
 import json
-import shlex
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -55,9 +55,11 @@ from conftest import HARNESS_ROOT, load_mutant
 import conftest
 
 import agent_runner
+import command_words
 import context_assembler
 import harness_config
 import launching
+import operating_system
 import schema_validator
 import story_parser
 
@@ -521,7 +523,7 @@ class FakePopen:
 
     def __init__(self, cmd, **kwargs):
         FakePopen.calls.append(list(cmd))
-        self.stdin = open(kwargs.get("_devnull", "/dev/null"), "w")
+        self.stdin = open(kwargs.get("_devnull", os.devnull), "w")
         self.stdout = iter([json.dumps({"type": "result", "result": "done"}) + "\n"])
 
     def wait(self):
@@ -561,8 +563,10 @@ def test_run_agent_passes_settings_registering_the_guard(monkeypatch, tmp_path):
     # still the path — which is the property this story kept: a stage under no
     # such declaration is registered with exactly the command line it had.
     # The guard is started through the interpreter running the harness, so the
-    # interpreter is named first and the guard's path after it.
-    interpreter, named = shlex.split(commands[0])
+    # interpreter is named first and the guard's path after it. A hook command
+    # is read by a POSIX shell on every system, so it is split by POSIX rules.
+    interpreter, named = command_words.split(commands[0],
+                                             system=operating_system.POSIX)
     assert interpreter == launching.posix_path(launching.interpreter())
     named = Path(named)
     assert named.is_absolute()

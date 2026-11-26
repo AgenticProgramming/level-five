@@ -61,7 +61,6 @@ Nothing here invokes a model: every run goes through the fake runner below and
 every suite that runs is a handful of local files.
 """
 import json
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -71,6 +70,7 @@ import pytest
 import conftest
 from conftest import commit_setup, load_mutant
 
+import command_words
 import context_assembler
 import harness_config
 import plan_validation
@@ -693,8 +693,8 @@ def test_under_an_unset_location_no_grant_is_accepted_at_all():
 # 7. The stage baseline and the revert check, over a real suite
 # --------------------------------------------------------------------------
 
-TEST_COMMAND = shlex.join([sys.executable, "-m", "pytest", CONFIGURED.rstrip("/"),
-                           "-q", "-p", "no:cacheprovider"])
+TEST_COMMAND = command_words.join([sys.executable, "-m", "pytest", CONFIGURED.rstrip("/"),
+                                   "-q", "-p", "no:cacheprovider"])
 
 APP_AT_HEAD = '''\
 def greet(name):

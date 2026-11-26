@@ -54,10 +54,8 @@ from __future__ import annotations
 import ast
 import json
 import re
-import shlex
 import shutil
 import statistics
-import sys
 from pathlib import Path
 
 import pytest
@@ -802,7 +800,7 @@ def every_timed_target(tmp_path: Path) -> Path:
     config = root / ".harness" / "config.yaml"
     config.write_text(
         config.read_text(encoding="utf-8")
-        + f"census_command: {shlex.join([sys.executable, str(root / CENSUS_SCRIPT_REL)])}\n"
+        + f"census_command: {conftest.interpreter_command(root / CENSUS_SCRIPT_REL)}\n"
         + f"{inspection.SOURCE_DIRS_KEY}:\n  - {suite.GOVERNED_PREFIX}\n"
         + f"{story_inspection.MAX_FILES_KEY}: {cross.INSPECTION_FILE_CAP}\n",
         encoding="utf-8")

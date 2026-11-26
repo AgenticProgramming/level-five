@@ -52,13 +52,13 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+import command_words
 import conftest
 import context_assembler
 import harness_config
@@ -156,8 +156,8 @@ OTHER = f"{SOURCE_DIR}other.py"
 NEW_MODULE = f"{SOURCE_DIR}helper.py"
 NEW_TEST = f"{SUITE_DIR}test_shout.py"
 
-TEST_COMMAND = shlex.join([sys.executable, "-m", "pytest",
-                           SUITE_DIR.rstrip("/"), "-q", "-p", "no:cacheprovider"])
+TEST_COMMAND = command_words.join([sys.executable, "-m", "pytest",
+                                   SUITE_DIR.rstrip("/"), "-q", "-p", "no:cacheprovider"])
 
 APP_AT_HEAD = '''\
 def greet(name):

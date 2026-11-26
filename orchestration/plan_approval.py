@@ -110,6 +110,7 @@ from typing import Sequence, TextIO
 import brief_key as brief_key_field
 import exclusive_lock
 import git_remote
+import git_words
 import harness_config
 import item_update
 import own_brief
@@ -159,12 +160,6 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
         ["git", "-C", str(root), *args], capture_output=True, text=True,
         encoding="utf-8", errors="replace",
     )
-
-
-def _said(result: subprocess.CompletedProcess, fallback: str) -> str:
-    """What git said on a failure, one line, never empty."""
-    lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
-    return "; ".join(lines) or fallback
 
 
 # --------------------------------------------------------------------------
@@ -852,7 +847,7 @@ def _git_path(worktree: Path, name: str) -> tuple[Path | None, str]:
     """
     result = _git(worktree, "rev-parse", "--git-path", name)
     if result.returncode != 0 or not result.stdout.strip():
-        return None, _said(result, "git could not name the worktree's git directory")
+        return None, git_words.said(result, "git could not name the worktree's git directory")
     path = Path(result.stdout.strip())
     if not path.is_absolute():
         path = worktree / path
@@ -1415,7 +1410,7 @@ def _commits_not_on(root: Path, base: str, tip: str) -> list[str]:
     """The commits `tip` carries that `base` does not, one line each."""
     result = _git(root, "log", "--format=%h %s", f"{base}..{tip}")
     if result.returncode != 0:
-        return [f"{tip}: {_said(result, 'git could not compare it with ' + base)}"]
+        return [f"{tip}: {git_words.said(result, 'git could not compare it with ' + base)}"]
     return [line for line in result.stdout.splitlines() if line.strip()]
 
 
@@ -1441,7 +1436,7 @@ def _branch_problems(
     if listed.returncode != 0:
         problems.append(
             f"{remote} could not say where {branch} is: "
-            f"{_said(listed, 'git ls-remote failed')}"
+            f"{git_words.said(listed, 'git ls-remote failed')}"
         )
         return problems
     tip = listed.stdout.split()[0] if listed.stdout.split() else ""

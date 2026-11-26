@@ -66,13 +66,13 @@ import json
 import os
 import re
 import subprocess
-import shlex
 import time
 from pathlib import Path
 
 import pytest
 
 import command_transport
+import command_words
 import conftest
 import harness_config
 import item_update
@@ -159,7 +159,8 @@ ERROR_TAIL_LENGTH = item_update.ERROR_TAIL_LENGTH
 #: A configured command is split into words before it is run, so the first
 #: word is the path and the rest are the command's own arguments — which since
 #: story-130 is the job this one file is being asked for.
-CONFIGURED_ITEM = shlex.split(harness_config.load_config(REPO_ROOT)[COMMAND_KEY])
+CONFIGURED_ITEM = command_words.split(
+    harness_config.load_config(REPO_ROOT)[COMMAND_KEY])
 INSTALLED_ITEM = REPO_ROOT / CONFIGURED_ITEM[0]
 ITEM_JOB_ARGUMENTS = CONFIGURED_ITEM[1:]
 SCRIPTS_DIR = INSTALLED_ITEM.parent.name

@@ -1240,6 +1240,114 @@ QUIET_GIT_SETTINGS = (
 )
 
 
+#: The one setting the suite makes for every git command it starts: git's
+#: line-ending conversion off, so a file a test writes with Unix line endings
+#: is added, committed and cloned with exactly those bytes, and no add warns
+#: that it will convert them. Git for Windows turns `core.autocrlf` on in its
+#: system configuration, and with it on, a repository a test builds holds
+#: bytes other than the ones the test wrote.
+#:
+#: Why it lives in the environment rather than beside `QUIET_GIT_SETTINGS` in
+#: a repository's configuration: those are written into the repositories
+#: `build_sample_target` builds, and reach those repositories and their copies
+#: alone. This one has to reach every repository any module builds or clones
+#: and every git the harness, or a program the suite runs, starts — nested
+#: suites included — and only the environment reaches all of those. It is
+#: handed to git through git's environment configuration, `GIT_CONFIG_COUNT`
+#: with its `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` pairs, which git
+#: reads as it reads a `-c` on its command line, after every configuration
+#: file. It is not made by setting `GIT_CONFIG_NOSYSTEM`, which would drop
+#: every other system setting with it, the long-paths setting the Windows CI
+#: job writes into git's system configuration among them. It changes
+#: `core.autocrlf` and nothing else, and a test whose subject is conversion
+#: lifts it for itself through `lift_line_ending_setting`.
+LINE_ENDING_SETTING = ("core.autocrlf", "false")
+
+#: The variable naming how many settings git reads from its environment.
+GIT_CONFIG_COUNT = "GIT_CONFIG_COUNT"
+
+#: The variables holding the key and the value of the setting numbered `n`.
+GIT_CONFIG_KEY = "GIT_CONFIG_KEY_{n}"
+GIT_CONFIG_VALUE = "GIT_CONFIG_VALUE_{n}"
+
+_GIT_CONFIG_VARIABLE = re.compile(r"GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)")
+
+
+def git_environment_settings(environ) -> list[tuple[str, str]]:
+    """The settings `environ` hands git through its environment, in git's order."""
+    count = int(environ.get(GIT_CONFIG_COUNT) or 0)
+    return [(environ.get(GIT_CONFIG_KEY.format(n=n), ""),
+             environ.get(GIT_CONFIG_VALUE.format(n=n), ""))
+            for n in range(count)]
+
+
+def with_git_environment_settings(environ, settings) -> dict[str, str]:
+    """A copy of `environ` handing git exactly `settings` through its environment.
+
+    Only the counted variables are rewritten; every other variable, the ones
+    naming git's configuration files among them, is copied as it was.
+    """
+    copy = {name: value for name, value in environ.items()
+            if not _GIT_CONFIG_VARIABLE.fullmatch(name)}
+    if settings:
+        copy[GIT_CONFIG_COUNT] = str(len(settings))
+        for n, (key, value) in enumerate(settings):
+            copy[GIT_CONFIG_KEY.format(n=n)] = key
+            copy[GIT_CONFIG_VALUE.format(n=n)] = value
+    return copy
+
+
+def with_line_ending_setting(environ) -> dict[str, str]:
+    """`environ` with the suite's line-ending setting after the settings it carries.
+
+    Nothing is added where the last word `environ` already gives git on the
+    key is the suite's own value — a worker or a nested session inherits the
+    setting from the session that started it — so the setting is made once
+    however deep the sessions go, and an outer session's settings are kept.
+    """
+    settings = git_environment_settings(environ)
+    key, value = LINE_ENDING_SETTING
+    said = [given for named, given in settings if named.lower() == key.lower()]
+    if said and said[-1] == value:
+        return dict(environ)
+    return with_git_environment_settings(environ, [*settings, LINE_ENDING_SETTING])
+
+
+def without_line_ending_setting(environ) -> dict[str, str]:
+    """`environ` handing git no line-ending setting, so a repository's own decides."""
+    key = LINE_ENDING_SETTING[0].lower()
+    return with_git_environment_settings(
+        environ, [(named, given) for named, given in git_environment_settings(environ)
+                  if named.lower() != key])
+
+
+def lift_line_ending_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lift the suite's line-ending setting for the calling test alone.
+
+    For a test whose subject is conversion: every git it starts afterwards,
+    directly or through the harness, reads `core.autocrlf` from the
+    configuration files alone, and `monkeypatch` puts the suite's setting back
+    when the test ends.
+    """
+    lifted = without_line_ending_setting(os.environ)
+    for name in list(os.environ):
+        if _GIT_CONFIG_VARIABLE.fullmatch(name) and name not in lifted:
+            monkeypatch.delenv(name)
+    for name, value in lifted.items():
+        if _GIT_CONFIG_VARIABLE.fullmatch(name):
+            monkeypatch.setenv(name, value)
+
+
+# Made when conftest is imported, so it holds in every session and every
+# worker before any test starts a git, and every program started afterwards
+# inherits it.
+os.environ.update({
+    name: value
+    for name, value in with_line_ending_setting(os.environ).items()
+    if _GIT_CONFIG_VARIABLE.fullmatch(name)
+})
+
+
 def build_sample_target(root: Path, workflow: str) -> None:
     """Write the sample target repository at `root`, configured for `workflow`.
 

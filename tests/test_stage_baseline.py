@@ -58,7 +58,6 @@ every clone source is a local filesystem path.
 """
 import inspect
 import json
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -68,6 +67,7 @@ import pytest
 from conftest import STORY, first_retry_route, load_mutant
 import conftest
 
+import command_words
 import harness_config
 import schema_validator
 import story_coordinator
@@ -158,8 +158,8 @@ FAIL = {
     "retry_target": first_retry_route(WORKFLOW)[0],
 }
 
-TEST_COMMAND = shlex.join([sys.executable, "-m", "pytest", "tests", "-q",
-                           "-p", "no:cacheprovider"])
+TEST_COMMAND = command_words.join([sys.executable, "-m", "pytest", "tests", "-q",
+                                   "-p", "no:cacheprovider"])
 
 CONFIG = f"""\
 workflow: {WORKFLOW['name']}

@@ -85,6 +85,7 @@ import brief_key
 import context_assembler
 import directory_link
 import git_remote
+import git_words
 import harness_config
 import held_answers
 import item_update
@@ -2695,7 +2696,8 @@ def prune_store(target_root: Path) -> int:
     added = _git(target_root, "add", "--", *paths)
     if added.returncode != 0:
         print(f"The rewritten files could not be staged: "
-              f"{added.stderr.strip()}", file=sys.stderr)
+              f"{git_words.said(added, f'git add exited {added.returncode}')}",
+              file=sys.stderr)
         return 1
     committed = _git(
         target_root, "commit", "-m",
@@ -2704,7 +2706,8 @@ def prune_store(target_root: Path) -> int:
     )
     if committed.returncode != 0:
         print(f"The rewritten files could not be committed: "
-              f"{committed.stderr.strip()}", file=sys.stderr)
+              f"{git_words.said(committed, f'git commit exited {committed.returncode}')}",
+              file=sys.stderr)
         return 1
     print(f"Committed the rewritten files on {default}; not pushed.")
     return 0
@@ -3262,7 +3265,10 @@ def _remote_detail(outcome: _RemoteOutcome) -> str:
     sites describe the same outcome two ways, and each names the act that
     failed: a spawn the platform refused carries what the platform said, an
     expiry names the bound it was killed at, and a non-zero exit carries what
-    git wrote, or the exit status when git wrote nothing. The two fetches
+    git wrote as `git_words` states it -- git's reason first, its warnings
+    after, the `hint:` lines suggesting commands to run left out, since an
+    account carrying them would be offering commands it did not choose -- or
+    the exit status when git wrote nothing. The two fetches
     therefore still word one outcome identically, and a push is never
     described as a fetch.
 
@@ -3276,23 +3282,10 @@ def _remote_detail(outcome: _RemoteOutcome) -> str:
             f"git {outcome.act} did not answer within {outcome.bound}s and was "
             "killed at that bound"
         )
-    said = _without_hints(outcome.stderr) or _without_hints(outcome.stdout)
+    said = git_words.said(outcome, "")
     if said:
         return " ".join(said.split())
     return f"git {outcome.act} exited {outcome.returncode}"
-
-
-def _without_hints(text: str) -> str:
-    """What git said, less the lines it marks as advice.
-
-    A refused push is followed by `hint:` lines suggesting what to run next,
-    and an account that carried them would be offering commands it did not
-    choose -- including, after a remote that diverged, one this module offers
-    none of on purpose. What happened is in the other lines.
-    """
-    kept = [line for line in text.splitlines()
-            if not line.lstrip().startswith("hint:")]
-    return "\n".join(kept).strip()
 
 
 def refresh_base(target_root: Path, base: str) -> str:
@@ -5529,7 +5522,10 @@ def _build_clone(
         errors="replace",
     )
     if result.returncode != 0:
-        raise RuntimeError(f"Could not clone {target_root}: {result.stderr.strip()}")
+        raise RuntimeError(
+            f"Could not clone {target_root}: "
+            f"{git_words.said(result, f'git clone exited {result.returncode}')}"
+        )
 
     diff = _git(target_root, "diff", "--binary", "HEAD").stdout
     if diff.strip():
@@ -5543,7 +5539,8 @@ def _build_clone(
         )
         if applied.returncode != 0:
             raise RuntimeError(
-                f"Could not apply the working tree to {clone}: {applied.stderr.strip()}"
+                f"Could not apply the working tree to {clone}: "
+                f"{git_words.said(applied, f'git apply exited {applied.returncode}')}"
             )
 
     untracked = _git(
@@ -5580,7 +5577,8 @@ def _build_clone(
     )
     if commit.returncode != 0:
         raise RuntimeError(
-            f"Could not commit the working tree in {clone}: {commit.stderr.strip()}"
+            f"Could not commit the working tree in {clone}: "
+            f"{git_words.said(commit, f'git commit exited {commit.returncode}')}"
         )
 
 
@@ -9241,7 +9239,7 @@ def claim_support_check(
                         f"the text this run added to {document} could not be "
                         f"read: git diff against {cut.commit}, the commit the "
                         f"story branch was cut from, failed: "
-                        f"{diff.stderr.strip()}"
+                        f"{git_words.said(diff, f'git diff exited {diff.returncode}')}"
                     ),
                 ),
             )
@@ -12000,8 +11998,8 @@ def _presence_at(target_root: Path, revision: str, path: str) -> tuple[bool, str
     """
     listed = _git(target_root, "ls-tree", "-z", revision, "--", path)
     if listed.returncode != 0:
-        return False, ((listed.stderr or listed.stdout).strip()
-                       or f"git ls-tree exited {listed.returncode}")
+        return False, git_words.said(
+            listed, f"git ls-tree exited {listed.returncode}")
     for entry in listed.stdout.split("\0"):
         if entry.partition("\t")[2] == path:
             return True, ""
@@ -12042,7 +12040,7 @@ def story_lines(target_root: Path, cut: str, path: str,
     if diff.returncode != 0:
         return StoryLines(exists=True, whole=False, problem=(
             f"git could not compare it against the cut {cut}: "
-            f"{(diff.stderr or diff.stdout).strip() or diff.returncode}"))
+            f"{git_words.said(diff, str(diff.returncode))}"))
     lines: set[int] = set()
     for _old, _count, start, count in _hunks(diff.stdout):
         lines.update(range(start, start + count))
@@ -12169,7 +12167,8 @@ def older_line_touched(target_root: Path, checkpoint: str, path: str,
                 "--no-renames", checkpoint, "--", path)
     if diff.returncode != 0:
         return (f"{path}: the repair could not be compared against the "
-                f"checkpoint: {diff.stderr.strip()}")
+                f"checkpoint: "
+                f"{git_words.said(diff, f'git diff exited {diff.returncode}')}")
     for old, count, _start, _new_count in _hunks(diff.stdout):
         if count:
             for line in range(old, old + count):
@@ -12206,7 +12205,8 @@ def make_checkpoint(target_root: Path, story_id: str, pass_number: int) -> MidRu
     status = _git(target_root, "status", "--porcelain")
     if status.returncode != 0:
         return MidRunCommit(problem=(
-            f"the working tree could not be read: {status.stderr.strip()}"))
+            f"the working tree could not be read: "
+            f"{git_words.said(status, f'git status exited {status.returncode}')}"))
     if status.stdout.strip():
         _git(target_root, "add", "-A")
         committed = _git(
@@ -12218,7 +12218,7 @@ def make_checkpoint(target_root: Path, story_id: str, pass_number: int) -> MidRu
             _git(target_root, "reset", "-q")
             return MidRunCommit(problem=(
                 f"git could not commit the checkpoint: "
-                f"{(committed.stderr or committed.stdout).strip()}"))
+                f"{git_words.said(committed, f'git commit exited {committed.returncode}')}"))
         return MidRunCommit(commit=_revision(target_root), made=True)
     head = _revision(target_root)
     if not head:
@@ -12246,7 +12246,7 @@ def _commit_paths(target_root: Path, paths, subject: str) -> MidRunCommit:
     if indexed.returncode != 0:
         return MidRunCommit(problem=(
             f"git could not list {', '.join(paths)} in the index: "
-            f"{indexed.stderr.strip()}"))
+            f"{git_words.said(indexed, f'git ls-files exited {indexed.returncode}')}"))
     in_index = set(indexed.stdout.split("\0"))
     present = [path for path in paths
                if path in in_index or (target_root / path).exists()
@@ -12256,13 +12256,14 @@ def _commit_paths(target_root: Path, paths, subject: str) -> MidRunCommit:
     added = _git(target_root, "add", "-A", "--", *present)
     if added.returncode != 0:
         return MidRunCommit(problem=(
-            f"git could not stage {', '.join(present)}: {added.stderr.strip()}"))
+            f"git could not stage {', '.join(present)}: "
+            f"{git_words.said(added, f'git add exited {added.returncode}')}"))
     staged = _git(target_root, "diff", "--cached", "--name-only",
                   "--no-renames", "-z", "--", *present)
     if staged.returncode != 0:
         return MidRunCommit(problem=(
             f"git could not read what is staged of {', '.join(present)}: "
-            f"{staged.stderr.strip()}"))
+            f"{git_words.said(staged, f'git diff exited {staged.returncode}')}"))
     changed = [name for name in staged.stdout.split("\0") if name]
     if not changed:
         return MidRunCommit(commit=_revision(target_root))
@@ -12270,7 +12271,7 @@ def _commit_paths(target_root: Path, paths, subject: str) -> MidRunCommit:
     if committed.returncode != 0:
         return MidRunCommit(problem=(
             f"git could not commit {', '.join(changed)}: "
-            f"{(committed.stderr or committed.stdout).strip()}"))
+            f"{git_words.said(committed, f'git commit exited {committed.returncode}')}"))
     return MidRunCommit(commit=_revision(target_root), made=True)
 
 
@@ -12299,7 +12300,7 @@ def _restore_paths(target_root: Path, checkpoint: str, paths) -> str:
                 )
                 if shown.returncode != 0:
                     return (f"{path} could not be read at the checkpoint: "
-                            f"{shown.stderr.decode(errors='replace').strip()}")
+                            f"{git_words.said(shown, f'git show exited {shown.returncode}')}")
                 _make_directory(destination.parent)
                 destination.write_bytes(shown.stdout)
             elif destination.exists() or destination.is_symlink():
@@ -13452,7 +13453,9 @@ def commit_escalated_work(
     """
     status = _git(target_root, "status", "--porcelain")
     if status.returncode != 0:
-        raise RefusedCommit(f"git status could not be read: {_git_words(status)}")
+        raise RefusedCommit(
+            "git status could not be read: "
+            + git_words.said(status, f"git exited {status.returncode}"))
     if not status.stdout.strip():
         return ""
     if run_dir is not None:
@@ -13467,7 +13470,7 @@ def commit_escalated_work(
         message if message is not None else escalation_commit_message(state, reason),
     )
     if committed.returncode != 0:
-        raise RefusedCommit(_git_words(committed))
+        raise RefusedCommit(git_words.said(committed, f"git exited {committed.returncode}"))
     return _revision(target_root)
 
 
@@ -13489,7 +13492,7 @@ def commit_escalated_tree(
     """
     added = _git(target_root, "add", "-A")
     if added.returncode != 0:
-        raise RefusedCommit(_git_words(added))
+        raise RefusedCommit(git_words.said(added, f"git exited {added.returncode}"))
     committed = _git(
         target_root,
         "commit",
@@ -13498,7 +13501,7 @@ def commit_escalated_tree(
         message if message is not None else escalation_commit_message(state, reason),
     )
     if committed.returncode != 0:
-        raise RefusedCommit(_git_words(committed))
+        raise RefusedCommit(git_words.said(committed, f"git exited {committed.returncode}"))
 
 
 def _readable_json(path: Path):
@@ -17214,7 +17217,7 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     if head_before and _revision(target_root) == head_before:
         refused = (
             f"git refused the completion commit on {state.branch}: "
-            f"{_git_words(committed)}"
+            f"{git_words.said(committed, f'git exited {committed.returncode}')}"
             if committed.returncode != 0
             else f"git did not make the completion commit on {state.branch}"
         )
@@ -18003,20 +18006,12 @@ NOT_MADE = object()
 
 
 class RefusedCommit(Exception):
-    """A commit git refused, carrying git's own words."""
+    """A commit git refused, carrying git's own words as `git_words` states them."""
 
     def __init__(self, words: str):
         super().__init__(words)
         #: What git said, as the refusal is reported.
         self.words = words
-
-
-def _git_words(result: subprocess.CompletedProcess) -> str:
-    """What git said about a command that did not succeed."""
-    said = " ".join(
-        part.strip() for part in (result.stderr or "", result.stdout or "") if part.strip()
-    )
-    return said or f"git exited {result.returncode}"
 
 
 def _what_the_state_file_records(run_dir: Path) -> str:

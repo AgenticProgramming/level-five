@@ -940,7 +940,9 @@ if answer_path:
     else:
         answer = os.environ.get("L5_STUB_SELECTION")
         if answer is not None:
-            wanted.write_text(answer, encoding="utf-8")
+            # Bytes rather than text, as every file below is written, so it
+            # holds exactly what it was handed.
+            wanted.write_bytes(answer.encode("utf-8"))
 else:
     written = os.environ.get("L5_STUB_WRITE", "[]")
     if RESUMES in argv:
@@ -948,7 +950,10 @@ else:
     for relative, body in json.loads(written):
         path = pathlib.Path(relative)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body, encoding="utf-8")
+        # Bytes rather than text, so the file holds exactly what it was
+        # handed: a text-mode write on Windows would turn each line ending
+        # into CRLF.
+        path.write_bytes(body.encode("utf-8"))
 sys.stdout.write(STUB_STDOUT + "\\n")
 sys.stdout.flush()
 sys.stderr.write(STUB_STDERR + "\\n")

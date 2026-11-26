@@ -92,7 +92,6 @@ import contextlib
 import inspect
 import io
 import json
-import shlex
 import shutil
 import subprocess
 import time
@@ -102,6 +101,7 @@ from pathlib import Path
 import pytest
 
 import agent_runner
+import command_words
 import conftest
 import filed_query
 import harness_config
@@ -783,7 +783,9 @@ def test_running_the_command_the_account_gives_sends_the_branch(not_landed):
     is also required to be a push that cannot overwrite anything."""
     target = not_landed.target
     given = given_command(not_landed.account)
-    argv = shlex.split(given)
+    # Joined with spaces from a remote's and a branch's names, which no system
+    # quotes, so the running system's split reads back the words it was given.
+    argv = command_words.split(given)
 
     assert "+" not in "".join(argv[2:])
     assert not {"-f", "--force", "--force-with-lease"} & set(argv)

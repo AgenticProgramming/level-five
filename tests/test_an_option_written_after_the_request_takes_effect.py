@@ -74,7 +74,6 @@ from __future__ import annotations
 
 import dataclasses
 import re
-import shlex
 import subprocess
 import uuid
 from pathlib import Path
@@ -84,7 +83,9 @@ import pytest
 import brief_fetch
 import brief_key as brief_key_field
 import item_update
+import launching
 import plan_approval
+import plan_run_offer
 import story_ids
 
 import conftest
@@ -753,8 +754,11 @@ def test_a_key_followed_by_options_whose_fetch_yields_no_brief_is_refused_saying
         assert followed != by_brief, (way, followed)
         # The command offered for planning the line as text keeps the option
         # written ahead of the word ahead of it, exactly as typed, followed by
-        # the word and the arguments after it as one quoted argument.
-        assert shlex.join((*ahead, " ".join((key, *after)))) in both_sides, \
+        # the word and the arguments after it as one quoted argument. Printed
+        # for a person, so composed by the harness's printed form.
+        script = plan_run_offer.plan_script(conftest.HARNESS_ROOT)
+        assert launching.printed_by_name(
+            script.name, script, [*ahead, " ".join((key, *after))]) in both_sides, \
             (way, both_sides)
         said[way] = followed
 

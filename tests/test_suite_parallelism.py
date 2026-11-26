@@ -36,13 +36,14 @@ Nothing here invokes a model, runs a suite, or writes into this repository: the
 one mutation is made to a string in memory.
 """
 import re
-import shlex
 import subprocess
 from pathlib import Path
 
 import pytest
 
+import command_words
 import conftest
+from operating_system import POSIX
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -79,8 +80,11 @@ def worker_count(command: str) -> str | None:
     `--numprocesses=auto`. Answering None for a command that names no worker
     count at all is what lets the plugin check below ask whether the command
     needs the plugin at all.
+
+    Split as the harness splits a configured command, by the running system's
+    rules.
     """
-    tokens = shlex.split(command)
+    tokens = command_words.split(command)
     for index, token in enumerate(tokens):
         for option in WORKER_OPTIONS:
             if token == option:
@@ -100,7 +104,7 @@ def numeric_tokens(command: str) -> list[str]:
     a core count written into the command in some spelling this module never
     anticipated is still reported.
     """
-    return [token for token in shlex.split(command) if token.isdigit()]
+    return [token for token in command_words.split(command) if token.isdigit()]
 
 
 # --------------------------------------------------------------------------
@@ -131,10 +135,14 @@ def _install_arguments(text: str) -> list[str]:
 
 
 def requirement_files(text: str) -> list[str]:
-    """Every file a workflow's install steps install *from*."""
+    """Every file a workflow's install steps install *from*.
+
+    The arguments are split by POSIX rules on every system, as the shell a
+    step's line is written for reads them.
+    """
     files = []
     for arguments in _install_arguments(text):
-        tokens = shlex.split(arguments)
+        tokens = command_words.split(arguments, system=POSIX)
         for index, token in enumerate(tokens):
             if token == "-r" and index + 1 < len(tokens):
                 files.append(tokens[index + 1])
@@ -149,11 +157,11 @@ def hand_listed_packages(text: str) -> list[str]:
     An argument that is not an option and is not the value of `-r` is a package
     somebody typed, which is the thing this story removed: a hand-written list
     can be missing the plugin the configured command needs while a developer's
-    environment has it.
+    environment has it. Split as `requirement_files` splits them.
     """
     listed = []
     for arguments in _install_arguments(text):
-        tokens = shlex.split(arguments)
+        tokens = command_words.split(arguments, system=POSIX)
         skip = False
         for token in tokens:
             if skip:

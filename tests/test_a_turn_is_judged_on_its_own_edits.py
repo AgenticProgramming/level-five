@@ -85,8 +85,6 @@ from __future__ import annotations
 
 import itertools
 import json
-import shlex
-import sys
 from pathlib import Path
 
 import pytest
@@ -232,8 +230,8 @@ def watch_revert_clones(monkeypatch, module, tmp_path: Path, *,
     def probing(target_root, command, runner, destination, revert=(),
                 baseline=None, output_path=None, *, scope=()):
         if revert:
-            command = shlex.join([sys.executable, str(probe), str(log), NOTES,
-                                  answer])
+            command = conftest.interpreter_command(probe, str(log), NOTES,
+                                                   answer)
         return original(target_root, command, runner, destination, revert,
                         baseline, output_path, scope=scope)
 

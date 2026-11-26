@@ -29,6 +29,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import git_words
 import story_coordinator
 
 #: A story id is `story-` and a number, which is the shape `story_branch`
@@ -181,8 +182,7 @@ def remote_unreachable(target_root: Path, remote: str) -> str:
     # about a repository with no branches. Only a failure to reach it counts.
     if result.returncode in (0, 2):
         return ""
-    lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
-    return "; ".join(lines) or f"git could not reach {remote}"
+    return git_words.said(result, f"git could not reach {remote}")
 
 
 def claim(
@@ -219,12 +219,12 @@ def claim(
     )
     if result.returncode == 0 and created:
         return True, ""
-    # git says why on stderr when it rejected the push, and says nothing there
-    # when the push was the no-op above; the porcelain line is what carries the
-    # reason in that case.
-    said = result.stderr.splitlines() or result.stdout.splitlines()
-    lines = [line.strip() for line in said if line.strip()]
-    return False, "; ".join(lines) or "git refused the claim without saying why"
+    # git says why on its error output when it rejected the push, and says
+    # nothing there when the push was the no-op above; the porcelain line on
+    # its ordinary output is what carries the reason in that case, which is
+    # the case `git_words` reads the ordinary output for.
+    return False, git_words.said(
+        result, "git refused the claim without saying why")
 
 
 def reserve(
@@ -293,11 +293,10 @@ def release(target_root: Path, remote: str, branch: str) -> Release:
         return Release(branch, "", True, "no remote, so the claim was local")
     result = _git(target_root, "push", remote, "--delete", branch)
     if result.returncode != 0:
-        lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
         return Release(
             branch,
             remote,
             False,
-            "; ".join(lines) or "git refused the delete without saying why",
+            git_words.said(result, "git refused the delete without saying why"),
         )
     return Release(branch, remote, True)
