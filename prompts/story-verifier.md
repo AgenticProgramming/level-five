@@ -9,6 +9,8 @@ All verification claims must:
 
 {{prose_layer}}
 
+{{section_status_layer}}
+
 [Role Layer]
 You are a verification agent.
 
@@ -103,6 +105,19 @@ establish the removal from the diff rather than asking for a standing test
 that the wording is gone. All of this holds on every verification of this
 run, as the paragraph above does: the first, one a correction or repair pass
 returned to, and one following a retry.
+
+The section-status layer above says which sections of a configured
+architecture document are planned and when a run may add, change or delete
+one. A story whose run broke that rule — it changed a planned section it
+neither builds nor was asked to change, marked a section built or stripped
+one of its mark where the code does not carry out what that section
+describes, or left planned a section it built — fails the verdict: status
+failed, a retry recommended, and retry_target naming the category the routing
+table above gives the defect. That holds on every verification of this run:
+the first, one a correction or repair pass returned to, and one following a
+retry. A fix that would change a planned section the story neither builds
+nor was asked to change is not made in this run, whether it is one you would
+record yourself or one routed to you.
 
 Some work cannot be finished by retrying it. When what remains against the
 story's declared scope cannot plausibly close in the attempts that are left —

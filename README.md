@@ -165,14 +165,14 @@ Example:
     templates/       starter files l5-init copies into a new target repository
     tests/           the coordinator's test suite, run without model calls
     .harness/        target-repository state: config, standards, stories and
-                     docs/ARCHITECTURE.md; plus runs, logs and the outbox queue,
-                     which are gitignored execution state
+                     the architecture documents under docs/; plus runs, logs
+                     and the outbox queue, which are gitignored execution state
 
 The harness pieces are reusable across target repositories. The `.harness/` directory is target-repository state; run `l5-init` to create it in any other repository you want the harness to work on.
 
 This repository is both the harness repository and its own first target repository. Every demo story is a real harness feature, so the harness participates in building itself from the start.
 
-**Looking for the architecture document?** It is [`.harness/docs/ARCHITECTURE.md`](.harness/docs/ARCHITECTURE.md), not a top-level `docs/`. Its location is a configuration value rather than a fixed part of the layout: `architecture_docs` in `.harness/config.yaml` names it, and the coordinator injects whatever that key names into the implementer's context on every run. It sits beside `.harness/standards/` because both are agent context, and a target repository is free to keep them elsewhere.
+**Looking for the architecture document?** It is [`.harness/docs/ARCHITECTURE.md`](.harness/docs/ARCHITECTURE.md), not a top-level `docs/`. Its location is a configuration value rather than a fixed part of the layout: `architecture_docs` in `.harness/config.yaml` names it, and the coordinator injects whatever that key names into the implementer's context on every run. The key may name more than one document, and this repository also names [`.harness/docs/model-accounts.md`](.harness/docs/model-accounts.md), a design written before it is built. A configured document may carry sections marked planned, which state what the harness is designed to do rather than what it does, and which are kept as written until a story builds them; how a section is marked planned or built, and what a run may do to a planned one, is stated once in [`prompts/section-status-layer.md`](prompts/section-status-layer.md). A section carrying no mark is maintained as before. It sits beside `.harness/standards/` because both are agent context, and a target repository is free to keep them elsewhere.
 
 ## How a story runs
 

@@ -1846,6 +1846,23 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "the live .harness/config.yaml is the two values it then searches the "
         "change for, which is the claim that neither is written down a second "
         "time",
+    "test_a_planned_section_is_kept_as_intent.py":
+        "what this repository ships is the whole of its subject: that "
+        "prompts/section-status-layer.md states each part of the section-status "
+        "vocabulary and rule, that the template each shipped workflow gives "
+        "its implementer, documenter and verifier, and the Inspector's and the "
+        "planner's, each says what its own reader does with a planned section, "
+        "and that the texts under workflows/ and schemas/ that say what a "
+        "documentation defect is agree with the rule. The workflows are read "
+        "to find each stage's template and the documentation route, and the "
+        "configuration to find the documents the marks are carried in, so "
+        "every name it needs is derived from what is deployed rather than "
+        "typed; a fixture prompt would say only what the module had just "
+        "written into it. The absences it asserts of those texts — that the "
+        "partial names no stage, that no other text restates the marks, and "
+        "that no configured document carries a near miss of one — are each "
+        "controlled by the same reading over a copy with the violation "
+        "planted in it, which reports it",
     "test_a_question_to_the_developer_is_about_consequences.py":
         "what this repository ships is the whole of its subject: that "
         "prompts/prose-layer.md carries the widened scope sentence, the "
@@ -2202,11 +2219,15 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "shipped stages moves the expectation with it",
     "test_harness_layer_extraction.py":
         "its subject is which prompts this repository ships carry a shared "
-        "partial and which do not, so the templates, the two partials and the "
-        "prompts a real run of the shipped workflow renders are the artifacts "
-        "under test rather than inputs to it; the planner half drives the real "
-        "scripts/l5-plan, which resolves this repository as its own harness "
-        "root and so can only be compared against what is deployed",
+        "partial and which do not, so the templates, the three partials, the "
+        "prompts a real run of the shipped workflow renders and the reading "
+        "stages of every shipped workflow, found through "
+        "conftest.shipped_workflow because which stages this repository ships "
+        "is what the section-status partial's reach is asserted over, are the "
+        "artifacts under test rather than inputs to it; the planner half "
+        "drives the real scripts/l5-plan, which resolves this repository as "
+        "its own harness root and so can only be compared against what is "
+        "deployed",
     "test_inspection.py":
         "the workflows, the execution rules and the prompt template it renders "
         "against are built into a harness root it owns, because an assertion "
@@ -2467,7 +2488,12 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "its subject is this repository's own module names, and the prose "
         "about them this repository ships: the prompt of the stage its "
         "workflow confines to the tests directory, and its configured "
-        "architecture documents",
+        "architecture documents, searched less the sections each marks "
+        "planned by the marks prompts/section-status-layer.md defines, read "
+        "off that partial through "
+        "test_a_planned_section_is_kept_as_intent.py rather than typed, "
+        "because which sections the deployed rule calls planned is what the "
+        "search leaves out",
     "test_what_the_inspector_files_is_not_noise.py":
         "every inspection it drives runs against a harness root it mirrors and "
         "a target repository it builds, where the configured floor, the "

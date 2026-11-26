@@ -9,7 +9,7 @@
     },
     {
       "name": "docs-drift",
-      "definition": "a document describes behaviour the code does not have, names something that does not exist, or omits something it claims to cover.",
+      "definition": "a document describes behaviour the code does not have or names something that does not exist, in a section it does not mark planned, or omits something it claims to cover. A section a document marks planned states what is designed rather than what is built, so describing or naming what is not yet built is not drift there.",
       "defect": true
     },
     {

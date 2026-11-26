@@ -17,7 +17,11 @@ implementation. Three subjects, each asserted at the altitude it lives at:
 
 The absence asserted here carries a demonstration that it can fail: "every
 tests path in the architecture document exists" sits beside the same search
-over that text with a stale path planted in it.
+over that text with a stale path planted in it. That search leaves out the
+sections a configured document marks planned, which describe what is still to
+be built, and what it leaves out sits beside a copy of a configured document
+with a path that does not exist planted in a section marked planned and in an
+unmarked one, of which only the second is reported.
 
 Nothing here invokes a model: every planning run goes through the stub
 session.
@@ -44,6 +48,10 @@ from test_plan_commit import (  # noqa: F401 - fixtures used by name
     writes,
 )
 from test_plan_time_validation import L5_RUN, install, run_script
+# The module holding what the section-status partial states, imported whole
+# for its reading of the marks off the partial, so the marks are read in one
+# place and never typed here.
+import test_a_planned_section_is_kept_as_intent as planned_module
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "orchestration"))
@@ -84,11 +92,37 @@ def prompt_of_the_stage_writing_tests() -> Path:
     return REPO_ROOT / "prompts" / template
 
 
-def architecture_text() -> str:
-    """Every configured architecture document's text, joined."""
+def configured_documents() -> dict[Path, str]:
+    """Every configured architecture document's whole text, by its path."""
     assert ARCHITECTURE_DOCS, "this repository configures no architecture document"
-    return "\n".join(document.read_text(encoding="utf-8")
-                     for document in ARCHITECTURE_DOCS)
+    return {document: document.read_text(encoding="utf-8")
+            for document in ARCHITECTURE_DOCS}
+
+
+def planned_mark() -> str:
+    """The mark a section is marked planned with, read off the partial by the
+    module that holds what the partial states."""
+    return planned_module.mark_naming("planned")
+
+
+def as_searched(text: str) -> str:
+    """One document's text less the sections it marks planned.
+
+    Under `prompts/section-status-layer.md` a planned section states what the
+    harness is designed to do rather than what the code does, so a tests path
+    it names is a module a story is still to write, and need not exist yet.
+    The marks are the partial's own, and which sections a mark covers is the
+    suite's one reading of a document's sections in `conftest`.
+    """
+    return conftest.text_outside_sections_marked(
+        text, planned_mark(), planned_module.partial_marks())
+
+
+def architecture_text() -> str:
+    """Every configured architecture document's text, joined, each less the
+    sections it marks planned."""
+    return "\n".join(as_searched(text)
+                     for text in configured_documents().values())
 
 
 # --------------------------------------------------------------------------
@@ -409,11 +443,79 @@ def paths_under_tests_named_in(text: str) -> list[str]:
 
 
 def test_every_tests_path_the_architecture_document_names_exists():
-    """Established by a search over the document rather than by reading it."""
+    """Established by a search over the document rather than by reading it.
+
+    The sections a document marks planned are left out of the search, and the
+    control below shows what that leaves out and what it keeps."""
     named = paths_under_tests_named_in(architecture_text())
     assert len(named) >= 15, named
     missing = [rel for rel in named if not (REPO_ROOT / rel).is_file()]
     assert missing == [], missing
+
+    # A document marking no section planned is searched whole, so leaving the
+    # planned sections out has taken nothing else with it.
+    marks = planned_module.partial_marks()
+    for document, text in configured_documents().items():
+        governing = conftest.governing_marks(conftest.document_sections(text),
+                                             marks)
+        if planned_mark() not in governing:
+            assert set(paths_under_tests_named_in(text)) <= set(named), document
+
+
+def test_a_stale_path_in_a_planned_section_is_left_out_and_one_elsewhere_is_reported():
+    """The control for what the search leaves out.
+
+    A copy of a configured document gains a section marked planned, a
+    subsection beneath it carrying no mark of its own with a fenced line
+    opening with a hash, a subsection beneath it marked built, and a section
+    carrying no mark, each naming a tests path that does not exist. Only the
+    paths in the subsection marked built and in the unmarked section are
+    reported: the planned section and what its mark covers are left out, a
+    fenced line opening with a hash is not a heading that would end it, and a
+    subsection carrying a mark of its own is governed by its own. Searched
+    whole, the copy names every planted path, so each one left out was there
+    to be found.
+    """
+    built = planned_module.mark_naming("built")
+    planted = {
+        "planned": f"{TESTS_DIR}test_a_module_a_planned_section_names.py",
+        "covered": f"{TESTS_DIR}test_a_module_its_unmarked_subsection_names.py",
+        "fenced": f"{TESTS_DIR}test_a_module_a_fenced_line_names.py",
+        "built": f"{TESTS_DIR}test_a_module_a_built_subsection_names.py",
+        "unmarked": f"{TESTS_DIR}test_a_module_an_unmarked_section_names.py",
+    }
+    assert not [path for path in planted.values()
+                if (REPO_ROOT / path).exists()], planted
+    fence = "`" * 3
+    copy = next(iter(configured_documents().values())) + "\n".join((
+        "",
+        "# A section planted as planned",
+        "",
+        f"{planned_mark()} It names `{planted['planned']}`.",
+        "",
+        "## A subsection carrying no mark of its own",
+        "",
+        f"It names `{planted['covered']}`.",
+        "",
+        fence,
+        f"# a comment naming {planted['fenced']}",
+        fence,
+        "",
+        "## A subsection marked built",
+        "",
+        f"{built} It names `{planted['built']}`.",
+        "",
+        "# A section planted with no mark",
+        "",
+        f"It names `{planted['unmarked']}`.",
+        "",
+    ))
+
+    named = paths_under_tests_named_in(as_searched(copy))
+    missing = [rel for rel in named if not (REPO_ROOT / rel).is_file()]
+    assert missing == sorted([planted["built"], planted["unmarked"]]), missing
+
+    assert set(planted.values()) <= set(paths_under_tests_named_in(copy))
 
 
 def test_the_same_search_reports_a_stale_path_planted_in_the_document():

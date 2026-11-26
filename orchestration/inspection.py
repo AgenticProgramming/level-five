@@ -1266,6 +1266,13 @@ def _render(harness_root: Path, target_root: Path, config: dict, scope: Scope,
     )
     if prose is not None:
         context["prose_layer"] = prose
+    # What a section a configured document marks planned is, so the Inspector
+    # in every mode reads one as intent rather than as drift.
+    section_status = context_assembler.resolved_partial(
+        harness_root, context_assembler.SECTION_STATUS_LAYER, context
+    )
+    if section_status is not None:
+        context["section_status_layer"] = section_status
     template = context_assembler.load_template(harness_root, INSPECTOR_PROMPT)
     return context_assembler.render(template, context)
 

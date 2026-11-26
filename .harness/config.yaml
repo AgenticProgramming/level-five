@@ -100,8 +100,14 @@ inspect_max_cost_usd: 12
 # schemas/brief-categories.vocabulary.json, which is what an unset key reads.
 # Naming a copy would leave two lists in this repository to keep in step, and
 # the harness's list is the one a new repository's copy is taken from.
+#
+# The second architecture document is a design written before it is built: its
+# sections carry the planned and built marks prompts/section-status-layer.md
+# defines, and a section marked planned is kept as intent until a story builds
+# it.
 architecture_docs:
   - .harness/docs/ARCHITECTURE.md
+  - .harness/docs/model-accounts.md
 # --durations=50 is measurement rather than behaviour: every suite run's output
 # file ends with the fifty slowest tests, so where the suite's time goes can be
 # read from the runs themselves rather than from a suite run made by hand. It

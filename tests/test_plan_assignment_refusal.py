@@ -89,9 +89,10 @@ matches does not redden when the deployment's restriction moves. It covers the
 grant decision and the existence question as a matrix rather than a row —
 three grants that cover the entry and three that do not, each against a root
 that holds the file and a root that does not — one problem per offending entry
-and per restriction, which the shipped workflow cannot exhibit at all because
-it declares one prefix per stage, and the corpus as a whole rather than only
-the part this check reports. Where the subject really is the shipped artifact —
+and per restriction, which the shipped workflow exhibits only where the
+configuration resolves one of its declarations to more than one prefix, as the
+documenter's confinement resolves to every configured architecture document,
+and the corpus as a whole rather than only the part this check reports. Where the subject really is the shipped artifact —
 story-056's committed plan, and pre-flight's answers about the corpus — the
 shipped definition is what it reads.
 """
@@ -365,16 +366,31 @@ def test_a_file_no_restriction_on_that_stage_governs_yields_nothing(stage):
 @pytest.mark.parametrize("stage", sorted(RESTRICTED_STAGES))
 def test_a_file_a_restriction_on_that_stage_governs_is_reported(stage):
     """The control for the row above, over the stages that carry a
-    restriction: the same two candidate paths, and the one its own restriction
-    governs is the one that offends."""
+    restriction: the same candidate paths, and the one its own restrictions
+    govern is the one that offends.
+
+    It offends once for each of the stage's restrictions that governs it,
+    because the check reports one problem per offending entry and restriction.
+    How many that is comes off the loaded restrictions rather than being
+    written here: a declaration resolved from the configuration can name more
+    than one prefix, as the documenter's confinement names every configured
+    architecture document, and a confinement to several prefixes is one
+    restriction per prefix, each governing everything outside all of them."""
     restrictions = restrictions_of(stage)
     governed = next(
         candidate for candidate in candidate_paths_for(stage)
         if any(restriction.governs(candidate) for restriction in restrictions))
+    governing = [restriction for restriction in restrictions
+                 if restriction.governs(governed)]
     problems = plan_validation.assignment_problems(
         plan(entry(governed, stage)), STAGES, ABSENT_ROOT)
-    assert len(problems) == 1, problems
-    assert governed in problems[0]
+    # `governed` was chosen as a path some restriction governs, so the expected
+    # count is at least one and a check reporting nothing fails here.
+    assert problems, f"nothing reported for {governed} assigned to {stage}"
+    assert len(problems) == len(governing), problems
+    for problem, restriction in zip(problems, governing):
+        assert governed in problem, problem
+        assert restriction.wording in problem, problem
 
 
 @pytest.mark.parametrize(
@@ -2172,7 +2188,8 @@ def test_no_run_calls_either_plan_time_function(target: Path, harness_root: Path
 #     cover the entry and three that do not, each against a root that holds
 #     the file and a root that does not;
 #   * one problem per offending entry *and restriction*, which the shipped
-#     workflow cannot exhibit because it declares a single prefix;
+#     workflow exhibits only where the configuration resolves a declaration to
+#     more than one prefix, so whether it does is a deployment fact;
 #   * the committed corpus stays runnable as a whole, not only the part of it
 #     this check reports.
 #
@@ -2422,10 +2439,13 @@ def test_an_entry_offending_against_two_restrictions_is_reported_for_each(
         tmp_path: Path, root_name: str):
     """One problem per (entry, restriction), each naming its own prefix.
 
-    The nested fixture workflow declares both prefixes for one stage, which
-    the shipped workflow cannot: it declares one prefix per stage, so this
-    half of the contract has nowhere else to be driven. The control is the
-    same entry against the single-restriction fixture, which is reported once.
+    The nested fixture workflow declares both prefixes for one stage. The
+    shipped workflow does so only where the configuration resolves one of its
+    declarations to more than one prefix — the documenter's confinement, once
+    more than one architecture document is configured — so this half of the
+    contract is driven here, where it holds whatever the deployment declares.
+    The control is the same entry against the single-restriction fixture,
+    which is reported once.
     """
     root = dict(zip(("holding", "empty"), fixture_roots(tmp_path)))[root_name]
     story = fixture_plan((FIXTURE_DEEP_FILE, FIXTURE_STAGE))

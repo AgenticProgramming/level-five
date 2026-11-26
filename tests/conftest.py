@@ -2303,3 +2303,119 @@ CATEGORY_BULLET = re.compile(r"^- ([a-z][a-z-]*) — ", re.MULTILINE)
 def categories_the_prompt_lists(text: str) -> list[str]:
     """The kinds a text lists as bullets of that form, in its order."""
     return CATEGORY_BULLET.findall(text)
+
+
+# --------------------------------------------------------------------------
+# The sections of a configured document, read as the section-status partial
+# defines them.
+#
+# `prompts/section-status-layer.md` says what a section is — a heading and
+# everything beneath it up to the next heading of the same or a higher level —
+# that a section states its status on the first line beneath its heading that
+# is not blank, and that a mark covers the subsections beneath it carrying no
+# mark of their own. More than one module reads a configured document that
+# way: `tests/test_a_planned_section_is_kept_as_intent.py`, for the marks the
+# documents carry, and `tests/test_validation_module_naming.py`, which leaves
+# the sections marked planned out of the paths it holds to the tree. So the
+# reading is written once, here. The marks themselves are not: they are the
+# partial's to state, and every caller hands in the marks it read from it.
+# --------------------------------------------------------------------------
+
+
+#: A markdown heading, its level the number of hashes opening it.
+MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s")
+
+#: A line opening or closing a fenced block. A line inside one that opens with
+#: a hash is code — a shell comment, a YAML comment — and not a heading.
+MARKDOWN_FENCE = re.compile(r"^\s*(?:```|~~~)")
+
+
+@dataclass(frozen=True)
+class DocumentSection:
+    """One heading of a document, with the lines it holds before the next
+    heading of any level.
+
+    `status` is the first line beneath the heading that is not blank,
+    stripped — the line a section states its status on — or empty where
+    another heading follows first. `lines` runs from the heading line up to
+    the next heading, so a subsection's lines are its own section's and not
+    its parent's; which sections a mark covers is `governing_marks`'s answer.
+    """
+    heading: str
+    level: int
+    status: str
+    lines: tuple[str, ...]
+
+
+def _document_parts(text: str) -> tuple[list[str], list[DocumentSection]]:
+    """The lines before a document's first heading, and its sections."""
+    preamble: list[str] = []
+    found: list[tuple[str, int, list[str]]] = []
+    fenced = False
+    for line in text.splitlines():
+        if MARKDOWN_FENCE.match(line):
+            fenced = not fenced
+        heading = None if fenced else MARKDOWN_HEADING.match(line)
+        if heading:
+            found.append((line.strip(), len(heading.group(1)), [line]))
+        elif found:
+            found[-1][2].append(line)
+        else:
+            preamble.append(line)
+    sections = [
+        DocumentSection(
+            heading=heading, level=level,
+            status=next((line.strip() for line in lines[1:] if line.strip()),
+                        ""),
+            lines=tuple(lines))
+        for heading, level, lines in found]
+    return preamble, sections
+
+
+def document_sections(text: str) -> list[DocumentSection]:
+    """Every heading of a document outside a fenced block, in order."""
+    return _document_parts(text)[1]
+
+
+def governing_marks(sections: Sequence[DocumentSection],
+                    marks: Sequence[str]) -> list[str | None]:
+    """The mark governing each section, in the order the sections come.
+
+    A section whose status line opens with one of `marks` is governed by that
+    mark. One opening with none of them is governed by whatever governs the
+    nearest section above it at a higher level, since a mark covers the
+    subsections beneath it carrying no mark of their own, and by None where
+    nothing above it carries one. A line that seems meant as a mark but is
+    none of `marks` is not one, so the section reads as carrying none.
+    """
+    assert marks, "no mark was handed in, so every section would read as unmarked"
+    governing: list[str | None] = []
+    enclosing: list[tuple[int, str | None]] = []
+    for section in sections:
+        while enclosing and enclosing[-1][0] >= section.level:
+            enclosing.pop()
+        own = next((mark for mark in marks
+                    if section.status.startswith(mark)), None)
+        mark = own if own is not None else (
+            enclosing[-1][1] if enclosing else None)
+        enclosing.append((section.level, mark))
+        governing.append(mark)
+    return governing
+
+
+def text_outside_sections_marked(text: str, mark: str,
+                                 marks: Sequence[str]) -> str:
+    """A document's text with every section `mark` governs taken out, its
+    heading with it.
+
+    `marks` are every mark a section may carry, so a subsection carrying
+    another of them is kept although the section above it is taken out. What
+    comes before the first heading is kept.
+    """
+    assert mark in marks, (mark, marks)
+    preamble, sections = _document_parts(text)
+    kept = list(preamble)
+    for section, governing in zip(sections, governing_marks(sections, marks)):
+        if governing != mark:
+            kept.extend(section.lines)
+    return "\n".join(kept)

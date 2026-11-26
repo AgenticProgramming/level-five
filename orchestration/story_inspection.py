@@ -213,13 +213,20 @@ COST_ATTEMPT = 0
 #: carried by both framings below. A document the story changed may be among
 #: the files listed, and it is inspected as a document: the sentence says what
 #: counts and, so a large document in scope does not become a brief per
-#: paragraph, what does not.
+#: paragraph, what does not. A section the document marks planned, in the
+#: terms of the section-status partial the Inspector's prompt carries, is
+#: intent rather than a description of the code, so its describing behaviour
+#: the code does not have is not a finding. It stays one line: the fixture
+#: template reads each field from one line.
 DOCUMENT_FRAMING = (
     "An architecture document the target declares and the story changed may "
     "be among the files listed. A finding about it is a claim the document "
-    "contradicts elsewhere in itself, a claim the code contradicts, or a fact "
-    "the document states more than once; a paragraph you would have worded "
-    "differently is not a finding."
+    "contradicts elsewhere in itself, a claim the code contradicts in a "
+    "section the document does not mark planned, or a fact the document "
+    "states more than once. A section the document marks planned states what "
+    "the harness is designed to do rather than what the code does, so "
+    "describing behaviour the code does not have is not a finding there; a "
+    "paragraph you would have worded differently is not a finding either."
 )
 
 #: The question this mode asks, supplied from here because it is this caller's

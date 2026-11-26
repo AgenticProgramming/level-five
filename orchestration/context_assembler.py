@@ -23,6 +23,14 @@ PLACEHOLDER = re.compile(r"\{\{([a-z_]+)\}\}")
 #: build_context and l5-plan name it once between them rather than twice.
 PROSE_LAYER = "prose-layer.md"
 
+#: The shared section-status partial, injected under {{section_status_layer}}:
+#: the one statement of how a configured architecture document marks a section
+#: planned or built and what a run may do to a planned one. Named here once,
+#: beside PROSE_LAYER, so every render that resolves it — build_context,
+#: inspection._render and the planner render in scripts/l5-plan — names the
+#: file through this constant rather than spelling it.
+SECTION_STATUS_LAYER = "section-status-layer.md"
+
 
 def render(template: str, context: dict[str, str | None]) -> str:
     def substitute(match: re.Match[str]) -> str:
@@ -561,5 +569,13 @@ def build_context(
     prose = resolved_partial(harness_root, PROSE_LAYER, context)
     if prose is not None:
         context["prose_layer"] = prose
+
+    # The section-status partial, resolved the same way: it tells every stage
+    # that reads, maintains or judges the configured architecture documents
+    # what a section marked planned is. An absent partial leaves it unset, so
+    # it renders as None as every partial does.
+    section_status = resolved_partial(harness_root, SECTION_STATUS_LAYER, context)
+    if section_status is not None:
+        context["section_status_layer"] = section_status
 
     return context
