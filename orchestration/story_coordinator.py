@@ -24,14 +24,19 @@ turn's work, a correction an earlier pass's grant allowed and another stage's
 work in the file are neither judged again nor undone. A forced repair one
 turn made therefore stays, and only a later turn's unneeded addition to that
 file is refused; within one turn the limit above still holds, since one
-turn's governed paths are reverted together and decided on one run. Another
-stage's work is judged where a turn stopped before the coordinator finished
-its checks is reached again only after other stages have taken turns, as when
-a resume enters at an earlier stage: the stopped turn stays open whatever runs
-in between, so their work in a governed file the stopped stage's record names
-is judged against the reference the stopped turn began with, and a refusal or
-a routing puts the file back to that reference, undoing their work. That gap
-is left open.
+turn's governed paths are reverted together and decided on one run. A turn
+that stopped before the coordinator finished its checks stays open, and where
+a resume enters at an earlier stage the stages before it take turns first;
+each marks the open turn, and when the stopped stage is reached its turn
+continues against what it began with except that every file those stages
+recorded as changed is taken as it then stands, so a refusal or a routing
+leaves their work in the file while the stopped attempt's edits to files
+nobody else touched are still judged. Where the stopped turn's reference is
+missing — a run stopped under a harness that took none, or a reference
+deleted by hand — a resume rebuilds it from what the turn left: the revert
+check's copy, or, for a stage that keeps none, the tree signature of the
+attempt it stopped in. So the stopped attempt's edits are judged rather than
+taken for what the turn found.
 
 Its refusal does not stop the run, and that is not leniency: reaching a
 refusal means the check built a clone with exactly those paths restored to
@@ -6527,10 +6532,14 @@ def stage_baseline_dir(run_dir: Path, baseline: str, stage_name: str) -> Path:
     reference — what the governed paths held as the stage's current turn
     began, emptied and taken afresh by `begin_turn` at each new turn and kept
     across a self-route, a resume continuing the turn and a re-run of a check
-    the turn could not finish. For the suite census it holds what the stage
-    first found, first seen wins; where one stage's census and revert check
-    name one directory, the census is kept under the name
-    `census_baseline_name` gives it.
+    the turn could not finish. A resume reads it, as the stopped turn left
+    it, to rebuild that turn's reference where it is missing; where other
+    stages took turns while the turn was open, the files their records name
+    are taken into it as they then stand when the turn is continued. For the
+    suite census it holds what the stage first found, first seen wins; where
+    one stage's census and revert check name one directory, the census is
+    kept under the name `census_baseline_name` gives it, seeded at a resume
+    from the shared copy an older harness kept where it has none of its own.
     """
     return run_dir / baseline / stage_name
 
@@ -6624,6 +6633,43 @@ def recorded_by_other_stages(
     )
 
 
+def governed_listing(target_root: Path, prefixes: list[str]) -> list[str]:
+    """The repository paths a baseline's pathspecs cover in the tree as it stands.
+
+    The listing a baseline capture makes, and the one place it is made: the
+    capture copies what it names, and a turn reference rebuilt or re-based
+    from a capture asks it which paths the capture covers.
+
+    One listing per group of pathspecs, whose results are unioned: a positive
+    pathspec opens a group and the exclusions after it join it. For a set of
+    plain prefixes that is the same answer as one listing; for a confinement
+    the whole tree and its subtractions stay one group, because a union of
+    them would add back exactly what the subtraction removed; and a create
+    restriction beside a confinement on one stage is its own group, so the
+    confinement's exclusion cannot subtract a prefix that lies inside it. Each
+    is `git ls-files --cached --others --exclude-standard`, so a file an
+    earlier stage created and never committed is listed. No pathspecs list
+    nothing. The parameter is named as `capture_stage_baseline`'s is, since
+    it is that function's list.
+    """
+    if not prefixes:
+        return []
+    listed = "\0".join(
+        _git(
+            target_root,
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            *group,
+        ).stdout
+        for group in _pathspec_groups(prefixes)
+    )
+    return [rel for rel in listed.split("\0") if rel]
+
+
 def capture_stage_baseline(
     run_dir: Path,
     target_root: Path,
@@ -6644,9 +6690,11 @@ def capture_stage_baseline(
     Two callers take it on different terms. The revert check's turn reference
     is taken by `begin_turn` into a directory it has just emptied, so every
     capture of it is a first capture and holds what the governed paths held as
-    the turn began; within the turn it is not taken again. The suite census
-    takes it before every invocation of its stage, and the rules below are
-    what keep the census's baseline what the stage first found.
+    the turn began; within the turn it is not taken again, except that a
+    resume rebuilding a missing turn reference from it completes a capture
+    the run cut short, on the marker's terms below. The suite census takes it
+    before every invocation of its stage, and the rules below are what keep
+    the census's baseline what the stage first found.
 
     First seen wins, per path rather than per directory: a path the baseline
     already holds keeps the content it was first captured with, and a path new
@@ -6702,27 +6750,7 @@ def capture_stage_baseline(
     if not prefixes:
         _capture_ended(run_dir, baseline, stage_name)
         return directory
-    # One listing per group of pathspecs, whose results are unioned: a
-    # positive pathspec opens a group and the exclusions after it join it. For
-    # a set of plain prefixes that is the same answer as one listing; for a
-    # confinement the whole tree and its subtractions stay one group, because a
-    # union of them would add back exactly what the subtraction removed; and a
-    # create restriction beside a confinement on one stage is its own group, so
-    # the confinement's exclusion cannot subtract a prefix that lies inside it.
-    listed = "\0".join(
-        _git(
-            target_root,
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            *group,
-        ).stdout
-        for group in _pathspec_groups(prefixes)
-    )
-    for rel in filter(None, listed.split("\0")):
+    for rel in governed_listing(target_root, prefixes):
         source = target_root / rel
         if not source.is_file():
             continue
@@ -6920,6 +6948,27 @@ def tree_signature(target_root: Path) -> dict[str, str]:
     return dict(sorted(signature.items()))
 
 
+def taken_as_they_stand(
+    digests: dict[str, str], now: dict[str, str], paths: set[str]
+) -> dict[str, str]:
+    """Digests with every path in `paths` taken as the tree now holds it.
+
+    A path the tree holds gets its current digest, and one it does not is
+    dropped, so a file another stage created, changed or removed reads as that
+    stage left it. The one overwrite of accounted paths: the tree signature's
+    re-capture within an attempt makes it for what another stage's record
+    accounts for, and a turn reference's re-base makes it for what the stages
+    whose turns came between recorded. Returns a new mapping, sorted.
+    """
+    taken = dict(digests)
+    for path in paths:
+        if path in now:
+            taken[path] = now[path]
+        else:
+            taken.pop(path, None)
+    return dict(sorted(taken.items()))
+
+
 def capture_tree_signature(
     run_dir: Path,
     target_root: Path,
@@ -6978,13 +7027,9 @@ def capture_tree_signature(
     if destination.exists():
         held = json.loads(destination.read_text(encoding="utf-8"))
         if (held.get("attempt"), held.get("entry")) == (attempt, entry):
-            signature = held.get("paths", {})
-            for path in accounted_for:
-                if path in now:
-                    signature[path] = now[path]
-                else:
-                    signature.pop(path, None)
-            signature = dict(sorted(signature.items()))
+            signature = taken_as_they_stand(
+                held.get("paths", {}), now, accounted_for
+            )
     _write_text(
         destination,
         json.dumps(
@@ -7136,6 +7181,25 @@ def describe_unrecorded(omitted: dict[str, list[str]]) -> str:
 # does, so a resume's move of counter-keyed names leaves it in place and a
 # resume continuing a stopped turn judges against what that turn began with.
 # It is evidence in the run directory and never state: nothing routes on it.
+#
+# A resume rebuilds the record where the stopped turn has none — a run that
+# stopped under a harness that took none, or a record deleted by hand — from
+# what the turn left beside it: the revert check's copy, which an older
+# harness leaves and this one writes in the same step as the record, or,
+# for a stage that keeps no copy, the tree signature of the attempt the run
+# stopped in. Only for the stage the run stopped in, and only where that
+# signature shows it was reached in that attempt; a stage not reached, or one
+# whose copy was never taken, has no stopped turn to judge and begins a turn
+# of its own. A record that is present and cannot be read is never rebuilt:
+# it narrows nothing and the check that needs it says so, naming the way on.
+#
+# A turn stays open until the coordinator finishes its checks on it, so
+# another stage begins a turn while one is open only after a resume entered
+# elsewhere. That stage marks every open record it finds; when a marked
+# turn is continued, every file the marking stages' records name is taken as
+# it now stands, in the record and in the copy, so their work survives a
+# revert of the stopped stage's edits, and every other file keeps what the
+# stopped turn began with. The mark is cleared once it is acted on.
 # --------------------------------------------------------------------------
 
 
@@ -7149,20 +7213,45 @@ def turn_reference_file(stage_name: str) -> str:
 #: a new turn with a reference of its own.
 TURN_ENDED = "ended"
 
+#: The field a rebuilt turn reference carries naming what it was rebuilt
+#: from — the copy's directory, or the tree signature's file — so the record
+#: says it was not taken as its turn began.
+TURN_REBUILT_FROM = "rebuilt_from"
+
+#: The field an open turn reference carries naming the stages that began
+#: turns while it was open, so its turn is re-based on what their records
+#: name when it is continued.
+TURN_TURNS_BETWEEN = "turns_between"
+
+#: What a stop made for a missing turn reference says about going on.
+MISSING_REFERENCE_WAY_ON = (
+    "a resume of the run rebuilds a missing turn reference from what the turn "
+    "left"
+)
+
+#: What a stop made for a turn reference that cannot be read says about going
+#: on.
+UNREADABLE_REFERENCE_WAY_ON = (
+    "once it is removed, a resume of the run rebuilds it from what the turn "
+    "left"
+)
+
 
 def turn_has_ended(run_dir: Path, stage_name: str) -> bool:
     """Whether the stage's next invocation begins a new turn.
 
-    True where no turn reference has been taken — the stage's first turn —
-    and where the last one says its turn ended. False where a turn is open:
-    a self-route, a resume of a stopped turn and a re-run of a check the turn
-    could not finish all continue it. The stage loop does not ask it on a
-    re-run, which always continues the turn the stop was made in, so a
-    reference missing there is reported rather than taken afresh. A
-    reference that cannot be read is kept rather than taken again: a
-    reference taken now would already hold the turn's edits and judge
-    nothing, so the check that needs it reports that it cannot be read
-    instead.
+    True where no turn reference exists and where the last one says its turn
+    ended. False where a turn is open: a self-route, a resume of a stopped
+    turn and a re-run of a check the turn could not finish all continue it.
+    A resume has already rebuilt the stopped turn's reference where it was
+    missing and could be rebuilt (`rebuild_turn_reference`), so where none
+    exists here the stage was not reached in the stopped attempt, or left
+    nothing to rebuild from, and its next invocation begins a turn of its
+    own, as a first turn does. The stage loop does not ask it on a re-run,
+    which always continues the turn the stop was made in. A reference that
+    cannot be read is kept rather than taken again: a reference taken now
+    would already hold the turn's edits and judge nothing, so the check that
+    needs it reports that it cannot be read instead, and how to go on.
     """
     path = run_dir / turn_reference_file(stage_name)
     if not path.is_file():
@@ -7190,8 +7279,11 @@ def begin_turn(
     completed on its marker's terms rather than emptied, as any capture is.
     Then every path's digest is written to the turn reference, last, so a turn
     reference that says a turn is open always stands beside a baseline whose
-    capture finished. A write that fails is raised naming the file, as every
-    write into the run directory is.
+    capture finished, and the reference and its copy are written in one step
+    a resume can rebuild the one from the other. A write that fails is raised
+    naming the file, as every write into the run directory is. Every other
+    stage whose turn is open is then marked by the caller, through
+    `mark_open_turns`, so its turn is re-based when it is continued.
     """
     if baseline:
         marker = capture_marker(run_dir, baseline, stage_name)
@@ -7283,11 +7375,15 @@ def turn_changes(
         held = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return TurnReading(
-            None, f"the turn reference {path} for {stage_name} is missing"
+            None,
+            f"the turn reference {path} for {stage_name} is missing; "
+            f"{MISSING_REFERENCE_WAY_ON}",
         )
     except (OSError, ValueError) as error:
         return TurnReading(
-            None, f"the turn reference {path} cannot be read: {error}"
+            None,
+            f"the turn reference {path} cannot be read: {error}; "
+            f"{UNREADABLE_REFERENCE_WAY_ON}",
         )
     paths = held.get("paths") if isinstance(held, dict) else None
     if not isinstance(paths, dict) or not all(
@@ -7297,7 +7393,7 @@ def turn_changes(
         return TurnReading(
             None,
             f"the turn reference {path} does not hold the digests the turn "
-            "began with",
+            f"began with; {UNREADABLE_REFERENCE_WAY_ON}",
         )
     changes = tree_changes(paths, target_root, blocked)
     return TurnReading(
@@ -7308,6 +7404,351 @@ def turn_changes(
             deleted=frozenset(changes["deleted"]),
         )
     )
+
+
+def _run_record(path: Path) -> dict:
+    """A JSON object the run wrote, raised naming the file where it cannot be read.
+
+    For a record a resume rebuilds from: one that cannot be read is not read
+    as absent, since absent would decide the rebuild on nothing.
+    """
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"{path} cannot be read: {error}") from error
+    if not isinstance(held, dict):
+        raise RuntimeError(f"{path} does not hold a JSON object")
+    return held
+
+
+def _digests_of_attempt(
+    run_dir: Path, stage_name: str, attempt: int, entry: int
+) -> dict[str, str] | None:
+    """The tree signature a stage took in one attempt and entry, if it took one.
+
+    None where the stage has no signature or its signature names another
+    attempt or entry, which is a stage not reached in that attempt. A
+    signature that is present and cannot be read is raised naming the file.
+    """
+    path = run_dir / stage_signature_file(stage_name)
+    if not path.is_file():
+        return None
+    held = _run_record(path)
+    if (held.get("attempt"), held.get("entry")) != (attempt, entry):
+        return None
+    paths = held.get("paths")
+    if not isinstance(paths, dict) or not all(
+        isinstance(rel, str) and isinstance(digest, str)
+        for rel, digest in paths.items()
+    ):
+        raise RuntimeError(f"{path} does not hold the digests of the tree")
+    return paths
+
+
+def _copy_digests(copy: Path) -> dict[str, str]:
+    """Every file a baseline copy holds, mapped to the digest of its content.
+
+    Through `baseline_files`, the one walk of a copy, and `_content_hash`, the
+    digest every tree signature is made of. A file the copy holds that cannot
+    be read is raised naming the file.
+    """
+    digests: dict[str, str] = {}
+    for rel in baseline_files(copy):
+        digest = _content_hash(copy / rel)
+        if digest is None:
+            raise RuntimeError(f"{copy / rel} cannot be read")
+        digests[rel] = digest
+    return digests
+
+
+@dataclass(frozen=True)
+class RebuiltReference:
+    """A turn reference a resume rebuilt, and what it rebuilt it from.
+
+    `rebuilt_from` is the run-relative path of the copy or the tree signature
+    the digests came from, which the reference itself also records.
+    """
+
+    stage: str
+    rebuilt_from: str
+
+
+def rebuild_turn_reference(
+    run_dir: Path,
+    target_root: Path,
+    stage: dict,
+    stages: list[dict],
+    attempt: int,
+    entry: int,
+) -> RebuiltReference | None:
+    """Rebuild the stopped turn's reference from what the turn left, where it is missing.
+
+    Called at a resume, for the stage the run stopped in, with the attempt and
+    entry the stop was made under. A run stopped under a harness that took no
+    reference, or whose reference was deleted by hand, would otherwise begin
+    the stage a fresh turn from the files as they now stand, which already
+    hold the stopped attempt's edits, so those edits would never be judged.
+
+    Nothing is rebuilt — and the stage begins a turn of its own, as a first
+    turn does — where the stage declares neither a changed-files record nor a
+    revert check, where a reference is present (one that cannot be read is
+    kept and reported by the check that needs it), where the stage's tree
+    signature does not name the attempt and entry the run stopped in, so it
+    was not reached in that attempt, or where it declares a revert check and
+    its copy was never taken. A stage declaring a revert check and no
+    changed-files record keeps no signature and is therefore never rebuilt.
+
+    Where the stage keeps a copy, a capture of it the run cut short is first
+    completed on its marker's terms, as any capture is. The digests are the
+    copy's for every path its pathspecs cover — a covered path the copy does
+    not hold did not exist as the turn began — and the tree's as it now
+    stands for every other path, which no check judges. Where it keeps none,
+    the digests are the signature of the attempt it stopped in, read before
+    the new entry's signature replaces it. The copy is left as the stopped
+    turn left it. The reference is written open and records what it was
+    rebuilt from; a write that fails is raised naming the file.
+    """
+    name = stage["name"]
+    kept_in = (stage.get("revert_check") or {}).get("baseline")
+    if not (stage.get("changed_files") or kept_in):
+        return None
+    reference = run_dir / turn_reference_file(name)
+    if reference.exists():
+        return None
+    signature = _digests_of_attempt(run_dir, name, attempt, entry)
+    if signature is None:
+        return None
+    if kept_in:
+        copy = stage_baseline_dir(run_dir, kept_in, name)
+        if not copy.is_dir():
+            return None
+        pathspecs = stage_baseline_requests(stage).get(kept_in, [])
+        if capture_marker(run_dir, kept_in, name).is_file():
+            capture_stage_baseline(
+                run_dir, target_root, kept_in, name, pathspecs,
+                accounted_for=recorded_by_other_stages(run_dir, stages, name),
+            )
+        now = tree_signature(target_root)
+        covered = set(governed_listing(target_root, pathspecs))
+        digests = {rel: d for rel, d in now.items() if rel not in covered}
+        for rel, digest in _copy_digests(copy).items():
+            if rel in covered or rel not in now:
+                digests[rel] = digest
+        rebuilt_from = copy.relative_to(run_dir).as_posix()
+    else:
+        digests = signature
+        rebuilt_from = stage_signature_file(name)
+    _write_text(
+        reference,
+        json.dumps(
+            {
+                TURN_ENDED: False,
+                TURN_REBUILT_FROM: rebuilt_from,
+                "paths": dict(sorted(digests.items())),
+            },
+            indent=2,
+        )
+        + "\n",
+    )
+    return RebuiltReference(name, rebuilt_from)
+
+
+def _open_reference(path: Path) -> dict | None:
+    """A turn reference whose turn is open, or None where there is none to act on.
+
+    None for a reference that is absent, that cannot be read, or whose turn
+    has ended: a reference that cannot be read narrows nothing, here as in
+    `turn_changes`, and the check that needs it reports it.
+    """
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(held, dict) or held.get(TURN_ENDED) is True:
+        return None
+    return held
+
+
+def mark_open_turns(run_dir: Path, stages: list[dict], beginning: str) -> list[str]:
+    """Mark every other stage whose turn is open with the stage now beginning one.
+
+    A turn stays open until the coordinator finishes its checks on it, and
+    every path out of a stage before then runs that stage again or stops the
+    run, so another stage begins a turn while one is open only after a resume
+    entered elsewhere. The mark is what lets the open turn, when it is
+    continued, take that stage's recorded work as it then stands rather than
+    judging it as its own. Answers the stages marked; a mark that cannot be
+    written is raised naming the file.
+    """
+    marked: list[str] = []
+    for stage in stages:
+        name = stage["name"]
+        if name == beginning:
+            continue
+        path = run_dir / turn_reference_file(name)
+        held = _open_reference(path)
+        if held is None:
+            continue
+        between = held.get(TURN_TURNS_BETWEEN)
+        between = list(between) if isinstance(between, list) else []
+        if beginning not in between:
+            between.append(beginning)
+            _write_text(
+                path,
+                json.dumps({**held, TURN_TURNS_BETWEEN: between}, indent=2) + "\n",
+            )
+        marked.append(name)
+    return marked
+
+
+@dataclass(frozen=True)
+class Rebase:
+    """An open turn re-based on the work of the stages whose turns came between.
+
+    `turns_between` names those stages and `taken` every file their records
+    name, each taken as the tree held it when the open turn was continued.
+    """
+
+    stage: str
+    turns_between: tuple[str, ...]
+    taken: tuple[str, ...]
+
+
+def rebase_open_turn(
+    run_dir: Path, target_root: Path, stage: dict, stages: list[dict]
+) -> Rebase | None:
+    """Re-base a marked open turn on the files the marking stages recorded.
+
+    For every file the changed-files records of the stages that began turns
+    while this one was open name (`recorded_by_all_stages`), the reference's
+    digest is taken as the tree now holds it through `taken_as_they_stand` —
+    the overwrite the tree signature's re-capture makes — and the copy, where
+    the stage keeps one, is given the file as it stands, or loses it where
+    the tree no longer holds it, for every such file its pathspecs cover.
+    Every other file keeps what the stopped turn began with, so the stopped
+    attempt's edits to a file nobody else recorded are still judged. A file
+    both the stopped attempt and a later stage changed is taken with both
+    changes, as the census baseline and the signature take a path another
+    stage's record accounts for. The copy is written first and the reference,
+    with its mark cleared, last, so a re-base cut short is made again whole.
+
+    None where there is nothing to re-base: no mark, a turn that has ended,
+    or a reference that cannot be read, which narrows nothing. A record that
+    is absent or unreadable adds nothing, as it adds nothing to the baseline
+    merge. A write that fails is raised naming the file.
+    """
+    name = stage["name"]
+    path = run_dir / turn_reference_file(name)
+    held = _open_reference(path)
+    if held is None:
+        return None
+    between = held.get(TURN_TURNS_BETWEEN)
+    paths = held.get("paths")
+    if not isinstance(between, list) or not between or not isinstance(paths, dict):
+        return None
+    recorded = recorded_by_all_stages(
+        run_dir, [other for other in stages if other["name"] in between]
+    )
+    kept_in = (stage.get("revert_check") or {}).get("baseline")
+    if kept_in:
+        copy = stage_baseline_dir(run_dir, kept_in, name)
+        if copy.is_dir():
+            covered = set(
+                governed_listing(
+                    target_root, stage_baseline_requests(stage).get(kept_in, [])
+                )
+            )
+            for rel in sorted(recorded):
+                source = target_root / rel
+                if rel in covered and source.is_file():
+                    _make_directory((copy / rel).parent)
+                    _copy_into_run(source, copy / rel)
+                elif not source.exists():
+                    _remove_file(copy / rel)
+    rebased = {key: value for key, value in held.items() if key != TURN_TURNS_BETWEEN}
+    rebased["paths"] = taken_as_they_stand(paths, tree_signature(target_root), recorded)
+    _write_text(path, json.dumps(rebased, indent=2) + "\n")
+    return Rebase(name, tuple(between), tuple(sorted(recorded)))
+
+
+def rebuild_note(rebuilt: RebuiltReference) -> str:
+    """The events.log line saying a resume rebuilt a stopped turn's reference."""
+    return (
+        f"turn reference of {rebuilt.stage} was missing and has been rebuilt "
+        f"from {rebuilt.rebuilt_from}, what the stopped turn left; the "
+        f"resumed turn is judged against it"
+    )
+
+
+def rebase_note(rebased: Rebase) -> str:
+    """The events.log line saying an open turn was re-based."""
+    taken = ", ".join(rebased.taken) if rebased.taken else "no file"
+    return (
+        f"turn of {rebased.stage} re-based after turns of "
+        f"{', '.join(rebased.turns_between)} came between: taken as they stand "
+        f"— {taken}"
+    )
+
+
+def census_seed_note(stage_name: str, seeded: int) -> str:
+    """The events.log line saying a census's own copy was seeded."""
+    return (
+        f"census baseline of {stage_name} seeded from the copy an older "
+        f"harness shared with its revert check: {seeded} file(s) under the "
+        f"census's paths"
+    )
+
+
+def seed_census_from_shared_copy(run_dir: Path, stage: dict) -> int | None:
+    """Seed a census's own copy from the copy it shared under an older harness.
+
+    Where one stage's suite census and revert check name one directory, the
+    census keeps a copy of its own (`census_baseline_name`), and an older
+    harness kept both in the shared one, merged first-seen-wins. Without this
+    the census's first capture in such a run would be taken from the tree as
+    it then stands, losing what the stage first found. So where the census's
+    own directory does not exist, the shared copy does and the stage has no
+    turn reference — which only a run begun under that harness leaves — the
+    census's own copy is given what the shared copy holds under the census's
+    paths, read through `baseline_files` and copied through `_copy_into_run`,
+    before anything empties the shared copy; its next capture then merges
+    first-seen-wins as the older harness's did. Seeded beside the census's
+    directory and moved into place whole, so a seed cut short is made again.
+
+    This harness never leaves that combination, and that is what makes the
+    three conditions enough: its stage loop takes the census's own capture
+    before `begin_turn` can create the shared copy, so wherever the shared
+    copy exists under this harness the census's own directory exists too —
+    including on a run stopped during a stage's first turn, after the shared
+    copy was started and before the turn reference was written. A census
+    capture cut short before its directory was made leaves no shared copy
+    beside it, so it is not seeded either, and its own capture marker
+    completes it as a first capture.
+
+    Answers how many files it seeded, or None where nothing was to be seeded.
+    A write that fails is raised naming the file.
+    """
+    name = stage["name"]
+    census = stage.get("suite_census") or {}
+    shared_name = (stage.get("revert_check") or {}).get("baseline")
+    if not census or not shared_name or census.get("baseline") != shared_name:
+        return None
+    own_name = census_baseline_name(stage)
+    own = stage_baseline_dir(run_dir, own_name, name)
+    shared = stage_baseline_dir(run_dir, shared_name, name)
+    if own.exists() or not shared.is_dir():
+        return None
+    if (run_dir / turn_reference_file(name)).exists():
+        return None
+    seeding = run_dir / own_name / f".{name}.seeding"
+    _remove_directory(seeding)
+    _make_directory(seeding)
+    held = baseline_files(shared, list(census.get("paths", [])))
+    for rel in held:
+        _make_directory((seeding / rel).parent)
+        _copy_into_run(shared / rel, seeding / rel)
+    _move_path(seeding, own)
+    return len(held)
 
 
 #: Where a nominated test is substituted into the target's configured
@@ -8141,14 +8582,30 @@ def census_paths(target_root: Path, baseline: Path, prefixes: list[str]) -> list
             prefix,
         ).stdout
         paths.update(filter(None, listed.split("\0")))
-        captured = baseline / prefix
-        if captured.is_file():
-            paths.add(prefix)
-        elif captured.is_dir():
-            for path in captured.rglob("*"):
-                if path.is_file():
-                    paths.add(path.relative_to(baseline).as_posix())
+        paths.update(baseline_files(baseline, [prefix]))
     return sorted(paths)
+
+
+def baseline_files(baseline: Path, prefixes: list[str] | None = None) -> list[str]:
+    """The files a baseline copy holds, by their repository-relative paths.
+
+    Every file it holds, or with `prefixes` only those under them, a prefix
+    naming a single file or a directory as the census declares it: a captured
+    file is that path and a captured directory is walked. The one walk of a
+    baseline's files — the census clone's restore set, a turn reference
+    rebuilt from its copy, and a census copy seeded from a shared one all read
+    it. Sorted, and empty for a baseline that does not exist.
+    """
+    roots = [baseline] if prefixes is None else [baseline / p for p in prefixes]
+    held: set[str] = set()
+    for root in roots:
+        if root.is_file():
+            held.add(root.relative_to(baseline).as_posix())
+        elif root.is_dir():
+            for path in root.rglob("*"):
+                if path.is_file():
+                    held.add(path.relative_to(baseline).as_posix())
+    return sorted(held)
 
 
 def _take_census(command: str, cwd: Path, where: str) -> tuple[dict[str, int] | None, str]:
@@ -18425,6 +18882,19 @@ def run_story(
     # state, `state.resume_record_stage`, so a paused resume and a re-run in a
     # fresh process read the same fact the in-place wait reads.
     continuing_in_place = False
+    # The stage a resumed run stopped in and the attempt and entry the stop
+    # was made under, read before the branches below move any of them — a
+    # re-entry zeroes the retry count and opens a new entry, and a paused
+    # resume given --stage moves the current stage. Whichever resume it is,
+    # the stage the run stopped in is the recorded current stage: a re-entry
+    # calls it stopped_at, a paused resume paused_at, and a re-run is made of
+    # that stage's checks. What the turn that stopped there left is rebuilt
+    # from these below, before the stage loop.
+    stopped_turn = (
+        (state.current_stage, state.retry_count + 1, state.resume_count)
+        if state
+        else None
+    )
     if state and state.status == "paused":
         # A resume of a run that paused — because capacity ran out, or because
         # a stage's agent could not log in — which is the third interruption
@@ -18841,6 +19311,45 @@ def run_story(
     if refresh_reason:
         append_event(run_dir, refresh_reason, kind="note")
 
+    # What a stopped turn left, made usable at a resume of every kind — a
+    # re-entry, a paused run continued, a re-run of a check the turn could not
+    # finish — before the stage loop can empty or replace any of it. First,
+    # every stage whose census and revert check name one directory and that a
+    # harness older than this left with only the shared copy has its census's
+    # own copy seeded from that copy, before the stage loop's capture empties
+    # it and before the rebuild below writes a reference, which would make the
+    # stage look as if this harness had taken its turn. This harness never
+    # leaves that combination, even on a run stopped during a stage's first
+    # turn after the shared copy was started: the stage loop captures the
+    # census before begin_turn, so the census's own directory exists before
+    # the shared copy can, and only a run an older harness began is seeded.
+    # Then the stage the run stopped in has its turn reference rebuilt where
+    # it is missing, from the copy the turn left or, where it keeps none, the
+    # signature of the attempt it stopped in, read before the stage loop's
+    # signature for the new entry replaces it — using the attempt and entry
+    # the stop was made under, not those a re-entry has just reset. Each is
+    # said in events.log. Neither runs on a fresh run, which has nothing
+    # stopped to rebuild.
+    if stopped_turn is not None:
+        stopped_stage, stopped_attempt, stopped_entry_number = stopped_turn
+        for each in stages:
+            seeded = seed_census_from_shared_copy(run_dir, each)
+            if seeded is not None:
+                append_event(
+                    run_dir, census_seed_note(each["name"], seeded),
+                    stage=each["name"],
+                )
+        stopped_declaration = next(
+            (each for each in stages if each["name"] == stopped_stage), None
+        )
+        if stopped_declaration is not None:
+            rebuilt = rebuild_turn_reference(
+                run_dir, target_root, stopped_declaration, stages,
+                stopped_attempt, stopped_entry_number,
+            )
+            if rebuilt is not None:
+                append_event(run_dir, rebuild_note(rebuilt), stage=stopped_stage)
+
     # Stage timing: started where the stage-started event is appended — below
     # the stage's declared pre-stage inspection, so the inspection's time is on
     # top of the stage's rather than inside it — and read at whichever event
@@ -19253,39 +19762,41 @@ def run_story(
         # ended — takes a fresh one, so what an earlier turn did, and what
         # another stage did since, is not judged again. A re-run never begins
         # a turn, whatever the reference says: it always continues the turn
-        # the stop was made in, so a reference missing there — deleted during
-        # the turn, or never written because the stop was made under a harness
-        # that took none — is reported by the check that needs it, which
-        # reaches no verdict, and the revert check's capture is left as the
-        # stop left it. A resume that re-invokes the stage still begins a turn
-        # where no reference exists, since nothing there tells a lost
-        # reference from a first turn. Both names come off the stage's
-        # declaration, so removing that one key disables the capture and the
-        # check together. Captured over the declared prefixes rather than the
-        # grant-subtracted list: the enforced list is computed after the
-        # stage, and capturing a superset costs a few file copies while the
-        # restore set stays narrowed.
+        # the stop was made in. Where the stopped turn's reference was missing
+        # — deleted by hand, or never written because the stop was made under
+        # a harness that took none — the resume rebuilt it above, before this
+        # loop, from the copy the turn left or the signature of the attempt it
+        # stopped in; so a reference missing here during a re-run was deleted
+        # while the turn ran, and the check that needs it reaches no verdict
+        # and says how to go on. Where no reference exists outside a re-run,
+        # the stage was not reached in the stopped attempt or left nothing to
+        # rebuild from, and it begins a turn of its own, as a first turn does.
+        # A turn that begins marks every other open turn with this stage, and
+        # an open turn continued here after such marks is re-based on every
+        # file the marking stages' records name, taken as it now stands in the
+        # reference and the copy, so their work survives a revert of the
+        # stopped stage's edits while its edits to files nobody else recorded
+        # are still judged; the mark is cleared once acted on. Both names come
+        # off the stage's declaration, so removing that one key disables the
+        # capture and the check together. Captured over the declared prefixes
+        # rather than the grant-subtracted list: the enforced list is computed
+        # after the stage, and capturing a superset costs a few file copies
+        # while the restore set stays narrowed.
         declaration = stage.get("revert_check") or {}
         census_declaration = stage.get("suite_census") or {}
         baseline_requests = stage_baseline_requests(stage)
         reference_kept_in = declaration.get("baseline")
-        if (stage.get("changed_files") or reference_kept_in) and rerun is None:
-            if turn_has_ended(run_dir, name):
-                begin_turn(
-                    run_dir, target_root, name, reference_kept_in,
-                    baseline_requests.get(reference_kept_in, []),
-                )
-        baseline_dir = (
-            stage_baseline_dir(run_dir, reference_kept_in, name)
-            if reference_kept_in
-            else None
-        )
         # The suite census below decides against what the stage first found,
         # first-seen-wins across every invocation, and keeps a capture of its
         # own even where its declaration names the revert check's directory.
         # What a re-entry may add to it is narrowed to the paths another
         # stage's own record accounts for, so a re-run is never decided
-        # against the partial work a crashed invocation left behind.
+        # against the partial work a crashed invocation left behind. It is
+        # captured before the turn's copy below, so that a resume's census
+        # seed can tell a run an older harness began from one this harness
+        # stopped while taking a turn's copy: under this harness the census's
+        # own directory, or the marker of its first capture, always exists
+        # before begin_turn can create the copy it shares a name with.
         census_key = census_baseline_name(stage)
         census_baseline = (
             capture_stage_baseline(
@@ -19297,6 +19808,22 @@ def run_story(
                 accounted_for=changed_elsewhere,
             )
             if census_key
+            else None
+        )
+        if (stage.get("changed_files") or reference_kept_in) and rerun is None:
+            if turn_has_ended(run_dir, name):
+                begin_turn(
+                    run_dir, target_root, name, reference_kept_in,
+                    baseline_requests.get(reference_kept_in, []),
+                )
+                mark_open_turns(run_dir, stages, name)
+            else:
+                rebased = rebase_open_turn(run_dir, target_root, stage, stages)
+                if rebased is not None:
+                    append_event(run_dir, rebase_note(rebased), stage=name)
+        baseline_dir = (
+            stage_baseline_dir(run_dir, reference_kept_in, name)
+            if reference_kept_in
             else None
         )
 
@@ -20224,7 +20751,10 @@ def run_story(
         # own. Every path above that self-routes, stops or escalates leaves
         # the turn open, which is what keeps a self-route, a resume of the
         # stopped turn and a re-run of a check it could not finish judging
-        # against what the turn began with.
+        # against what the turn began with — rebuilt by the resume from the
+        # copy or the signature the turn left where its reference is missing,
+        # and re-based on the files their records name where other stages took
+        # turns while it was open.
         end_turn(run_dir, name)
 
         if name == VERIFYING_STAGE:

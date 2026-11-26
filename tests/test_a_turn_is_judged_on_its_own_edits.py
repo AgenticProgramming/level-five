@@ -32,8 +32,9 @@ agent runner:
     naming it — the revert check reaching no verdict, and the ownership
     check stopping on a creation it can no longer tell from an earlier
     turn's — and a resume re-runs the revert check, which stops again while
-    the reference is still missing or unreadable rather than being narrowed
-    to nothing;
+    the reference is still unreadable rather than being narrowed to
+    nothing, and, where the reference is gone, decides against the one the
+    resume rebuilt from the copy the turn left (story-276);
   * a resume re-running a revert check the turn could not finish decides it
     against the reference that turn began with, not one taken at the resume;
   * a later entry of the run reaching a stage whose turn completed judges it
@@ -60,11 +61,13 @@ Every absence asserted here carries a control:
     the reference its first turn began with — which judges the left-alone
     file, puts back the pre-grant text, loses the other stage's work, refuses
     the granted creation and permits the later entry's unforced addition;
-  * "the reference kept for the resumed check", and "the resume stops again
-    on the missing or unreadable reference", each sit beside the same resume
-    through a coordinator in which every invocation begins a turn, a resume's
-    re-run included, which takes the reference at the resume and has nothing
-    left to decide;
+  * "the reference kept for the resumed check", "the resume stops again on
+    the unreadable reference" and "the resume decides against the rebuilt
+    reference" each sit beside the same resume through a coordinator in
+    which every invocation begins a turn, a resume's re-run included, which
+    takes the reference at the resume and has nothing left to decide; and
+    the last sits beside the same resume through a coordinator that rebuilds
+    nothing, which stops again on the missing reference;
   * each stop naming the unreadable reference, the revert check's and the
     ownership check's, sits beside the same run with the reference left
     alone, which decides and completes;
@@ -145,6 +148,21 @@ def beginning_a_turn_every_time(tmp_path: Path):
     return load_mutant(COORDINATOR_PATH,
                        [NO_RERUN_ASKS, (BEGINS_A_TURN, "if True:")],
                        name="coordinator_beginning_a_turn_on_every_invocation",
+                       tmp_path=tmp_path)
+
+
+#: The one place a resume rebuilds the turn reference of the stage it stopped
+#: in: its guard that the workflow declares that stage. Answered never, the
+#: resume rebuilds nothing, as before story-276; widened to every stage, it
+#: rebuilds every stage's missing reference rather than only that one's.
+REBUILDS_THE_STOPPED_STAGE = "        if stopped_declaration is not None:\n"
+
+
+def without_the_rebuild(tmp_path: Path):
+    """Today's coordinator with a resume rebuilding no missing reference."""
+    return load_mutant(COORDINATOR_PATH,
+                       [(REBUILDS_THE_STOPPED_STAGE, "        if False:\n")],
+                       name="coordinator_rebuilding_no_reference",
                        tmp_path=tmp_path)
 
 
@@ -770,6 +788,12 @@ DAMAGES = {
         json.dumps({story_coordinator.TURN_ENDED: False}), encoding="utf-8"),
 }
 
+#: The damage that leaves no reference at all, which a resume rebuilds from
+#: the copy the turn left, and the damages that leave one there that cannot
+#: be read, which a resume keeps and stops on again.
+DELETED = "missing"
+UNREADABLE = sorted(damage for damage in DAMAGES if damage != DELETED)
+
 
 def stopped_on_a_damaged_reference(target_root: Path, harness: Path,
                                    damage) -> Damaged:
@@ -881,18 +905,18 @@ def baseline_test_file(target_root: Path) -> str:
         .read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("damage", sorted(DAMAGES))
+@pytest.mark.parametrize("damage", UNREADABLE)
 def test_a_resume_with_the_reference_still_unreadable_runs_the_check_and_stops_again(
     damage, suite_target, suite_harness,
 ):
-    """Resumed with the reference as the stop left it — gone, or there and
-    unreadable — the run re-runs the revert check without invoking the
-    stage's agent, reaches no verdict again, and stops again at that check
-    naming the reference, with the baseline still holding what the governed
-    file held before the turn. The resume takes no reference of its own,
-    which would already hold the turn's edit and judge nothing — and a
-    reference the stage deleted is not read as a turn that never began. The
-    test beneath is the control."""
+    """Resumed with the reference as the stop left it — there and unreadable
+    — the run re-runs the revert check without invoking the stage's agent,
+    reaches no verdict again, and stops again at that check naming the
+    reference, with the baseline still holding what the governed file held
+    before the turn. The resume takes no reference of its own, which would
+    already hold the turn's edit and judge nothing, and rebuilds none over a
+    reference that is there. The test beneath is the control; the reference
+    the stage deleted is the case after it."""
     stopped_on_a_damaged_reference(suite_target, suite_harness, DAMAGES[damage])
     code, resumed = resume(suite_target, suite_harness)
 
@@ -919,9 +943,10 @@ def test_a_reference_taken_at_that_resume_would_have_judged_nothing(
     invocation begins a turn, a re-run included, takes a reference and a
     baseline at the resume, finds the turn changed nothing against them, and
     completes with no verdict ever reached on the stage's governed edit — the
-    narrowing to nothing the real resume refuses. For the deleted reference
-    this is the coordinator without its re-run condition alone, since a
-    missing reference already answers that a turn begins."""
+    narrowing to nothing the real resume refuses, whether it stops again on
+    an unreadable reference or decides against a rebuilt one. For the deleted
+    reference the resume has already rebuilt it before the stage loop, and
+    the mutated loop begins a turn over it all the same."""
     stopped_on_a_damaged_reference(suite_target, suite_harness, DAMAGES[damage])
     code, _ = resume(suite_target, suite_harness,
                      module=beginning_a_turn_every_time(tmp_path))
@@ -931,6 +956,67 @@ def test_a_reference_taken_at_that_resume_would_have_judged_nothing(
     assert "permitted" not in baseline.record_of(suite_target)
     assert len(escalations_naming_the_reference(suite_target)) == 1
     assert baseline_test_file(suite_target) == baseline.TEST_APP_REPAIRED
+
+
+def test_a_resume_with_the_reference_deleted_rebuilds_it_from_the_copy_and_decides(
+    suite_target, suite_harness,
+):
+    """Resumed after the stage deleted its own turn reference during its
+    turn, the run rebuilds the reference from the copy that turn left beside
+    it and re-runs the revert check against it, without invoking the stage's
+    agent: the forced repair is decided and permitted and the run completes.
+    The copy still holds what the governed file held before the turn, the
+    rebuilt reference holds that content's digest and says it was rebuilt
+    from the copy, and events.log says so. The controls are the test above,
+    and the test beneath: the same resume through a coordinator that
+    rebuilds nothing stops again."""
+    damaged = stopped_on_a_damaged_reference(suite_target, suite_harness,
+                                             DAMAGES[DELETED])
+    code, resumed = resume(suite_target, suite_harness)
+
+    assert code == 0, resumed.calls
+    assert SUITE_WRITING not in resumed.calls
+    assert baseline.state_of(suite_target)["status"] == "completed"
+    record = baseline.record_of(suite_target)
+    assert record["ran"] is True
+    assert record["permitted"] is True
+    assert record["paths"] == ["tests/test_app.py"]
+    # The one stop before the resume, and none made by the check it re-ran.
+    assert len(escalations_naming_the_reference(suite_target)) == 1
+    assert baseline_test_file(suite_target) == baseline.TEST_APP_AT_HEAD
+
+    run_dir = baseline.run_dir_of(suite_target)
+    copy = baseline.baseline_at(suite_target).relative_to(run_dir).as_posix()
+    rebuilt = json.loads(reference_of(suite_target).read_text(encoding="utf-8"))
+    assert rebuilt[story_coordinator.TURN_REBUILT_FROM] == copy
+    assert rebuilt["paths"]["tests/test_app.py"] \
+        == json.loads(damaged.held)["paths"]["tests/test_app.py"]
+    note = story_coordinator.rebuild_note(
+        story_coordinator.RebuiltReference(SUITE_WRITING, copy))
+    assert copy in note and SUITE_WRITING in note
+    assert note in (run_dir / "events.log").read_text(encoding="utf-8")
+
+
+def test_without_the_rebuild_that_resume_would_have_stopped_again(
+    suite_target, suite_harness, tmp_path,
+):
+    """The control: the same resume through a coordinator that rebuilds
+    nothing re-runs the check against a reference that is still gone,
+    reaches no verdict, and stops again at that check naming it — the stop
+    the rebuild replaces."""
+    stopped_on_a_damaged_reference(suite_target, suite_harness,
+                                   DAMAGES[DELETED])
+    code, resumed = resume(suite_target, suite_harness,
+                           module=without_the_rebuild(tmp_path))
+
+    assert code == 2, resumed.calls
+    assert SUITE_WRITING not in resumed.calls
+    state = baseline.state_of(suite_target)
+    assert state["unrun_check"][story_coordinator.UNRUN_CHECK] \
+        == story_coordinator.UNRUN_REVERT_CHECK
+    assert "permitted" not in baseline.record_of(suite_target)
+    assert len(escalations_naming_the_reference(suite_target)) == 2
+    assert not reference_of(suite_target).exists()
 
 
 def stopped_on_a_clone_that_cannot_be_built(target_root: Path, harness: Path,
