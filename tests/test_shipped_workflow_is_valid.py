@@ -42,7 +42,6 @@ here is a statement about the validator rather than about today's deployment.
 import ast
 import inspect
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -575,64 +574,6 @@ def test_the_budgets_this_deployment_grants_are_recorded_where_a_reader_meets_th
             assert stage.get("max_self_routes_reason", "").strip(), stage["name"]
 
 
-#: Every number a recorded reason may be written out in words for. Digits or
-#: the English word, because a sentence about a budget of two reads better as
-#: "two" and either spelling states the number.
-BUDGET_WORDS = {0: "zero", 1: "one", 2: "two", 3: "three", 4: "four",
-                5: "five"}
-
-#: What joins a numeral or a word to its neighbours into something longer: a
-#: letter, digit or underscore on either side ("p50", "$100", "none"), a
-#: hyphen on either side ("story-137", "1-in-3"), a hash before it ("#504"),
-#: and a separator with a digit beyond it on either side ("$3.10", "1,000",
-#: "17:09"). A form touching none of them stands on its own.
-NOT_JOINED_BEFORE = r"(?<![\w#-])(?<!\d[.,:/])"
-NOT_JOINED_AFTER = r"(?![\w-])(?![.,:/]\d)"
-
-
-def states_the_number(reason: str, number: int) -> bool:
-    """Whether a recorded reason states the number it explains: as a numeral
-    standing on its own or, where BUDGET_WORDS has a word for the number, as
-    that whole word.
-
-    Read as a number rather than as a run of characters. A substring test took
-    "story-137" for a statement of one and "$3.10" for one of ten; digits
-    inside a longer number, a decimal figure, a date or an identifier state
-    nothing here. Every check holding a recorded reason to its number reads it
-    through this, the ceiling check below included, so there is one reading.
-    """
-    forms = [str(number)]
-    if number in BUDGET_WORDS:
-        forms.append(BUDGET_WORDS[number])
-    pattern = (NOT_JOINED_BEFORE + "(?:" + "|".join(map(re.escape, forms))
-               + ")" + NOT_JOINED_AFTER)
-    return re.search(pattern, str(reason), re.IGNORECASE) is not None
-
-
-def test_a_recorded_reason_states_the_number_it_is_explaining():
-    """Displaced from tests/test_self_routing_retry.py, whose subject became
-    how a budgeted stage and a budget-less one behave once it built its own
-    workflow.
-
-    A reason that never mentions the budget it justifies would satisfy the
-    check above while explaining nothing, so the shipped reasons are read —
-    every one of them, rather than the outliers alone.
-
-    Reading only the outliers came with a companion requiring an outlier to
-    exist, which made the suite fail unless this deployment kept one stage
-    budgeted differently from the rest. A test may hold what a recorded reason
-    must say; it may not require the deployment to be configured a particular
-    way so that it has something to read. So the loop is over every declared
-    reason and the companion is gone. It is not vacuous today: the stage that
-    writes the validation declares one, and its reason says so.
-    """
-    for stage in SHIPPED_STAGES:
-        reason = stage.get("max_self_routes_reason")
-        if reason is None or "max_self_routes" not in stage:
-            continue
-        assert states_the_number(reason, stage["max_self_routes"]), stage["name"]
-
-
 #: The key a declared value's recorded derivation sits under, formed from the
 #: declaration's own name. Written as the suffix rather than as two more
 #: literals, so a reason key and the number it explains cannot drift apart
@@ -659,19 +600,17 @@ def ceiling_declarations(definition: dict) -> list[tuple[str, dict, str]]:
     return declarations
 
 
-def ceilings_with_no_reason_stating_them(definition: dict) -> list[str]:
-    """Every declared ceiling whose recorded reason is missing or does not
-    state the number it explains.
+def ceilings_with_no_reason(definition: dict) -> list[str]:
+    """Every declared ceiling with no recorded reason beside it, or a blank
+    one.
 
     A list rather than an assertion so the same reading can be made of a
     definition that violates it, which is the control the absence needs.
-    Whether a present reason states its number is states_the_number's
-    question, so a ceiling is read exactly as a budget is.
+    What a present reason says is not read: whether it is true is for the
+    stage that judges a run, and since story-281 no test holds its wording.
     """
     return [where for where, declaring, key in ceiling_declarations(definition)
-            if not str(declaring.get(key + REASON_SUFFIX, "")).strip()
-            or not states_the_number(declaring[key + REASON_SUFFIX],
-                                     declaring[key])]
+            if not str(declaring.get(key + REASON_SUFFIX, "")).strip()]
 
 
 def built_with_a_ceiling(level: str, ceiling: int,
@@ -696,122 +635,33 @@ def built_with_a_ceiling(level: str, ceiling: int,
 
 @pytest.mark.parametrize("level", ["stage", "run"],
                          ids=["on a stage", "on the run"])
-@pytest.mark.parametrize("reason, missing", [
-    (None, True), ("   ", True), ("a number nobody wrote down", True),
-], ids=["absent", "blank", "silent about its own number"])
-def test_that_reading_reports_a_ceiling_whose_reason_does_not_state_it(
-    reason, missing, level,
-):
-    """The control for the absence above, built rather than mutated from what
-    this repository deploys: a reason that is absent, blank, or present and
-    silent about the number it explains is reported in every case — beside a
-    stage's own ceiling, and beside the run ceiling a workflow declares at its
-    top level, which is the one place a reading of the stages alone would miss.
+@pytest.mark.parametrize("reason", [None, "   "], ids=["absent", "blank"])
+def test_that_reading_reports_a_ceiling_with_no_reason(reason, level):
+    """The control for the absence below, built rather than mutated from what
+    this repository deploys: a reason that is absent or blank is reported in
+    every case — beside a stage's own ceiling, and beside the run ceiling a
+    workflow declares at its top level, which is the one place a reading of the
+    stages alone would miss. The same definition with a reason beside its
+    ceiling is not, so the reading tells the two apart rather than reporting
+    every ceiling.
     """
     built, where = built_with_a_ceiling(level, 17, reason)
+    assert ceilings_with_no_reason(built) == [where]
 
-    reported = ceilings_with_no_reason_stating_them(built)
-    assert bool(reported) is missing
-    assert reported == [where]
-
-
-#: The number the controls below explain. One, because the substring reading
-#: they control took "story-137" for a statement of a budget of one.
-EXPLAINED = 1
-
-#: Reasons carrying EXPLAINED's digit or its word only inside something
-#: longer. The substring reading took every one of them for a statement of
-#: EXPLAINED, which is what makes each a control of the reading that does not.
-#: Between them, every rule of NOT_JOINED_BEFORE and NOT_JOINED_AFTER has a
-#: case that rule alone refuses, so deleting any one of them reddens both
-#: controls below.
-JOINED_REASONS = {
-    "inside a story id": "Set the way story-137 set its own.",
-    "inside a stage name": "Borrowed from what stage-1 declares beside it.",
-    "inside an issue number": "Raised the way #1 asked.",
-    "inside a longer number": "A tenth of the $10 the run is allowed.",
-    "inside a decimal figure": "Ten times the worst seen, $2.1.",
-    "leading a decimal figure": "Set at 1.5 times the worst seen.",
-    "inside a ratio": "Kept for the 1-in-3 runs that need it.",
-    "inside a date": "Re-examined on 2026-09-21 and left where it is.",
-    "inside a longer word": "Raised for none of the stages beside it.",
-}
-
-#: How a control states EXPLAINED after all, or None where it states it
-#: nowhere but inside what JOINED_REASONS carries.
-STATED_FORMS = [None, "numeral", "word"]
-STATED_FORM_IDS = ["only there", "and as a numeral on its own",
-                   "and as its word"]
-
-
-def joined_reason(joined: str, form: str | None) -> str:
-    """The reason JOINED_REASONS holds under `joined`, with EXPLAINED stated
-    on its own after it in `form`, or not at all where `form` is None.
-
-    Asserts first that the reason carries EXPLAINED's digit or word, so a
-    control reported as silent is reported for how its number is joined to
-    what surrounds it, and not because the number was never there to read.
-    """
-    reason = JOINED_REASONS[joined]
-    word = BUDGET_WORDS[EXPLAINED]
-    assert str(EXPLAINED) in reason or word in reason.lower(), joined
-    if form is None:
-        return reason
-    figure = str(EXPLAINED) if form == "numeral" else word
-    return f"{reason} The figure is {figure}."
-
-
-@pytest.mark.parametrize("form", STATED_FORMS, ids=STATED_FORM_IDS)
-@pytest.mark.parametrize("joined", sorted(JOINED_REASONS))
-def test_a_budget_reason_states_its_number_only_where_the_number_stands_alone(
-    joined, form,
-):
-    """The control for every check holding a budget's reason to its number —
-    the self-route, bookkeeping and repair-pass checks in this module, and the
-    pass and send-back checks
-    tests/test_a_finding_is_reported_fixed_exactly_when_a_check_fixed_it.py
-    imports this reading for: a reason carrying the number's digit or word
-    only inside a story id, a stage name, an issue number, another figure, a
-    ratio, a date or a longer word does not state it, and the same reason with
-    the number stated on its own, as a numeral or as its word, does."""
-    key = story_coordinator.SELF_ROUTE_BUDGET_KEY
-    built = build_workflow(workflow_stage(**{
-        key: EXPLAINED, key + REASON_SUFFIX: joined_reason(joined, form)}))
-    (stage,) = built["stages"]
-
-    assert states_the_number(stage[key + REASON_SUFFIX], stage[key]) \
-        is (form is not None)
-
-
-@pytest.mark.parametrize("form", STATED_FORMS, ids=STATED_FORM_IDS)
-@pytest.mark.parametrize("joined", sorted(JOINED_REASONS))
-@pytest.mark.parametrize("level", ["stage", "run"],
-                         ids=["on a stage", "on the run"])
-def test_a_ceiling_reason_states_its_number_only_where_the_number_stands_alone(
-    level, joined, form,
-):
-    """The same controls put to the ceiling check, beside a stage's ceiling and
-    beside the run's: a reason carrying the ceiling's digit or word only inside
-    something longer is reported, and the same reason stating the number on
-    its own is not. The shipped documenter ceiling's note was such a reason
-    until story-260 gave it its $10: it carried 10 only inside $3.10."""
-    built, where = built_with_a_ceiling(level, EXPLAINED,
-                                        joined_reason(joined, form))
-
-    reported = ceilings_with_no_reason_stating_them(built)
-    assert reported == ([] if form is not None else [where])
+    explained, _ = built_with_a_ceiling(level, 17, "a reason beside it")
+    assert ceilings_with_no_reason(explained) == []
 
 
 def test_every_ceiling_this_deployment_declares_is_recorded_that_way_too():
     """The same reading over what this repository ships, which is the reason
     the convention exists at all: a developer meeting one of these numbers in
-    the definition meets the derivation beside it.
+    the definition meets a reason beside it.
 
     It asks nothing about which ceilings are declared or what their values are
     — a definition declaring none satisfies it, and the built cases above are
     what say the reading can report one.
     """
-    assert ceilings_with_no_reason_stating_them(SHIPPED) == []
+    assert ceilings_with_no_reason(SHIPPED) == []
 
 
 def recorded_reason_keys(definition: dict) -> set[str]:
@@ -894,7 +744,7 @@ def test_a_stage_that_splits_its_budget_by_cause_declares_both_halves():
 
 def test_the_split_budget_is_recorded_where_a_reader_meets_the_number():
     """The rule every other declared number here is held to, applied to the
-    budget story-108 added: a reason is present and states its own number.
+    budget story-108 added: a reason is present beside it.
 
     Conditional on the declaration, as its sibling above is: the companion
     requiring this deployment to declare a bookkeeping budget at all is gone,
@@ -907,62 +757,6 @@ def test_the_split_budget_is_recorded_where_a_reader_meets_the_number():
             continue
         reason = stage.get(key + REASON_SUFFIX, "")
         assert reason.strip(), stage["name"]
-        assert states_the_number(reason, stage[key]), stage["name"]
-
-
-#: The vocabulary of a budget that stands in for a fix rather than being a
-#: judgement about the work. Present tense throughout, deliberately: a reason
-#: may record that a *former* budget was a hedge — that is history, and
-#: story-108's reason says exactly that about the third budget it removed —
-#: and may not describe the budget it currently explains as one. What the
-#: budget between story-101 and story-108 was is settled; what this deployment
-#: declares now has to be defensible on its own.
-STANDING_IN_FOR_A_FIX = ("is a hedge", "not the fix", "is not the fix",
-                         "pending a fix", "until that is fixed",
-                         "awaiting a fix")
-
-
-def reasons_standing_in_for_a_fix(stages: list[dict]) -> list[str]:
-    """Every recorded budget reason describing its own budget as a stand-in.
-
-    A function rather than a loop inside the test, so the same reading can be
-    made of a reason this file writes — which is the control the absence needs.
-    """
-    keys = (story_coordinator.SELF_ROUTE_BUDGET_KEY + REASON_SUFFIX,
-            story_coordinator.BOOKKEEPING_SELF_ROUTE_BUDGET_KEY + REASON_SUFFIX)
-    found = []
-    for stage in stages:
-        for key in keys:
-            reason = str(stage.get(key, "")).lower()
-            for phrase in STANDING_IN_FOR_A_FIX:
-                if phrase in reason:
-                    found.append(f"{stage['name']} {key}: {phrase}")
-    return found
-
-
-def test_no_self_route_reason_this_deployment_ships_stands_in_for_a_fix():
-    """The defect story-108 closed was charged to a budget, and the budget's
-    own reason said so: it read "It is a hedge and not the fix" and named the
-    brief the fix was filed under. With the fix landed, no reason here may
-    still describe the budget it explains that way.
-
-    The control beside it is a reason this test writes carrying exactly the
-    sentence the shipped one used to carry, which the same reading reports — so
-    the empty result is a scan that can see one.
-    """
-    assert reasons_standing_in_for_a_fix(SHIPPED_STAGES) == []
-
-    planted = [{"name": "planted",
-                story_coordinator.SELF_ROUTE_BUDGET_KEY + REASON_SUFFIX: (
-                    "Three, where every other budget in this workflow is one. "
-                    "It is a hedge and not the fix: the budget spends the same "
-                    "whatever the cause.")}]
-    found = reasons_standing_in_for_a_fix(planted)
-    assert found
-    key = story_coordinator.SELF_ROUTE_BUDGET_KEY + REASON_SUFFIX
-    assert {entry.split(": ")[-1] for entry in found} == \
-        {"is a hedge", "not the fix"}
-    assert {entry.split(": ")[0] for entry in found} == {f"planted {key}"}
 
 
 def test_the_retry_ceiling_is_a_count_this_repository_states_once():
@@ -1095,9 +889,9 @@ def orphan_reason_problems(stages):
     change red twice over -- once when story-137 dropped the tester's failure
     budget to the common number while keeping the reason that explains why, and
     again for any deployment budgeting every stage alike. What a recorded reason
-    must *say* is not weakened by its going: `test_a_recorded_reason_states_the_
-    number_it_is_explaining` now reads every declared reason rather than the
-    outliers alone, which is strictly more than the pair here ever read.
+    says is no test's to hold: story-281 removed the check that a reason states
+    its number, as a check of the wording of documentation prose, and left
+    whether a reason is true to the stage that judges a run.
 
     A function rather than an inline loop, for the reason `budget_problems` is
     one: the assertion below claims an absence, and a control can only
@@ -1193,11 +987,10 @@ REPAIR_PASS_REASON_KEY = "budget" + REASON_SUFFIX
 @pytest.mark.parametrize("name", sorted(shipped_definitions()))
 def test_every_shipped_definition_declares_a_repair_pass_it_can_take(name):
     """story-155: every shipped definition declares the pass, on the stage
-    that judges, with a budget the pre-flight accepts and a reason beside it
-    that states that number, whatever the number is. The declaration names no
-    stage of its own — the stage comes off the retry_routing table the same
-    stage declares, which the pre-flight requires and which is asserted here
-    through it.
+    that judges, with a budget the pre-flight accepts and a reason beside it,
+    whatever the number is. The declaration names no stage of its own — the
+    stage comes off the retry_routing table the same stage declares, which the
+    pre-flight requires and which is asserted here through it.
     """
     definition = shipped_definitions()[name]
     declaring = [stage for stage in definition["stages"]
@@ -1209,8 +1002,8 @@ def test_every_shipped_definition_declares_a_repair_pass_it_can_take(name):
         assert stage["name"] == conftest.VERIFYING_STAGE, (name, stage["name"])
         assert "stage" not in declaration, (name, stage["name"])
         assert declaration["result"].endswith(".json"), (name, stage["name"])
-        assert states_the_number(declaration[REPAIR_PASS_REASON_KEY],
-                                 declaration["budget"]), (name, stage["name"])
+        assert str(declaration.get(REPAIR_PASS_REASON_KEY, "")).strip(), (
+            name, stage["name"])
         assert stage["on_failure"]["retry_routing"], (name, stage["name"])
         # And it sits beside the correction pass rather than replacing it: the
         # third route is added to the two, not substituted for one.

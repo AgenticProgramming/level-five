@@ -1184,20 +1184,6 @@ def test_this_repositorys_configured_sync_command_files_an_entry(
     assert entry["reference"] == created[0]["url"]
 
 
-def test_the_reference_script_states_the_contract_it_satisfies():
-    """Its header is the documentation a target writing its own script reads.
-
-    The vocabulary is derived from the transport rather than written here, so
-    a code or a variable that changed in the module and not in the script is
-    reported instead of being restated identically in two places.
-    """
-    header = (TEMPLATES / SYNC_DIR / "github.sh").read_text(encoding="utf-8")
-    assert KEY_ENVIRONMENT_VARIABLE in header
-    assert str(TRANSIENT_EXIT_CODE) in header
-    assert "idempotent" in header.lower()
-    assert "must not commit" in header.lower()
-
-
 def committing_lines(script: str) -> list[str]:
     """The lines of a shell script that would run git, comments excluded.
 

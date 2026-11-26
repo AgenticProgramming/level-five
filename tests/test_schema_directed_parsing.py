@@ -2,8 +2,10 @@
 
 Written from the story's acceptance criteria outward rather than from the
 implementation: the parser is driven through its public ``parse``, the
-coordinator through ``run_story`` and ``scripts/l5-run``, and the shipped
-prose (module docstring, schema description) is read from the files.
+coordinator through ``run_story`` and ``scripts/l5-run``, and the schema
+description is read from its file. Story-281 removed the reading of the
+parser's module docstring, under the criterion for a check of the wording of
+documentation prose.
 
 Fixtures here are inline apart from ``target_root``/``harness_root`` from
 conftest. The committed corpus under .harness/stories/ is read by discovery,
@@ -492,15 +494,6 @@ def test_the_harness_imports_no_yaml_library():
             if path.is_dir():
                 continue
             assert not pattern.search(path.read_text(encoding="utf-8", errors="ignore")), path
-
-
-def test_the_parser_docstring_warns_that_the_dialect_is_not_yaml():
-    doc = story_parser.__doc__ or ""
-    lowered = doc.lower()
-    assert "not yaml" in lowered
-    assert "yaml.safe_load" in doc
-    assert "plain scalar" in lowered
-    assert ": " in doc and "colon" in lowered
 
 
 def test_the_story_schema_description_records_the_divergence():

@@ -53,11 +53,6 @@ subjects, kept apart:
     default's value is the deployment's to choose, and every case here whose
     outcome depends on where a page fills supplies a limit of its own.
 
-  * **what the comments now say.** The comment above the page limit, the query
-    contract's two batching passages and the query module's docstring carry
-    this story's measurement and no longer describe the limit as merely a
-    bound on what the tracker is asked for.
-
 Every absence asserted here carries a demonstration that it can fail:
 
   * "no per-path search was made" against the seeded tracker sits beside the
@@ -66,9 +61,7 @@ Every absence asserted here carries a demonstration that it can fail:
     which is the fallback and the batched search agreeing at this size;
   * "nothing was dropped from the answer" under a declared cap sits beside the
     same answer under the source default, where the excess is dropped and
-    named;
-  * "the old description of the limit is gone" sits beside a rendering of the
-    template that puts it back, which the same scan reports.
+    named.
 
 Nothing here reaches a network or a model: the shipped script is run as it
 ships against the stub `gh` `tests/test_filed_query.py` wrote, first on `PATH`,
@@ -130,25 +123,6 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
 #: longer carries it — it is what the seeded tracker below must exceed to have
 #: reproduced the failure.
 THE_PAGE_THAT_FILLED = 50
-
-#: The headings of the query contract's two batching passages, and the heading
-#: of the passage that follows them, which bound the text this story rewrote.
-FIRST_BATCHING_PASSAGE = "ONE SEARCH PER PATH DOES NOT SCALE"
-SECOND_BATCHING_PASSAGE = "BATCHING IS ONLY SAFE WITH A FALLBACK"
-THE_PASSAGE_AFTER_THEM = "THE QUERY BRANCH IS THE SYNC BRANCH'S PAIR"
-
-#: The sentence the old comment above the limit ended on, which described the
-#: limit as a bound on what the tracker is asked for and nothing more. What is
-#: asserted is that it is gone from both copies.
-THE_OLD_DESCRIPTION_OF_THE_LIMIT = \
-    "this bound is about what the tracker is asked for"
-
-#: The figures the description gives, which the rewritten prose is required to
-#: carry: the per-path cost of the fallback, the batched cost at the raised
-#: limit, and the tracker it was measured against.
-THE_FALLBACKS_COST_PER_PATH = "0.6 to 0.9"
-THE_BATCHED_COST_AT_THE_RAISED_LIMIT = "2.9"
-THE_TRACKER_MEASURED = "198"
 
 
 def constant_default(constants: dict, name: str) -> int:
@@ -522,99 +496,3 @@ def test_the_per_path_page_fill_check_is_in_the_query_branch_of_both_copies():
         # story, the per-path search's — rather than one.
         assert helper.count("jq 'length'") >= 2, script
         assert "${LIMIT}" in helper or '"$LIMIT"' in helper, script
-
-
-# ==========================================================================
-# What the comments now say
-# ==========================================================================
-
-
-def comment_above(text: str, assignment: str) -> str:
-    """The run of comment lines immediately above an assignment line."""
-    lines = text.splitlines()
-    at = next(index for index, line in enumerate(lines)
-              if line.startswith(assignment))
-    above: list[str] = []
-    while at > 0 and lines[at - 1].startswith("#"):
-        at -= 1
-        above.insert(0, lines[at])
-    return "\n".join(above)
-
-
-def batching_passages(text: str) -> str:
-    """The query contract's two batching passages, from the first heading to
-    the heading of the passage after them."""
-    start = text.index(FIRST_BATCHING_PASSAGE)
-    end = text.index(THE_PASSAGE_AFTER_THEM, start)
-    passages = text[start:end]
-    assert SECOND_BATCHING_PASSAGE in passages
-    return passages
-
-
-def limit_assignment(constants: dict) -> str:
-    variable, _default = constants["LIMIT"]
-    return f'LIMIT="${{{variable}:-'
-
-
-def test_the_limits_comment_says_it_decides_whether_the_fallback_runs():
-    """The comment above the page limit no longer describes it as merely a
-    bound on what the tracker is asked for: it says the limit decides whether
-    a batch reaches the fallback, and what the fallback costs a path."""
-    for script, constants in ((TEMPLATE_SCRIPT, TEMPLATE_CONSTANTS),
-                              (INSTALLED_SCRIPT, INSTALLED_CONSTANTS)):
-        comment = comment_above(script.read_text(encoding="utf-8"),
-                                limit_assignment(constants))
-        assert "fallback" in comment, script
-        assert THE_FALLBACKS_COST_PER_PATH in comment, script
-        assert THE_OLD_DESCRIPTION_OF_THE_LIMIT not in comment, script
-
-
-def test_that_scan_reports_the_old_description_put_back():
-    """The control: a rendering of the template whose comment above the limit
-    carries the old sentence again, which the same scan must report."""
-    template = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    assignment = limit_assignment(TEMPLATE_CONSTANTS)
-    restored = template.replace(
-        assignment, f"# {THE_OLD_DESCRIPTION_OF_THE_LIMIT}.\n{assignment}", 1)
-    assert restored != template
-
-    assert THE_OLD_DESCRIPTION_OF_THE_LIMIT not in comment_above(template,
-                                                                 assignment)
-    assert THE_OLD_DESCRIPTION_OF_THE_LIMIT in comment_above(restored,
-                                                             assignment)
-
-
-def test_the_batching_passages_carry_this_storys_measurement_beside_story_131s():
-    """The query contract's two batching passages, in both copies, carry the
-    measurement in the terms the story gives: the fallback's cost per path,
-    the batched cost at the raised limit, and the tracker it was measured
-    against — beside story-131's own figures, which are still there."""
-    for script in (TEMPLATE_SCRIPT, INSTALLED_SCRIPT):
-        passages = batching_passages(script.read_text(encoding="utf-8"))
-        assert THE_FALLBACKS_COST_PER_PATH in passages, script
-        assert THE_BATCHED_COST_AT_THE_RAISED_LIMIT in passages, script
-        assert THE_TRACKER_MEASURED in passages, script
-        # Story-131's measurement is still recorded beside this one.
-        assert "0.83" in passages, script
-    template = batching_passages(TEMPLATE_SCRIPT.read_text(encoding="utf-8"))
-    installed = batching_passages(INSTALLED_SCRIPT.read_text(encoding="utf-8"))
-    assert template == installed
-
-
-def test_the_query_modules_docstring_says_the_page_size_bounds_the_cost():
-    """The module docstring's passage on how the command scales says the
-    batched query is bounded by its page size rather than by the scope, and
-    that a target whose answers run past the default declares the cap; the
-    comment above the default says the default is not a statement about any
-    tracker."""
-    docstring = filed_query.__doc__
-    assert THE_BATCHED_COST_AT_THE_RAISED_LIMIT in docstring
-    assert THE_FALLBACKS_COST_PER_PATH in docstring
-    assert MAX_ITEMS_KEY in docstring
-    assert "page" in docstring
-
-    source = Path(filed_query.__file__).read_text(encoding="utf-8")
-    comment = comment_above(source, "DEFAULT_MAX_ITEMS = ")
-    assert MAX_ITEMS_KEY in comment
-    assert "meant to be small" not in comment
-    assert "not small" in comment

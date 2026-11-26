@@ -1900,12 +1900,3 @@ def test_the_status_reader_renders_the_recorded_status_rather_than_a_list(
         anchor, f'{anchor}\nENDED = ("completed",)', 1)
     assert planted != RUN_STATUS_SOURCE
     assert statuses_named_in(planted) == ["completed"]
-
-
-def test_the_run_script_says_both_statuses_resume():
-    """The docstring is the first thing a reader of the script meets, and a run
-    whose state says it escalated is now one of two statuses that resume."""
-    docstring = ast.get_docstring(
-        ast.parse((REPO_ROOT / "scripts" / "l5-run").read_text(encoding="utf-8")))
-    assert "escalated" in docstring
-    assert "paused" in docstring

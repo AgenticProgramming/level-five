@@ -211,16 +211,16 @@ def declared_ceilings() -> list[tuple[str, dict, str]]:
     return found
 
 
-def test_every_declared_ceiling_records_that_this_workflow_has_no_corpus_yet():
-    """A number a reader meets with no derivation beside it is a number nobody
-    can tighten. This workflow has run nothing, so what the reason records is
-    where the figure came from and what would replace it."""
+def test_each_stage_and_the_run_declare_a_ceiling_with_a_reason_beside_it():
+    """A number a reader meets with no reason beside it is a number nobody
+    can tighten. What the reason says is not read: since story-281 no test
+    holds its wording."""
     declarations = declared_ceilings()
     assert len(declarations) == len(REFACTOR_STAGES) + 1
     for name, declaring, key in declarations:
+        assert key in declaring, name
         reason = declaring.get(f"{key}_reason", "")
-        assert "cost corpus" in reason, name
-        assert "story-workflow" in reason, name
+        assert reason.strip(), name
 
 
 def test_every_stage_names_a_prompt_and_a_schema_this_repository_ships():

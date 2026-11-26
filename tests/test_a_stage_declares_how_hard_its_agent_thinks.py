@@ -54,14 +54,10 @@ reports the violation it exists to catch:
     one;
   * "a broad-mode invocation carries no level" sits beside the same recorder
     handed to the same function with a level supplied, which carries it;
-  * "every reason states its own level" sits beside reasons that are absent,
-    blank, and present but silent, each reported, and beside a reason naming
-    the level whose name contains the declared one — which a substring reading
-    would have accepted and this one reports.
-
-`high` is a substring of `xhigh`, so the reading below matches a level as a
-word rather than as a substring. That trap is not taken on trust: the pair is
-found in the CLI's own vocabulary and the control is built from it.
+  * "every declared level has a reason beside it" sits beside reasons that
+    are absent and blank, each reported. What a reason says is not read:
+    story-281 removed the check that a reason states its own level, as a check
+    of the wording of documentation prose.
 
 Nothing here invokes a model. The stages run through a fake runner handed to
 `run_story`, and `agent_runner.run_agent` is replaced for every test in this
@@ -78,7 +74,6 @@ repository *declares* is the subject of the last section alone.
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 from pathlib import Path
 
@@ -135,12 +130,6 @@ INSPECTION_KEY = "inspection"
 WRITING_LEVEL, VALIDATING_LEVEL = LEVELS[0], LEVELS[1]
 JUDGING_LEVEL, INSPECTION_LEVEL = LEVELS[-1], LEVELS[2]
 
-#: The two levels whose names contain one another, found in the vocabulary
-#: rather than written down: the trap the reason reading exists to survive.
-SUBSTRING_PAIR = next(
-    ((shorter, longer) for shorter in LEVELS for longer in LEVELS
-     if shorter != longer and shorter in longer), None)
-
 
 # --------------------------------------------------------------------------
 # The workflows these runs execute
@@ -154,8 +143,8 @@ FINDINGS_ARTIFACT = "findings-about-this-change.json"
 
 
 def reason_for(level: str) -> str:
-    """A recorded reason of the shape the convention asks for: it states its own
-    level, as a word, before saying anything else."""
+    """A recorded reason to sit beside a declared level, as the convention
+    asks."""
     return f"{level}. What a fixture says when the judgement is not its subject."
 
 
@@ -839,17 +828,6 @@ def test_a_broad_mode_invocation_carries_no_level_at_all(environment,
 # ==========================================================================
 
 
-def states_the_level(reason: str, level: str) -> bool:
-    """Whether a recorded reason states the level it explains, as a word.
-
-    As a word and not as a substring: `high` is a substring of `xhigh`, so a
-    containment test would let a reason explaining one level stand in for a
-    declaration of the other.
-    """
-    return re.search(rf"\b{re.escape(str(level))}\b",
-                     str(reason).lower()) is not None
-
-
 def level_declarations(definition: dict) -> list[tuple[str, dict]]:
     """Every level a definition declares, as where-it-is and the mapping that
     declares it.
@@ -868,17 +846,16 @@ def level_declarations(definition: dict) -> list[tuple[str, dict]]:
     return found
 
 
-def levels_with_no_reason_stating_them(definition: dict) -> list[str]:
-    """Every declared level whose recorded reason is missing, blank, or does not
-    state the level it explains.
+def levels_with_no_reason(definition: dict) -> list[str]:
+    """Every declared level whose recorded reason is missing or blank.
 
     A list rather than an assertion, so the same reading can be made of a
     definition that violates it — which is the control each absence needs.
+    What a present reason says is not read: whether it is true is for the
+    stage that judges a run, and since story-281 no test holds its wording.
     """
     return [where for where, declaring in level_declarations(definition)
-            if not str(declaring.get(REASON_KEY, "")).strip()
-            or not states_the_level(declaring[REASON_KEY],
-                                    declaring[EFFORT_KEY])]
+            if not str(declaring.get(REASON_KEY, "")).strip()]
 
 
 def levels_left_undeclared(definition: dict) -> list[str]:
@@ -894,48 +871,24 @@ def levels_left_undeclared(definition: dict) -> list[str]:
     return missing
 
 
-@pytest.mark.parametrize("reason, reported", [
-    (None, True), ("   ", True), ("a level nobody wrote down", True),
-], ids=["absent", "blank", "silent about its own level"])
-def test_that_reading_reports_a_level_whose_reason_does_not_state_it(reason,
-                                                                     reported):
+@pytest.mark.parametrize("reason", [None, "   "], ids=["absent", "blank"])
+def test_that_reading_reports_a_level_with_no_reason(reason):
     """The control for the absence the shipped sweep below asserts, built
     rather than mutated from what this repository ships: a reason that is
-    absent, blank, or present and silent about the level it explains is
-    reported in every case."""
+    absent or blank is reported in every case. The same declaration with a
+    reason beside it is not, so the reading tells the two apart rather than
+    reporting every level."""
     extra = {} if reason is None else {REASON_KEY: reason}
     built = build_workflow(
         workflow_stage(**{EFFORT_KEY: LEVELS[0]}, **extra),
         name="an-unexplained-level-workflow")
+    assert levels_with_no_reason(built) == [built["stages"][0]["name"]]
 
-    found = levels_with_no_reason_stating_them(built)
-    assert bool(found) is reported
-    assert found == [built["stages"][0]["name"]]
-
-
-def test_the_reading_matches_the_level_as_a_word_and_not_as_a_substring():
-    """The trap the story names. One level's name contains another's, so a
-    reason explaining the longer one would satisfy a containment test for the
-    shorter — leaving a declaration explained by a sentence about a different
-    level, and saying so nowhere.
-
-    Being reported below is itself the demonstration: a substring reading could
-    not report this definition, because the shorter level's name is right there
-    in the reason. The sound case beside it — the same declaration whose reason
-    names its own level — is not reported, so the reading is discriminating
-    rather than refusing everything.
-    """
-    shorter, longer = SUBSTRING_PAIR
-    wrong = build_workflow(
-        workflow_stage(**{EFFORT_KEY: shorter, REASON_KEY: reason_for(longer)}),
-        name="a-reason-about-another-level-workflow")
-    assert levels_with_no_reason_stating_them(wrong) == [
-        wrong["stages"][0]["name"]]
-
-    sound = build_workflow(
-        workflow_stage(**{EFFORT_KEY: shorter, REASON_KEY: reason_for(shorter)}),
-        name="a-reason-about-its-own-level-workflow")
-    assert levels_with_no_reason_stating_them(sound) == []
+    explained = build_workflow(
+        workflow_stage(**{EFFORT_KEY: LEVELS[0],
+                          REASON_KEY: reason_for(LEVELS[0])}),
+        name="an-explained-level-workflow")
+    assert levels_with_no_reason(explained) == []
 
 
 def shipped_definitions() -> dict[str, dict]:
@@ -959,14 +912,12 @@ def shipped_definitions() -> dict[str, dict]:
 
 
 @pytest.mark.parametrize("name", sorted(shipped_definitions()))
-def test_every_level_a_shipped_definition_declares_states_itself_in_its_reason(
-    name,
-):
+def test_every_level_a_shipped_definition_declares_has_a_reason_beside_it(name):
     """The same reading over what this repository ships, which is why the
     convention exists at all: a developer meeting one of these levels in a
-    definition meets the judgement beside it. The built cases above are what say
+    definition meets a reason beside it. The built cases above are what say
     this reading can report a violation."""
-    assert levels_with_no_reason_stating_them(shipped_definitions()[name]) == []
+    assert levels_with_no_reason(shipped_definitions()[name]) == []
 
 
 @pytest.mark.parametrize("name", sorted(shipped_definitions()))

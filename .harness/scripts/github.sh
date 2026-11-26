@@ -24,7 +24,7 @@
 # those is declared once below and used by whichever branches need it, so a fix
 # to one of them is a fix everywhere rather than a fix in one copy of several.
 # What is genuinely per-job — the label and the column a newly filed item lands
-# in, the six classification field names, the moment options, the search
+# in, the names of the classification fields, the moment options, the search
 # limit, the accounts a pass is trusted from — stays with its branch.
 #
 # The harness needs nothing new for this: a configured command is split into
@@ -806,10 +806,10 @@ do_sync() {
   body="$(printf '%s' "$entry" | jq -r '.payload.body // ""')" \
     || fail_terminal "the entry carries no body this command can use"
 
-  # The classification the payload carries: one label below, six board fields
-  # further down. An absent value reads as empty and nothing is written for it,
-  # which is what an entry that is not a brief gets, and what a brief that
-  # named no area gets for that one field.
+  # The classification the payload carries: one label below, and a board field
+  # for each value further down. An absent value reads as empty and nothing is
+  # written for it, which is what an entry that is not a brief gets, and what a
+  # brief that named no area gets for that one field.
   payload_value() {
     printf '%s' "$entry" | jq -r --arg name "$1" '(.payload[$name] // "") | tostring'
   }

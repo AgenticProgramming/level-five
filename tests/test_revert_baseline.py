@@ -541,15 +541,12 @@ def executable_source(text: str) -> str:
     return "\n".join(kept)
 
 
-#: The two pre-story texts this module compares against, carried as committed
-#: fixtures rather than resolved out of this repository's commit graph. Only
-#: the coordinator's *docstring* is carried, because only the docstring is
-#: compared: a fixture holds what an assertion reads and no more.
+#: The pre-story text this module compares against, carried as a committed
+#: fixture rather than resolved out of this repository's commit graph: a
+#: fixture holds what an assertion reads and no more.
 PRE_STORY_FIXTURES = {
     "schemas/revert-check-result.schema.json":
         "revert-check-result.schema.at-story-019-baseline.json",
-    "orchestration/story_coordinator.py":
-        "story_coordinator-docstring.at-story-019-baseline.txt",
 }
 
 
@@ -1250,16 +1247,15 @@ def granularity_passage(description: str) -> str:
     return description[opened:description.index(GRANULARITY_CLOSES, opened)]
 
 
-def test_the_granularity_limit_is_still_stated_in_the_schema_and_the_docstring():
-    """The story changed the baseline, not what the check decides at. Both
-    statements are compared with their pre-story text, and the control is the
-    paths description in the same file, which did change.
+def test_the_granularity_limit_is_still_stated_in_the_schema():
+    """The story changed the baseline, not what the check decides at. The
+    schema's statement is compared with its pre-story text, and the control is
+    the paths description in the same file, which did change.
 
-    Story-077 added a short-circuit and stated its residual risk in the same
-    top-level description, and story-106 stated what a refused verdict now does
-    in a paragraph after the docstring's granularity statement, so the
-    docstring half is a `startswith`: every byte of what this test is about is
-    still asserted verbatim and in place.
+    Story-281 took out the half that held the coordinator's docstring to its
+    pre-story text, under the criterion for a check of the wording of
+    documentation prose; the schema description is what an agent is handed,
+    and stays.
 
     Story-270 scoped the set the limit is about to one turn of the stage and
     corrected the description's opening, which named only the create
@@ -1284,11 +1280,6 @@ def test_the_granularity_limit_is_still_stated_in_the_schema_and_the_docstring()
     assert stated_now.endswith(rest_before)
     assert now["properties"]["paths"]["description"] \
         != before["properties"]["paths"]["description"]
-
-    module = ORCHESTRATION / "story_coordinator.py"
-    pre_module = pre_story("orchestration/story_coordinator.py")
-    assert ast.get_docstring(
-        ast.parse(module.read_text(encoding="utf-8"))).startswith(pre_module)
 
 
 def test_the_baseline_field_is_optional_and_describes_what_it_names():

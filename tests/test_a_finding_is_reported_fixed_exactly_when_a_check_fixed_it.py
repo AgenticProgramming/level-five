@@ -57,8 +57,9 @@ control run that differs from it in the one thing the case is about:
     direction and the cause;
   * **what this harness ships** — both verifier prompts, in the same words as
     each other, the verdict, correction-pass and self-route schemas, the two
-    shipped workflows' budgets and reasons, and the testing standard — read as
-    the subject they are, with no configured value held to a number.
+    shipped workflows' budgets, each with a reason beside it, and the testing
+    standard — read as the subject they are, with no configured value held to
+    a number.
 
 Every absence asserted here sits beside the run, the copy or the constructed
 history that shows the same reading can see the thing it says is absent:
@@ -118,7 +119,7 @@ from test_inspection_findings_reach_the_story import (  # noqa: F401 - fixtures 
     filings,
     no_model,
 )
-from test_shipped_workflow_is_valid import REASON_SUFFIX, states_the_number
+from test_shipped_workflow_is_valid import REASON_SUFFIX
 
 REPO_ROOT = conftest.HARNESS_ROOT
 
@@ -1719,38 +1720,29 @@ def shipped_checking_stages() -> dict[str, dict]:
     return found
 
 
-#: What each reason has to say about the number it explains: that it guards
-#: against runaway processing rather than measuring the work.
-RUNAWAY = "runaway"
-
-
 @pytest.mark.parametrize("name", sorted(shipped_checking_stages()))
-def test_each_pass_budget_records_that_it_guards_against_runaway_processing(name):
-    """Both passes are declared with a budget the pre-flight accepts and a
-    reason beside it stating that number, whatever it is, and saying the
-    number is a guard against runaway processing. No number is held here:
-    the budgets are configured values."""
+def test_each_pass_declares_a_budget_with_a_reason_beside_it(name):
+    """Both passes are declared, each with a budget and a reason beside it.
+    No number is held here: the budgets are configured values. What the
+    reason says is not read: since story-281 no test holds its wording."""
     stage = shipped_checking_stages()[name]
     for kind in ("correction_pass", "repair_pass"):
         declaration = stage[kind]
+        assert "budget" in declaration, (name, kind)
         reason = declaration.get("budget" + REASON_SUFFIX, "")
-        assert states_the_number(reason, declaration["budget"]), (name, kind)
-        assert RUNAWAY in reason.lower(), (name, kind)
+        assert str(reason).strip(), (name, kind)
 
 
 @pytest.mark.parametrize("name", sorted(shipped_checking_stages()))
 def test_the_checking_stage_declares_a_send_back_budget_of_its_own(name):
     """The checking stage splits its re-run budget, so a send-back spends the
     record-keeping half and never the re-run kept for a crashed invocation,
-    and its reason states its number, names the send-back and says it guards
-    against runaway processing."""
+    and a reason sits beside the send-back budget."""
     stage = shipped_checking_stages()[name]
     assert BOOKKEEPING_KEY in stage
     assert BUDGET_KEY in stage
     reason = stage.get(BOOKKEEPING_KEY + REASON_SUFFIX, "")
-    assert states_the_number(reason, stage[BOOKKEEPING_KEY]), name
-    assert "postponed" in reason
-    assert RUNAWAY in reason.lower()
+    assert str(reason).strip(), name
 
 
 def test_the_testing_standard_says_no_test_pins_a_configurable_value():

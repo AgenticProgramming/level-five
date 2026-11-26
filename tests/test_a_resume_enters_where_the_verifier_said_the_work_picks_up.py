@@ -20,10 +20,7 @@ resume entered, what its resumed line said and what the state recorded:
   * **an entry stage the workflow does not define is refused** before
     anything is archived, moved, reset or invoked, naming the stage and
     whether it was the `--stage` given, the stage the verifier named or the
-    stage the run stopped at;
-  * **what the developer is told**: `scripts/l5-run`'s usage text and the
-    README say where an escalated run resumes, the stage the verifier named
-    included, and the README's sentence on the verdict says it may name it.
+    stage the run stopped at.
 
 Every absence here sits beside the reading that sees the thing it says is
 absent:
@@ -49,7 +46,6 @@ from pathlib import Path
 
 import pytest
 
-import conftest
 import story_coordinator
 from agent_runner import AgentResult
 from test_escalation_resume import (  # noqa: F401 - fixtures used by name
@@ -72,7 +68,6 @@ from test_escalation_resume import (
     edits_the_module,
     escalate,
     history,
-    load_l5_run,
     ready_to_resume,
     run,
     run_dir_of,
@@ -435,40 +430,3 @@ def test_an_entry_stage_the_workflow_does_not_define_is_refused_before_any_act(
     assert admitted.calls != []
     assert snapshot(target) != before
     assert story_coordinator.entry_dir(run_dir_of(target), 1).is_dir()
-
-
-# ==========================================================================
-# What the developer is told
-# ==========================================================================
-
-
-def folded(text: str) -> str:
-    return " ".join(text.split())
-
-
-def readme_paragraph(opening: str) -> str:
-    """The README paragraph opening with `opening`, folded."""
-    readme = (conftest.HARNESS_ROOT / "README.md").read_text(encoding="utf-8")
-    (paragraph,) = [folded(block) for block in readme.split("\n\n")
-                    if block.startswith(opening)]
-    return paragraph
-
-
-def test_the_usage_text_and_the_readme_say_where_an_escalated_run_resumes():
-    """`scripts/l5-run`'s usage text and the README's paragraph on pausing and
-    resuming each say that an escalated run resumes at the stage the verifier
-    named where it named one, and that `--stage` overrides it; the README's
-    paragraph on verification says a verdict may name where the work should
-    resume. Read as the texts they are, with their line breaks folded."""
-    usage = folded(load_l5_run().__doc__)
-    for phrase in ("escalated", "verifier", "named the stage", "--stage overrides"):
-        assert phrase in usage, phrase
-
-    resuming = readme_paragraph("**Pausing and resuming.**")
-    for phrase in ("escalated run", "verifier", "named the stage",
-                   "`--stage` overrides"):
-        assert phrase in resuming, phrase
-
-    verdict = readme_paragraph("**Verification and routing.**")
-    assert "may name the stage" in verdict
-    assert "resume" in verdict

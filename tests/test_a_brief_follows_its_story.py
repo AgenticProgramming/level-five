@@ -64,11 +64,11 @@ demonstration:
   * "a boardless status reaches no board" sits beside the same question on the
     same stub with a board configured, which does reach it;
   * "the success line claims no move" is a check shown reporting the line it
-    replaced, and "the comment states no reversed cost" a check shown reporting
-    the comment it replaced;
-  * "neither description of the contract denies the partial outcome" sits
-    beside a description composed here that denies it, and beside one composed
-    here that states it in words neither shipped text uses.
+    replaced;
+  * "the configuration schema's description of the contract does not deny the
+    partial outcome" sits beside a description composed here that denies it,
+    and beside one composed here that states it in words the shipped text
+    does not use.
 
 Every sentence those checks are demonstrated against is written in this module
 rather than resolved out of the repository's history, which moves under a
@@ -1602,9 +1602,10 @@ def test_a_status_that_cannot_be_honoured_leaves_the_projection_behind(
 # ==========================================================================
 # 7. story-132: what the harness says about the outcome it now has
 #
-# A partial outcome is a thing a caller can be wrong about, so the two places
-# that describe the contract and the line a developer reads at plan time are
-# the subject here. Every check made of a shipped word is made of a sentence
+# A partial outcome is a thing a caller can be wrong about, so the
+# configuration schema's description of the contract and the line a developer
+# reads at plan time are the subject here. Every check made of a shipped word
+# is made of a sentence
 # composed in this module first, so what it can report is demonstrated rather
 # than assumed — and every sentence it is demonstrated against is written here
 # rather than resolved out of the history, which would move under a rebase.
@@ -1620,8 +1621,8 @@ A_DESCRIPTION_THAT_DENIES_IT = (
     "publish, with a bounded tail of its stderr carried back as the reason."
 )
 
-#: The same question answered as it is now, in words neither shipped text uses,
-#: so the reader is shown reporting a statement it has not been fitted to.
+#: The same question answered as it is now, in words the shipped text does not
+#: use, so the reader is shown reporting a statement it has not been fitted to.
 A_DESCRIPTION_THAT_STATES_IT = (
     "A failure may arrive after the document was already published, so the "
     "item's body may carry the projection either way."
@@ -1632,7 +1633,7 @@ A_DESCRIPTION_THAT_STATES_IT = (
 A_FAILURE = re.compile(r"(?i)non-zero exit|other (?:exit )?code|a failure")
 ALREADY_PUBLISHED = re.compile(r"(?i)already (?:been )?published")
 
-#: The claim the two descriptions no longer make, which is the one that
+#: The claim the description no longer makes, which is the one that
 #: contradicts the partial outcome outright.
 NOTHING_WAS_PUBLISHED = re.compile(
     r"(?i)other (?:exit )?code means it did not publish")
@@ -1651,19 +1652,14 @@ def states_the_partial_outcome(text: str) -> bool:
                for one in sentences)
 
 
-def contract_descriptions() -> dict[str, str]:
-    """The two places one contract is described, by where each lives.
+def contract_description() -> str:
+    """The configuration schema's description of the contract.
 
-    The schema description is read through the harness's own schema reader,
-    and the docstring off the imported module, so both are the text that
-    ships rather than a copy of it.
+    Read through the harness's own schema reader, so it is the text that ships
+    rather than a copy of it.
     """
     schema = schema_validator.load_schema(harness_config.CONFIG_SCHEMA_NAME)
-    return {
-        f"{harness_config.CONFIG_SCHEMA_NAME}.{COMMAND_KEY}":
-            schema["properties"][COMMAND_KEY]["description"],
-        ITEM_UPDATE_MODULE: item_update.__doc__ or "",
-    }
+    return schema["properties"][COMMAND_KEY]["description"]
 
 
 def test_the_partial_outcome_reader_reports_what_a_text_says():
@@ -1676,72 +1672,18 @@ def test_the_partial_outcome_reader_reports_what_a_text_says():
     assert NOTHING_WAS_PUBLISHED.search(A_DESCRIPTION_THAT_DENIES_IT)
 
 
-@pytest.mark.parametrize("where", list(contract_descriptions()))
-def test_both_descriptions_of_the_contract_say_what_a_failure_leaves_behind(
-        where):
-    """One contract described in two places, saying the same thing.
+def test_the_configuration_schema_says_what_a_failure_leaves_behind():
+    """The configuration schema's description of the contract says a failure
+    may follow a document already published.
 
-    A caller reads whichever it meets first, so a description that still
-    answered "a non-zero exit means nothing was published" would be telling it
-    something the command no longer does.
+    A caller reads it to know what a non-zero exit means, so a description
+    that still answered "a non-zero exit means nothing was published" would be
+    telling it something the command no longer does.
     """
-    text = contract_descriptions()[where]
+    text = contract_description()
 
-    assert states_the_partial_outcome(text), where
-    assert NOTHING_WAS_PUBLISHED.search(text) is None, where
-
-
-#: Where the plan-time moment's words live, as the reader below opens it: the
-#: approval module, whose publish act both the planning script and a run-time
-#: approval call.
-PLAN_SCRIPT = REPO_ROOT / "orchestration" / "plan_approval.py"
-
-#: The claim that the arrangement's cost is a failed publish moving no status,
-#: which is the reverse of the cost it turned out to have. Composed here so the
-#: check below is shown catching it.
-A_COMMENT_STATING_THE_REVERSE = (
-    "The cost is stated and accepted: a publish that fails moves no status "
-    "either, and the developer sees one failure line rather than two."
-)
-THE_REVERSED_COST = re.compile(r"(?i)publish that fails? moves no status")
-
-#: What the arrangement's realised cost rests on: the document is answered
-#: first, so the half that cannot be honoured does not decide the other.
-THE_REALISED_COST = re.compile(r"(?i)document first")
-
-
-def the_comment_above_the_plan_time_publish() -> str:
-    """The comment block sitting directly above the plan-time publish call.
-
-    Taken by walking up from the call rather than by matching the comment's
-    own words, so a comment rewritten in any words at all is still the one
-    this reads.
-    """
-    lines = PLAN_SCRIPT.read_text(encoding="utf-8").splitlines()
-    at = next(index for index, line in enumerate(lines)
-              if "item_update.publish(" in line)
-    block: list[str] = []
-    while at and lines[at - 1].strip().startswith("#"):
-        at -= 1
-        block.insert(0, lines[at].strip().lstrip("#").strip())
-    assert block, "the plan-time publish call carries no comment above it"
-    return " ".join(block)
-
-
-def test_the_comment_above_the_publish_states_the_cost_that_was_realised():
-    """A comment that states a cost backwards is worse than none: the next
-    reader plans around a constraint that does not exist.
-
-    Its control is the sentence it used to carry, composed above and shown
-    being reported by the same check.
-    """
-    comment = the_comment_above_the_plan_time_publish()
-
-    assert THE_REVERSED_COST.search(comment) is None, comment
-    assert THE_REALISED_COST.search(comment), comment
-
-    assert THE_REVERSED_COST.search(A_COMMENT_STATING_THE_REVERSE)
-    assert THE_REALISED_COST.search(A_COMMENT_STATING_THE_REVERSE) is None
+    assert states_the_partial_outcome(text), text
+    assert NOTHING_WAS_PUBLISHED.search(text) is None, text
 
 
 #: The success line as it read before this story, claiming the item itself was

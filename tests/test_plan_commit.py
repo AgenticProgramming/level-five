@@ -45,7 +45,6 @@ verified.
 No model is invoked anywhere in this file.
 """
 import ast
-import io
 import json
 import os
 import pty
@@ -55,7 +54,6 @@ import signal
 import subprocess
 import sys
 import time
-import tokenize
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1324,27 +1322,6 @@ def python_code(source: str) -> str:
     return ast.unparse(tree)
 
 
-def python_prose(source: str) -> str:
-    """The comments and docstrings of a python source, and nothing else.
-
-    An instruction addressed to an agent can only live in a script's prose,
-    so this is where the prompt sweep looks when the file is code.
-    """
-    comments = [token.string for token in
-                tokenize.generate_tokens(io.StringIO(source).readline)
-                if token.type == tokenize.COMMENT]
-    docstrings = [
-        statement.value.value
-        for node in ast.walk(ast.parse(source))
-        for statement in (getattr(node, "body", None)
-                          if isinstance(getattr(node, "body", None), list) else [])
-        if isinstance(statement, ast.Expr)
-        and isinstance(statement.value, ast.Constant)
-        and isinstance(statement.value.value, str)
-    ]
-    return "\n".join(comments + docstrings)
-
-
 #: Ways of staging more than the paths handed in. `git add -A`, `--all` and
 #: `add .` in either the argument-list or the shell-string spelling.
 STAGING_VIOLATIONS = (
@@ -1468,38 +1445,27 @@ def test_the_planner_prompt_no_longer_asks_the_planner_to_commit():
     assert commit_instructions(old) != []
 
 
-def instructive_text(path: Path) -> str:
-    """The part of a file that could carry an instruction to an agent.
+def test_no_other_prompt_asks_an_agent_to_commit_the_artifact():
+    """The second mechanism must not survive somewhere else either.
 
-    All of a prompt; only the prose of a script, because a script's code is
-    the harness acting rather than an agent being told to.
+    Since story-281 the sweep reads the prompts alone: what a script's comments
+    and docstrings say is documentation prose, whose wording the testing
+    standard says no test is needed to check.
     """
-    source = path.read_text(encoding="utf-8")
-    if path.suffix == ".md":
-        return source
-    try:
-        return python_prose(source)
-    except SyntaxError:
-        return source
-
-
-def test_no_other_prompt_or_script_asks_an_agent_to_commit_the_artifact():
-    """The second mechanism must not survive somewhere else either."""
-    candidates = sorted((HARNESS_ROOT / "prompts").glob("*.md")) + \
-        sorted(p for p in (HARNESS_ROOT / "scripts").iterdir() if p.is_file())
+    candidates = sorted((HARNESS_ROOT / "prompts").glob("*.md"))
     assert len(candidates) > 5, "the sweep found almost nothing to sweep"
     offenders = {
         str(path.relative_to(HARNESS_ROOT)): found
         for path in candidates
-        if (found := commit_instructions(instructive_text(path)))
+        if (found := commit_instructions(path.read_text(encoding="utf-8")))
     }
     assert offenders == {}
     # Control: the same sweep over the same files with the pre-story planner
     # instruction planted into one of the prompts it swept.
     planted = "5. Commit that file, and only that file, on the branch you are on."
     assert commit_instructions(planted) != []
-    host = next(path for path in candidates if path.suffix == ".md")
-    assert commit_instructions(instructive_text(host) + planted) != []
+    host = candidates[0]
+    assert commit_instructions(host.read_text(encoding="utf-8") + planted) != []
 
 
 # --------------------------------------------------------------------------

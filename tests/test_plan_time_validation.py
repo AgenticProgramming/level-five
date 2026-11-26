@@ -1108,16 +1108,6 @@ def test_a_span_pairing_halves_of_different_restrictions_excludes_nothing():
         {"constraints": [paired]}, synthetic) == []
 
 
-def test_the_docstring_says_what_a_quoted_span_is_and_why_it_is_exempt():
-    doc = plan_validation.strictness_problems.__doc__
-    assert "quoted span" in doc
-    assert re.search(r"backticks?", doc)
-    assert re.search(r"double quotes?", doc)
-    assert re.search(r"single quotes? (?:are|is) not", doc)
-    assert "text about text" in doc
-    assert re.search(r"restat", doc)
-
-
 # --------------------------------------------------------------------------
 # The scope-reason check: shape, not prose
 #
@@ -1266,21 +1256,6 @@ def test_the_check_reaches_the_composed_problems_for_a_real_artifact(tmp_path: P
     assert problems[path] == plan_validation.scope_reason_problems(story)
     assert len(problems[path]) == 1
     assert problems[path][0].startswith("$.scope.do_not_modify[0]:")
-
-
-def test_the_module_states_the_seventh_class_and_why_it_is_plan_time_only():
-    """Beside the account of the classes before it, in the module's own
-    docstring, where a reader of the module meets it."""
-    lowered = " ".join(plan_validation.__doc__.lower().split())
-    assert "what the seventh check is" in lowered
-    seventh = lowered[lowered.index("what the seventh check is"):]
-    assert "do_not_modify" in seventh
-    assert "closing parenthetical" in seventh
-    assert "plan-time only" in seventh
-    assert "reads shape and not prose" in seventh
-    # The reason is the one the third, fourth and fifth are given, and the
-    # docstring says so rather than giving a new one.
-    assert "for the reason the third, fourth and fifth are" in seventh
 
 
 # --------------------------------------------------------------------------
@@ -1614,65 +1589,6 @@ def test_the_two_classes_run_after_the_reason_check_and_never_on_an_unread_artif
     assert composed() == {}
     assert seen == ["scope-reason", "gap-reason", "blocked-work"]
     assert handed == [["zzz-sealed/"]]
-
-
-def ninth_check_section() -> str:
-    lowered = " ".join(plan_validation.__doc__.lower().split())
-    return lowered[lowered.index("what the ninth check is"):]
-
-
-def test_the_module_states_the_eighth_and_ninth_classes_and_why_each_is_plan_time_only():
-    """Beside the account of the classes before them, in the module's own
-    docstring: the opening account names the ninth among the classes sharing
-    one reason for being plan-time only and gives the eighth a reason of its
-    own, and each has a section saying what it refuses, what decides it and
-    why it is plan-time only. That the ninth's reason is true is held below,
-    against the committed artifact it names; that the eighth's is — no check,
-    routing or pre-flight decision in a run reads the list — by the scan after
-    it."""
-    lowered = " ".join(plan_validation.__doc__.lower().split())
-    opening = lowered[: lowered.index("what the third check is")]
-    assert "the third, fourth, fifth, seventh and ninth classes are this " \
-        "module's own" in opening
-    assert "the eighth is this module's own and runs at plan time only for " \
-        "a reason of its own" in opening
-
-    eighth = lowered[lowered.index("what the eighth check is"):
-                     lowered.index("what the ninth check is")]
-    for phrase in (GAPS_LEFT, "closing parenthetical", "carries_a_reason",
-                   "plan-time only", "the seventh class's reason is not its "
-                   "reason", "no check, routing or pre-flight decision in a "
-                   "run reads the list", "every stage is handed it only as "
-                   "part of the story text"):
-        assert phrase in eighth, phrase
-
-    ninth = ninth_check_section()
-    for phrase in ("scope.modify", "likely_file_changes", "is_blocked",
-                   "execution rules", f"{GAPS_LEFT} instead", "plan-time only",
-                   "for the reason the third, fourth, fifth and seventh are"):
-        assert phrase in ninth, phrase
-
-
-def test_the_committed_artifact_the_ninth_class_s_reason_names_plans_blocked_work():
-    """The ninth class's reason, held rather than remembered: each committed
-    artifact its section names as having run with work planned on a blocked
-    path does carry such work, by the same check over the rules the
-    coordinator enforces — so a pre-flight that refused the class would refuse
-    a story that has already run. Read as a subject: a claim about what this
-    repository has committed. The control is the same check over the control
-    artifact, which plans no such work and is refused for nothing."""
-    named = sorted(set(re.findall(r"story-\d+", ninth_check_section())))
-    assert named, "the ninth class's section names no committed artifact"
-    stories = HARNESS_ROOT.joinpath(conftest.repository_config()["stories_dir"])
-    for story_id in named:
-        parsed = story_coordinator.read_story(
-            (stories / f"{story_id}.yaml").read_text(encoding="utf-8")).parsed
-        assert parsed is not None, story_id
-        assert plan_validation.blocked_work_problems(parsed, BLOCKED_PATHS) != [], \
-            story_id
-    assert plan_validation.blocked_work_problems(
-        story_coordinator.read_story(stamped(artifact())).parsed,
-        BLOCKED_PATHS) == []
 
 
 #: Where a run is read from: the coordinator and every module beside it, and
@@ -2573,9 +2489,12 @@ def validation_instructions(text: str) -> list[str]:
             for match in pattern.finditer(text)]
 
 
-def test_no_prompt_or_script_asks_anyone_to_run_a_validation_command():
-    candidates = sorted((HARNESS_ROOT / "prompts").glob("*.md")) + \
-        sorted(p for p in (HARNESS_ROOT / "scripts").iterdir() if p.is_file())
+def test_no_prompt_asks_anyone_to_run_a_validation_command_and_none_ships():
+    """Since story-281 the sweep reads the prompts alone: what a script's
+    usage text and comments say is documentation prose, whose wording the
+    testing standard says no test is needed to check. That no validation
+    command ships is still held here."""
+    candidates = sorted((HARNESS_ROOT / "prompts").glob("*.md"))
     assert len(candidates) > 5, "the sweep found almost nothing to sweep"
     offenders = {
         str(path.relative_to(HARNESS_ROOT)): found
@@ -2593,21 +2512,8 @@ def test_no_prompt_or_script_asks_anyone_to_run_a_validation_command():
 
 
 # --------------------------------------------------------------------------
-# The module says what it does not catch.
+# The module returns its problems, and the script stays an entry point.
 # --------------------------------------------------------------------------
-
-
-def test_the_module_states_the_two_classes_it_does_not_catch():
-    """Written where a reader of the module meets it, not in a story artifact."""
-    docstring = plan_validation.__doc__
-    assert docstring
-    # Whitespace-collapsed, so a sentence the module wraps over two lines is
-    # still the sentence.
-    lowered = " ".join(docstring.lower().split())
-    assert "does not catch" in lowered
-    assert "neither the stage nor the prefix" in lowered
-    # The single clause that both restricts creation and restricts more.
-    assert "single clause that both restricts creation and restricts more" in lowered
 
 
 def test_the_module_returns_problems_rather_than_printing_them():

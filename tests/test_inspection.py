@@ -1849,12 +1849,10 @@ REQUESTS_DIR = ".harness/requests"
 def code_without_docstrings(source: str) -> str:
     """Source with every docstring taken out of it.
 
-    The subject of the two assertions below is that no *code* reaches the
+    The subject of the assertions below is that no *code* reaches the
     hand-written briefs, and a whole-file text search cannot tell code from a
-    docstring that says the directory is deliberately not consulted — which
-    story-114 requires `orchestration/inspection.py` to say, because an
-    unstated omission is indistinguishable from an oversight. So the code is
-    what is searched, and the docstring is asserted separately and positively.
+    docstring that says the directory is deliberately not consulted. So the
+    code is what is searched.
     """
     tree = ast.parse(source)
     for node in ast.walk(tree):
@@ -1869,10 +1867,7 @@ def test_nothing_the_inspector_ships_reaches_the_hand_written_briefs():
 
     The control is a planted source naming the directory, which the same search
     reports — so the silence over the two shipped files is a fact about them
-    rather than about a search that has stopped seeing anything. The second
-    control is the module's own docstring, which must *say* the directory is
-    deliberately not a dedupe source: without it a search finding nothing would
-    be satisfied by a module that had simply stopped mentioning it.
+    rather than about a search that has stopped seeing anything.
     """
     module = (REPO_ROOT / "orchestration" / "inspection.py").read_text(
         encoding="utf-8")
@@ -1881,8 +1876,6 @@ def test_nothing_the_inspector_ships_reaches_the_hand_written_briefs():
 
     planted_source = f'BRIEFS = "{REQUESTS_DIR}"\n'
     assert REQUESTS_DIR in code_without_docstrings(planted_source)
-
-    assert REQUESTS_DIR in ast.get_docstring(ast.parse(module))
 
 
 # --------------------------------------------------------------------------
