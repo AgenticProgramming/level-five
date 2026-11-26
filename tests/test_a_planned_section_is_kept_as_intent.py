@@ -35,8 +35,13 @@ Every absence asserted here carries a demonstration that it can fail:
     finds both, and over a copy of a reader's template with them planted in
     it, which reports them;
   * "no section of a configured document carries a near miss of a mark" sits
-    beside the same reading over a copy of a configured document with one of
-    its marks respelt, which reports the section.
+    beside the same reading over copies of a configured document with one of
+    its marks rewritten in each form a line meant as a mark takes — respelt
+    in the marks' own shape, written with other punctuation or emphasis or
+    none, or written out as a status in bold — each of which it reports.
+    Beside those, the ordinary prose the reading leaves alone, a sentence
+    opening with a mark's bare word and a bold sentence carrying it, is
+    planted in the same place and shown not reported.
 """
 from __future__ import annotations
 
@@ -402,22 +407,112 @@ def marked(text: str, marks: tuple[str, ...]) -> list[str]:
             if any(status.startswith(mark) for mark in marks)]
 
 
+def letters_of(text: str) -> str:
+    """A text with every character that is not a letter removed, folded so
+    that two are compared without regard to case."""
+    return "".join(character for character in text
+                   if character.isalpha()).casefold()
+
+
+def mark_words(marks: tuple[str, ...]) -> set[str]:
+    """Each mark's word: the mark with every character that is not a letter
+    removed, read off the marks rather than typed."""
+    words = {letters_of(mark) for mark in marks}
+    assert all(words), marks
+    return words
+
+
+#: An emphasis delimiter opening a line: two asterisks or two underscores,
+#: or one of either.
+EMPHASIS = re.compile(r"\*\*|__|\*|_")
+
+
+def opening_emphasis_words(status: str) -> list[str] | None:
+    """The words of the emphasised span a status line opens with — from its
+    opening delimiter up to that same delimiter closing it, counting only its
+    letters and spaces — or None where the line opens with no such span."""
+    delimiter = EMPHASIS.match(status)
+    if not delimiter:
+        return None
+    closes = status.find(delimiter.group(), delimiter.end())
+    if closes < 0:
+        return None
+    span = status[delimiter.end():closes]
+    return "".join(character for character in span
+                   if character.isalpha() or character.isspace()).split()
+
+
 def near_misses(text: str, marks: tuple[str, ...]) -> list[str]:
-    """The headings of the sections whose status line opens with something in
-    the marks' own shape — their shared opening and closing, read off the
-    marks — that is not one of them: a line that seems meant as a mark."""
+    """The headings of the sections whose status line seems meant as a mark
+    but does not open with one.
+
+    Every shape is read off the marks themselves. A status line not opening
+    with a mark is reported where:
+
+      * its first token is in the marks' own shape — their shared opening and
+        closing — and is none of them: a misspelling, or another word;
+      * its first token, with every character that is not a letter removed,
+        is a mark's word, and the token carries a character that is not a
+        letter: a mark written with other punctuation, other emphasis, or
+        none;
+      * it opens with an emphasised span of one or two words, the last of
+        them a mark's word: a status written out in emphasis, such as one
+        naming itself a status before the word.
+
+    A line opening with a mark's bare word followed by more prose, or with an
+    emphasised span of more than two words, is an ordinary sentence and is
+    not reported, so the bold sentences a document opens its paragraphs with
+    are left alone even where they carry a mark's word.
+    """
     opening = os.path.commonprefix(list(marks))
     closing = os.path.commonprefix([mark[::-1] for mark in marks])[::-1]
     assert opening or closing, marks
+    words = mark_words(marks)
     found = []
     for heading, status in sections(text):
         if any(status.startswith(mark) for mark in marks):
             continue
-        token = status.split(" ", 1)[0]
-        if (token and len(token) > len(opening) + len(closing)
-                and token.startswith(opening) and token.endswith(closing)):
+        token = (status.split() or [""])[0]
+        in_the_marks_shape = (
+            len(token) > len(opening) + len(closing)
+            and token.startswith(opening) and token.endswith(closing))
+        a_word_dressed_otherwise = (
+            letters_of(token) in words
+            and any(not character.isalpha() for character in token))
+        span = opening_emphasis_words(status)
+        a_status_in_emphasis = (
+            span is not None and 1 <= len(span) <= 2
+            and span[-1].casefold() in words)
+        if in_the_marks_shape or a_word_dressed_otherwise \
+                or a_status_in_emphasis:
             found.append(heading)
     return found
+
+
+def mark_parts(mark: str) -> tuple[str, str, str]:
+    """A mark taken apart as the partial writes it: the emphasis around it,
+    its word, and the stop inside the emphasis after the word — each read off
+    the mark, so the forms built from them below are the partial's mark
+    rewritten and not a copy of it typed here."""
+    letters = [index for index, character in enumerate(mark)
+               if character.isalpha()]
+    assert letters, mark
+    emphasis = mark[:letters[0]]
+    word = mark[letters[0]:letters[-1] + 1]
+    after = mark[letters[-1] + 1:]
+    assert emphasis and after.endswith(emphasis), (
+        "the partial no longer writes a mark as a word with its stop inside "
+        "emphasis, so the forms below are not rewritings of it", mark)
+    stop = after[:len(after) - len(emphasis)]
+    assert stop, mark
+    return emphasis, word, stop
+
+
+def planted_in_place(text: str, heading: str, mark: str,
+                     replacement: str) -> str:
+    """A copy of a document with the mark beneath one heading replaced."""
+    at = text.index(mark, text.index(heading))
+    return text[:at] + replacement + text[at + len(mark):]
 
 
 def test_a_configured_document_carries_the_marks_the_partial_defines():
@@ -451,9 +546,64 @@ def test_a_configured_document_carries_the_marks_the_partial_defines():
     inner = mark[len(opening):len(mark) - len(closing)]
     respelt = opening + inner.swapcase() + closing
     assert respelt not in marks
-    at = text.index(mark, text.index(heading))
-    copy = text[:at] + respelt + text[at + len(mark):]
+    copy = planted_in_place(text, heading, mark, respelt)
     assert heading in near_misses(copy, marks), relative
+
+    # Control, for each mark a configured document carries: the same mark
+    # rewritten in each other form a line meant as a mark takes, planted in
+    # its place, is reported — so the empty result above also holds against
+    # a mark written with the wrong punctuation or emphasis, which reads as
+    # unmarked, that is as built.
+    carried = [mark for mark in marks
+               if any(status.startswith(mark)
+                      for text in documents.values()
+                      for _heading, status in sections(text))]
+    assert carried, sorted(documents)
+    for mark in carried:
+        relative, text = next(
+            (relative, text) for relative, text in documents.items()
+            if any(status.startswith(mark) for _h, status in sections(text)))
+        heading = next(heading for heading, status in sections(text)
+                       if status.startswith(mark))
+        emphasis, word, stop = mark_parts(mark)
+        bold = emphasis * 2
+        underscores = "_" * len(emphasis)
+        meant_as_a_mark = {
+            "the full stop removed from inside the italics":
+                emphasis + word + emphasis,
+            "the full stop moved outside the italics":
+                emphasis + word + emphasis + stop,
+            "the italics doubled to bold": bold + word + stop + bold,
+            "the asterisks replaced by underscores":
+                underscores + word + stop + underscores,
+            "a colon in place of the full stop":
+                emphasis + word + ":" + emphasis,
+            "the italics removed": word + stop,
+            "a status written out in emphasis":
+                bold + "Status: " + word.lower() + stop + bold,
+        }
+        for form, rewritten in meant_as_a_mark.items():
+            assert rewritten not in marks, (form, rewritten)
+            copy = planted_in_place(text, heading, mark, rewritten)
+            assert heading in near_misses(copy, marks), (relative, form,
+                                                         rewritten)
+
+        # Ordinary prose carrying the mark's word, planted in the same place,
+        # is not reported: a sentence opening with the bare word, and a bold
+        # sentence of more than two words. What makes these absences mean
+        # something is the forms just above, planted at the same heading of
+        # the same copy and each reported by the same reading.
+        ordinary_prose = {
+            "the bare word opening more prose":
+                word + " on the runner the coordinator already starts",
+            "a bold sentence of more than two words carrying the word":
+                bold + "story-300, " + word.lower() + " from brief #600, "
+                "adds a pane" + stop + bold + " The rest of the paragraph.",
+        }
+        for form, sentence in ordinary_prose.items():
+            copy = planted_in_place(text, heading, mark, sentence)
+            assert heading not in near_misses(copy, marks), (relative, form,
+                                                             sentence)
 
 
 # ==========================================================================
