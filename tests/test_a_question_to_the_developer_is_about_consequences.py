@@ -64,6 +64,7 @@ from pathlib import Path
 import pytest
 
 from conftest import load_mutant, load_script
+from test_the_assist_agent_files_a_brief import as_on_posix
 import conftest
 
 import context_assembler
@@ -504,6 +505,7 @@ def launched(monkeypatch, argv: list[str], *, harness_root: Path | None = None,
     if harness_root is not None:
         monkeypatch.setattr(module, "HARNESS_ROOT", Path(harness_root))
     monkeypatch.setenv(module.HARNESS_ROOT_VARIABLE, "a value no launcher wrote")
+    as_on_posix(monkeypatch, module)
     monkeypatch.setattr(module.os, "execvp",
                         lambda file, args: recorded.update(file=file,
                                                            args=list(args)))
@@ -514,9 +516,11 @@ def launched(monkeypatch, argv: list[str], *, harness_root: Path | None = None,
 
 
 def appended(args: list[str]) -> str:
-    """The prompt an argument list hands to --append-system-prompt."""
-    assert "--append-system-prompt" in args, args
-    return args[args.index("--append-system-prompt") + 1]
+    """The prompt an argument list hands over in --append-system-prompt-file,
+    the file the session's prompt is written to since story-279."""
+    assert "--append-system-prompt-file" in args, args
+    return Path(args[args.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
 
 
 def carries_the_partial(prompt: str, harness_root: Path = REPO_ROOT) -> bool:
@@ -626,12 +630,13 @@ def planner_prompt(tmp_path: Path) -> str:
     argv_path = tmp_path / "argv.json"
     stub = bin_dir / "claude"
     stub.write_text(
-        "#!/usr/bin/env python3\n"
         "import json, sys\n"
         f"open({str(argv_path)!r}, 'w').write(json.dumps(sys.argv))\n",
         encoding="utf-8")
     stub.chmod(0o755)
-    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    # Named as the command started in place of `claude` and run through the
+    # interpreter, the shared fake both systems start.
+    env = conftest.fake_claude_environment(stub, dict(os.environ))
     result = subprocess.run(
         # The session states the workflow it renders against: since story-072
         # an invocation with no terminal and no --workflow is refused rather
@@ -641,7 +646,9 @@ def planner_prompt(tmp_path: Path) -> str:
         env=env, capture_output=True, text=True, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     argv = json.loads(argv_path.read_text(encoding="utf-8"))
-    return argv[argv.index("--append-system-prompt") + 1]
+    # Since story-279 the session is handed its prompt in a file.
+    return Path(argv[argv.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
 
 
 def test_the_planner_prompt_still_carries_the_resolved_partial(planner_prompt):

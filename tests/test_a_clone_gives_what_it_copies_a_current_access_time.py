@@ -40,6 +40,7 @@ from pathlib import Path
 
 import pytest
 
+import conftest
 import story_coordinator
 
 #: What every source carries, bytes no text encoding would round-trip, so a
@@ -47,8 +48,10 @@ import story_coordinator
 CONTENT = b"\x00\xffwhat the copy must carry\r\n"
 
 #: Permission bits no file is created with by default, so a copy that let the
-#: destination take the umask's bits is caught.
-MODE = 0o640
+#: destination take the umask's bits is caught. Windows keeps only whether a
+#: file is read-only, so there the bits are the read-only ones, the only
+#: setting a file is not created with that it can hold.
+MODE = 0o444 if conftest.ON_WINDOWS else 0o640
 
 DAY_NS = 86_400 * 1_000_000_000
 

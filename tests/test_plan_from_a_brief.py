@@ -59,6 +59,7 @@ from pathlib import Path
 
 import pytest
 
+import conftest
 from test_filed_query import declared_enum, fixture_command, fixture_file
 from test_plan_commit import (  # noqa: F401 - shared idioms
     Planning,
@@ -91,6 +92,7 @@ from test_workflow_proposal import (  # noqa: F401 - fixtures used by name
 
 import brief_fetch
 import filed_query
+import launching
 import plan_mandate
 
 #: What the modules say about themselves, so this file names no configuration
@@ -159,12 +161,13 @@ def answering_command(directory: Path, document: dict | str, *,
     text = document if isinstance(document, str) else json.dumps(document)
     body = fixture_file(directory, f"{name}.document", text, executable=False)
     if recording_to is None:
-        return fixture_command(directory, name, f'cat "{body}"\n')
+        return fixture_command(directory, name,
+                               f'cat "{launching.posix_path(body)}"\n')
     recording_to.mkdir(parents=True, exist_ok=True)
     return fixture_command(
         directory, name,
-        f'cat > "$(mktemp "{recording_to}/question.XXXXXX")"\n'
-        f'cat "{body}"\n')
+        f'cat > "$(mktemp "{launching.posix_path(recording_to)}/question.XXXXXX")"\n'
+        f'cat "{launching.posix_path(body)}"\n')
 
 
 def questions_put_to(recorded: Path) -> list[dict]:
@@ -183,6 +186,34 @@ def questions_put_to(recorded: Path) -> list[dict]:
     return found
 
 
+def configured(command: str | Path) -> str:
+    """The configured command that runs `command`.
+
+    A fixture script this module wrote is started by naming its shell, which
+    is what its first line asks for on macOS and Linux and what Windows, which
+    reads no first line, needs. A path at which nothing was written, and a
+    command already written as a string, are configured as written. The
+    result is written into the configuration as a JSON string, which YAML
+    reads as the same string, so a command quoted by the system's own rules
+    stays whole.
+    """
+    if isinstance(command, Path) and command.is_file():
+        return conftest.shell_command(command)
+    return str(command)
+
+
+def written(value) -> str:
+    """`value` as a configuration line writes it.
+
+    A value opening with a quote, as a command quoted by the system's own
+    rules can, is written as a JSON string, which YAML reads as the same
+    string; YAML would otherwise read the quoted run alone. Anything else is
+    written as it is, so a number stays a number.
+    """
+    text = str(value)
+    return json.dumps(text) if text.startswith(('"', "'")) else text
+
+
 def asking(tmp_path: Path, name: str, command: str | Path,
            **settings: str) -> Planning:
     """A throwaway target configured to ask `command` what is filed.
@@ -196,8 +227,8 @@ def asking(tmp_path: Path, name: str, command: str | Path,
     """
     planning = build_planning(tmp_path, name=name, remote=False)
     config = planning.root / ".harness" / "config.yaml"
-    declared = [f"{COMMAND_KEY}: {command}"]
-    declared += [f"{key}: {value}" for key, value in settings.items()]
+    declared = [f"{COMMAND_KEY}: {json.dumps(configured(command))}"]
+    declared += [f"{key}: {written(value)}" for key, value in settings.items()]
     config.write_text(
         config.read_text(encoding="utf-8") + "\n".join(declared) + "\n",
         encoding="utf-8")

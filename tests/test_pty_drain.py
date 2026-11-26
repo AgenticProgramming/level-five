@@ -29,7 +29,6 @@ exits, so nothing but the deadline ends it, and how slowly it runs decides
 nothing else about it.
 """
 import os
-import pty
 import selectors
 import signal
 import subprocess
@@ -39,8 +38,13 @@ import time
 
 import pytest
 
+import conftest
 import machine_load
 from test_plan_commit import drain
+
+# A module that exists on macOS and Linux only, bound where it exists so this
+# module loads on Windows too; a test using it there fails naming it.
+pty = conftest.module_where_it_exists("pty")
 
 #: The status a child below exits with when it takes the signal: the one
 #: story-023's contract asserts, which is the status the old teardown
@@ -204,6 +208,13 @@ def process_group_is_alive(pgid: int) -> bool:
 # --------------------------------------------------------------------------
 
 
+# The teardown is the pseudo-terminal's, and Windows has none: every case
+# driving `drain` is itself skipped there, and what this checks of the hung
+# child, that it is ended with everything it started, is checked on Windows
+# against a real process tree by the counterpart named.
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_a_stopped_command_leaves_nothing_it_started_running")
 def test_a_child_that_never_exits_fails_naming_the_deadline():
     process, master, _ = start_child(CHILD_THAT_NEVER_EXITS)
     pgid = os.getpgid(process.pid)

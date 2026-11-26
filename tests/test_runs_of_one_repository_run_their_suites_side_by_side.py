@@ -64,9 +64,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import fcntl
 import json
-import shlex
 import subprocess
 import sys
 import time
@@ -75,7 +73,10 @@ from pathlib import Path
 import pytest
 
 import conftest
-import harness_config
+
+import command_words
+import exclusive_lock
+import harness_config  # noqa: E402
 import machine_load
 import story_coordinator
 import worktrees
@@ -325,8 +326,11 @@ class TwoRuns:
         self.driver = tmp_path / "drive_run.py"
         self.driver.write_text(DRIVER, encoding="utf-8")
         self.harness = materialize(WORKFLOW, tmp_path / "two-run-harness")
-        command = shlex.join([sys.executable, "record.py", str(self.intervals),
-                              str(self.release), str(HOLD_CEILING_SECONDS)])
+        # Joined by the running system's rules, which the harness splits a
+        # configured command back by.
+        command = conftest.interpreter_command(
+            Path("record.py"), str(self.intervals), str(self.release),
+            str(HOLD_CEILING_SECONDS))
         self.target = build_target(tmp_path / "two-run-target",
                                    workflow=WORKFLOW["name"],
                                    test_command=command)
@@ -555,25 +559,31 @@ def test_the_reading_beside_the_worktrees_reports_a_file_left_there(make_target)
 # --------------------------------------------------------------------------
 
 
+#: How the locks below are named in any problem taking one reports.
+HELD_BY_AN_OLDER_HARNESS = "the lock an older harness holds"
+
+
 @contextlib.contextmanager
 def holding(lock_path: Path):
     """Hold the exclusive lock at `lock_path` for the block, in this process,
-    as a run of an older harness holding its turn would."""
+    as a run of an older harness holding its turn would. Taken through the
+    harness's one exclusive lock, which is `fcntl.flock` on macOS and Linux,
+    as the older harness's was, and the system's own lock on Windows."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield handle
+    lock = exclusive_lock.take(lock_path, HELD_BY_AN_OLDER_HARNESS)
+    assert lock.handle is not None, lock.problem
+    try:
+        yield lock.handle
+    finally:
+        lock.release()
 
 
 def is_held(lock_path: Path) -> bool:
     """Whether some open file description holds the exclusive lock at the
     path — probed with a handle of its own, released on the way out."""
-    with open(lock_path, "a", encoding="utf-8") as probe:
-        try:
-            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return True
-        return False
+    probe = exclusive_lock.take(lock_path, HELD_BY_AN_OLDER_HARNESS)
+    probe.release()
+    return probe.held_elsewhere
 
 
 def as_found(path: Path) -> tuple[int, bytes]:
@@ -593,17 +603,19 @@ def test_a_run_ignores_a_lock_an_older_harness_holds_beside_the_worktrees(
     """The run's whole-suite runs start while the file is held by something
     else, so no wait was taken on it; and afterwards the path names the same
     inode with the same bytes and is still held, so nothing opened it to
-    write, replaced it, or deleted it."""
+    write, replaced it, or deleted it. The file is read before it is held and
+    once it is let go, which taking and letting go do not change: on Windows a
+    held lock refuses a read of the bytes it covers."""
     target = make_target("older-lock")
     lock = worktrees.worktree_root(target, config_of(target)) / OLDER_HARNESS_LOCK
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.write_text(OLDER_STAMP, encoding="utf-8")
 
+    before = as_found(lock)
     with holding(lock):
-        before = as_found(lock)
         code, runner, run_dir = drive(target, harness_root)
         assert is_held(lock) is True
-        after = as_found(lock)
+    after = as_found(lock)
 
     assert code == 0, runner.calls
     for artifact in (SUITE_ARTIFACT, conftest.CLEAN_CLONE_RESULT):
@@ -758,7 +770,7 @@ def test_the_command_sees_exactly_the_configured_arguments(two_runs):
     """From the command's own side: the argv each of a run's whole-suite
     commands was started with is the configured command's, unnarrowed and
     unrewritten. Released before the run starts, so no command holds."""
-    configured = shlex.split(config_of(two_runs.target)["test_command"])
+    configured = command_words.split(config_of(two_runs.target)["test_command"])
     two_runs.release.touch()
     first = two_runs.start(FIRST_STORY)
     wait_for(lambda: first.poll() is not None, "the run finished")

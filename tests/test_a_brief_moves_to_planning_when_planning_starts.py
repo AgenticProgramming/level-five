@@ -48,6 +48,7 @@ from pathlib import Path
 
 import pytest
 
+import conftest
 import harness_config
 import item_update
 import plan_approval
@@ -330,7 +331,7 @@ def test_with_no_key_or_no_command_the_status_move_invokes_nothing(tmp_path: Pat
     invoke it once."""
     questions = tmp_path / "questions"
     command = recording(tmp_path / "fake", questions)
-    configured = {item_update.COMMAND_KEY: str(command)}
+    configured = {item_update.COMMAND_KEY: conftest.shell_command(command)}
 
     assert story_coordinator.announce_status_of(
         None, "story-001", configured, tmp_path, PLANNING) is None

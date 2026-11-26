@@ -239,13 +239,12 @@ def leave_unapproved(tmp_path: Path, text_for=artifact, *,
     story_id = carrying or next_reserved_id(planning)
     relative = stories_relative(planning, story_id)
     text = text_for(story_id)
-    with conftest.a_terminal_for_stdin(reply=reply) as stdin:
-        planned = subprocess.run(
-            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
-             "a story request"],
-            cwd=planning.root,
-            env=planning.env(L5_STUB_WRITE=writes((relative, text))),
-            stdin=stdin, capture_output=True, text=True)
+    planned = conftest.run_at_a_terminal(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
+         "a story request"], reply=reply,
+        cwd=planning.root,
+        env=planning.env(L5_STUB_WRITE=writes((relative, text))),
+        capture_output=True, text=True)
     assert planned.returncode == 1, planned.stdout + planned.stderr
     unapproved = Unapproved(planning, story_id, kept_worktree(planned),
                             relative, text, planned)
@@ -270,9 +269,9 @@ def run_l5_run(planning: Planning, story_id: str, reply: str | None, *args: str,
         return subprocess.run(command, cwd=where, env=planning.env(),
                               stdin=subprocess.DEVNULL, capture_output=True,
                               text=True)
-    with conftest.a_terminal_for_stdin(reply=reply) as stdin:
-        return subprocess.run(command, cwd=where, env=planning.env(),
-                              stdin=stdin, capture_output=True, text=True)
+    return conftest.run_at_a_terminal(command, reply=reply, cwd=where,
+                                      env=planning.env(), capture_output=True,
+                                      text=True)
 
 
 def run(unapproved: Unapproved, reply: str | None, *args: str,
@@ -660,6 +659,31 @@ def test_the_run_refuses_before_asking_and_names_what_it_found(
         assert found in result.stderr, result.stderr
 
 
+def test_the_planning_lock_held_on_a_waiting_plan_holds_the_run_off(tmp_path: Path):
+    """The counterpart on every system of the case below, which holds the
+    lock through a live session on a pty: here the lock a planning session
+    holds is taken by this process, through the same call planning takes it
+    by, on the worktree a rejected session left its plan in. The run is
+    refused naming the worktree and asks nothing; once the lock is released,
+    the same run asks."""
+    unapproved = leave_unapproved(tmp_path)
+    lock = plan_approval.take_planning_lock(unapproved.worktree)
+    assert lock.handle is not None, lock.problem
+    try:
+        held = run(unapproved, REJECTS)
+        assert held.returncode != 0
+        assert RUN_QUESTION not in held.stdout, held.stdout
+        assert str(unapproved.worktree.resolve()) in held.stderr, held.stderr
+    finally:
+        lock.release()
+
+    released = run(unapproved, REJECTS)
+    assert RUN_QUESTION in released.stdout, released.stdout + released.stderr
+
+
+@conftest.skipped_on_windows(
+    "tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py"
+    "::test_the_planning_lock_held_on_a_waiting_plan_holds_the_run_off")
 def test_a_planning_session_still_open_holds_the_run_off(tmp_path: Path):
     """The session's lock refuses the run; once the session is gone, the same
     run asks."""
@@ -1197,6 +1221,45 @@ def test_a_key_the_artifact_already_carries_is_kept_and_published_instead(
 # --------------------------------------------------------------------------
 
 
+class Interrupted(Replies):
+    """A terminal on which the developer presses Ctrl-C at the first read."""
+
+    def readline(self) -> str:
+        self.reads += 1
+        raise KeyboardInterrupt
+
+
+def test_an_interrupt_read_at_the_question_exits_with_the_interrupted_status_and_changes_nothing(
+        tmp_path: Path, capsys):
+    """The counterpart on every system of the pty case below, which Windows
+    cannot drive: the approval at run time is asked on a terminal whose read
+    raises the interrupt, as Python raises the one a developer presses there.
+    The question was asked; the outcome is the interrupted status; nothing
+    changed."""
+    unapproved = leave_unapproved(tmp_path)
+    before = state_of(unapproved)
+    terminal = Interrupted()
+
+    outcome = plan_approval.approve_waiting_plan(
+        unapproved.story_id, HARNESS_ROOT, unapproved.planning.root,
+        stream=terminal)
+
+    assert outcome == plan_approval.Outcome(False, plan_approval.INTERRUPTED_EXIT_CODE)
+    assert terminal.reads == 1
+    assert RUN_QUESTION in capsys.readouterr().out
+    assert state_of(unapproved) == before
+
+    # Control: the same question answered with an approval does change what
+    # the reading above compares, so "nothing changed" is the interrupt's doing.
+    plan_approval.approve_waiting_plan(
+        unapproved.story_id, HARNESS_ROOT, unapproved.planning.root,
+        stream=Replies(APPROVES))
+    assert state_of(unapproved) != before
+
+
+@conftest.skipped_on_windows(
+    "tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py"
+    "::test_an_interrupt_read_at_the_question_exits_with_the_interrupted_status_and_changes_nothing")
 def test_an_interrupt_at_the_question_exits_with_the_interrupted_status_and_changes_nothing(
         tmp_path: Path):
     """Nothing is in the terminal, so the run waits at the question; the

@@ -273,6 +273,25 @@ def test_a_repository_whose_primary_is_bare_answers_with_the_path_it_was_given(
     assert worktrees.primary_root(tree) == tree
 
 
+def test_a_git_told_of_no_repository_answers_with_the_path_it_was_given(
+        trees, tmp_path, monkeypatch):
+    """The test below on every system: git made to fail by its own
+    environment, naming a repository that does not exist, rather than by a
+    `git` put first on PATH, which Windows would not start. The control is the
+    same as below's: with git working the same question answers the primary
+    tree."""
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "no-repository-here"))
+    assert subprocess.run(["git", "-C", str(trees.first), "rev-parse",
+                           "--git-common-dir"],
+                          capture_output=True).returncode != 0
+    assert worktrees.primary_root(trees.first) == trees.first
+    assert outbox.queue_dir(trees.first).resolve() \
+        == beneath(trees.first, *outbox.QUEUE_DIR)
+
+
+@conftest.skipped_on_windows(
+    "tests/test_the_outbox_belongs_to_the_repository.py"
+    "::test_a_git_told_of_no_repository_answers_with_the_path_it_was_given")
 def test_a_git_that_fails_answers_with_the_path_it_was_given(
         trees, git_that_fails):
     """The failing git is what changed the answer, which is the control.

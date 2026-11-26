@@ -48,12 +48,12 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
-import signal
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+import command_words
+import process_tree
 from outbox import Filing, deferred, filed, refused
 
 #: The exit code a command uses to say that the attempt did not settle and is
@@ -115,26 +115,6 @@ def last_reference(stdout: str) -> str:
     return ""
 
 
-def _kill_group(process: subprocess.Popen) -> None:
-    """Kill the process group the command leads, not merely the command.
-
-    The command is spawned in its own session, so it leads a process group of
-    its own and a kill delivered to that group reaches the children it
-    spawned. Killing the process alone would leave a command's own children
-    running past the transport's return, which is the whole reason the
-    session is new.
-    """
-    try:
-        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-    except OSError:
-        # The group is already gone, or this platform will not answer for it.
-        # Either way the process itself must not be left behind.
-        try:
-            process.kill()
-        except OSError:
-            pass
-
-
 @dataclass(frozen=True)
 class CommandTransport:
     """A transport that files an entry by running one configured command.
@@ -163,7 +143,7 @@ class CommandTransport:
         totality at the mercy of a target's script.
         """
         try:
-            argv = shlex.split(self.command)
+            argv = command_words.split(self.command)
         except ValueError as error:
             return deferred(
                 f"the command could not be launched: {self.command!r} "
@@ -180,7 +160,7 @@ class CommandTransport:
         environment = {**os.environ, KEY_ENVIRONMENT_VARIABLE: key}
 
         try:
-            process = subprocess.Popen(  # noqa: S603 - the command is the target's
+            process = process_tree.start(  # noqa: S603 - the command is the target's
                 argv,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -188,7 +168,8 @@ class CommandTransport:
                 cwd=str(self.cwd) if self.cwd is not None else None,
                 env=environment,
                 text=True,
-                start_new_session=True,
+                encoding="utf-8",
+                errors="replace",
             )
         except OSError as error:
             # Nothing was established about whether the request arrived,
@@ -203,7 +184,7 @@ class CommandTransport:
         try:
             stdout, stderr = process.communicate(document, timeout=self.timeout)
         except subprocess.TimeoutExpired:
-            _kill_group(process)
+            process_tree.stop(process)
             # Reap it, so the transport leaves nothing behind. The group is
             # dead by now, so this cannot wait on a child holding the pipes.
             try:

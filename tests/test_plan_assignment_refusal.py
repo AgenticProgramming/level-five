@@ -96,7 +96,9 @@ and the corpus as a whole rather than only the part this check reports. Where th
 story-056's committed plan, and pre-flight's answers about the corpus — the
 shipped definition is what it reads.
 """
+import contextlib
 import inspect
+import io
 import json
 import os
 import re
@@ -1894,14 +1896,41 @@ def approving_report(root: Path, stories_dir: Path, before) -> int:
         ["git", "config", "user.email", "developer@example.com"],
     ):
         subprocess.run(command, cwd=root, check=True)
-    with conftest.a_terminal_for_stdin() as terminal:
+    with a_terminal_in_this_process(conftest.APPROVES) as stream:
+        original = sys.stdin
+        sys.stdin = stream
+        try:
+            return L5_PLAN_SCRIPT.report(root, stories_dir, before, STAGES)
+        finally:
+            sys.stdin = original
+
+
+class TerminalText(io.StringIO):
+    """What a terminal holds, read in this process, on a system with no pty.
+
+    Answers that it is a terminal, as Windows' console does, and reads to its
+    end, after which a read returns nothing: the end of input a pty gives
+    after the replies it was handed.
+    """
+
+    def isatty(self) -> bool:
+        return True
+
+
+@contextlib.contextmanager
+def a_terminal_in_this_process(reply: str):
+    """A terminal holding `reply` for a reader in this process.
+
+    On macOS and Linux it is `conftest.a_terminal_for_stdin`'s pty, opened as
+    a stream, as this module always read it. Windows has no pty, so there it is
+    the same text held by `TerminalText`.
+    """
+    if conftest.ON_WINDOWS:
+        yield TerminalText(reply)
+        return
+    with conftest.a_terminal_for_stdin(reply) as terminal:
         with os.fdopen(os.dup(terminal), "r") as stream:
-            original = sys.stdin
-            sys.stdin = stream
-            try:
-                return L5_PLAN_SCRIPT.report(root, stories_dir, before, STAGES)
-            finally:
-                sys.stdin = original
+            yield stream
 
 
 def test_report_passes_the_target_root_it_was_given_to_the_check(
@@ -2095,15 +2124,14 @@ def test_l5_plan_words_the_problem_from_the_target_root_not_its_cwd(
     # Both invocations below are given a terminal for stdin, as `run_plan`
     # does: since story-087 a session with none stamps no mandate and its
     # artifact is refused for that instead of for the fault this test is about.
-    with conftest.a_terminal_for_stdin() as stdin:
-        from_holding = subprocess.run(
-            [sys.executable, str(HARNESS_ROOT / "scripts" / "l5-plan"),
-             "--workflow", PLANNED_WORKFLOW, "add a thing"],
-            cwd=work,
-            env=planning_holding.env(L5_STUB_WRITE=writes(
-                (ARTIFACT_PATH, PRESENT_ARTIFACT))),
-            stdin=stdin, capture_output=True, text=True,
-        )
+    from_holding = conftest.run_at_a_terminal(
+        [sys.executable, str(HARNESS_ROOT / "scripts" / "l5-plan"),
+         "--workflow", PLANNED_WORKFLOW, "add a thing"],
+        cwd=work,
+        env=planning_holding.env(L5_STUB_WRITE=writes(
+            (ARTIFACT_PATH, PRESENT_ARTIFACT))),
+        capture_output=True, text=True, encoding="utf-8",
+    )
 
     assert from_holding.returncode != 0
     assert "modification" in from_holding.stdout + from_holding.stderr
@@ -2116,16 +2144,15 @@ def test_l5_plan_words_the_problem_from_the_target_root_not_its_cwd(
     planning_holding.git("add", "-A")
     planning_holding.git("commit", "-q", "-m", "the file the plan names, removed")
     planning_holding.git("push", "-q")
-    with conftest.a_terminal_for_stdin() as stdin:
-        from_empty = subprocess.run(
-            [sys.executable, str(HARNESS_ROOT / "scripts" / "l5-plan"),
-             "--workflow", PLANNED_WORKFLOW, "add a thing"],
-            cwd=work,
-            env=planning_holding.env(L5_STUB_WRITE=writes(
-                (ARTIFACT_PATH.replace('900', '901'),
-                 PRESENT_ARTIFACT.replace("story-900", "story-901")))),
-            stdin=stdin, capture_output=True, text=True,
-        )
+    from_empty = conftest.run_at_a_terminal(
+        [sys.executable, str(HARNESS_ROOT / "scripts" / "l5-plan"),
+         "--workflow", PLANNED_WORKFLOW, "add a thing"],
+        cwd=work,
+        env=planning_holding.env(L5_STUB_WRITE=writes(
+            (ARTIFACT_PATH.replace('900', '901'),
+             PRESENT_ARTIFACT.replace("story-900", "story-901")))),
+        capture_output=True, text=True, encoding="utf-8",
+    )
 
     assert from_empty.returncode != 0
     assert PRESENT_FILE in from_empty.stdout + from_empty.stderr

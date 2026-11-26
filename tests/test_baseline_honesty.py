@@ -2478,6 +2478,18 @@ DECLARED_LIVE_ARTIFACT_READERS = {
         "what the module wrote into it; each check is shown reporting a "
         "violation over a copy of the schema declaring one more key and over "
         "the template with lines taken out",
+    "test_the_whole_suite_runs_on_windows_in_ci.py":
+        "its subject is the CI workflow this repository ships: that "
+        ".github/workflows/tests.yml runs the whole suite on Windows, on the "
+        "interpreter the other job runs, with no condition on the job, no "
+        "pass looked up or recorded, and long paths turned on for git before "
+        "the checkout. What the job is held to is read from this repository's "
+        "own configuration rather than typed — the tests its configured test "
+        "command names and the script its configured pass command runs — "
+        "because the claim is that the Windows job runs what the harness runs "
+        "and records nothing the way the other job does. A fixture workflow "
+        "would say back only what the module had written into it; the absence "
+        "of a record step is controlled against the other job, which carries one",
     "test_undeclared_config_keys.py":
         "its subject is this repository's own configuration keys, and the "
         "runs that show a target carrying none of them reaching its stages "

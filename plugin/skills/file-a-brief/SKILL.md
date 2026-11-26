@@ -137,12 +137,14 @@ from what the system does instead.
    path to the entry point:
 
    ```
-   "$L5_HARNESS_ROOT/orchestration/brief_filing.py" <path-to-the-document>
+   "$L5_INTERPRETER" "$L5_HARNESS_ROOT/orchestration/brief_filing.py" <path-to-the-document>
    ```
 
-   `L5_HARNESS_ROOT` is set for you by the command that started this session.
-   If it is not set, the entry point sits beside this skill's own plugin
-   directory, at `${CLAUDE_PLUGIN_ROOT}/../orchestration/brief_filing.py`.
+   `L5_INTERPRETER` and `L5_HARNESS_ROOT` are set for you by the command that
+   started this session: the interpreter running the harness, which starts
+   the entry point on every system, and the harness's own directory. If
+   `L5_HARNESS_ROOT` is not set, the entry point sits beside this skill's own
+   plugin directory, at `${CLAUDE_PLUGIN_ROOT}/../orchestration/brief_filing.py`.
 
    The entry point holds no judgement of its own: it validates the brief,
    refuses a workflow the harness does not define, derives the identity the

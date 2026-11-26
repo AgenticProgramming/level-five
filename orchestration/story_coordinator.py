@@ -66,7 +66,6 @@ import functools
 import hashlib
 import json
 import re
-import shlex
 import shutil
 import statistics
 import subprocess
@@ -80,14 +79,18 @@ from pathlib import Path
 
 import agent_runner
 import atomic_write
+import command_words
 import exclusive_lock
 import brief_key
 import context_assembler
+import directory_link
 import git_remote
 import harness_config
 import held_answers
 import item_update
+import launching
 import outbox_sweep
+import process_tree
 import story_inspection
 import schema_validator
 import story_parser
@@ -2517,7 +2520,7 @@ def prune_history(directory: Path, config: dict) -> HistoryPrune:
             continue
         dropped[path.relative_to(directory).as_posix()] = len(lines) - len(kept)
         path.write_text(
-            "".join(f"{line}\n" for line in kept), encoding="utf-8"
+            "".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n"
         )
     return HistoryPrune([], dropped)
 
@@ -2856,6 +2859,11 @@ def _git(target_root: Path, *args: str) -> subprocess.CompletedProcess:
         ["git", "-C", str(target_root), *args],
         capture_output=True,
         text=True,
+        # UTF-8 on every system rather than the locale's encoding, and
+        # round-tripping any byte that is not UTF-8, so a diff read here and
+        # applied elsewhere carries a file's bytes unchanged.
+        encoding="utf-8",
+        errors="surrogateescape",
     )
 
 
@@ -3007,19 +3015,14 @@ def _base_remote(target_root: Path, base: str) -> str:
     return git_remote.resolve(target_root, base)
 
 
-#: The prefix that runs every git command this module sends to a remote -- the
-#: two fetches, the run's push of its story branch and the read-back of that
-#: branch's tip -- with git's terminal prompting disabled.
-#: `GIT_TERMINAL_PROMPT=0` is the only thing git reads for this --
-#: there is no configuration equivalent -- so it has to reach the child's
-#: environment, and it reaches it through `env` rather than through a copy of
-#: this process's own. That is not a detour around the standing scan in
-#: `tests/test_foreign_work_refusal.py` but the thing that scan is about: this
-#: module reads no environment at all, so no flag or variable anywhere can tell
-#: a check here to stand down, and setting one variable for one child does not
-#: need a read to do it. A platform with no `env` on its path raises `OSError`
-#: at the spawn, which the caller reports as a refresh it could not make.
-NO_TERMINAL_PROMPT = ("env", "GIT_TERMINAL_PROMPT=0")
+#: Every git command this module sends to a remote -- the two fetches, the
+#: run's push of its story branch and the read-back of that branch's tip -- is
+#: started with git's terminal prompting off, and on Windows with Git
+#: Credential Manager's interactive prompts off too. The environment that says
+#: so is built by `launching.remote_git_environment`, not here: this module
+#: reads no environment at all, so no flag or variable anywhere can tell a
+#: check here to stand down, and the standing scan in
+#: `tests/test_foreign_work_refusal.py` holds it to that.
 
 #: The bound in seconds on every *read* this module makes of a remote: the two
 #: fetches -- the refresh below and `fetch_story_branch` -- and the read-back of
@@ -3057,45 +3060,6 @@ FETCH_TIMEOUT_SECONDS = 20
 #: the bound costs a completed run nothing but a printed command, which is the
 #: whole of what being generous here risks.
 PUSH_TIMEOUT_SECONDS = 300
-
-
-def _kill_group(process: subprocess.Popen) -> None:
-    """Kill the process group a remote command leads, not merely the command.
-
-    Every git command this module sends to a remote is spawned in its own
-    session, so a kill delivered to its group reaches the children it spawned
-    -- the ssh git runs for an ssh remote, above all, and a push's pre-push
-    hook. Killing the process alone would leave that child running past the
-    bound, which is the whole reason the session is new.
-
-    `suite_pass.runner_version` kills through this too, when the runner the
-    clean-clone check asks for its version runs past its bound: that runner is
-    spawned in its own session for the same reason, and the kill is reused
-    rather than written a fifth time.
-
-    Three near-identical copies of this live in `orchestration/filed_query.py`,
-    `orchestration/command_transport.py` and `orchestration/item_update.py`.
-    That is known; extracting them into one home is a separate story and not
-    this one, and a fourth copy here is cheaper than widening this story's
-    scope to three modules it otherwise does not touch.
-    """
-    # `getpgid` and `killpg` are imported by name rather than reached through
-    # `os`, so this module still names no environment reader at all -- see
-    # NO_TERMINAL_PROMPT above for what that property is for. A process-group
-    # kill reads no environment; being able to see at a glance that nothing
-    # here does is worth the import.
-    from os import getpgid, killpg
-    from signal import SIGKILL
-
-    try:
-        killpg(getpgid(process.pid), SIGKILL)
-    except OSError:
-        # The group is already gone, or this platform will not answer for it.
-        # Either way the process itself must not be left behind.
-        try:
-            process.kill()
-        except OSError:
-            pass
 
 
 @dataclass(frozen=True)
@@ -3180,12 +3144,13 @@ def _bounded_remote(argv: list[str], *, act: str, bound: float) -> _RemoteOutcom
         out_path = Path(scratch) / "stdout"
         err_path = Path(scratch) / "stderr"
         try:
-            with open(out_path, "w") as out, open(err_path, "w") as err:
-                process = subprocess.Popen(
+            with open(out_path, "w", encoding="utf-8", newline="\n") as out, \
+                    open(err_path, "w", encoding="utf-8", newline="\n") as err:
+                process = process_tree.start(
                     argv,
                     stdout=out,
                     stderr=err,
-                    start_new_session=True,
+                    env=launching.remote_git_environment(),
                 )
         except OSError as problem:
             return _RemoteOutcome(
@@ -3197,7 +3162,7 @@ def _bounded_remote(argv: list[str], *, act: str, bound: float) -> _RemoteOutcom
             process.wait(timeout=bound)
         except subprocess.TimeoutExpired:
             timed_out = True
-            _kill_group(process)
+            process_tree.stop(process)
             # Reaped after the kill so the command does not linger as a zombie,
             # and reaped under a bound because a reap that could wait forever
             # would give back the very guarantee the kill just established.
@@ -3228,7 +3193,7 @@ def _read_remote_output(path: Path) -> str:
     parsed, and an unreadable answer there reads as one naming no tip.
     """
     try:
-        return path.read_text(errors="replace")
+        return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
 
@@ -3293,7 +3258,7 @@ def refresh_base(target_root: Path, base: str) -> str:
     What is fetched is one ref into one ref, named explicitly rather than left
     to the remote's configured refspec, so a refresh cannot touch a ref the
     check is not about — and nothing else: not the working tree, not the index,
-    not HEAD. It runs under `NO_TERMINAL_PROMPT` above, so a checkout with no
+    not HEAD. It runs with git's terminal prompting off, so a checkout with no
     credentials reports a reason rather than hanging a pre-flight on a password
     prompt.
 
@@ -3326,7 +3291,6 @@ def refresh_base(target_root: Path, base: str) -> str:
         remote_branch = f"refs/heads/{base}"
     fetched = _bounded_fetch(
         [
-            *NO_TERMINAL_PROMPT,
             "git",
             "-C",
             str(target_root),
@@ -3568,7 +3532,7 @@ def link_configured_build_state(
     words: list[str | None] = []
     if command:
         try:
-            argv = shlex.split(command)
+            argv = command_words.split(command)
         except ValueError:
             # A command the harness cannot split is a command it cannot derive
             # a root from. Whatever else that breaks is the existing reports'
@@ -3638,7 +3602,7 @@ def fetch_story_branch(
     other than `origin` is answered by that remote here exactly as it is
     everywhere else.
 
-    It runs under `NO_TERMINAL_PROMPT`, as its sibling does, so a checkout with
+    It runs with git's terminal prompting off, as its sibling does, so a checkout with
     no credentials reports a reason rather than blocking on a prompt whose
     output is redirected to a file the developer never sees.
 
@@ -3665,7 +3629,6 @@ def fetch_story_branch(
         )
     fetched = _bounded_fetch(
         [
-            *NO_TERMINAL_PROMPT,
             "git",
             "-C",
             str(target_root),
@@ -3816,7 +3779,6 @@ def read_remote_standing(
     address = git_remote.push_address(target_root, remote)
     read = _bounded_remote(
         [
-            *NO_TERMINAL_PROMPT,
             "git",
             "-C",
             str(target_root),
@@ -4051,7 +4013,6 @@ def push_story_branch(target_root: Path, branch: str) -> BranchPush:
     before = _not_known_to_the_remote(target_root, local, remote) if local else ((), 0)
     pushed = _bounded_remote(
         [
-            *NO_TERMINAL_PROMPT,
             "git",
             "-C",
             str(target_root),
@@ -4579,7 +4540,7 @@ def entry_artifacts(run_dir: Path, stages: list[dict]) -> list[str]:
     names.extend(retained_suite_artifacts(run_dir, stages, "*"))
     names.extend(inspection_artifacts(run_dir, stages, "*"))
     names.extend(
-        str(path.relative_to(run_dir))
+        path.relative_to(run_dir).as_posix()
         for path in run_dir.glob("verification/iteration-*.json")
     )
     attempts = attempt_dir(run_dir, 1).parent
@@ -4656,7 +4617,7 @@ def repoint_outstanding_failure(
     output_path = outstanding.get("output_path") or ""
     if output_path:
         try:
-            output_name = str(Path(output_path).relative_to(run_dir))
+            output_name = Path(output_path).relative_to(run_dir).as_posix()
         except ValueError:
             output_name = ""
         if output_name in moved:
@@ -5346,8 +5307,7 @@ def copy_with_current_access_time(
     unused or carries times its source did not have.
     """
     # `utime` is imported by name rather than reached through `os`, so this
-    # module still names no environment reader at all -- the same reason
-    # `_kill_group` imports what it needs by name. Setting a file's times
+    # module still names no environment reader at all. Setting a file's times
     # reads no environment.
     from os import utime
 
@@ -5512,6 +5472,8 @@ def _build_clone(
         ["git", "clone", "--quiet", "--no-local", str(target_root), str(clone)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if result.returncode != 0:
         raise RuntimeError(f"Could not clone {target_root}: {result.stderr.strip()}")
@@ -5523,6 +5485,8 @@ def _build_clone(
             input=diff,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
         )
         if applied.returncode != 0:
             raise RuntimeError(
@@ -5641,9 +5605,9 @@ def run_clean_clone(
     substituted. An empty scope says the configured command ran unnarrowed,
     which is what every whole-suite caller here means.
     """
-    argv = shlex.split(command_to_run)
+    argv = command_words.split(command_to_run)
     runner = verification_runner or argv[0]
-    command = shlex.join([runner, *argv[1:]])
+    command = command_words.join([runner, *argv[1:]])
 
     resolved = _resolve_interpreter(target_root, runner)
     if verification_runner and resolved is None:
@@ -5667,6 +5631,8 @@ def run_clean_clone(
         cwd=clone,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     output = result.stdout + result.stderr
     return CleanCloneResult(
@@ -6396,9 +6362,9 @@ def suite_run_check(
         )
 
     retained = retained_suite_result_file(artifact, stage_name, attempt, try_number)
-    argv = shlex.split(command)
+    argv = command_words.split(command)
     runner = argv[0]
-    named = shlex.join(argv)
+    named = command_words.join(argv)
 
     # The whole suite starts here, whether or not another run of the same
     # repository is running its own: suites share the machine's cores.
@@ -6419,6 +6385,8 @@ def suite_run_check(
             cwd=target_root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
     except OSError as error:
         decided = CleanCloneResult(
@@ -8031,7 +7999,7 @@ def run_nomination(
 
     substituted = selection.replace(TEST_SUBSTITUTION, nomination)
     try:
-        argv = shlex.split(substituted)
+        argv = command_words.split(substituted)
     except ValueError as error:
         argv = []
         problem = str(error)
@@ -8171,7 +8139,7 @@ def revert_check(
     design, and the silence would reappear the moment it moved.
     """
     command = config["test_command"]
-    runner = config.get("verification_runner") or shlex.split(command)[0]
+    runner = config.get("verification_runner") or command_words.split(command)[0]
     resolved = baseline if baseline is not None and baseline.is_dir() else None
     decided_by_nomination: Nomination | None = None
 
@@ -8623,7 +8591,8 @@ def _take_census(command: str, cwd: Path, where: str) -> tuple[dict[str, int] | 
     """
     try:
         result = subprocess.run(
-            shlex.split(command), cwd=cwd, capture_output=True, text=True
+            command_words.split(command), cwd=cwd, capture_output=True,
+            text=True, encoding="utf-8", errors="replace",
         )
     except OSError as error:
         return None, f"the census command could not be run {where}: {error}"
@@ -18846,7 +18815,16 @@ def run_story(
         # destination already has, so a second run over the same worktree does
         # nothing. A failure to link is not a refusal — it leaves the existing
         # reports for a command that could not be run exactly as they are.
-        link_configured_build_state(invoked_root, run_root.path, config)
+        build_state = link_configured_build_state(invoked_root, run_root.path, config)
+        # Where Windows would not make a symlink a junction stands in its
+        # place, and the run says which names were linked that way. A name
+        # linked by a symlink, which is every name on macOS and Linux, is said
+        # nothing about, so those runs print exactly what they printed before.
+        for name, how in build_state.how.items():
+            if how == directory_link.JUNCTION:
+                print(f"{name} was linked into the run's worktree by a junction, "
+                      f"because this system would not make a symlink.",
+                      flush=True)
 
     _make_directory(run_dir)
     _make_directory(run_dir / "verification")

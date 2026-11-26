@@ -120,6 +120,7 @@ import filed_query
 import harness_config
 import harness_source
 import inspection
+import launching
 import outbox
 import schema_validator
 import test_no_target_stack_in_harness_source as stack_module
@@ -286,7 +287,7 @@ def harness_mirror(tmp_path: Path, *, blocked=(MIRROR_BLOCKED,),
     (root / "prompts" / INSPECTOR_PROMPT).write_text(fixture_prompt(),
                                                      encoding="utf-8")
     if not (root / "schemas").exists():
-        (root / "schemas").symlink_to(REPO_ROOT / "schemas")
+        conftest.shared_into(REPO_ROOT / "schemas", root / "schemas")
     return root
 
 
@@ -575,7 +576,8 @@ def answering_query(tmp_path: Path, *items: dict, name: str = "answers.sh"
     document = Path(tmp_path) / "fake-commands" / f"{name}.document"
     document.parent.mkdir(parents=True, exist_ok=True)
     document.write_text(json.dumps({"items": list(items)}), encoding="utf-8")
-    return str(fixture_command(tmp_path, name, f'cat "{document}"\n'))
+    return conftest.shell_command(fixture_command(
+        tmp_path, name, f'cat "{launching.posix_path(document)}"\n'))
 
 
 def recording_query(tmp_path: Path, transcript: Path, *items: dict) -> str:
@@ -583,12 +585,14 @@ def recording_query(tmp_path: Path, transcript: Path, *items: dict) -> str:
     document = Path(tmp_path) / "fake-commands" / "recorded.document"
     document.parent.mkdir(parents=True, exist_ok=True)
     document.write_text(json.dumps({"items": list(items)}), encoding="utf-8")
-    return str(fixture_command(tmp_path, "records-the-question.sh",
-                               f'cat > "{transcript}"\ncat "{document}"\n'))
+    return conftest.shell_command(fixture_command(
+        tmp_path, "records-the-question.sh",
+        f'cat > "{launching.posix_path(transcript)}"\n'
+        f'cat "{launching.posix_path(document)}"\n'))
 
 
 def failing_query(tmp_path: Path, code: int = 3) -> str:
-    return str(fixture_command(
+    return conftest.shell_command(fixture_command(
         tmp_path, "cannot-answer.sh",
         f'echo "the tracker refused the search" >&2\nexit {code}\n'))
 
@@ -1560,9 +1564,9 @@ def unlistable_queue_target(tmp_path: Path) -> Path:
     target = target_repository(tmp_path, name="an-unlistable-queue")
     queue = outbox.queue_dir(target)
     queue.mkdir(parents=True, exist_ok=True)
-    queue.chmod(0o300)
+    conftest.refuse_listing(queue)
     yield target
-    queue.chmod(0o700)
+    conftest.allow_listing(queue)
 
 
 def refuses_to_be_listed(target: Path) -> None:
@@ -1603,7 +1607,7 @@ def test_a_queue_that_cannot_be_listed_costs_tier_one_and_nothing_else(
     assert found.report.dropped == ()
     assert index.reason in report_text(found)
 
-    queue.chmod(0o700)
+    conftest.allow_listing(queue)
     assert filed_payload_slugs(found) == [brief()["slug"]]
 
 

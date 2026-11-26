@@ -54,6 +54,7 @@ import ast
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -63,6 +64,7 @@ import pytest
 import agent_runner
 import context_assembler
 import harness_config
+import launching
 import output_check
 import story_coordinator
 from agent_runner import AgentResult
@@ -283,10 +285,17 @@ def entry_point(harness_root: Path) -> Path:
 
 def run_command(harness_root: Path, run_dir: Path,
                 *arguments: str) -> subprocess.CompletedProcess:
-    """The entry point, invoked by its own absolute path and its shebang."""
+    """The entry point, invoked by its own absolute path.
+
+    Started as the harness starts its own scripts, through the interpreter,
+    which every system does, never by its shebang, which Windows does not
+    read; that the shipped script carries its shebang and is executable is
+    checked below on its own.
+    """
     return subprocess.run(
-        [str(entry_point(harness_root)), str(run_dir), *arguments],
-        capture_output=True, text=True)
+        [*launching.script_argv(entry_point(harness_root)), str(run_dir),
+         *arguments],
+        capture_output=True, text=True, encoding="utf-8")
 
 
 def said(result: subprocess.CompletedProcess) -> str:
@@ -957,8 +966,12 @@ def test_the_resolved_command_is_composed_for_a_stage(target_root):
     command = context["output_check_command"]
     assert command == output_check.command_line(
         HARNESS_ROOT, run_dir_of(target_root), SUBJECT_NAME)
-    assert command.split()[0] == str(entry_point(HARNESS_ROOT))
-    assert Path(command.split()[0]).is_absolute()
+    # Started through the interpreter running the harness, then the entry
+    # point's absolute path.
+    words = shlex.split(command)
+    assert words[:2] == [launching.posix_path(word) for word in
+                         launching.script_argv(entry_point(HARNESS_ROOT))]
+    assert Path(words[1]).is_absolute()
     assert str(run_dir_of(target_root)) in command
     assert SUBJECT_NAME in command
 
@@ -1046,17 +1059,21 @@ def shipped_command_lines(tmp_path: Path) -> dict[str, str]:
 
 
 def test_nothing_this_story_writes_down_names_an_interpreter(tmp_path):
+    """Since story-279 each is started through the interpreter running the
+    harness, which every system can do, so that interpreter is named; no other
+    is."""
+    running = interpreters_named(launching.posix_path(launching.interpreter()))
     for where, text in shipped_command_lines(tmp_path).items():
         assert text, where
-        assert interpreters_named(text) == [], where
+        assert interpreters_named(text) == running, where
 
 
 def test_the_same_reading_reports_an_interpreter_put_in_front(tmp_path):
-    """The control: each of those with an interpreter prefixed, which the same
-    reading reports -- so the silence above is about the text rather than about
-    a reading that finds nothing anywhere."""
+    """The control: each of those with another interpreter prefixed, which the
+    same reading reports -- so the answer above is about the text rather than
+    about a reading that finds nothing else anywhere."""
     for where, text in shipped_command_lines(tmp_path).items():
-        assert interpreters_named(f"{sys.executable} {text}") != [], where
+        assert interpreters_named(f"uv {text}") != interpreters_named(text), where
 
 
 @pytest.mark.parametrize("relative", [
@@ -1086,14 +1103,18 @@ def stop_payload(**fields) -> str:
 
 def run_hook(harness_root: Path, run_dir: Path, stage: str,
              stdin: str | None) -> subprocess.CompletedProcess:
-    """The hook, run as a program. `stdin=None` gives it nothing to read."""
+    """The hook, run as a program. `stdin=None` gives it nothing to read.
+
+    Started through the interpreter running the suite, as the hook command
+    starts it, so it runs on Windows too, which reads no shebang.
+    """
     hook = harness_root / "hooks" / agent_runner.STOP_NAME
     if stdin is None:
-        return subprocess.run([str(hook), str(run_dir), stage],
+        return subprocess.run([sys.executable, str(hook), str(run_dir), stage],
                               stdin=subprocess.DEVNULL,
                               capture_output=True, text=True)
-    return subprocess.run([str(hook), str(run_dir), stage], input=stdin,
-                          capture_output=True, text=True)
+    return subprocess.run([sys.executable, str(hook), str(run_dir), stage],
+                          input=stdin, capture_output=True, text=True)
 
 
 def hook_decision(harness_root: Path, run_dir: Path, stage: str,
@@ -1205,7 +1226,9 @@ def test_an_invocation_naming_no_run_directory_gets_the_guard_and_nothing_else(
         commands = [hook["command"] for entry in hooks["PreToolUse"]
                     for hook in entry["hooks"]]
         assert len(commands) == 1
-        assert Path(commands[0]).resolve() == (
+        interpreter, named = shlex.split(commands[0])
+        assert interpreter == launching.posix_path(launching.interpreter())
+        assert Path(named).resolve() == (
             HARNESS_ROOT / "hooks" / agent_runner.GUARD_NAME).resolve()
 
 
@@ -1218,7 +1241,8 @@ def test_a_stage_invocation_is_given_the_stop_entry(tmp_path):
     commands = [hook["command"] for entry in hooks[agent_runner.STOP_EVENT]
                 for hook in entry["hooks"]]
     assert len(commands) == 1
-    named, *arguments = commands[0].split()
+    interpreter, named, *arguments = shlex.split(commands[0])
+    assert interpreter == launching.posix_path(launching.interpreter())
     assert Path(named).resolve() == (
         HARNESS_ROOT / "hooks" / agent_runner.STOP_NAME).resolve()
     assert arguments == [str(run_dir), SUBJECT_NAME]

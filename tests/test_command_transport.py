@@ -70,13 +70,17 @@ from pathlib import Path
 import pytest
 
 import command_transport
+import command_words
 import conftest
 import harness_config
+import launching
 import machine_load
 import outbox
 import outbox_sweep
+from operating_system import POSIX
 from test_filed_query import (
     AN_ENTRY,
+    INTERPRETER,
     STUB_ENVIRONMENT,
     ledger_state,
     needs_jq,
@@ -226,7 +230,7 @@ def counting(directory: Path, ledger: Path, code: int) -> Path:
     """A command that records every invocation before answering with `code`."""
     return fixture_command(
         directory, "counting.sh",
-        f'echo invoked >> "{ledger}"\n'
+        f'echo invoked >> "{launching.posix_path(ledger)}"\n'
         'echo "the provider refused it outright" >&2\n'
         f'exit {code}\n')
 
@@ -258,10 +262,10 @@ def spawns_a_child(directory: Path, child_pid: Path, marker: Path,
     running = child_pid.with_name(child_pid.name + ".running")
     return fixture_command(
         directory, name,
-        f'sh -c \'echo $$ > "{running}"; sleep {CHILD_SLEEP_SECONDS}; '
-        f'echo survived > "{marker}"\' &\n'
-        f'until [ -s "{running}" ]; do sleep 0.05; done\n'
-        f'echo $! > "{child_pid}"\n'
+        f'sh -c \'echo $$ > "{launching.posix_path(running)}"; sleep {CHILD_SLEEP_SECONDS}; '
+        f'echo survived > "{launching.posix_path(marker)}"\' &\n'
+        f'until [ -s "{launching.posix_path(running)}" ]; do sleep 0.05; done\n'
+        f'echo $! > "{launching.posix_path(child_pid)}"\n'
         f"sleep {LONGER_THAN_ANY_BOUND}\n")
 
 
@@ -279,8 +283,8 @@ def captures(directory: Path, document: Path, environment: Path) -> Path:
     """Writes down what it was handed, then lands the entry."""
     return fixture_command(
         directory, "captures.sh",
-        f'cat > "{document}"\n'
-        f'printf %s "${KEY_ENVIRONMENT_VARIABLE}" > "{environment}"\n'
+        f'cat > "{launching.posix_path(document)}"\n'
+        f'printf %s "${KEY_ENVIRONMENT_VARIABLE}" > "{launching.posix_path(environment)}"\n'
         f'echo "{REFERENCE}"\n')
 
 
@@ -295,11 +299,11 @@ def idempotent(directory: Path, ledger: Path) -> Path:
     return fixture_command(
         directory, "idempotent.sh",
         f'key="${KEY_ENVIRONMENT_VARIABLE}"\n'
-        f'if grep -q "^$key " "{ledger}" 2>/dev/null; then\n'
-        f'  grep "^$key " "{ledger}" | tail -1 | cut -d" " -f2\n'
+        f'if grep -q "^$key " "{launching.posix_path(ledger)}" 2>/dev/null; then\n'
+        f'  grep "^$key " "{launching.posix_path(ledger)}" | tail -1 | cut -d" " -f2\n'
         "  exit 0\n"
         "fi\n"
-        f'echo "$key {REFERENCE}" >> "{ledger}"\n'
+        f'echo "$key {REFERENCE}" >> "{launching.posix_path(ledger)}"\n'
         f'echo "{REFERENCE}"\n')
 
 
@@ -319,9 +323,23 @@ def commands(tmp_path: Path) -> Path:
     return tmp_path / "fixture-commands"
 
 
+def configured(command) -> str:
+    """The configured command that runs `command`.
+
+    A fixture script this module wrote is started by naming its shell, which
+    is what its first line asks for on macOS and Linux and what Windows, which
+    reads no first line, needs. A command already written as a string is
+    configured exactly as written, which is how a path nothing can launch is
+    handed over.
+    """
+    if isinstance(command, Path):
+        return conftest.shell_command(command)
+    return str(command)
+
+
 def transport_for(command, timeout: float = DEFAULT_TIMEOUT_SECONDS,
                   cwd: Path | None = None):
-    return command_transport.CommandTransport(command=str(command),
+    return command_transport.CommandTransport(command=configured(command),
                                               timeout=timeout, cwd=cwd)
 
 
@@ -483,17 +501,22 @@ def test_a_command_that_cannot_be_launched_leaves_the_entry_pending(
     else:
         command = fixture_file(commands, "not-executable.sh",
                                "#!/bin/sh\necho never runs\n", executable=False)
-        assert not os.access(command, os.X_OK)
+        # Windows keeps no executable bit: a script is a file it cannot start
+        # as a program whatever its bits say. Where the system keeps one, the
+        # file does not carry it.
+        if not conftest.ON_WINDOWS:
+            assert not os.access(command, os.X_OK)
 
     # Nothing raises into the caller: the answer comes back as a Filing, which
     # is what keeps the queue's totality out of a target's script's hands.
-    answer = transport_for(command).file(
+    # Handed over as the path itself, which is what cannot be launched.
+    answer = transport_for(str(command)).file(
         {"key": "a-key", "identity": IDENTITY, "state": outbox.PENDING,
          "payload": PAYLOAD})
     assert isinstance(answer, outbox.Filing)
     assert answer.terminal is False
 
-    entry = filed_through(queue, transport_for(command))
+    entry = filed_through(queue, transport_for(str(command)))
     assert entry["state"] == outbox.PENDING
     assert "launch" in entry["last_error"]
     assert str(command) in entry["last_error"]
@@ -530,7 +553,7 @@ def transient_reasons(queue_root: Path, commands: Path) -> dict[str, str]:
     cases = {
         "timeout": (transport_for(sleeps_forever(commands),
                                   timeout=KILL_BOUND_SECONDS)),
-        "not launchable": transport_for(commands / "still-no-such-command.sh"),
+        "not launchable": transport_for(str(commands / "still-no-such-command.sh")),
         "named no reference": transport_for(silent(commands)),
         "oversized reference": transport_for(oversized(commands)),
     }
@@ -645,6 +668,9 @@ def the_kill_landed_before_the_child_could_write(came_back_after: float) -> None
             f"had written and its marker says nothing about the group")
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_a_stopped_command_leaves_nothing_it_started_running")
 def test_the_kill_reaches_the_process_group_and_not_only_the_command(
         queue, commands, tmp_path):
     child_pid = tmp_path / "child.pid"
@@ -677,6 +703,9 @@ def test_the_kill_reaches_the_process_group_and_not_only_the_command(
     assert not marker.exists()
 
 
+@conftest.skipped_on_windows(
+    "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
+    "::test_the_read_to_the_end_waits_on_a_child_that_was_left_running")
 def test_the_same_child_survives_when_only_the_leader_is_killed(tmp_path):
     """The control for the absence above, constructed rather than argued.
 
@@ -705,7 +734,8 @@ def test_the_same_child_survives_when_only_the_leader_is_killed(tmp_path):
     command = spawns_a_child(commands, child_pid, marker, "control-spawns.sh")
 
     process = subprocess.Popen(
-        [str(command)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        conftest.shell_argv(command), stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         # What this control waits for is the pid the fixture records, not the
@@ -827,7 +857,7 @@ def test_an_entry_with_a_prior_attempt_files_once_and_records_no_lookup_note(
     ledger = commands / "second-attempt-invocations"
     landing = fixture_command(
         commands, "lands-and-counts.sh",
-        f'echo invoked >> "{ledger}"\n'
+        f'echo invoked >> "{launching.posix_path(ledger)}"\n'
         f'echo "{REFERENCE}"\n')
 
     summary = drained(queue, transport_for(landing))
@@ -851,7 +881,7 @@ def test_a_transport_that_did_offer_a_lookup_would_record_its_note(
     key = attempted_once(queue, commands)
 
     summary = drained(queue, TransportWithALookup(
-        command=str(lands(commands)), timeout=DEFAULT_TIMEOUT_SECONDS))
+        command=configured(lands(commands)), timeout=DEFAULT_TIMEOUT_SECONDS))
 
     assert [note for note in summary.notes if key in note], summary.notes
     assert summary.landed_keys == (key,)
@@ -916,7 +946,8 @@ def run_sync(cwd: Path) -> subprocess.CompletedProcess:
 
 def test_l5_sync_with_a_command_configured_files_through_it(tmp_path):
     target = sync_target(tmp_path, "configured",
-                         sync_command=f".harness/{SYNC_DIR}/lands.sh")
+                         sync_command=conftest.shell_command(
+                             Path(".harness", SYNC_DIR, "lands.sh")))
     lands(target / ".harness" / SYNC_DIR)
     key = seeded(outbox.queue_dir(target))
 
@@ -958,7 +989,8 @@ def test_l5_sync_refuses_a_timeout_that_is_not_a_positive_number(tmp_path,
     alone.
     """
     target = sync_target(tmp_path, f"refused-{value}",
-                         sync_command=f".harness/{SYNC_DIR}/counting.sh",
+                         sync_command=conftest.shell_command(
+                             Path(".harness", SYNC_DIR, "counting.sh")),
                          sync_timeout_seconds=value)
     ledger = target / "invocations"
     counting(target / ".harness" / SYNC_DIR, ledger, 0)
@@ -983,7 +1015,8 @@ def test_an_unset_timeout_is_the_default_duration_rather_than_zero(tmp_path):
     the transport rather than by waiting a minute out to watch a kill.
     """
     target = sync_target(tmp_path, "defaulted",
-                         sync_command=f".harness/{SYNC_DIR}/lands.sh")
+                         sync_command=conftest.shell_command(
+                             Path(".harness", SYNC_DIR, "lands.sh")))
     lands(target / ".harness" / SYNC_DIR)
     key = seeded(outbox.queue_dir(target))
 
@@ -1036,7 +1069,10 @@ def test_l5_init_installs_the_reference_command_executable(initialized):
     for name in REFERENCE_SCRIPTS:
         copy = installed / name
         assert copy.read_bytes() == (TEMPLATES / SYNC_DIR / name).read_bytes()
-        assert copy.stat().st_mode & stat.S_IXUSR
+        # Windows keeps no executable bit, and a target there names the bash
+        # that runs the script; where the system keeps one, the copy has it.
+        if not conftest.ON_WINDOWS:
+            assert copy.stat().st_mode & stat.S_IXUSR
         assert os.access(copy, os.X_OK)
 
 
@@ -1091,7 +1127,9 @@ def test_a_target_that_opts_in_files_through_the_command_it_named(initialized):
     config = initialized / ".harness" / "config.yaml"
     config.write_text(
         config.read_text(encoding="utf-8").rstrip("\n")
-        + f"\nsync_command: .harness/{SYNC_DIR}/{installed.name}\n",
+        + "\nsync_command: "
+        + conftest.shell_command(Path(".harness", SYNC_DIR, installed.name))
+        + "\n",
         encoding="utf-8")
     key = seeded(outbox.queue_dir(initialized))
 
@@ -1165,6 +1203,14 @@ def test_this_repositorys_configured_sync_command_files_an_entry(
     installed copy.
     """
     config = harness_config.load_config(REPO_ROOT)
+    # This repository configures its commands for the macOS its developer
+    # works on, where the script is started by its first line. A target on
+    # Windows names the bash that runs a bash script in a line of its own for
+    # that system, so there the same command is run as that line would run it.
+    if conftest.ON_WINDOWS:
+        config = {**config, "sync_command": command_words.join(
+            [INTERPRETER,
+             *command_words.split(config["sync_command"], system=POSIX)])}
     environment, ledger = stub_tracker(tmp_path)
     for name in set(os.environ) - set(environment):
         monkeypatch.delenv(name)

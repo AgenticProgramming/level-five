@@ -182,8 +182,8 @@ item_update_command: .harness/scripts/github.sh item
 # this repository. Read .harness/scripts/github.sh for the whole contract.
 suite_pass_command: .harness/scripts/github.sh pass
 # How long that command may run before it is killed, in seconds. The kill
-# reaches its process group, so a command that spawned children of its own
-# leaves none behind, and the entry is left pending rather than failed —
+# reaches every process it started, so a command that spawned children of its
+# own leaves none behind, and the entry is left pending rather than failed —
 # running past a timeout establishes nothing about whether the request
 # arrived. Delete the key and the bound is 60 seconds, which is a real one:
 # zero here would be no timeout at all.

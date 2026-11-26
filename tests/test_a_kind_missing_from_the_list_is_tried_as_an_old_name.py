@@ -52,10 +52,12 @@ import subprocess
 
 import pytest
 
+import conftest
 import brief_filing
 import filed_query
 import harness_config
 import inspection
+import launching
 import outbox
 import schema_validator
 import story_brief
@@ -612,10 +614,11 @@ def counting_query(tmp_path, transcript, *items, name: str) -> str:
     document = tmp_path / "fake-commands" / f"{name}.document"
     document.parent.mkdir(parents=True, exist_ok=True)
     document.write_text(json.dumps({"items": list(items)}), encoding="utf-8")
-    return str(fixture_command(
+    return conftest.shell_command(fixture_command(
         tmp_path, name,
-        f'cat >> "{transcript}"\nprintf "\\n" >> "{transcript}"\n'
-        f'cat "{document}"\n'))
+        f'cat >> "{launching.posix_path(transcript)}"\n'
+        f'printf "\\n" >> "{launching.posix_path(transcript)}"\n'
+        f'cat "{launching.posix_path(document)}"\n'))
 
 
 def questions_in(transcript) -> list[dict]:

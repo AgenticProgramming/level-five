@@ -375,6 +375,24 @@ CLASSIFICATION = {
     # same subject's output under the short bound, which the descendant holds
     # far past. Load makes both more true rather than less.
     "test_branch_base.py": BOUNDS_ONLY_SLOWNESS,
+    # A command whose child is told to sleep far past any test, stopped with
+    # its tree, and its output read to the end under a limit that only stops
+    # a tree the stop never ended from holding up the suite: a stopped tree
+    # closes the pipe at once on a machine of any speed. The control stops
+    # the command alone and waits a second on the same read, expecting the
+    # limit to pass, which it does however loaded the machine is, because the
+    # child still holding the pipe sleeps far longer than any machine is slow.
+    # On Windows the declared taskkill fallback is run against such a tree
+    # under the same limit, which only stops a taskkill that never returns,
+    # and the tree's output is read to the end the same way. So is the output
+    # of a command whose child was started before its job assignment, stopped
+    # whole; its control stops the same command with only its job terminated
+    # and waits a second on the same read, expecting the limit to pass, for
+    # the reason the first control does.
+    # The child's sleep is read as a clock, so this is not a limit on a hang
+    # alone, and neither half reports a precondition.
+    "test_a_timed_out_command_is_stopped_with_everything_it_started.py":
+        BOUNDS_ONLY_SLOWNESS,
     # Elapsed after a kill, for the timing cases: the command was asked to run
     # far longer than the bound, so a return inside the ceiling can only be the
     # kill, and a loaded machine makes that more true rather than less. The

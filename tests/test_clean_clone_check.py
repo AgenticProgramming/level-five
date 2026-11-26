@@ -44,6 +44,7 @@ import pytest
 import brief_key
 import context_assembler
 import harness_config
+import launching
 import schema_validator
 import story_coordinator
 from agent_runner import AgentResult
@@ -213,13 +214,28 @@ def configure(target_root: Path, **overrides) -> None:
     commit_setup(target_root, "configure the target for this test")
 
 
+def program(rel: str) -> str:
+    """The path, relative as `rel` is, of the program a fake at `rel` is started by.
+
+    `rel` itself on macOS and Linux; on Windows the command script beside it
+    that `conftest.shell_program` writes, since Windows reads no first line.
+    """
+    return conftest.shell_program(Path(rel), write=False).as_posix()
+
+
+#: The stand-in interpreter's script, and the program it is started by.
+FAKEPY = program("fakepy")
+
+
 def install_interpreter(target_root: Path, rel: str) -> str:
-    """Drop the stand-in interpreter at `rel` inside the target repository."""
+    """Drop the stand-in interpreter at `rel` inside the target repository,
+    answering the program, relative as `rel` is, that starts it."""
     path = target_root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(FAKE_INTERPRETER, encoding="utf-8")
     path.chmod(0o755)
-    return rel
+    conftest.shell_program(path)
+    return program(rel)
 
 
 def install_runner(target_root: Path, rel: str, *, status: int,
@@ -242,10 +258,12 @@ def install_runner(target_root: Path, rel: str, *, status: int,
     path = target_root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {argv_log}\nexit {status}\n",
+        f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> "
+        f"{launching.posix_path(argv_log)}\nexit {status}\n",
         encoding="utf-8")
     path.chmod(0o755)
-    return rel
+    conftest.shell_program(path)
+    return program(rel)
 
 
 def run_dir_of(target_root: Path, story_id: str = "story-001") -> Path:
@@ -471,7 +489,8 @@ def test_a_gitignored_interpreter_directory_is_available_in_the_clone(
     install_interpreter(story_target, ".venv/bin/fakepy")
     dirty_target(story_target)
 
-    result = clean_clone(story_target, tmp_path / "scratch", ".venv/bin/fakepy -m pytest")
+    result = clean_clone(story_target, tmp_path / "scratch",
+                         f".venv/bin/{FAKEPY} -m pytest")
     clone = tmp_path / "scratch" / "clone"
 
     assert result.exit_code == 0, result.output_tail
@@ -530,12 +549,12 @@ def test_the_configured_verification_runner_replaces_the_commands_first_word(
 
     result = clean_clone(
         story_target, tmp_path / "scratch", ".venv/bin/python -m pytest -q",
-        "./fakepy")
+        f"./{FAKEPY}")
 
     assert result.ran is True
     assert result.exit_code == 0
-    assert result.runner == "./fakepy"
-    assert result.command == "./fakepy -m pytest -q"
+    assert result.runner == f"./{FAKEPY}"
+    assert result.command == f"./{FAKEPY} -m pytest -q"
 
 
 def test_the_command_keeps_its_arguments_when_the_interpreter_is_replaced(
@@ -544,8 +563,8 @@ def test_the_command_keeps_its_arguments_when_the_interpreter_is_replaced(
     install_interpreter(story_target, "fakepy")
     dirty_target(story_target)
     result = clean_clone(
-        story_target, tmp_path / "scratch", "somepython -m pytest tests/ -q", "./fakepy")
-    assert result.command == "./fakepy -m pytest tests/ -q"
+        story_target, tmp_path / "scratch", "somepython -m pytest tests/ -q", f"./{FAKEPY}")
+    assert result.command == f"./{FAKEPY} -m pytest tests/ -q"
 
 
 def test_an_absent_verification_runner_falls_back_to_the_commands_own(
@@ -553,10 +572,10 @@ def test_an_absent_verification_runner_falls_back_to_the_commands_own(
 ):
     install_interpreter(story_target, "fakepy")
     dirty_target(story_target)
-    result = clean_clone(story_target, tmp_path / "scratch", "./fakepy -m pytest", None)
+    result = clean_clone(story_target, tmp_path / "scratch", f"./{FAKEPY} -m pytest", None)
     assert result.ran is True
-    assert result.runner == "./fakepy"
-    assert result.command == "./fakepy -m pytest"
+    assert result.runner == f"./{FAKEPY}"
+    assert result.command == f"./{FAKEPY} -m pytest"
 
 
 def test_a_verification_runner_that_does_not_exist_refuses_rather_than_falls_back(
@@ -610,7 +629,10 @@ def test_a_command_whose_first_word_is_not_an_interpreter_runs_as_written(
 #: configured runner in its place.
 FOREIGN_TEST_COMMAND = "xyzzy-suite-driver --profile ci tests/"
 FOREIGN_ARGUMENTS = ["--profile", "ci", "tests/"]
-RUNNER_PATH = "toolchain/run-suite"
+#: The runner's script, and the program, relative to the target, it is
+#: started by.
+RUNNER_SCRIPT = "toolchain/run-suite"
+RUNNER_PATH = program(RUNNER_SCRIPT)
 
 
 @pytest.mark.parametrize("status", [0, 7])
@@ -618,7 +640,7 @@ def test_a_runner_that_is_no_interpreter_is_what_runs_and_what_is_recorded(
     story_target, tmp_path, status,
 ):
     argv_log = tmp_path / "argv.txt"
-    install_runner(story_target, RUNNER_PATH, status=status, argv_log=argv_log)
+    install_runner(story_target, RUNNER_SCRIPT, status=status, argv_log=argv_log)
     dirty_target(story_target)
 
     result = clean_clone(story_target, tmp_path / "scratch",
@@ -647,7 +669,7 @@ def test_the_record_such_a_run_writes_is_exactly_the_fields_the_schema_declares(
     any key but `runner`.
     """
     argv_log = tmp_path / "argv.txt"
-    install_runner(story_target, RUNNER_PATH, status=4, argv_log=argv_log)
+    install_runner(story_target, RUNNER_SCRIPT, status=4, argv_log=argv_log)
     dirty_target(story_target)
 
     record = clean_clone(story_target, tmp_path / "scratch",
@@ -669,7 +691,7 @@ def test_the_check_writes_that_record_for_a_configuration_that_names_the_runner(
     where a reader of a finished run meets it.
     """
     argv_log = tmp_path / "argv.txt"
-    install_runner(story_target, RUNNER_PATH, status=3, argv_log=argv_log)
+    install_runner(story_target, RUNNER_SCRIPT, status=3, argv_log=argv_log)
     dirty_target(story_target)
     run_dir = run_dir_of(story_target)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -709,15 +731,15 @@ def test_a_run_recording_a_runner_the_configuration_did_not_name_fails_these(
     """
     module = variant("an interpreter the configuration did not name", tmp_path)
     argv_log = tmp_path / "argv.txt"
-    install_runner(story_target, RUNNER_PATH, status=7, argv_log=argv_log)
+    install_runner(story_target, RUNNER_SCRIPT, status=7, argv_log=argv_log)
     dirty_target(story_target)
 
     result = module.run_clean_clone(
-        story_target, f"./{RUNNER_PATH} --profile ci tests/", "./fakepy",
+        story_target, f"./{RUNNER_PATH} --profile ci tests/", f"./{FAKEPY}",
         tmp_path / "scratch")
 
     assert result.ran is True
-    assert result.runner != "./fakepy"
+    assert result.runner != f"./{FAKEPY}"
     assert result.exit_code == 7
 
 
@@ -1638,9 +1660,9 @@ def test_an_ignored_verification_runner_is_caught(story_target, tmp_path):
     install_interpreter(story_target, "fakepy")
     dirty_target(story_target)
     result = module.run_clean_clone(
-        story_target, "sh -c 'true'", "./fakepy", tmp_path / "scratch")
-    assert result.runner != "./fakepy"
-    assert result.command != "./fakepy -c true"
+        story_target, "sh -c 'true'", f"./{FAKEPY}", tmp_path / "scratch")
+    assert result.runner != f"./{FAKEPY}"
+    assert result.command != f"./{FAKEPY} -c true"
 
 
 def test_a_scratch_directory_left_behind_is_caught(story_target, tmp_path):

@@ -375,7 +375,8 @@ def _held(target_root: Path) -> tuple[str, ...]:
     ]
     try:
         completed = subprocess.run(  # noqa: S603 - a fixed argument list
-            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            encoding="utf-8", errors="replace",
         )
     except OSError:
         return ()
@@ -748,7 +749,7 @@ def detail_log(target_root: Path, config: dict, story_id: str) -> Path:
 def _relative(path: Path, target_root: Path) -> str:
     """The log's path as a reader of the repository would name it."""
     try:
-        return str(Path(path).relative_to(Path(target_root)))
+        return Path(path).relative_to(Path(target_root)).as_posix()
     except ValueError:
         return str(path)
 
@@ -817,7 +818,7 @@ def write_detail(target_root: Path, config: dict, story_id: str,
             lines.append(f"trimmed to the file cap: {one}\n")
         for one in excluded:
             lines.append(f"left out of scope: {one}\n")
-        with open(path, "a", encoding="utf-8") as log:
+        with open(path, "a", encoding="utf-8", newline="\n") as log:
             log.write("".join(lines))
     except Exception as error:  # noqa: BLE001 - the detail may not become the failure
         return DetailWrite(
@@ -7211,7 +7212,7 @@ def _relative_to_run(run_dir: Path, path: Path) -> str:
     or the whole path where it is not beneath the run directory.
     """
     try:
-        return str(Path(path).relative_to(Path(run_dir)))
+        return Path(path).relative_to(Path(run_dir)).as_posix()
     except ValueError:
         return str(path)
 

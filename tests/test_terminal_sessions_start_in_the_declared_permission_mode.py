@@ -405,6 +405,10 @@ def test_l5_assist_started_outside_any_target_starts_in_the_default(
     assert capsys.readouterr().out == ""
 
 
+@conftest.posix_only(
+    "launching", "the exec that replaces l5-assist with the session, discarding "
+    "whatever it printed and did not flush; on Windows the hand-over runs the "
+    "session as a child and nothing is replaced")
 def test_l5_assist_says_so_before_it_replaces_itself_with_the_session(tmp_path):
     """Observed across a real exec into a pipe.
 

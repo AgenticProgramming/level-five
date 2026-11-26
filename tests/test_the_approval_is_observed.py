@@ -87,11 +87,15 @@ import schema_validator
 import story_coordinator
 
 import conftest
+from test_a_planning_session_that_ends_with_a_draft_can_be_gone_back_to import (
+    AnsweredAsItGoes,
+)
 from test_a_run_says_which_story_it_is import run_command_as_the_script_types_it
 from test_an_unapproved_plan_is_approved_when_its_story_is_run import (
     next_reserved_id,
 )
 from test_plan_commit import (
+    PLANNED_WORKFLOW,
     Planning,
     artifact,
     bare_remote,
@@ -533,12 +537,12 @@ def reject_plan(planning: Planning, **stub) -> subprocess.CompletedProcess:
     the script needs to get past this question to reach its own subject. This
     module's subject *is* the question, so the reply is stated here.
     """
-    with conftest.a_terminal_for_stdin(reply=REJECTS) as stdin:
-        return subprocess.run(
-            [sys.executable, str(L5_PLAN), "--workflow", "story-workflow",
-             "a story request"],
-            cwd=planning.root, env=planning.env(**stub), stdin=stdin,
-            capture_output=True, text=True)
+    return conftest.run_at_a_terminal(
+        [sys.executable, str(L5_PLAN), "--workflow", "story-workflow",
+         "a story request"],
+        reply=REJECTS,
+        cwd=planning.root, env=planning.env(**stub),
+        capture_output=True, text=True, encoding="utf-8")
 
 
 def history_log(planning: Planning, tree: Path | None = None) -> Path:
@@ -723,6 +727,9 @@ def test_an_approval_produces_the_same_steps_in_the_same_order(
     assert printed.index(question) < positions[0]
 
 
+@conftest.skipped_on_windows(
+    "tests/test_the_approval_is_observed.py"
+    "::test_the_conferred_time_is_when_the_approval_was_read_at_a_stand_in_terminal")
 def test_the_conferred_time_is_when_the_approval_was_read(planning: Planning):
     """Not when the session ended, which is the whole difference.
 
@@ -760,6 +767,33 @@ def test_the_conferred_time_is_when_the_approval_was_read(planning: Planning):
     assert conferred_at - session_ended >= held - 2, (record, session_ended)
     # The block and the record are one act, so the block moved with it. Read
     # out of the commit, because the declined offer removed the worktree.
+    assert f"conferred_at: {record['timestamp']}" in planning.planned_file(
+        PLANNED_REL)
+
+
+def test_the_conferred_time_is_when_the_approval_was_read_at_a_stand_in_terminal(
+        planning: Planning):
+    """The case above on every system: the session at the stand-in terminal a
+    case answers as it goes, which Windows has in place of a pty, with the
+    approval written into it after the same hold and the same arithmetic."""
+    held = 4
+    with AnsweredAsItGoes(
+            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW,
+             "add a thing"],
+            cwd=planning.root,
+            env=planning.env(L5_STUB_WRITE=session_writing(BODY))) as session:
+        # The same precondition, waited on the same way.
+        wait_for_the_planning_session_to_write(planning, PLANNED_REL)
+        session_ended = time.time()
+        time.sleep(held)
+        session.answer(conftest.APPROVES)
+        status, output = session.ended()
+    assert status == 0, output
+
+    (record,) = planned_conferring_records(planning)
+    conferred_at = time.mktime(
+        time.strptime(record["timestamp"], plan_mandate.TIMESTAMP_FORMAT))
+    assert conferred_at - session_ended >= held - 2, (record, session_ended)
     assert f"conferred_at: {record['timestamp']}" in planning.planned_file(
         PLANNED_REL)
 

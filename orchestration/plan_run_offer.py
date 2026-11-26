@@ -23,12 +23,13 @@ reply: the approval menu is `plan_approval`'s and the reading of its answers
 from __future__ import annotations
 
 import os
-import shlex
 import subprocess
 from pathlib import Path
 from typing import TextIO
 
 import brief_key
+import launching
+import terminal_input
 
 
 def can_prompt(stream: TextIO) -> bool:
@@ -51,7 +52,9 @@ def can_prompt(stream: TextIO) -> bool:
     route. Where the foreground group cannot be determined — a stream with no
     file descriptor, or a terminal that is not this process's controlling
     terminal, which is what a pseudo-terminal in a new session is — the answer
-    is the one above, as it was before this check existed.
+    is the one above, as it was before this check existed. Whether this
+    process is a background job is `terminal_input`'s question, because it is
+    asked differently on each system; a Windows process never is one.
     """
     isatty = getattr(stream, "isatty", None)
     if not callable(isatty):
@@ -62,21 +65,7 @@ def can_prompt(stream: TextIO) -> bool:
     except ValueError:
         # A closed stream raises rather than answering. It is not a terminal.
         return False
-    return not _in_the_background(stream)
-
-
-def _in_the_background(stream: TextIO) -> bool:
-    """Whether `stream`'s terminal positively has another foreground group.
-
-    Answers False wherever that cannot be determined, so a caller falls back on
-    the terminal answer alone.
-    """
-    try:
-        foreground = os.tcgetpgrp(stream.fileno())
-        own = os.getpgrp()
-    except (AttributeError, OSError, ValueError):
-        return False
-    return foreground != own
+    return not terminal_input.in_the_background(stream)
 
 
 def run_script(harness_root: Path) -> Path:
@@ -126,9 +115,13 @@ def launch_run(
     branch, and it creates no second worktree and re-cuts no branch. With none
     the working directory is left alone, which is the directory `l5-plan` was
     started in and is what every caller got before this argument existed.
+
+    `l5-run` is started through the interpreter running `l5-plan`, never by
+    its shebang, so the launch is the same on every system.
     """
+    script, *arguments = _arguments(harness_root, story_id, base)
     return subprocess.run(
-        _arguments(harness_root, story_id, base),
+        [*launching.script_argv(Path(script)), *arguments],
         cwd=None if cwd is None else str(cwd),
     ).returncode
 
@@ -155,11 +148,14 @@ def run_command(
     Every argument is shell-quoted where it needs to be, so that splitting
     the printed command as a shell does yields exactly the arguments it was
     composed from: a key is whatever a tracker answered, and one holding a
-    space, a `#` or a shell metacharacter must survive being pasted back.
+    space, a `#` or a shell metacharacter must survive being pasted back. The
+    shell is the one the developer types into, so the words are joined by
+    `launching.printed_command`: for a POSIX shell on macOS and Linux, and for
+    PowerShell on Windows, through the interpreter running the harness.
     """
     argv = _arguments(harness_root, story_id, base, key, shared)
     argv[0] = _typed_path(Path(argv[0]))
-    return shlex.join(argv)
+    return launching.printed_command(argv)
 
 
 def plan_script(harness_root: Path) -> Path:
@@ -188,7 +184,7 @@ def go_back_command(
         argv += ["--base", base]
     argv += ["--resume", *brief_key.run_arguments(story_id, key, shared=shared)]
     argv[0] = _typed_path(Path(argv[0]))
-    return shlex.join(argv)
+    return launching.printed_command(argv)
 
 
 def _typed_path(script: Path) -> str:

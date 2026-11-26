@@ -48,7 +48,6 @@ import ast
 import io
 import json
 import os
-import pty
 import re
 import selectors
 import signal
@@ -63,8 +62,12 @@ import pytest
 
 import conftest
 
-import harness_config
-import machine_load
+# A module that exists on macOS and Linux only, bound where it exists so this
+# module loads on Windows too; a test using it there fails naming it.
+pty = conftest.module_where_it_exists("pty")
+
+import harness_config  # noqa: E402
+import machine_load  # noqa: E402
 import plan_approval
 import plan_mandate
 import story_coordinator
@@ -172,7 +175,7 @@ sys.exit(int(os.environ.get("L5_STUB_EXIT", "0")))
 
 @dataclass
 class Planning:
-    """A target repository with a stub `claude` on PATH."""
+    """A target repository with a stub standing in for Claude Code."""
 
     root: Path
     bin_dir: Path
@@ -196,14 +199,19 @@ class Planning:
         return self.git("status", "--porcelain", "-uall").stdout
 
     def tree(self) -> dict:
+        # Relative paths with forward slashes, so `.git/` is recognised on
+        # every system.
         return {
-            str(p.relative_to(self.root)): p.read_bytes()
+            p.relative_to(self.root).as_posix(): p.read_bytes()
             for p in self.root.rglob("*")
-            if p.is_file() and ".git/" not in str(p.relative_to(self.root))
+            if p.is_file() and ".git/" not in p.relative_to(self.root).as_posix()
         }
 
     def env(self, **stub) -> dict:
-        environment = dict(os.environ)
+        # The stub is named as the command started in place of `claude` and
+        # run through the interpreter, the shared fake both systems start;
+        # Windows would not start a file named `claude` found on PATH.
+        environment = conftest.fake_claude_environment(self.bin_dir / "claude")
         environment["PATH"] = f"{self.bin_dir}{os.pathsep}{environment['PATH']}"
         environment["L5_STUB_LOG"] = str(self.log)
         environment.update({k: str(v) for k, v in stub.items()})
@@ -282,9 +290,11 @@ def conferring_paths(planning: "Planning",
     config = harness_config.load_config(planning.root)
     directory = harness_config.history_dir(planning.root, config)
     event = story_coordinator.HISTORY_EVENT_PROPERTY
+    # Written with forward slashes, as git names the paths a commit holds on
+    # every system.
     return sorted(
-        str((harness_config.history_segment(directory, story_id) / name)
-            .relative_to(planning.root))
+        (harness_config.history_segment(directory, story_id) / name)
+        .relative_to(planning.root).as_posix()
         for story_id in (story_ids or ("story-900",))
         for name, declaration in
         story_coordinator.history_log_declarations().items()
@@ -411,15 +421,13 @@ def run_plan(planning: Planning, request: str = "add a thing",
     the terminal that lets them get that far; the reply approves and exits, so
     no run is started.
     """
-    with conftest.a_terminal_for_stdin() as stdin:
-        return subprocess.run(
-            [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW, request],
-            cwd=planning.root,
-            env=planning.env(**stub),
-            stdin=stdin,
-            capture_output=True,
-            text=True,
-        )
+    return conftest.run_at_a_terminal(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW, request],
+        cwd=planning.root,
+        env=planning.env(**stub),
+        capture_output=True,
+        text=True,
+    )
 
 
 def bare_remote(tmp_path: Path, planning: Planning, name: str = "origin",
@@ -1146,6 +1154,153 @@ def wait_for_the_pty_to_say(master: int, said: str,
     return heard
 
 
+#: Where an interrupt is delivered to a script started through
+#: `run_interrupted`: during the planning session, or at the first answer the
+#: script reads from its terminal.
+DURING_THE_SESSION = "session"
+AT_THE_FIRST_ANSWER = "answer"
+
+#: A program that starts a harness script with an interrupt delivered where
+#: `L5_TEST_INTERRUPT` names. Windows cannot send a test's child the interrupt
+#: a terminal sends, so the interrupt arrives the way Python delivers one to
+#: the code that was running when Ctrl-C was pressed: as `KeyboardInterrupt`
+#: raised from that code. During the session, from the call that ran it, once
+#: the session has done its work; at an answer, from the read of it. The
+#: script then runs as the main module, as starting it by its path would.
+INTERRUPTING = """\
+import os, runpy, sys
+from pathlib import Path
+
+script = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(script.parents[1] / "orchestration"))
+where = os.environ["L5_TEST_INTERRUPT"]
+if where == "session":
+    import launching
+
+    session = launching.run_session
+
+    def interrupted(*arguments, **options):
+        session(*arguments, **options)
+        raise KeyboardInterrupt
+
+    launching.run_session = interrupted
+else:
+    class Interrupting:
+        def __init__(self, stream):
+            self._stream = stream
+
+        def readline(self, *arguments):
+            raise KeyboardInterrupt
+
+        def __getattr__(self, name):
+            return getattr(self._stream, name)
+
+    sys.stdin = Interrupting(sys.stdin)
+sys.argv = sys.argv[1:]
+runpy.run_path(str(script), run_name="__main__")
+"""
+
+
+def run_interrupted(command: list[str], where: str, *, directory: Path,
+                    env: dict, reply: str | None = None,
+                    **options) -> subprocess.CompletedProcess:
+    """Run `command` — an interpreter, a harness script and its arguments — at
+    a terminal, with an interrupt delivered `where`.
+
+    The counterpart, on every system, of starting the script on a pty and
+    sending its process group the interrupt: the terminal is
+    `conftest.run_at_a_terminal`'s, and the interrupt is raised where
+    `INTERRUPTING` says. `directory` is where the program above is written.
+    """
+    program = directory / "interrupting.py"
+    program.write_text(INTERRUPTING, encoding="utf-8")
+    return conftest.run_at_a_terminal(
+        [command[0], str(program), *command[1:]], reply=reply,
+        env=dict(env, L5_TEST_INTERRUPT=where), **options)
+
+
+def test_an_interrupt_during_the_session_still_commits_what_was_written_and_exits_as_interrupted(
+        planning: Planning, tmp_path: Path):
+    """The counterpart on every system of the pty case below that interrupts a
+    live session: the interrupt is raised from the call that ran the session,
+    once the session has written its artifact, and the approval waiting in
+    the terminal approves and exits. The artifact is still committed and
+    pushed, and the script exits with the interrupted status."""
+    result = run_interrupted(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW, "add a thing"],
+        DURING_THE_SESSION, directory=tmp_path, cwd=planning.root,
+        env=planning.env(L5_STUB_WRITE=writes(
+            (".harness/stories/story-900.yaml", artifact()))),
+        capture_output=True, text=True)
+
+    assert result.returncode == plan_approval.INTERRUPTED_EXIT_CODE, \
+        result.stdout + result.stderr
+    assert planning.planned_paths() == [".harness/stories/story-900.yaml"]
+
+
+def test_an_interrupt_at_the_approval_question_exits_as_interrupted_rather_than_dying_of_it(
+        planning: Planning, tmp_path: Path):
+    """The counterpart on every system of the pty case below that interrupts
+    the script at its approval question: the interrupt is raised from the
+    read of the answer, after the question was printed. The script exits with
+    the interrupted status and says so."""
+    result = run_interrupted(
+        [sys.executable, str(L5_PLAN), "--workflow", PLANNED_WORKFLOW, "add a thing"],
+        AT_THE_FIRST_ANSWER, directory=tmp_path, cwd=planning.root,
+        env=planning.env(L5_STUB_WRITE=writes(
+            (".harness/stories/story-900.yaml", artifact()))),
+        capture_output=True, text=True)
+
+    said = result.stdout + result.stderr
+    assert result.returncode == plan_approval.INTERRUPTED_EXIT_CODE, said
+    # The read that was interrupted is the approval question's: it was asked.
+    asked = said.index(plan_approval.question(plan_mandate.RECORDED_BY))
+    assert "l5-plan: interrupted." in said[asked:], said
+
+
+#: The keyword arguments by which a call to `subprocess.run` hands its child a
+#: stream other than its parent's own. A child started without any of them
+#: inherits all three of its parent's streams.
+STREAM_KEYWORDS = frozenset({"stdin", "stdout", "stderr", "capture_output"})
+
+LAUNCHING = HARNESS_ROOT / "orchestration" / "launching.py"
+
+
+def streams_handed_over(source: str, function: str) -> set[str]:
+    """The stream keywords `function`'s calls to `subprocess.run` pass."""
+    from test_plan_run_offer import subprocess_run_keywords
+
+    return set(subprocess_run_keywords(source, function)) & STREAM_KEYWORDS
+
+
+def test_the_session_inherits_every_stream_and_the_classifying_turn_none_read_from_the_calls():
+    """The planning interview is started with the streams l5-plan was given,
+    and the classifying turn with streams of its own, as each call reads.
+
+    The counterpart on Windows of the cases that observe it on a pty — there,
+    `test_the_developers_terminal_is_the_sessions_terminal` and its sibling in
+    tests/test_planning_declares_how_hard_it_thinks.py — which Windows cannot
+    hand a child. The interview goes through `launching.run_session`, so what
+    that call passes is what the session gets; it passes no stream at all, so
+    the session inherits the developer's three. The control plants a capture
+    in the same call and shows the reading reports it.
+    """
+    interview = conftest.function_source(L5_PLAN.read_text(encoding="utf-8"),
+                                         "run_interview")
+    assert "launching.run_session(" in interview
+    launching_source = LAUNCHING.read_text(encoding="utf-8")
+    assert streams_handed_over(launching_source, "run_session") == set()
+    planted = launching_source.replace("cwd=cwd,", "cwd=cwd, stdout=subprocess.PIPE,", 1)
+    assert planted != launching_source, "the session's call site has moved"
+    assert streams_handed_over(planted, "run_session") == {"stdout"}
+
+    assert streams_handed_over(L5_PLAN.read_text(encoding="utf-8"),
+                               "choose_workflow") == {"stdin", "stdout", "stderr"}
+
+
+@conftest.skipped_on_windows(
+    "tests/test_plan_commit.py"
+    "::test_the_session_inherits_every_stream_and_the_classifying_turn_none_read_from_the_calls")
 def test_the_developers_terminal_is_the_sessions_terminal(planning: Planning):
     process, master = run_plan_on_a_pty(planning, L5_STUB_EXIT=7)
     status, _ = drain(process, master)
@@ -1154,6 +1309,9 @@ def test_the_developers_terminal_is_the_sessions_terminal(planning: Planning):
     assert planning.session()["tty"] == [True, True, True]
 
 
+@conftest.skipped_on_windows(
+    "tests/test_plan_commit.py"
+    "::test_an_interrupt_during_the_session_still_commits_what_was_written_and_exits_as_interrupted")
 def test_an_interrupt_still_commits_what_was_written_and_exits_as_interrupted(
         planning: Planning):
     """An interrupted session commits what it wrote, and the script exits with
@@ -1229,6 +1387,9 @@ def test_an_interrupt_still_commits_what_was_written_and_exits_as_interrupted(
     assert planning.planned_paths() == [".harness/stories/story-900.yaml"]
 
 
+@conftest.skipped_on_windows(
+    "tests/test_plan_commit.py"
+    "::test_an_interrupt_at_the_approval_question_exits_as_interrupted_rather_than_dying_of_it")
 def test_an_interrupt_after_the_session_ends_exits_as_interrupted_rather_than_dying_of_it(
         planning: Planning):
     """The same end reached at a different moment, and the same status.
@@ -1390,7 +1551,9 @@ def test_the_committed_pathspec_comes_from_the_artifacts_and_nothing_else():
     source = PLAN_COMMIT.read_text(encoding="utf-8")
     assert '"add", "--", *relative' in source
     assert '"commit", "-m", subject, "--", *relative' in source
-    assert 'relative = tuple(str(a.relative_to(target_root)) for a in artifacts)' \
+    # Written with forward slashes on every system since story-279, so the
+    # pathspec git is handed is the same on Windows as elsewhere.
+    assert 'relative = tuple(a.relative_to(target_root).as_posix() for a in artifacts)' \
         in source
 
 

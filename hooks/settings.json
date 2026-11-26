@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "{guard_path}{guard_arguments}"
+            "command": "{interpreter} {guard_path}{guard_arguments}"
           }
         ]
       }
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "{stop_path}{stop_arguments}"
+            "command": "{interpreter} {stop_path}{stop_arguments}"
           }
         ]
       }

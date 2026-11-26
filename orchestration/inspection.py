@@ -529,7 +529,8 @@ def _tracked(target_root: Path, under: Scope) -> list[str]:
         argv.append(under.path)
     try:
         completed = subprocess.run(  # noqa: S603 - a fixed argument list
-            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            encoding="utf-8", errors="replace",
         )
     except OSError:
         return []
@@ -2047,7 +2048,7 @@ def record_paths(target_root: Path, config: dict, *, story_id: str = "",
             harness_config.history_dir(target_root, config), story_id
         )
     return tuple(sorted(
-        str((segment / log).relative_to(target_root)) for log in routed_logs()
+        (segment / log).relative_to(target_root).as_posix() for log in routed_logs()
         if (segment / log).is_file()
     ))
 
@@ -2070,7 +2071,7 @@ def ignored_paths(target_root: Path, paths) -> frozenset:
         completed = subprocess.run(  # noqa: S603 - a fixed argument list
             ["git", "-C", str(target_root), "check-ignore", "--stdin", "-z"],
             input="".join(f"{one}\0" for one in paths),
-            capture_output=True, text=True,
+            capture_output=True, text=True, encoding="utf-8", errors="surrogateescape",
         )
     except OSError:
         return frozenset()
@@ -2126,7 +2127,8 @@ def commit_record_paths(target_root: Path, paths, subject: str) -> Recorded:
                         detail=NOT_TRACKED_DETAIL)
     argv = ["git", "-C", str(target_root)]
     added = subprocess.run(  # noqa: S603 - a fixed argument list
-        [*argv, "add", "--", *paths], capture_output=True, text=True
+        [*argv, "add", "--", *paths], capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     )
     if added.returncode != 0:
         return Recorded(
@@ -2135,7 +2137,7 @@ def commit_record_paths(target_root: Path, paths, subject: str) -> Recorded:
         )
     staged = subprocess.run(  # noqa: S603 - a fixed argument list
         [*argv, "diff", "--cached", "--quiet", "--", *paths],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     if staged.returncode == 0:
         # Nothing of ours is staged, so there is nothing to commit: an empty
@@ -2146,7 +2148,7 @@ def commit_record_paths(target_root: Path, paths, subject: str) -> Recorded:
         )
     committed = subprocess.run(  # noqa: S603 - a fixed argument list
         [*argv, "commit", "-m", subject, "--", *paths],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     if committed.returncode == 0:
         return Recorded(written=True, committed=True)
@@ -2155,7 +2157,7 @@ def commit_record_paths(target_root: Path, paths, subject: str) -> Recorded:
     # pre-flight refuses on it and the detail says which inspection left it.
     subprocess.run(  # noqa: S603 - a fixed argument list
         [*argv, "restore", "--staged", "--", *paths],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     return Recorded(
         written=True, committed=False,

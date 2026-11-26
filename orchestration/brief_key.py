@@ -136,7 +136,7 @@ def record(path: Path, key: str, label: str = "") -> Recorded:
     shown = " ".join(str(label).split())
     if shown:
         lines += f"{LABEL_FIELD}: {shown}\n"
-    path.write_text(f"{text}{ending}\n{lines}", encoding="utf-8")
+    path.write_text(f"{text}{ending}\n{lines}", encoding="utf-8", newline="\n")
     return Recorded(path, key, True, "")
 
 

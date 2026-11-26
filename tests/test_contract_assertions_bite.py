@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytest
 
+import conftest
 import story_coordinator
 
 REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
@@ -52,7 +53,7 @@ def mutant_repo(tmp_path: Path, replacements: list[tuple[str, str]]) -> Path:
     skip = {"orchestration", "tests", ".venv", ".harness", "__pycache__"}
     for entry in REPO_ROOT.iterdir():
         if entry.name not in skip:
-            (root / entry.name).symlink_to(entry)
+            conftest.shared_into(entry, root / entry.name)
     shutil.copytree(REPO_ROOT / "orchestration", root / "orchestration",
                     ignore=shutil.ignore_patterns("__pycache__"),
                     copy_function=story_coordinator.copy_with_current_access_time)

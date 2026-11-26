@@ -68,6 +68,7 @@ from pathlib import Path
 
 import pytest
 
+import conftest
 import inspection
 import outbox
 import story_coordinator
@@ -562,7 +563,7 @@ def test_an_index_that_could_not_be_read_claims_nothing_about_failed(
                             name="a-queue-that-can-be-listed")))
     assert FAILED in read[0], read
 
-    queue.chmod(0o700)
+    conftest.allow_listing(queue)
 
 
 @pytest.fixture
@@ -576,9 +577,9 @@ def producer_unlistable_queue(tmp_path: Path) -> Path:
     target = producer.target_repository(tmp_path, name="an-unlistable-queue")
     queue = outbox.queue_dir(target)
     queue.mkdir(parents=True, exist_ok=True)
-    queue.chmod(0o300)
+    conftest.refuse_listing(queue)
     yield target
-    queue.chmod(0o700)
+    conftest.allow_listing(queue)
 
 
 # ==========================================================================

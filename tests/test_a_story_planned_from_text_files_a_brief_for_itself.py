@@ -109,6 +109,7 @@ import conftest
 import filed_query
 import harness_config
 import item_update
+import launching
 import outbox
 import outbox_sweep
 import own_brief
@@ -407,18 +408,18 @@ def a_target(tmp_path: Path, name: str, *, sync: str | None = LANDS,
                                   executable=False)
     sync_command = fixture_command(
         commands, "sync.sh",
-        f'out="$(mktemp "{sent_to}/sent.XXXXXX")"\n'
+        f'out="$(mktemp "{launching.posix_path(sent_to)}/sent.XXXXXX")"\n'
         'cat > "$out"\n'
         f'printf %s "${SYNC_KEY_VARIABLE}" > "$out.key"\n'
-        f'. "{sync_behaviour}"\n')
+        f'. "{launching.posix_path(sync_behaviour)}"\n')
     fetched = fixture_file(commands, "fetched.json",
                            json.dumps(answer_naming(brief=a_brief())),
                            executable=False)
     nothing_filed = fixture_file(commands, "nothing-filed.json",
                                  json.dumps({"items": []}), executable=False)
     answers = ('case "$question" in\n'
-               f"  '{{\"key\": '*) cat \"{fetched}\" ;;\n"
-               f'  *) cat "{nothing_filed}" ;;\n'
+               f"  '{{\"key\": '*) cat \"{launching.posix_path(fetched)}\" ;;\n"
+               f'  *) cat "{launching.posix_path(nothing_filed)}" ;;\n'
                "esac\n")
     query_behaviour = fixture_file(
         commands, "query-does.sh",
@@ -426,16 +427,20 @@ def a_target(tmp_path: Path, name: str, *, sync: str | None = LANDS,
     query_command = fixture_command(
         commands, "query.sh",
         'question="$(cat)"\n'
-        f'printf "%s\\n" "$question" >> "{asked}"\n'
-        f'. "{query_behaviour}"\n')
+        f'printf "%s\\n" "$question" >> "{launching.posix_path(asked)}"\n'
+        f'. "{launching.posix_path(query_behaviour)}"\n')
     item_dir = tmp_path / f"item-{name}"
     item_command = item_dir / "records-the-publish.sh"
 
-    declared = {ITEM_COMMAND_KEY: item_command}
+    # Each command is started by naming its shell, which Windows needs, and
+    # written as a JSON string, which YAML reads as the same string.
+    commands_declared = {ITEM_COMMAND_KEY: item_command}
     if sync is not None:
-        declared[SYNC_COMMAND_KEY] = sync_command
+        commands_declared[SYNC_COMMAND_KEY] = sync_command
     if query is not NO_QUERY:
-        declared[QUERY_COMMAND_KEY] = query_command
+        commands_declared[QUERY_COMMAND_KEY] = query_command
+    declared = {key: json.dumps(conftest.shell_command(command))
+                for key, command in commands_declared.items()}
     declared.update(settings)
     planning = build_planning(
         tmp_path, name=name, remote=False,

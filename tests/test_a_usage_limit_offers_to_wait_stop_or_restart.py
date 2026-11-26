@@ -77,17 +77,21 @@ report the violation it exists to catch:
 import errno
 import io
 import os
-import pty
 import subprocess
 import sys
-import termios
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 import conftest
-import test_capacity_pause as capacity
+
+# Modules that exist on macOS and Linux only, bound where they exist so this
+# module loads on Windows too; a test using one there fails naming it.
+pty = conftest.module_where_it_exists("pty")
+termios = conftest.module_where_it_exists("termios")
+
+import test_capacity_pause as capacity  # noqa: E402
 from test_capacity_pause import environment  # noqa: F401 - fixture used by name
 
 import harness_config
@@ -1143,6 +1147,16 @@ def terminal():
     made.close()
 
 
+# Each case of a pseudo-terminal below is the POSIX half of the terminal
+# module calling POSIX itself, and runs on macOS and Linux only. On Windows the
+# question reads the console through `msvcrt`, which a pseudo-terminal cannot
+# stand in for, and that half's discard, timed read, empty read and end of
+# input are tested in
+# tests/test_terminal_keys_and_timed_answers_are_read_on_each_system.py.
+
+
+@conftest.posix_only("terminal_input", "a pseudo-terminal read through select "
+                     "after tcflush discards what was typed ahead")
 def test_what_was_typed_before_the_question_was_shown_is_not_an_answer(
         terminal):
     """Restart typed while the run was still working, then the question shown,
@@ -1155,6 +1169,7 @@ def test_what_was_typed_before_the_question_was_shown_is_not_an_answer(
     assert usage_limit_question.choice_of(line, CHOICES) == STOP
 
 
+@conftest.posix_only("terminal_input", "a pseudo-terminal read through select")
 def test_without_the_question_shown_what_was_typed_ahead_is_read(terminal):
     """The control for the discard above: the same terminal, the question
     never shown, and the line typed ahead is what is read."""
@@ -1164,12 +1179,15 @@ def test_without_the_question_shown_what_was_typed_ahead_is_read(terminal):
     assert usage_limit_question.choice_of(line, CHOICES) == RESTART
 
 
+@conftest.posix_only("terminal_input", "a pseudo-terminal read through select")
 def test_a_read_with_nothing_typed_answers_nothing(terminal):
     """A piece of the wait in which nothing was typed is an answer of
     nothing, not an error and not a choice."""
     assert terminal.question.read(0) is None
 
 
+@conftest.posix_only("terminal_input", "a pseudo-terminal's end-of-file character, "
+                     "read through select")
 def test_end_of_input_on_the_terminal_is_end_of_input_to_the_run(terminal):
     """What the wait takes as unattended from then on."""
     terminal.end_of_input()
@@ -1238,6 +1256,14 @@ def answers_on_a_fresh_terminal(child: str) -> dict[str, list[str]]:
     return said
 
 
+# The foreground and background groups below are the POSIX half of the
+# terminal module asking the terminal's foreground process group; a Windows
+# process is never a background job, which
+# tests/test_terminal_keys_and_timed_answers_are_read_on_each_system.py checks.
+
+
+@conftest.posix_only("terminal_input", "a terminal's foreground process group, "
+                     "asked through tcgetpgrp of a forked background job")
 def test_a_process_in_a_background_group_is_not_asked_and_the_foreground_is():
     """The foreground process may be prompted and asked; a process in another
     group on the same terminal may be neither, because a read there would have
@@ -1247,11 +1273,12 @@ def test_a_process_in_a_background_group_is_not_asked_and_the_foreground_is():
     assert said["background"] == ["False", "False"]
 
 
+@conftest.posix_only("terminal_input", "a pseudo-terminal's foreground process "
+                     "group, which tcgetpgrp cannot determine")
 def test_where_the_foreground_group_cannot_be_determined_the_answer_is_as_before():
     """A terminal in a new session that is not the caller's controlling
-    terminal, a terminal of this process's that is not its controlling one,
-    and a stand-in with no file descriptor are each answered as their
-    terminal answer alone says; a stream that is not a terminal is not one."""
+    terminal, and a terminal of this process's that is not its controlling one,
+    are each answered as their terminal answer alone says."""
     assert answers_on_a_fresh_terminal(NEW_SESSION)["new session"] == ["True"]
 
     master, slave = pty.openpty()
@@ -1261,6 +1288,13 @@ def test_where_the_foreground_group_cannot_be_determined_the_answer_is_as_before
     finally:
         os.close(slave)
         os.close(master)
+
+
+def test_a_stand_in_with_no_descriptor_is_answered_as_its_terminal_answer_says():
+    """A stand-in with no file descriptor is answered as its terminal answer
+    alone says; a stream that is not a terminal is not one. Split from the case
+    above, whose pseudo-terminals exist on macOS and Linux only, so this half
+    runs on every system."""
 
     class StandIn:
         def isatty(self):

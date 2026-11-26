@@ -16,12 +16,13 @@ permissions:
   pull-requests: read
 
 jobs:
-  # One job, under one stable check name, on the oldest interpreter the
-  # project supports. Every commit merged to main needs one passing
-  # whole-suite run on exactly its files, made once, somewhere: before a
-  # story's branch can be merged the harness has already run the whole suite
-  # on it in a fresh clone, on this same interpreter, and records that pass as
-  # a commit status naming the tree it tested. So this job first works out the
+  # Two jobs. This one, under one stable check name, runs on Linux on the
+  # oldest interpreter the project supports. Every commit merged to main
+  # needs one passing whole-suite run on exactly its files, made once,
+  # somewhere: before a story's branch can be merged the harness has already
+  # run the whole suite on it in a fresh clone, on this same interpreter, and
+  # records that pass as a commit status naming the tree it tested. So this
+  # job first works out the
   # tree it would test and asks whether a trusted pass names exactly that tree
   # on this interpreter's version; where one does, it succeeds without
   # installing or running anything and says which record it trusted.
@@ -149,3 +150,31 @@ jobs:
           if [ -z "$TREE" ] || [ -z "$question" ] || ! printf '%s' "$question" | bash .harness/scripts/github.sh pass; then
             echo "::warning title=Pass not recorded::This first-attempt pass of tree ${TREE} could not be recorded on ${commit}, so a later run of the same tree will run the suite again."
           fi
+
+  # The second job runs the whole suite on Windows, on the same triggers and
+  # the same interpreter, every time: the harness runs natively there, and
+  # this is where the tests of what calls Windows itself first run. It looks
+  # for no trusted pass and records none, because the harness's clean-clone
+  # check runs on the developer's machine and makes no Windows pass to trust.
+  # Git for Windows is on the runner, so the reference tracker command and
+  # every test that starts a POSIX shell find Git Bash's `bash`; the
+  # repository's .gitattributes checks every file out with Unix line endings.
+  test-windows:
+    name: tests (windows)
+    runs-on: windows-latest
+    steps:
+      # A worktree the tests cut, nested under the runner's working directory,
+      # can run past Windows' 260-character path limit, which git refuses
+      # unless it is told to accept long paths before it checks anything out.
+      - name: long paths
+        run: git config --system core.longpaths true
+      - uses: actions/checkout@v4
+        with:
+          # Full history, for the reason the job above gives.
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r requirements-dev.txt
+      - name: tests
+        run: python -m pytest tests/ -q -n auto

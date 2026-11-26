@@ -167,13 +167,12 @@ def plan_from(target: Target, cwd: Path, *argv: str,
     for stdin that approves the plan and declines the run offer, the stub
     environment — is the fixture's.
     """
-    with conftest.a_terminal_for_stdin() as stdin:
-        return subprocess.run(
-            [sys.executable, str(L5_PLAN), "--workflow", "story-workflow",
-             *argv],
-            cwd=str(cwd), env=target.env(**stub), stdin=stdin,
-            capture_output=True, text=True,
-        )
+    return conftest.run_at_a_terminal(
+        [sys.executable, str(L5_PLAN), "--workflow", "story-workflow",
+         *argv],
+        cwd=str(cwd), env=target.env(**stub),
+        capture_output=True, text=True, encoding="utf-8",
+    )
 
 
 # --------------------------------------------------------------------------

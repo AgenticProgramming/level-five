@@ -75,6 +75,7 @@ import command_transport
 import filed_query
 import harness_config
 import item_update
+import launching
 import outbox
 import outbox_sweep
 import story_coordinator
@@ -173,9 +174,20 @@ def command(root: Path, relative: str, journal: Path, body: str) -> None:
     path = root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        f'#!/bin/sh\nprintf "%s\\n" "{relative}" >> "{journal}"\n{body}',
+        f'#!/bin/sh\nprintf "%s\\n" "{relative}" >> '
+        f'"{launching.posix_path(journal)}"\n{body}',
         encoding="utf-8")
     path.chmod(0o755)
+
+
+def configured(relative: str) -> str:
+    """The configured command that starts the command at `relative`.
+
+    Named through its shell, which both systems start, since Windows does not
+    read a script's first line. It carries `relative` whole, so a line naming
+    the command is recognised by finding the command's path in it.
+    """
+    return conftest.shell_command(Path(relative))
 
 
 def launched(journal: Path) -> list[str]:
@@ -203,8 +215,8 @@ def moving_target(tmp_path: Path, name: str, journal: Path, *,
     command(root, ITEM_NOW, journal, "exit 0\n")
     target = build_target(root, **{
         story_inspection.MAX_FILES_KEY: ROOMY_CAP,
-        filed_query.COMMAND_KEY: QUERY_HELD,
-        item_update.COMMAND_KEY: ITEM_HELD,
+        filed_query.COMMAND_KEY: configured(QUERY_HELD),
+        item_update.COMMAND_KEY: configured(ITEM_HELD),
         **config_keys,
     })
     (target / ".harness" / "stories" / f"{STORY_ID}.yaml").write_text(
@@ -217,8 +229,8 @@ def moving_target(tmp_path: Path, name: str, journal: Path, *,
 #: tree's configuration: each key repointed from the command the run is holding
 #: to the one the tree will name from here on.
 THE_STORY_S_OWN_WORK = {
-    filed_query.COMMAND_KEY: (QUERY_HELD, QUERY_NOW),
-    item_update.COMMAND_KEY: (ITEM_HELD, ITEM_NOW),
+    filed_query.COMMAND_KEY: (configured(QUERY_HELD), configured(QUERY_NOW)),
+    item_update.COMMAND_KEY: (configured(ITEM_HELD), configured(ITEM_NOW)),
 }
 
 
@@ -533,7 +545,7 @@ def sweeping_target(tmp_path: Path, name: str, journal: Path) -> Path:
             f"exit {command_transport.TRANSIENT_EXIT_CODE}\n")
     command(root, SYNC_NOW, journal,
             f"exit {command_transport.TRANSIENT_EXIT_CODE}\n")
-    return build_target(root, **{outbox_sweep.COMMAND_KEY: SYNC_HELD})
+    return build_target(root, **{outbox_sweep.COMMAND_KEY: configured(SYNC_HELD)})
 
 
 def a_sweep(target: Path, harness: Path, held: dict,
@@ -563,7 +575,8 @@ def held_and_moved(target: Path, moves: dict) -> dict:
     return held
 
 
-THE_SYNC_COMMAND_MOVED = {outbox_sweep.COMMAND_KEY: (SYNC_HELD, SYNC_NOW)}
+THE_SYNC_COMMAND_MOVED = {
+    outbox_sweep.COMMAND_KEY: (configured(SYNC_HELD), configured(SYNC_NOW))}
 
 
 def notes_naming(summary: outbox.Summary, held: str, now: str) -> list[str]:

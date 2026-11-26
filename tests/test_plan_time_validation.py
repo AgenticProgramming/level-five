@@ -449,12 +449,19 @@ def run_script(script: Path, planning: Planning, *args: str,
     # one, and an artifact carrying none is refused before it is committed.
     # This module's subject is what the plan-time checks do, so its sessions
     # need the terminal that lets them reach those checks at all.
-    with conftest.a_terminal_for_stdin() as stdin:
-        return subprocess.run(
-            [sys.executable, str(script), *args],
-            cwd=planning.root, env=planning.env(**stub),
-            stdin=stdin, capture_output=True, text=True,
-        )
+    return conftest.run_at_a_terminal(
+        [sys.executable, str(script), *args],
+        cwd=planning.root, env=planning.env(**stub),
+        capture_output=True, text=True, encoding="utf-8",
+    )
+
+
+# The comparisons with the scripts as they were at this story's baseline are
+# made on macOS and Linux alone. Those scripts predate the platform layer: the
+# baseline l5-plan starts Claude Code as a bare `claude`, which on Windows is
+# never the fake a test names, and `pre_story_harness` assembles their harness
+# root from symlinks. Each comparison is skipped on Windows naming the test
+# that checks the same path of today's scripts there.
 
 
 def install(planning: Planning, story_id: str, text: str) -> Path:
@@ -2168,6 +2175,9 @@ def without_story_117(text: str) -> str:
     )
 
 
+@conftest.skipped_on_windows(
+    "tests/test_plan_time_validation.py"
+    "::test_a_session_that_added_nothing_still_says_so_and_exits_on_its_own_status")
 def test_the_no_artifact_path_reads_the_same_as_before_this_story(
         tmp_path: Path, planning: Planning):
     old = run_script(pre_story_harness(tmp_path) / "scripts" / "l5-plan",
@@ -2180,6 +2190,9 @@ def test_the_no_artifact_path_reads_the_same_as_before_this_story(
         (old.returncode, old.stdout, old.stderr)
 
 
+@conftest.skipped_on_windows(
+    "tests/test_plan_time_validation.py"
+    "::test_the_control_for_every_refusal_above_is_the_valid_artifact")
 def test_a_valid_session_commits_and_pushes_exactly_as_it_did_before(
         tmp_path: Path):
     """The old script and the new one, each over its own identical repository."""
@@ -2295,6 +2308,8 @@ def branches(planning: Planning) -> list[str]:
                                "refs/heads").stdout.split())
 
 
+@conftest.skipped_on_windows(
+    "tests/test_plan_time_validation.py::test_plan_time_and_pre_flight_print_the_same_text")
 @pytest.mark.parametrize("defect", sorted(PRE_FLIGHT_DEFECTS))
 def test_pre_flight_refuses_what_it_refused_before_this_story(
         defect: str, tmp_path: Path, planning: Planning):
@@ -2476,6 +2491,9 @@ def test_the_committed_artifacts_the_leniency_exists_for_do_carry_bare_entries()
 # --------------------------------------------------------------------------
 
 
+@conftest.skipped_on_windows(
+    "tests/test_plan_time_validation.py"
+    "::test_the_control_for_every_refusal_above_is_the_valid_artifact")
 @pytest.mark.parametrize("defect", sorted(DEFECTS))
 def test_the_pre_story_script_committed_the_failing_artifact(
         defect: str, tmp_path: Path, planning: Planning):

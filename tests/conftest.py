@@ -4,7 +4,6 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-import pty
 import re
 import shutil
 import subprocess
@@ -45,6 +44,331 @@ import worktrees  # noqa: E402
 import machine_load  # noqa: E402
 
 machine_load.install_the_ceiling(globals())
+
+
+# --------------------------------------------------------------------------
+# Running on every system.
+#
+# The suite runs on Windows as well as on macOS and Linux. Which system it is
+# on is the platform layer's question and is asked there, not again here; a
+# test that must skip on one system says so through the markers below,
+# and a fake program a test starts is one both systems run: a Python file
+# started through the interpreter running the suite, never a file with a
+# shebang put on PATH, which Windows will not start.
+# --------------------------------------------------------------------------
+import command_words  # noqa: E402
+import launching  # noqa: E402
+import operating_system  # noqa: E402
+
+#: Whether the suite is running on Windows, as the platform layer answers it.
+ON_WINDOWS = operating_system.running() == operating_system.WINDOWS
+
+#: The separator between a module's path and a test's name in a counterpart
+#: a Windows skip names: `tests/test_x.py::test_y`, as pytest names a test.
+COUNTERPART_SEPARATOR = "::"
+
+
+def skipped_on_windows(counterpart: str):
+    """Skip a test on Windows, naming the test that checks the same thing there.
+
+    `counterpart` is that test as pytest names it from the repository root,
+    `tests/<module>.py::<test>`. The testing standard allows a skip on Windows
+    only where another test checks the same behaviour on Windows, and
+    tests/test_a_windows_skip_names_the_test_that_checks_windows.py holds every
+    use of this marker to naming one that exists.
+    """
+    return pytest.mark.skipif(
+        ON_WINDOWS, reason=f"checked on Windows by {counterpart}")
+
+
+def windows_only(why: str):
+    """Skip a test everywhere but Windows: what it calls exists only there.
+
+    For the Windows half of a platform module calling Windows itself. The
+    logic deciding which half runs is tested on every system by naming the
+    system to the module, and is never marked this way.
+    """
+    return pytest.mark.skipif(
+        not ON_WINDOWS, reason=f"calls Windows itself, which only Windows has: {why}")
+
+
+class _AbsentModule:
+    """Stands in for a module this system does not have, and says so when used.
+
+    So a test module that drives a pseudo-terminal or a POSIX terminal mode
+    still loads on Windows: what it cannot do there fails at the test that
+    does it, naming the module, rather than stopping the whole suite from
+    loading.
+    """
+
+    def __init__(self, name: str, error: ImportError):
+        self._name = name
+        self._error = error
+
+    def __getattr__(self, attribute: str):
+        raise ModuleNotFoundError(
+            f"{self._name}.{attribute} was used, and {self._name} does not "
+            f"exist on this system: {self._error}")
+
+
+def module_where_it_exists(name: str):
+    """The module `name`, or a stand-in raising where it is used if it is absent.
+
+    For the modules that exist on one system only — `pty`, `termios`, `fcntl`
+    — which a test module imports where it loads.
+    """
+    try:
+        return importlib.import_module(name)
+    except ImportError as error:
+        return _AbsentModule(name, error)
+
+
+def interpreter_command(script: Path, *arguments: str) -> str:
+    """A configured command that runs `script` through the suite's interpreter.
+
+    Joined by the running system's own rules, which the harness splits it back
+    by, so the command a test configures is one both systems start.
+    """
+    return command_words.join([sys.executable, str(script), *arguments])
+
+
+def fake_claude_environment(script: Path, environ=None) -> dict:
+    """An environment in which the harness starts `script` as Claude Code.
+
+    `script` is a Python file standing in for the CLI. It is named through
+    `launching.CLAUDE_COMMAND_VARIABLE`, which names the command started in
+    place of `claude` on every system, and started through the interpreter
+    running the suite, so the same fake runs on Windows, where a file named
+    `claude` on PATH is not a program. `environ` is the environment to start
+    from, the process's own where it is None.
+    """
+    environment = dict(os.environ if environ is None else environ)
+    environment[launching.CLAUDE_COMMAND_VARIABLE] = interpreter_command(script)
+    return environment
+
+
+def posix_only(module: str, why: str):
+    """Skip a test on Windows: it tests the POSIX half of `module` calling POSIX.
+
+    For the macOS and Linux half of a platform module calling what only those
+    systems have — a pseudo-terminal, a terminal mode, a process group, a POSIX
+    lock. The testing standard skips a test of what only one system can do on
+    the other system, for the reason that it cannot run there. `module` is the
+    platform module whose POSIX half the test calls, named as
+    `operating_system.LAYER` names it, and its Windows half has tests of its
+    own. The logic deciding which half runs is tested on every system by naming
+    the system to the module, and is never marked this way.
+    tests/test_a_windows_skip_names_the_test_that_checks_windows.py holds every
+    use of this marker to naming a module of the layer.
+    """
+    return pytest.mark.skipif(
+        ON_WINDOWS,
+        reason=f"calls {module}'s POSIX half, which Windows does not have: {why}")
+
+
+def posix_shell() -> str:
+    """The POSIX shell a fake written as a shell script is started through.
+
+    `/bin/sh` on macOS and Linux, the program every such fake's first line
+    named. On Windows, the `sh` Git for Windows installs, which the harness's
+    documented prerequisites already require: found beside the `git` on PATH,
+    else as `sh` on PATH.
+    """
+    if not ON_WINDOWS:
+        return "/bin/sh"
+    git = shutil.which("git")
+    if git:
+        for directory in Path(git).resolve().parents:
+            for candidate in (directory / "bin" / "sh.exe",
+                              directory / "usr" / "bin" / "sh.exe"):
+                if candidate.is_file():
+                    return str(candidate)
+    found = shutil.which("sh")
+    if found:
+        return found
+    raise RuntimeError(
+        "no POSIX shell was found: on Windows the suite needs Git for Windows, "
+        "whose sh starts the fakes written as shell scripts")
+
+
+def shell_argv(script: Path, *arguments: str) -> list[str]:
+    """The words that start a fake written as a shell script, naming its shell.
+
+    Never by the script's first line, which Windows does not read. The path is
+    written with forward slashes, which a POSIX shell reads on every system.
+    """
+    return [posix_shell(), launching.posix_path(script), *arguments]
+
+
+def _without_spaces(path: str) -> str:
+    """`path` in a form holding no space, where Windows can give one.
+
+    Git for Windows installs under `C:\\Program Files`, and a configured
+    command naming its shell there is quoted by Windows' rules, which a
+    fixture writing the command into a YAML line as it stands would have YAML
+    read as a quoted scalar. Windows' short name for the same file holds no
+    space, so the command carries no quote. Where Windows gives no short name
+    the path is answered as it is. Never asked on macOS or Linux.
+    """
+    if not any(character.isspace() for character in path):
+        return path
+    import ctypes
+
+    size = ctypes.windll.kernel32.GetShortPathNameW(path, None, 0)
+    if not size:
+        return path
+    buffer = ctypes.create_unicode_buffer(size)
+    if not ctypes.windll.kernel32.GetShortPathNameW(path, buffer, size):
+        return path
+    return buffer.value
+
+
+def shell_command(script: Path, *arguments: str) -> str:
+    """A configured command that starts a shell-script fake by naming its shell.
+
+    Joined by the running system's own rules, which the harness splits it back
+    by. On Windows the shell is named by a path holding no space where Windows
+    gives one, so the command is written into a configuration line unquoted.
+    """
+    argv = shell_argv(script, *arguments)
+    if ON_WINDOWS:
+        argv[0] = _without_spaces(argv[0])
+    return command_words.join(argv)
+
+
+def shell_program(script: Path, *, write: bool = True) -> Path:
+    """The program, started as one word, that runs the shell-script fake `script`.
+
+    For what the harness starts as a single program rather than splitting as
+    a configured command: a verification runner, which stands in for a suite
+    command's first word, and a command whose absence a test makes by removing
+    it, which must fail to start rather than start a shell that cannot find
+    it. On macOS and Linux that program is `script` itself, which its
+    `#!/bin/sh` first line starts, as every such fake always was. Windows
+    reads no first line, so there the program is a command script written
+    beside `script`, its name with `.cmd` appended, that starts `script`
+    through `posix_shell()` with every argument it was given; removing the
+    program is removing that file. Where `write` is false only the program's
+    path is answered, for a target configured to name a program its machine
+    does not have yet.
+    """
+    if not ON_WINDOWS:
+        return script
+    launcher = script.with_name(script.name + ".cmd")
+    if not write:
+        return launcher
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    launcher.write_text(f'@"{posix_shell()}" "%~dp0{script.name}" %*\r\n',
+                        encoding="utf-8")
+    return launcher
+
+
+def shared_into(target: Path, at: Path) -> None:
+    """Put the real `target` at `at` in a tree a test builds, as cheaply as the system allows.
+
+    A symlink on macOS and Linux, as every fixture sharing the real thing
+    always made. On Windows a symlink needs Developer Mode or an elevated
+    process, so where one cannot be made the target is copied instead — never
+    linked by a junction, which a cleanup that followed it would empty. A copy
+    takes a current access time, as the testing standard asks of every copy a
+    test makes.
+    """
+    try:
+        at.symlink_to(target, target_is_directory=target.is_dir())
+        return
+    except OSError:
+        if not ON_WINDOWS:
+            raise
+    if target.is_dir():
+        shutil.copytree(target, at, symlinks=True,
+                        copy_function=story_coordinator.copy_with_current_access_time)
+    else:
+        shutil.copyfile(target, at)
+
+
+#: Everyone, as Windows names the group every user is in, whose right to
+#: list a directory `refuse_listing` denies there.
+_EVERYONE = "*S-1-1-0"
+
+
+def refuse_listing(directory: Path) -> None:
+    """Make `directory` one this process can write into and cannot list.
+
+    No read bit on macOS and Linux, as every such fixture always set. Windows
+    keeps no such bit on a directory, so there the right to list it is denied
+    to everyone. A caller still checks the directory really refuses, because a
+    process with the privilege to read past it lists it anyway.
+    """
+    if not ON_WINDOWS:
+        directory.chmod(0o300)
+        return
+    subprocess.run(["icacls", str(directory), "/deny", f"{_EVERYONE}:(RD)"],
+                   check=True, capture_output=True)
+
+
+def allow_listing(directory: Path) -> None:
+    """Undo `refuse_listing`, so `directory` can be listed and removed again."""
+    if not ON_WINDOWS:
+        directory.chmod(0o700)
+        return
+    subprocess.run(["icacls", str(directory), "/remove:d", _EVERYONE],
+                   check=True, capture_output=True)
+
+
+#: The program that starts a harness script on Windows with a stand-in for a
+#: terminal on its standard input. Windows has no pseudo-terminal a test can
+#: hand a child, so the stand-in answers that standard input is a terminal and
+#: reads the replies from the file the test wrote them to; everything else is
+#: the stream's own. The script is run as the main module, with its own
+#: directory first on the import path, as starting it by its path would.
+TERMINAL_STAND_IN = (
+    "import os, runpy, sys\n"
+    "class Terminal:\n"
+    "    def __init__(self, stream):\n"
+    "        self._stream = stream\n"
+    "    def isatty(self):\n"
+    "        return True\n"
+    "    def __iter__(self):\n"
+    "        return iter(self._stream)\n"
+    "    def __getattr__(self, name):\n"
+    "        return getattr(self._stream, name)\n"
+    "sys.stdin = Terminal(sys.stdin)\n"
+    "sys.argv = sys.argv[1:]\n"
+    "sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))\n"
+    "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+)
+
+
+def run_at_a_terminal(command: Sequence[str], *, reply: str | None = None,
+                      **options) -> subprocess.CompletedProcess:
+    """Run `command` with a terminal for its standard input, the replies waiting.
+
+    `command` is an interpreter and a harness script, then its arguments.
+    `reply` is what the developer types, the approving answer where it is None.
+    On macOS and Linux this is `a_terminal_for_stdin`'s pseudo-terminal,
+    exactly as the modules calling it always ran. On Windows, which has none,
+    the script starts through `TERMINAL_STAND_IN` with the replies in a file,
+    cut where a reply types `END_OF_INPUT`, so the end of the file is the end
+    of input where a pty would have delivered it. Every other option is
+    `subprocess.run`'s; text is decoded as UTF-8, which is what every harness
+    entry point writes, wherever a caller asks for text and names no encoding.
+    """
+    reply = APPROVES if reply is None else reply
+    command = [str(word) for word in command]
+    if (options.get("text") or options.get("universal_newlines")) \
+            and "encoding" not in options:
+        options["encoding"] = "utf-8"
+    if not ON_WINDOWS:
+        with a_terminal_for_stdin(reply) as stdin:
+            return subprocess.run(command, stdin=stdin, **options)
+    import tempfile
+
+    with tempfile.TemporaryFile() as replies:
+        replies.write(reply.partition(END_OF_INPUT)[0].encode("utf-8"))
+        replies.seek(0)
+        return subprocess.run(
+            [command[0], "-c", TERMINAL_STAND_IN, *command[1:]],
+            stdin=replies, **options)
 
 
 # --------------------------------------------------------------------------
@@ -635,6 +959,12 @@ def load_script(script_name: str, *, name: str | None = None):
     return _load_module(module_name, HARNESS_ROOT / "scripts" / script_name)
 
 
+def load_hook(hook_name: str):
+    """One of `hooks/`'s programs, as a module, for the reason `load_script` loads a script."""
+    return _load_module(f"{Path(hook_name).stem}_under_test",
+                        HARNESS_ROOT / "hooks" / hook_name)
+
+
 def _load_module(name: str, path: Path):
     """Build and execute a module. The one construction site under tests/.
 
@@ -744,6 +1074,10 @@ def a_terminal_for_stdin(reply: str = APPROVES):
     invocation changes: stdout and stderr stay the caller's, so a module that
     captures them still captures them.
     """
+    # Imported here rather than where the module loads: `pty` exists on macOS
+    # and Linux only, and the suite loads on Windows too.
+    import pty
+
     master, slave = pty.openpty()
     try:
         os.write(master, reply.encode() + END_OF_INPUT.encode())
@@ -1264,9 +1598,54 @@ def inhibitor_stand_ins(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(autouse=True)
 def _no_real_inhibitor_of_idle_sleep(inhibitor_stand_ins: Path, monkeypatch):
-    """Put the stand-ins first on this test's PATH, and only for this test."""
+    """Put the stand-ins first on this test's PATH, and only for this test.
+
+    Not on Windows: there the hold is a call the harness makes in its own
+    process rather than a program it finds on PATH, and Windows would not
+    start these scripts.
+    """
+    if ON_WINDOWS:
+        return
     monkeypatch.setenv(
         "PATH", f"{inhibitor_stand_ins}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+#: The Claude Code a test on Windows starts where it names none of its own.
+#: It starts nothing and says so, so a test that never meant to reach Claude
+#: Code fails naming that rather than running the developer's own.
+UNNAMED_CLAUDE_STAND_IN = (
+    "import sys\n"
+    "print('no fake Claude Code was named for this test: name one through '\n"
+    "      'conftest.fake_claude_environment', file=sys.stderr)\n"
+    "sys.exit(1)\n"
+)
+
+
+@pytest.fixture(scope="session")
+def unnamed_claude_stand_in(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The stand-in, written once per session."""
+    path = tmp_path_factory.mktemp("claude-stand-in") / "claude_stand_in.py"
+    path.write_text(UNNAMED_CLAUDE_STAND_IN, encoding="utf-8")
+    return path
+
+
+@pytest.fixture(autouse=True)
+def _a_startable_claude_code_on_windows(unnamed_claude_stand_in: Path, monkeypatch):
+    """On Windows, name a Claude Code every entry point can start, where none is named.
+
+    `l5-plan`, `l5-assist`, `l5-run` and `l5-inspect` each refuse before they
+    do anything where Claude Code cannot be started, and a Windows CI runner
+    has no `claude.exe` on PATH. So where a test names no Claude Code through
+    `launching.CLAUDE_COMMAND_VARIABLE`, this one is named, which reaches every
+    entry point's check and answers nothing if it is ever started. A test
+    naming its own fake, or deleting the variable to test the lookup, does so
+    after this and wins. On macOS and Linux nothing is set: `claude` is found
+    on PATH as it always was.
+    """
+    if not ON_WINDOWS or os.environ.get(launching.CLAUDE_COMMAND_VARIABLE):
+        return
+    monkeypatch.setenv(launching.CLAUDE_COMMAND_VARIABLE,
+                       interpreter_command(unnamed_claude_stand_in))
 
 
 def _stands_on(tree: Path, branch: str) -> bool:

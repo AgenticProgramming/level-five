@@ -151,7 +151,9 @@ class Target:
 
     # -- running the script ----------------------------------------------
     def env(self, **stub) -> dict:
-        environment = dict(os.environ)
+        # The stub named as the command started in place of `claude` and run
+        # through the interpreter, the shared fake both systems start.
+        environment = conftest.fake_claude_environment(self.bin_dir / "claude")
         environment["PATH"] = f"{self.bin_dir}{os.pathsep}{environment['PATH']}"
         environment["L5_STUB_LOG"] = str(self.log)
         environment.update({key: str(value) for key, value in stub.items()})
@@ -167,13 +169,12 @@ class Target:
         commit; the reply approves the plan and declines the run offer, which
         is the ordinary path a developer takes.
         """
-        with conftest.a_terminal_for_stdin() as stdin:
-            return subprocess.run(
-                [sys.executable, str(L5_PLAN), "--workflow", "story-workflow",
-                 *argv],
-                cwd=self.root, env=self.env(**stub), stdin=stdin,
-                capture_output=True, text=True,
-            )
+        return conftest.run_at_a_terminal(
+            [sys.executable, str(L5_PLAN), "--workflow", "story-workflow",
+             *argv],
+            cwd=self.root, env=self.env(**stub),
+            capture_output=True, text=True,
+        )
 
 
 def build_target(root: Path, *, with_remote: bool = True) -> Target:
@@ -606,7 +607,9 @@ def test_the_planner_is_told_the_reserved_id_rather_than_deriving_one(
     assert result.returncode == 0, result.stdout + result.stderr
 
     argv = target.session()["argv"]
-    prompt = argv[argv.index("--append-system-prompt") + 1]
+    # Since story-279 the session is handed its prompt in a file.
+    prompt = Path(argv[argv.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
     assert "The story id is story-" in prompt
     assert "None" not in prompt.split("The story id is ")[1].split("\n")[0]
 

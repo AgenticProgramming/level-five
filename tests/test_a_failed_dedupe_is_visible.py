@@ -132,8 +132,11 @@ def target_asking(tmp_path: Path, name: str, command: str,
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text(command, encoding="utf-8")
     script.chmod(0o755)
+    # Configured naming its shell, which is what the script's first line asks
+    # for on macOS and Linux and what Windows, which reads no first line, needs.
     return build_target(root, **{story_inspection.MAX_FILES_KEY: ROOMY_CAP,
-                                 filed_query.COMMAND_KEY: QUERY_COMMAND,
+                                 filed_query.COMMAND_KEY:
+                                     conftest.shell_command(Path(QUERY_COMMAND)),
                                  **departures})
 
 

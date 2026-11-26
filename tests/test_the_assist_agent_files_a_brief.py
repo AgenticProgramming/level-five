@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import functools
 import io
 import json
 import os
@@ -83,6 +84,7 @@ import filed_query
 import harness_config
 import harness_source
 import inspection
+import operating_system
 import outbox
 import schema_validator
 import story_brief
@@ -1289,6 +1291,7 @@ def launching(monkeypatch, argv: list[str]):
     module = load_script(ASSIST_LAUNCHER, name="l5_assist_under_test")
     monkeypatch.setenv(module.HARNESS_ROOT_VARIABLE,
                        "a value no launcher wrote")
+    as_on_posix(monkeypatch, module)
     monkeypatch.setattr(module.os, "execvp",
                         lambda file, args: recorded.update(
                             file=file, args=list(args)))
@@ -1296,6 +1299,24 @@ def launching(monkeypatch, argv: list[str]):
     module.main()
     assert recorded, "the launcher exec'd nothing"
     return module, recorded
+
+
+def as_on_posix(monkeypatch, module) -> None:
+    """Have `module`'s hand-over and Claude Code lookup act as on macOS and Linux.
+
+    The launcher's last act on macOS and Linux is an exec, and the modules
+    reading what it decided stand in for that exec. On Windows, which has no
+    exec, the hand-over runs the session as a child instead, and Claude Code is
+    looked for as a program on PATH, so the stand-in would never be reached.
+    Telling both the system, POSIX, makes the exec these modules read the one
+    reached on every system, and changes nothing on macOS and Linux, where
+    POSIX is the system they act for already. What each does on Windows is
+    tested in tests/test_harness_scripts_and_claude_code_start_on_each_system.py.
+    """
+    shared = module.launching
+    for name in ("claude_command", "hand_over"):
+        monkeypatch.setattr(shared, name, functools.partial(
+            getattr(shared, name), system=operating_system.POSIX))
 
 
 def launched(monkeypatch, argv: list[str]) -> list[str]:
@@ -1329,8 +1350,10 @@ def test_the_launcher_still_appends_the_assist_prompt_it_appended(monkeypatch):
     """
     args = launched(monkeypatch, [ASSIST_LAUNCHER])
 
-    assert "--append-system-prompt" in args, args
-    appended = args[args.index("--append-system-prompt") + 1]
+    # Since story-279 the prompt is handed over in a file.
+    assert "--append-system-prompt-file" in args, args
+    appended = Path(args[args.index("--append-system-prompt-file") + 1]).read_text(
+        encoding="utf-8")
     # Since story-104 the launcher renders the template rather than reading it
     # raw, so what it appends is that template with its shared partial
     # resolved; since story-189 the context it renders against is the one the

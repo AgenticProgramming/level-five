@@ -17,18 +17,18 @@ in the way it is handed the agent runner, the sleep and the clock, so every
 call the suite makes to `run_story` asks nothing unless the test hands it a
 stand-in, and is deterministic.
 
-Standard library only: `select` for the timed read and `termios` for the
-discard, each guarded, so a stream that is not a terminal answers rather than
-raises.
+Standard library only. The timed read and the discard differ by system, so
+both are `terminal_input`'s, the platform layer's home for the keyboard; the
+discard is guarded there, so a stream that is not a terminal answers rather
+than raises.
 """
 from __future__ import annotations
 
-import os
-import select
 import time
 from typing import TextIO
 
 import plan_run_offer
+import terminal_input
 
 #: The three choices, by the word each is recorded under and the letter that
 #: picks it. Wait is offered only where the limit has a reset time still to
@@ -155,18 +155,7 @@ class TerminalQuestion:
     def show(self, text: str) -> None:
         self.output.write(text + "\n")
         self.output.flush()
-        try:
-            import termios
-            termios.tcflush(self.input.fileno(), termios.TCIFLUSH)
-        except (ImportError, AttributeError, OSError, ValueError):
-            pass
+        terminal_input.discard_typed_ahead(self.input)
 
     def read(self, seconds: float) -> str | None:
-        descriptor = self.input.fileno()
-        ready, _, _ = select.select([descriptor], [], [], max(0.0, seconds))
-        if not ready:
-            return None
-        data = os.read(descriptor, 4096)
-        if not data:
-            raise EOFError
-        return data.decode("utf-8", errors="replace")
+        return terminal_input.timed_line(self.input, seconds)

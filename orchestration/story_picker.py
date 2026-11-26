@@ -26,23 +26,26 @@ bookkeeping rather than a mode anything chose.) An interrupt is answered as inte
 having started nothing, and `l5-run` exits with the interrupted status it
 already uses.
 
+How a key is read and how the terminal is put in and out of that mode differ
+by system, so both are `terminal_input`'s, the platform layer's home for the
+keyboard: on Windows the console reads single keys without a mode change, an
+arrow arrives as the same sequence it reads as here, and Ctrl-C answers
+interrupted exactly as it does on macOS and Linux.
+
 Standard library only. Nothing here writes a file or starts a run: it answers
 which story was chosen, and `l5-run` runs it.
 """
 from __future__ import annotations
 
-import os
-import select
 import sys
-import termios
 import time
-import tty
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
 import run_status
 import story_coordinator
+import terminal_input
 
 #: The states `l5-run` can act on, as the enumeration labels them: a plan
 #: waiting for approval, one approved and not yet run, and a story that stopped
@@ -58,15 +61,11 @@ OFFERED_STATES = (
     *story_coordinator.CONTINUED_RUN_STATUSES,
 )
 
-UP = "\x1b[A"
-DOWN = "\x1b[B"
-ESCAPE = "\x1b"
-ENTER = ("\r", "\n")
-
-#: How long, in seconds, a lone escape byte waits for the rest of an arrow
-#: key's sequence before it is read as Escape. A bound on reading one key, not
-#: on anything the machine does.
-SEQUENCE_WAIT_SECONDS = 0.05
+#: The sequences a key reads as, on every system: `terminal_input`'s own.
+UP = terminal_input.UP
+DOWN = terminal_input.DOWN
+ESCAPE = terminal_input.ESCAPE
+ENTER = terminal_input.ENTER
 
 
 @dataclass(frozen=True)
@@ -128,15 +127,7 @@ def step(selected: int, key: str, count: int) -> tuple[int, str]:
 
 def read_key(fd: int) -> str:
     """One key from `fd`: a whole arrow sequence, or a single character."""
-    first = os.read(fd, 1).decode("utf-8", "replace")
-    if first != ESCAPE:
-        return first
-    sequence = first
-    while select.select([fd], [], [], SEQUENCE_WAIT_SECONDS)[0]:
-        sequence += os.read(fd, 1).decode("utf-8", "replace")
-        if len(sequence) >= 3:
-            break
-    return sequence
+    return terminal_input.read_key(fd)
 
 
 def lines(rows: list[run_status.Row], selected: int) -> list[str]:
@@ -160,37 +151,33 @@ def pick(
     """
     stdin = sys.stdin if stdin is None else stdin
     stdout = sys.stdout if stdout is None else stdout
-    fd = stdin.fileno()
-    saved = termios.tcgetattr(fd)
     selected = 0
     try:
-        # Cbreak before anything is drawn, so a key pressed as the list
-        # appears is neither echoed nor held for a line, and TCSADRAIN rather
-        # than cbreak's default TCSAFLUSH, so a key typed before the list
-        # appeared is read rather than discarded.
-        tty.setcbreak(fd, termios.TCSADRAIN)
-        print(
-            "l5-run: choose a story to run — up and down move, Enter runs it, "
-            "Escape leaves:",
-            file=stdout,
-        )
-        drawn = lines(rows, selected)
-        print("\n".join(drawn), file=stdout, flush=True)
-        while True:
-            key = read_key(fd)
-            if not key:
-                # The end of input: nothing more can be chosen, so nothing is.
-                return Choice()
-            selected, action = step(selected, key, len(rows))
-            if action == "choose":
-                return Choice(rows[selected].story_id)
-            if action == "leave":
-                return Choice()
+        # Single keys before anything is drawn, so a key pressed as the list
+        # appears is neither echoed nor held for a line, and a key typed
+        # before the list appeared is read rather than discarded.
+        with terminal_input.keys(stdin) as fd:
+            print(
+                "l5-run: choose a story to run — up and down move, Enter runs "
+                "it, Escape leaves:",
+                file=stdout,
+            )
             drawn = lines(rows, selected)
-            stdout.write(f"\x1b[{len(drawn)}A\r" + "\n".join(
-                f"\x1b[2K{line}" for line in drawn) + "\n")
-            stdout.flush()
+            print("\n".join(drawn), file=stdout, flush=True)
+            while True:
+                key = read_key(fd)
+                if not key:
+                    # The end of input: nothing more can be chosen, so nothing
+                    # is.
+                    return Choice()
+                selected, action = step(selected, key, len(rows))
+                if action == "choose":
+                    return Choice(rows[selected].story_id)
+                if action == "leave":
+                    return Choice()
+                drawn = lines(rows, selected)
+                stdout.write(f"\x1b[{len(drawn)}A\r" + "\n".join(
+                    f"\x1b[2K{line}" for line in drawn) + "\n")
+                stdout.flush()
     except KeyboardInterrupt:
         return Choice(interrupted=True)
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, saved)

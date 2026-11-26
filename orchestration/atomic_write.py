@@ -28,6 +28,15 @@ fails partway — the disk fills after half a line — is cut back to the length
 the log had before it, so a reader finds the log as it was or with the whole
 new line, and never a half line it would refuse to parse.
 
+On Windows a replace, a link or an unlink of a file another program has open
+— a virus scanner, an indexer, an editor — is refused with a sharing
+violation that clears a moment later. Every replace, link and unlink here is
+therefore tried again on Windows, for at most `RETRY_SECONDS`, before the
+failure is raised as it was met; on macOS and Linux each is made once, as it
+always was. Every text file is written with Unix line endings on every
+system, and the append opens its descriptor in binary mode on Windows, so no
+line ending is translated on the way to the disk.
+
 `keep_previous` and `put_back` are for a write that may have to be taken back
 when nothing more can be written: the first gives a file a second name before
 a whole-file write replaces it, and the second puts the kept file back. Both
@@ -55,11 +64,49 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
+
+from operating_system import WINDOWS, resolve
 
 #: The suffix a temporary carries until it is replaced into place. No reader
 #: of a directory these records live in reads a name ending this way.
 PARTIAL_SUFFIX = ".partial"
+
+#: How long, in seconds, a replace, link or unlink Windows refuses because
+#: another program holds the file open is tried again before the refusal is
+#: raised. It bounds a wait for another program to let go of a file.
+RETRY_SECONDS = 5.0
+
+#: How long, in seconds, a refused attempt waits before the next.
+RETRY_PAUSE_SECONDS = 0.1
+
+#: The Windows error numbers a file held open by another program is refused
+#: with: access denied, a sharing violation and a lock violation.
+_HELD_OPEN = (5, 32, 33)
+
+
+def retried(operation, *arguments, system: str | None = None,
+            sleep=time.sleep, clock=time.monotonic):
+    """`operation(*arguments)`, tried again on Windows while another program holds the file.
+
+    On macOS and Linux the operation is made once and whatever it raises is
+    raised. On Windows a refusal that says another program holds the file open
+    is tried again until `RETRY_SECONDS` have passed, and then raised as it
+    was met; any other failure is raised at once.
+    """
+    if resolve(system) != WINDOWS:
+        return operation(*arguments)
+    deadline = clock() + RETRY_SECONDS
+    while True:
+        try:
+            return operation(*arguments)
+        except PermissionError as error:
+            held = getattr(error, "winerror", None) in _HELD_OPEN or (
+                getattr(error, "winerror", None) is None)
+            if not held or clock() >= deadline:
+                raise
+            sleep(RETRY_PAUSE_SECONDS)
 
 
 def write_json(path: Path, value, *, prefix: str | None = None,
@@ -131,14 +178,15 @@ def _into_place(path: Path, fill, *, binary: bool, prefix: str | None,
         suffix=suffix,
     )
     try:
-        mode = {"mode": "wb"} if binary else {"mode": "w", "encoding": "utf-8"}
+        mode = ({"mode": "wb"} if binary else
+                {"mode": "w", "encoding": "utf-8", "newline": "\n"})
         with os.fdopen(handle, **mode) as open_file:
             fill(open_file)
             open_file.flush()
             os.fsync(open_file.fileno())
         if finish is not None:
             finish(temporary)
-        os.replace(temporary, path)
+        retried(os.replace, temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
@@ -160,7 +208,11 @@ def append_text(path: Path, text: str) -> Path:
     path = Path(path)
     existed = path.exists()
     data = text.encode("utf-8")
-    descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    # Binary on Windows, where a descriptor opened without it would write a
+    # carriage return before every line ending; the flag exists nowhere else.
+    descriptor = os.open(
+        path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0),
+        0o644)
     try:
         before = os.lseek(descriptor, 0, os.SEEK_END)
         try:
@@ -188,10 +240,10 @@ def keep_previous(path: Path, keep: Path) -> Path:
     """
     keep = Path(keep)
     try:
-        os.unlink(keep)
+        retried(os.unlink, keep)
     except FileNotFoundError:
         pass
-    os.link(path, keep)
+    retried(os.link, path, keep)
     return keep
 
 
@@ -207,16 +259,16 @@ def put_back(kept: Path, path: Path) -> None:
     """
     kept, path = Path(kept), Path(path)
     try:
-        os.replace(kept, path)
+        retried(os.replace, kept, path)
     except OSError:
         try:
-            os.unlink(path)
+            retried(os.unlink, path)
         except FileNotFoundError:
             pass
-        os.link(kept, path)
+        retried(os.link, kept, path)
     # A replace between two names for one file does nothing and leaves both.
     try:
-        os.unlink(kept)
+        retried(os.unlink, kept)
     except FileNotFoundError:
         pass
 

@@ -67,6 +67,14 @@ architecture_docs:
 # checks stops the work before it starts, naming the file, and nothing falls
 # back to the harness's list. Delete the key and the list is the harness's own.
 brief_categories_file: .harness/brief-categories.vocabulary.json
+# Any key may be written for one system: a line keyed test_command@windows
+# takes the place of test_command on Windows, and one keyed test_command@posix
+# does on macOS and Linux, list keys included. The plain key is what a system
+# reads where no line names it, and a suffix naming neither system is refused
+# on every system. A tracker command that is a bash script, such as
+# .harness/scripts/github.sh, runs on Windows by naming Git Bash's bash in a
+# line of its own, for example:
+# sync_command@windows: "C:/Program Files/Git/bin/bash.exe" .harness/scripts/github.sh sync
 test_command: {test_command}
 # The executable the clean-clone and revert checks run the test command under:
 # it replaces the command's first word, and every other word is the command's
@@ -110,7 +118,8 @@ test_command: {test_command}
 # changes until you do.
 # sync_command: .harness/scripts/github.sh sync
 # How long that command may run before it is killed, in seconds. The kill
-# reaches its process group, so a command that spawned children leaves none
+# reaches every process it started — its process group on macOS and Linux,
+# its job object on Windows — so a command that spawned children leaves none
 # behind. Delete the key and the bound is 60 seconds — a real one, because a
 # timeout of zero would be no timeout at all.
 # sync_timeout_seconds: 60
@@ -147,7 +156,8 @@ test_command: {test_command}
 # agreeing: each marker is declared there once.
 # filed_query_command: .harness/scripts/github.sh query
 # How long that command may run before it is killed, in seconds. The kill
-# reaches its process group, so a command that spawned children leaves none
+# reaches every process it started — its process group on macOS and Linux,
+# its job object on Windows — so a command that spawned children leaves none
 # behind. Delete the key and the bound is 30 seconds — a real one, because a
 # timeout of zero would be no timeout at all.
 # filed_query_timeout_seconds: 30
@@ -173,7 +183,8 @@ test_command: {test_command}
 # which is another thing being one file keeps true.
 # item_update_command: .harness/scripts/github.sh item
 # How long that command may run before it is killed, in seconds. The kill
-# reaches its process group, so a command that spawned children leaves none
+# reaches every process it started — its process group on macOS and Linux,
+# its job object on Windows — so a command that spawned children leaves none
 # behind. A value that is not a positive number is named as the reason the
 # publish did not happen, and refuses nothing. Delete the key and the bound is
 # 60 seconds — a real one, because a timeout of zero would be no timeout at all.
@@ -198,8 +209,8 @@ test_command: {test_command}
 # is published until you opt in.
 # suite_pass_command: .harness/scripts/github.sh pass
 # How long that command may run before it is killed, in seconds. The kill
-# reaches its process group. A value that is not a positive number is named as
-# the reason nothing was published, and refuses nothing. Delete the key and the
+# reaches every process it started. A value that is not a positive number is
+# named as the reason nothing was published, and refuses nothing. Delete the key and the
 # bound is 60 seconds — a real one, because a timeout of zero would be no
 # timeout at all.
 # suite_pass_timeout_seconds: 60

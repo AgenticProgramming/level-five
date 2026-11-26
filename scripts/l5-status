@@ -31,6 +31,7 @@ sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import brief_key  # noqa: E402
 import harness_config  # noqa: E402
+import launching  # noqa: E402
 import run_status  # noqa: E402
 import story_ids  # noqa: E402
 import story_lookup  # noqa: E402
@@ -76,4 +77,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # UTF-8 streams on every system, and on Windows no program found in the
+    # current directory: the platform layer's first act for every entry point.
+    launching.startup()
     sys.exit(main())

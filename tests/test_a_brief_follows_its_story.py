@@ -109,6 +109,7 @@ from test_filed_query import (  # noqa: F401 - shared idioms and fixtures
     THIS_TARGETS_STATUS_FIELD,
     board_items,
     bodies,
+    configured,
     fixture_command,
     gh_column_key,
     harness_sources,
@@ -419,8 +420,13 @@ STORY = "story-417"
 def ask(command, tmp_path: Path, *, document: str | None = None,
         status: str | None = None, key: str = ITEM_KEY,
         **overrides) -> item_update.Published:
-    """One question put to `command` from a target root this test owns."""
-    config = {COMMAND_KEY: str(command), **overrides}
+    """One question put to `command` from a target root this test owns.
+
+    A fixture script is started by naming its shell, which Windows, reading no
+    first line, needs; a path at which nothing was written is configured as it
+    is written.
+    """
+    config = {COMMAND_KEY: configured(command), **overrides}
     return item_update.publish(key, STORY, document, config, tmp_path,
                                status=status)
 
@@ -801,12 +807,15 @@ def a_target(tmp_path: Path, name: str, *, key: str | None = KEY,
     questions.mkdir()
     invoked = None
     if names_a_command:
-        invoked = str(command) if command is not None else str(
-            recording(tmp_path / f"item-{name}", questions))
+        # A fixture script is started by naming its shell, as `ask` starts
+        # one, and the command is written as a JSON string, which YAML reads
+        # as the same string, so a command quoted by Windows' rules stays whole.
+        invoked = configured(command if command is not None else recording(
+            tmp_path / f"item-{name}", questions))
 
     declared = TARGET_CONFIG
     if invoked is not None:
-        declared += f"{COMMAND_KEY}: {invoked}\n"
+        declared += f"{COMMAND_KEY}: {json.dumps(invoked)}\n"
     for setting, value in settings.items():
         declared += f"{setting}: {value}\n"
     (root / ".harness" / "config.yaml").write_text(declared, encoding="utf-8")

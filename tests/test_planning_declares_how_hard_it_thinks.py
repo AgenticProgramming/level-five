@@ -160,6 +160,9 @@ CLASSIFYING_LEVEL_DECLARATION = "WORKFLOW_SELECTION_EFFORT"
 
 EFFORT_ARGUMENT = "--effort"
 PROMPT_ARGUMENT = "--append-system-prompt"
+#: Since story-279 the interview is handed its prompt in a file, named by this
+#: argument; the classifying turn's prompt stays inline.
+PROMPT_FILE_ARGUMENT = "--append-system-prompt-file"
 PERMISSION_ARGUMENT = "--permission-mode"
 PLUGIN_ARGUMENT = "--plugin-dir"
 SESSION_ARGUMENT = "--session-id"
@@ -250,7 +253,7 @@ def interview_arguments(mode: str, level: str, prompt: str, *,
             PLUGIN_ARGUMENT, plugin_dir,
             EFFORT_ARGUMENT, level,
             SESSION_ARGUMENT, session_id,
-            PROMPT_ARGUMENT, prompt,
+            PROMPT_FILE_ARGUMENT, prompt,
             REQUEST_ARGUMENT]
 
 
@@ -382,13 +385,26 @@ def probe(tmp_path, planning_harness):
 
 
 def arguments_of(invocation: dict) -> list[str]:
-    """Everything the invocation was given after the program name."""
-    return invocation["argv"][1:]
+    """Everything the invocation was given after the program name.
+
+    Since story-279 the interview is handed its prompt in a file written fresh
+    for each session, so the file's path is read as the prompt it holds: two
+    sessions handed the same prompt carry the same arguments, as they did when
+    the prompt itself was on the command line.
+    """
+    arguments = list(invocation["argv"][1:])
+    if PROMPT_FILE_ARGUMENT in arguments:
+        at = arguments.index(PROMPT_FILE_ARGUMENT) + 1
+        arguments[at] = Path(arguments[at]).read_text(encoding="utf-8")
+    return arguments
 
 
 def prompt_of(invocation: dict) -> str:
-    return invocation["argv"][
-        invocation["argv"].index(PROMPT_ARGUMENT) + 1]
+    """The prompt an invocation carries, inline or in its file."""
+    arguments = arguments_of(invocation)
+    named = (PROMPT_FILE_ARGUMENT if PROMPT_FILE_ARGUMENT in arguments
+             else PROMPT_ARGUMENT)
+    return arguments[arguments.index(named) + 1]
 
 
 def level_carried_by(invocation: dict) -> str | None:
@@ -734,6 +750,9 @@ def test_the_two_levels_are_not_transposed(session):
         one.level for one in shipped_declarations()}
 
 
+@conftest.skipped_on_windows(
+    "tests/test_plan_commit.py"
+    "::test_the_session_inherits_every_stream_and_the_classifying_turn_none_read_from_the_calls")
 def test_the_streams_of_both_invocations_are_what_they_were(session):
     """The half of "every other argument is unchanged" that no argument list can
     say: the interview still inherits the developer's terminal on all three
