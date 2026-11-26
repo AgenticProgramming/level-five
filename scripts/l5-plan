@@ -1092,6 +1092,15 @@ def render_planner_prompt(
     )
     if prose is not None:
         context["prose_layer"] = prose
+    # The section-status partial, through the same helper, so the planner
+    # reads a section a configured document marks planned as intent — where a
+    # story's building of one is first decided. It carries no placeholders of
+    # its own either.
+    section_status = context_assembler.resolved_partial(
+        HARNESS_ROOT, context_assembler.SECTION_STATUS_LAYER, context
+    )
+    if section_status is not None:
+        context["section_status_layer"] = section_status
     return context_assembler.render(template, context)
 
 

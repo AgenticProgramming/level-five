@@ -13,10 +13,19 @@ renders. So the two partials have deliberately different reach, and this
 module holds both: the second one reaching every workflow stage and the
 planner, and the first one reaching exactly what it reached before.
 
+story-278 added a third, prompts/section-status-layer.md, whose audience is
+every reader of the configured architecture documents: the stages that read
+them (each workflow's implementer), maintain them (its documenter) or judge
+them (its verifier), the Inspector in each of its modes, and the planner. It
+reaches those and no others, so this module holds its reach beside the other
+two's; what it and each reader's own text say is held in
+`tests/test_a_planned_section_is_kept_as_intent.py`.
+
 The prompt templates and the shared partials are live harness artifacts, and
 what this module asserts is what this repository ships, so they are read as
-its subject rather than stood in for by a fixture. The two reach assertions
-are read back out of prompts a *run* rendered and out of the prompt
+its subject rather than stood in for by a fixture. The reach assertions are
+read back out of prompts a *run* rendered, out of the prompts the context
+assembly and the inspection module render, and out of the prompt
 `scripts/l5-plan` hands to a session, rather than off the templates alone,
 because a placeholder in a template that nothing resolves is not reach.
 
@@ -41,7 +50,16 @@ Every absence asserted here carries a demonstration that it can fail:
     carries the text it is silent about;
   * "editing one file changes every stage" is the existing one-file-edit
     control, restated for the second partial, and the templates are read back
-    unchanged so the change is the one file's.
+    unchanged so the change is the one file's;
+  * "the section-status partial carries no {{placeholder}} of its own" sits
+    beside the same detector run over the harness-layer partial, which
+    carries one;
+  * "no render leaves the section-status placeholder unresolved" sits beside
+    the same placeholder found, in the same check, in the template that
+    render was made from;
+  * "an absent section-status partial leaves its key unset" sits beside the
+    same assembly against the shipped harness root, which sets it to the
+    partial's text.
 """
 import json
 import re
@@ -50,10 +68,13 @@ from pathlib import Path
 import pytest
 
 import context_assembler
+import filed_query
 import harness_config
 import conftest
+import inspection
 import schema_validator
 import story_coordinator
+import story_inspection
 import story_parser
 from agent_runner import AgentResult
 
@@ -576,3 +597,208 @@ def test_one_file_edit_changes_the_prose_layer_of_every_prompt_carrying_it(
         # the one file that was.
         assert (prompts_dir / name).read_text(
             encoding="utf-8") == templates_before[name], name
+
+
+# --------------------------------------------------------------------------
+# story-278: the third shared partial, which reaches every reader of the
+# configured architecture documents
+# --------------------------------------------------------------------------
+
+
+#: The section-status partial, named through the assembler's constant as the
+#: prose partial is, so the code under test and this module spell it once
+#: between them.
+SECTION_STATUS_LAYER = context_assembler.SECTION_STATUS_LAYER
+
+#: The context key a partial is injected under: its file name without the
+#: extension, hyphens as underscores — the convention a partial is recognised
+#: by — and the placeholder a template carries it with.
+SECTION_STATUS_KEY = SECTION_STATUS_LAYER[: -len(".md")].replace("-", "_")
+SECTION_STATUS_PLACEHOLDER = "{{" + SECTION_STATUS_KEY + "}}"
+
+
+def section_status_partial() -> str:
+    return (REPO_ROOT / "prompts" / SECTION_STATUS_LAYER).read_text(
+        encoding="utf-8")
+
+
+def stage_writing(workflow: dict, artifact: str) -> dict:
+    """The one stage of a workflow that declares `artifact` among its outputs.
+
+    The stages the partial reaches are found by the artifact the harness reads
+    from each — a name the harness itself fixes, held once in `conftest` —
+    rather than by a stage name written here.
+    """
+    stages = [stage for stage in workflow["stages"]
+              if artifact in stage.get("outputs", [])]
+    assert len(stages) == 1, (workflow["name"], artifact,
+                              [stage["name"] for stage in stages])
+    return stages[0]
+
+
+def reading_stages(workflow: dict) -> tuple[dict, ...]:
+    """The stages of one workflow that read, maintain or judge the configured
+    documents: the stage writing the implementer's changed-files record, the
+    stage writing the documenter's, and the stage that judges the run."""
+    verifying = [stage for stage in workflow["stages"]
+                 if stage["name"] == conftest.VERIFYING_STAGE]
+    assert len(verifying) == 1, workflow["name"]
+    return (stage_writing(workflow, conftest.CHANGED_FILES),
+            stage_writing(workflow, conftest.DOCUMENTER_CHANGED_FILES),
+            verifying[0])
+
+
+#: Every workflow definition this repository ships, read off the directory
+#: rather than listed, so a third would join these assertions with no edit.
+SHIPPED_WORKFLOWS = {
+    name: conftest.shipped_workflow(REPO_ROOT, name)
+    for name in harness_config.workflow_names(REPO_ROOT)
+}
+assert WORKFLOW["name"] in SHIPPED_WORKFLOWS, WORKFLOW["name"]
+
+#: Each mode the Inspector is rendered in, as the scope that mode's caller
+#: builds: broad mode over the source half and over the tests half, asking its
+#: own question, and the two story modes over a change, each asking the
+#: question its caller supplies. All go through the one render.
+INSPECTOR_MODES = {
+    "broad mode, source half": inspection.Scope(path="", kind=inspection.SOURCE),
+    "broad mode, tests half": inspection.Scope(path="", kind=inspection.TESTS),
+    "after a completed story": inspection.Scope(
+        path="", kind=inspection.CHANGE,
+        framing=story_inspection.POST_STORY_FRAMING),
+    "before the judging stage": inspection.Scope(
+        path="", kind=inspection.CHANGE,
+        framing=story_inspection.PRE_STAGE_FRAMING),
+}
+
+
+def inspector_prompt(scope: inspection.Scope, tmp_path: Path) -> str:
+    """What the inspection module renders for one invocation, against a bare
+    target: the partial resolves from the harness root and needs nothing of
+    the target."""
+    target = tmp_path / "inspected"
+    target.mkdir(exist_ok=True)
+    return inspection._render(
+        REPO_ROOT, target, {}, scope, (),
+        filed_query.Answer(answered=False, reason="no query ran for this test"),
+        target / "findings.json",
+    )
+
+
+def test_the_section_status_partial_has_text_and_no_placeholder_of_its_own():
+    """It is rendered into the planner's context and the Inspector's as well
+    as a stage's, each narrower than the last, so a placeholder of its own
+    would resolve to the literal None in some of them."""
+    text = section_status_partial()
+    assert text.strip()
+    assert context_assembler.PLACEHOLDER.search(text) is None
+    # Control: the same detector over the partial that does carry one finds
+    # it, so the empty result above is the partial's and not a blind detector.
+    harness = (REPO_ROOT / "prompts" / "harness-layer.md").read_text(
+        encoding="utf-8")
+    assert context_assembler.PLACEHOLDER.search(harness) is not None
+
+
+def carried_and_resolved(template_name: str, rendered: str) -> None:
+    """The partial reached one render: its template carries the placeholder
+    named for the partial's file, and the render carries the partial's text
+    whole in its place.
+
+    The template's placeholder is the control for the render's lacking it: it
+    shows the render had a placeholder to resolve, so its absence from the
+    render is the resolution and not a template that never asked.
+    """
+    partial = section_status_partial()
+    assert partial.strip()
+    assert SECTION_STATUS_PLACEHOLDER in context_assembler.load_template(
+        REPO_ROOT, template_name), template_name
+    assert partial in rendered, template_name
+    assert SECTION_STATUS_PLACEHOLDER not in rendered, template_name
+
+
+def test_every_story_workflow_reader_a_run_renders_carries_the_partial(
+    rendered_run,
+):
+    """Read back off the prompts a run of the shipped story workflow wrote:
+    its implementer, documenter and verifier each received the partial's
+    text whole."""
+    _, run_dir = rendered_run
+    prompts = rendered_stage_prompts(run_dir)
+    for stage in reading_stages(WORKFLOW):
+        carried_and_resolved(stage["prompt"], prompts[stage["name"]])
+
+
+@pytest.mark.parametrize(
+    "workflow_name",
+    [name for name in SHIPPED_WORKFLOWS if name != WORKFLOW["name"]])
+def test_every_other_workflows_readers_carry_the_partial_as_assembled(
+    workflow_name, target_root, harness_root,
+):
+    """The other shipped workflows' reading stages, rendered as the
+    coordinator renders every stage prompt: the context `build_context`
+    assembles for that workflow, put through `render`."""
+    workflow = SHIPPED_WORKFLOWS[workflow_name]
+    config = harness_config.load_config(target_root)
+    story_text = (target_root / ".harness" / "stories"
+                  / "story-001.yaml").read_text(encoding="utf-8")
+    # A run directory built by this test rather than by a run: nothing here
+    # drives one, so it goes in the target tree, where it is an input to the
+    # context assembly under test rather than a place a run wrote.
+    run_dir = target_root / ".harness" / "runs" / "story-001"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    context = context_assembler.build_context(
+        story_text=story_text, story=parsed_story(story_text), run_dir=run_dir,
+        target_root=target_root, harness_root=harness_root, config=config,
+        rules=harness_config.load_rules(harness_root), workflow=workflow,
+        retry_count=0)
+    for stage in reading_stages(workflow):
+        rendered = context_assembler.render(
+            context_assembler.load_template(harness_root, stage["prompt"]),
+            context)
+        carried_and_resolved(stage["prompt"], rendered)
+
+
+@pytest.mark.parametrize("mode", list(INSPECTOR_MODES))
+def test_the_inspector_carries_the_partial_in_each_of_its_modes(
+    mode, tmp_path,
+):
+    carried_and_resolved(inspection.INSPECTOR_PROMPT,
+                         inspector_prompt(INSPECTOR_MODES[mode], tmp_path))
+
+
+def test_the_planner_prompt_the_script_renders_carries_the_section_status_partial(
+    planner_prompt,
+):
+    carried_and_resolved(consequences_module.PLANNER_TEMPLATE, planner_prompt)
+
+
+def test_an_absent_section_status_partial_renders_as_none(
+    target_root, harness_root, tmp_path,
+):
+    """As every partial does, so a test's partial copy of the harness still
+    assembles: with no partial file, the key is unset and renders as None
+    rather than raising."""
+    fake_root = tmp_path / "harness"
+    (fake_root / "prompts").mkdir(parents=True)
+    story_text = (target_root / ".harness" / "stories"
+                  / "story-001.yaml").read_text(encoding="utf-8")
+    # A run directory built by this test rather than by a run: nothing here
+    # drives one, so it goes in the target tree, where it is an input to the
+    # context assembly under test rather than a place a run wrote.
+    run_dir = target_root / ".harness" / "runs" / "story-001"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    absent = context_assembler.build_context(
+        story_text=story_text, story=parsed_story(story_text), run_dir=run_dir,
+        target_root=target_root, harness_root=fake_root,
+        config=harness_config.load_config(target_root),
+        rules=harness_config.load_rules(harness_root), workflow=WORKFLOW,
+        retry_count=0)
+    assert absent.get(SECTION_STATUS_KEY) is None
+    rendered = context_assembler.render(
+        f"x {SECTION_STATUS_PLACEHOLDER} y", absent)
+    assert rendered == "x None y"
+    # Control: the same assembly against the shipped harness root sets the key
+    # to the partial's text, so the absence above is the missing file's doing
+    # and not a key the assembly never sets.
+    present, _ = _build(target_root, harness_root)
+    assert present.get(SECTION_STATUS_KEY) == section_status_partial()

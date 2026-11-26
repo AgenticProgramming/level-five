@@ -95,7 +95,7 @@
           },
           "documentation": {
             "stage": "documenter",
-            "when": "the defect is in the documentation itself: it describes behaviour the code does not have, names a file, module or symbol that does not exist, contradicts what the run's own artifacts record, or omits a change the story required be written down. Judge the document against the code as it now stands: a document that accurately describes wrong behaviour is an implementation defect, not a documentation one, and belongs to the category that owns the code"
+            "when": "the defect is in the documentation itself: in a section the document does not mark planned, it describes behaviour the code does not have or names a file, module or symbol that does not exist; it contradicts what the run's own artifacts record; it omits a change the story required be written down; or it breaks the rule the section-status layer states, by adding, changing or deleting a planned section the story neither builds nor was asked to change, by marking a section built or stripping its mark where the code does not carry out what that section describes, or by leaving a planned section planned although the story built what it describes. A section the document marks planned states what the harness is designed to do, so describing behaviour the code does not have is not a defect there. Judge the document against the code as it now stands: a document that accurately describes wrong behaviour is an implementation defect, not a documentation one, and belongs to the category that owns the code"
           }
         }
       }

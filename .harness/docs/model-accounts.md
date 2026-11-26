@@ -1,13 +1,9 @@
 # Model accounts and agent runtimes
 
-**Status: planned.** Every section below is marked *planned* or *built*.
-A planned section states what the harness is designed to do, not what it
-does today. The documenter rewrites a planned section only when a story
-builds it, then marks it built and makes it describe the code. The
-verifier fails a story that changes a planned section the story did not
-build, marks a section built that the code does not carry out, or leaves
-planned a section the story built. The Inspector does not report a planned
-section as documentation drift.
+This is a design written before it is built. Each section below carries one
+of the marks the section-status partial, `prompts/section-status-layer.md`,
+defines; that partial says what each mark means and how a section carrying
+one is kept, so this document does not restate it.
 `ARCHITECTURE.md` describes what exists and points here for the rest.
 
 ## What this is for
@@ -349,6 +345,8 @@ measured rather than guessed at.
   keeps both runtimes alike.
 
 ## Decisions this design records
+
+*Planned.*
 
 | Decision | Why |
 |---|---|
