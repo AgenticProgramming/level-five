@@ -38,9 +38,10 @@ implementation. The subjects are kept apart deliberately:
     diff against a baseline would answer instead with what some commit range
     happened to contain.
 
-  * **the design statement.** The comment in `story_coordinator._complete` that
-    says what a crashed, escalated or paused run leaves behind is extracted and
-    searched, never eyeballed.
+Story-281 removed the reading of the comment in `story_coordinator._complete`
+that says what a crashed, escalated or paused run leaves behind, and that
+reading's control, under the criteria for a check of the wording of
+documentation prose and for a test of a test helper.
 
 Every absence asserted here carries a demonstration that it can fail:
 
@@ -56,10 +57,7 @@ Every absence asserted here carries a demonstration that it can fail:
   * "no sweep call site resolves its own root" and "no reader of the pair
     resolves its own root" each sit beside the same reading over the same
     source with the derivation planted into the argument, which the reading
-    reports;
-  * "the design statement no longer describes a per-tree queue" sits beside the
-    same statement with its naming of the repository substituted out, which the
-    same reading reports.
+    reports.
 """
 from __future__ import annotations
 
@@ -122,11 +120,6 @@ MODULES_THAT_MAY_NAME_THE_DERIVATION = (
     "run_status.py",
     "plan_approval.py",
 )
-
-#: The sentence in the coordinator's sweep comment this story rewrote, anchored
-#: on the run it is about rather than on the claim it makes — so a statement
-#: that stopped making the claim is found and reported rather than missed.
-THE_RUN_THAT_DID_NOT_FINISH = "crashed, escalated or paused"
 
 IDENTITY = {"kind": "zzz-one-queue-per-repository", "subject": "the-first"}
 PAYLOAD = {"title": "something to file", "body": "what it says"}
@@ -563,72 +556,3 @@ def test_that_reading_reports_a_reader_that_resolved_its_own_root():
     assert planted != shipped
     assert call_sites_that_resolved_their_own_root(
         calls_through(planted, outbox.__name__, THE_PAIR))
-
-
-# --------------------------------------------------------------------------
-# The design statement about what a run that did not finish leaves behind
-# --------------------------------------------------------------------------
-
-
-def comment_blocks(text: str) -> list[str]:
-    """Each run of comment lines in `text`, joined into one paragraph.
-
-    A statement spans lines, so asking whether a sentence says something means
-    reading the block rather than the line the phrase happens to fall on.
-    """
-    blocks: list[str] = []
-    current: list[str] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            current.append(stripped.lstrip("#").strip())
-        elif current:
-            blocks.append(" ".join(current).strip())
-            current = []
-    if current:
-        blocks.append(" ".join(current).strip())
-    return blocks
-
-
-def what_a_run_that_did_not_finish_leaves(source: str) -> str:
-    """The statement in `_complete` about the entries such a run leaves.
-
-    Found by the run it is about rather than by the claim it makes, so a
-    statement that stopped making the claim is still found and reported.
-    """
-    blocks = [block for block
-              in comment_blocks(conftest.function_source(source, "_complete"))
-              if THE_RUN_THAT_DID_NOT_FINISH in block]
-    assert len(blocks) == 1, blocks
-    return blocks[0]
-
-
-def names_the_repositorys_queue(statement: str) -> bool:
-    """Whether the sentence that says what such a run leaves names the queue as
-    the repository's, rather than describing a queue belonging to a tree."""
-    sentences = [sentence for sentence in statement.split(". ")
-                 if THE_RUN_THAT_DID_NOT_FINISH in sentence]
-    assert len(sentences) == 1, sentences
-    return "repository" in sentences[0] and "queue" in sentences[0]
-
-
-def test_the_statement_names_the_queue_as_the_repositorys():
-    statement = what_a_run_that_did_not_finish_leaves(
-        (REPO_ROOT / COORDINATOR).read_text(encoding="utf-8"))
-    assert names_the_repositorys_queue(statement)
-    # And it still names both readers, which is what makes leaving the entries
-    # there a design rather than an accident.
-    assert "next run" in statement
-    assert Path(DRAIN_SCRIPT).name in statement
-
-
-def test_that_reading_reports_a_statement_describing_a_per_tree_queue():
-    """Control: the same reading over the same statement with its naming of the
-    repository substituted out — which is what a per-tree queue reads like —
-    must report it."""
-    statement = what_a_run_that_did_not_finish_leaves(
-        (REPO_ROOT / COORDINATOR).read_text(encoding="utf-8"))
-    per_tree = statement.replace("the repository's one queue",
-                                 "this working tree's queue", 1)
-    assert per_tree != statement
-    assert not names_the_repositorys_queue(per_tree)

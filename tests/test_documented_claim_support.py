@@ -66,14 +66,12 @@ are driven through the same `claim_support_check` as the rest, and the control
 each of them carries is the check with its quantity decision monkeypatched
 back to the digits-only one — a predicate written in this module, because a
 one-line predicate written here is the same predicate with no revision under
-it to be squashed, renamed or rebased away. The boundary is asserted in the
-two places this repository states it and that exist when this module runs: the
-comment beside the pattern and the schema description.
+it to be squashed, renamed or rebased away. The boundary is asserted where the
+record's schema description states it.
 
 Nothing here invokes a model: every run goes through a fake agent runner, and
 `no_model` turns the single call that would reach one into a failure.
 """
-import inspect
 import json
 import re
 import subprocess
@@ -1741,17 +1739,16 @@ def test_a_stage_running_before_the_check_reads_no_record(tmp_path, harness_root
 
 
 # --------------------------------------------------------------------------
-# The stated limit, in the places it is stated
+# The stated limit, where the schema states it
 #
-# Shipped-artifact readings, deliberately: the claim is that *this repository*
-# tells a reader where the check's boundary now falls. The schema this
-# repository ships and the comment beside the pattern in the coordinator are
-# the subjects, so they are read as shipped.
+# A shipped-artifact reading, deliberately: the claim is that *this
+# repository* tells a reader where the check's boundary now falls. The schema
+# this repository ships is the subject, so it is read as shipped.
 #
-# Each absence — that no one of them still asserts the digits-only limit — is
-# asserted beside the text it replaced, written here as a constant. The same
-# predicate reports that text, so a predicate that had stopped recognising the
-# old sentence would fail rather than pass quietly.
+# The absence — that it no longer asserts the digits-only limit — is asserted
+# beside the text it replaced, written here as a constant. The same predicate
+# reports that text, so a predicate that had stopped recognising the old
+# sentence would fail rather than pass quietly.
 #
 # `.harness/docs/ARCHITECTURE.md` states the same limit in its scope-limits
 # paragraph and is deliberately not asserted here: that document is the
@@ -1759,14 +1756,9 @@ def test_a_stage_running_before_the_check_reads_no_record(tmp_path, harness_root
 # --------------------------------------------------------------------------
 
 
-#: The two sentences that stated the digits-only limit before story-054,
-#: quoted from the artifacts they were removed from. They are the controls for
-#: the absences below, not a second copy of anything live.
-PRE_STORY_QUANTITY_COMMENT = (
-    "What counts as a quantity: a digit, and nothing cleverer. A spelled-out "
-    'number ("eight of twenty-two") is a quantity this does not see, and that '
-    "limit is stated rather than papered over."
-)
+#: The sentence that stated the digits-only limit in the schema before
+#: story-054, quoted from the artifact it was removed from. It is the control
+#: for the absence below, not a second copy of anything live.
 PRE_STORY_SCHEMA_SENTENCE = (
     "the whole decision is the story-0NN reference shape, whether that story "
     "has a completion commit reachable from the base, and whether a digit "
@@ -1800,62 +1792,6 @@ def states_the_widened_limit(text: str) -> bool:
         "case-insensitiv",
         "whole word",
     ))
-
-
-def comment_above(source: str, assignment: str) -> str:
-    """The `#:` block immediately above a module-level assignment."""
-    lines = source.splitlines()
-    index = next(number for number, line in enumerate(lines)
-                 if line.startswith(assignment))
-    collected = []
-    while index and lines[index - 1].startswith("#:"):
-        index -= 1
-        collected.append(lines[index].removeprefix("#:").strip())
-    return " ".join(reversed(collected))
-
-
-COORDINATOR_SOURCE = inspect.getsource(story_coordinator)
-
-
-def test_the_comment_beside_the_pattern_states_the_new_boundary():
-    """The limit is written where the pattern is, and it is the new one.
-
-    The comment is located by the assignment it sits above rather than by a
-    line number, and the control for "it no longer asserts digits-only" is the
-    sentence it replaced, which the same predicate reports.
-    """
-    comment = comment_above(COORDINATOR_SOURCE, "QUANTITY = ")
-
-    assert comment, "no comment block was found above the pattern"
-    assert states_the_widened_limit(comment)
-    assert not states_the_digits_only_limit(comment)
-    # The control: the sentence that stood there before is still recognised.
-    assert states_the_digits_only_limit(PRE_STORY_QUANTITY_COMMENT)
-    assert not states_the_widened_limit(PRE_STORY_QUANTITY_COMMENT)
-
-
-def test_the_exclusion_is_reasoned_beside_the_set_rather_than_left_to_be_found():
-    """A reader can tell an omission from a decision.
-
-    The four excluded words are named beside the set and a reason is given for
-    leaving them out. Both halves are required, and both controls show it: a
-    comment naming them without a reason, and one giving neither, are rejected
-    by the same predicate that accepts what is shipped.
-    """
-    comment = comment_above(COORDINATOR_SOURCE, "NUMBER_WORDS = ")
-
-    def reasons_the_exclusion(text: str) -> bool:
-        lowered = normalized(text)
-        return ("one, a, an and first" in lowered
-                and "on purpose" in lowered
-                and "carry no enumeration" in lowered)
-
-    assert reasons_the_exclusion(comment)
-    assert not reasons_the_exclusion(
-        "The bounded set of words that count as a quantity. one, a, an and "
-        "first are not in it.")
-    assert not reasons_the_exclusion(
-        "The bounded set. one, a, an and first are excluded on purpose.")
 
 
 def test_the_shipped_schema_description_states_the_new_boundary():

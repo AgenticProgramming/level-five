@@ -1693,47 +1693,6 @@ def test_an_expansion_over_a_committed_tree_reaches_nothing_the_index_lacks(
 
 
 # ==========================================================================
-# story-148: nothing in the module explains the scope as the index
-# ==========================================================================
-
-
-def names_the_index(name: str) -> bool:
-    """Whether an identifier explains itself as the index rather than the tree."""
-    return "track" in name.lower() or "index" in name.lower()
-
-
-def sentences(text: str) -> list[str]:
-    return [one.strip() for one in (text or "").split(".") if one.strip()]
-
-
-def unqualified_claims(text: str) -> list[str]:
-    """Every sentence that reaches for the index without saying the scope is
-    the tree.
-
-    A sentence may name the index — the whole of why one listing serves both
-    callers is a statement about it — as long as it is the contrast being drawn
-    rather than the description being given.
-    """
-    return [one for one in sentences(text)
-            if names_the_index(one)
-            and "tree" not in one.lower() and "hold" not in one.lower()]
-
-
-def test_neither_docstring_describes_the_inspection_scope_as_the_index():
-    """`Expansion.changed`'s docstring and `expansion`'s, which are where a
-    reader goes to find out what a scope contains."""
-    for subject in (story_inspection.Expansion, story_inspection.expansion):
-        text = subject.__doc__
-        assert "tree" in text.lower(), subject
-        assert unqualified_claims(text) == [], subject
-
-    # The control: the wording these replaced is reported by the same reading.
-    assert unqualified_claims(
-        "The files git tracks, as repository-relative paths") == [
-            "The files git tracks, as repository-relative paths"]
-
-
-# ==========================================================================
 # The cap
 # ==========================================================================
 
@@ -2596,6 +2555,10 @@ def test_this_repository_declares_the_key_and_the_template_carries_it():
     commented = [line for line in template.splitlines()
                  if line.startswith(f"# {story_inspection.MAX_FILES_KEY}:")]
     assert len(commented) == 1, commented
+
+
+def sentences(text: str) -> list[str]:
+    return [one.strip() for one in (text or "").split(".") if one.strip()]
 
 
 def states_the_old_bound(text: str) -> bool:

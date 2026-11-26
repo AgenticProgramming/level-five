@@ -1042,24 +1042,6 @@ def test_the_guards_only_inputs_are_its_arguments(tmp_path):
     assert called <= {"_git"}
 
 
-def test_the_rejected_alternative_is_recorded_at_the_comparison():
-    """The story's third task: why a tree hash was not taken is written where
-    the next reader meets the comparison, not only in a document.
-
-    The control is the same scan for a phrase the source does not carry, which
-    finds nothing — so the assertion is reading the text rather than passing on
-    any non-empty source.
-    """
-    source = function_source(COORDINATOR_PATH.read_text(encoding="utf-8"),
-                             "unchanged_since_escalation")
-    prose = "\n".join(line for line in source.splitlines()
-                      if line.lstrip().startswith("#")) + source
-
-    assert "tree hash" in prose
-    assert "which directories" in prose
-    assert "a phrase this source does not carry" not in prose   # the control
-
-
 # --------------------------------------------------------------------------
 # story-192: a run stopped at the retry ceiling is not put to the guard
 # --------------------------------------------------------------------------
@@ -1449,14 +1431,15 @@ def test_removing_the_exemption_refuses_the_at_ceiling_run(
 
 
 def test_the_exemption_sits_at_the_call_site_and_not_in_the_guard():
-    """The sixth acceptance criterion, as text.
+    """The sixth acceptance criterion, as where the clause's code sits.
 
     story-192 added the retry-ceiling exemption to `run_story` and not to
-    `unchanged_since_escalation`: the clause is in the caller, the guard's
-    prose points at the call site, and the call site's prose points back at
-    the self-route exemption, so a reader finding either finds the other.
-    All of that is asked of the source as it stands, so the assertions go on
-    meaning what they say while the guard itself goes on changing.
+    `unchanged_since_escalation`: the clause is in the caller. That is asked
+    of the source as it stands, so the assertions go on meaning what they say
+    while the guard itself goes on changing. Since story-281 what the guard's
+    prose and the call site's comments say is not read here: that is
+    documentation prose, whose wording the testing standard says no test is
+    needed to check.
     """
     source = COORDINATOR_PATH.read_text(encoding="utf-8")
     guard_today = function_source(source, "unchanged_since_escalation")
@@ -1464,9 +1447,3 @@ def test_the_exemption_sits_at_the_call_site_and_not_in_the_guard():
     run_story = function_source(source, "run_story")
     assert EXEMPTION in run_story
     assert EXEMPTION not in guard_today
-    assert "run_story" in guard_today
-    assert "retry ceiling" in guard_today
-    comments = "\n".join(line for line in run_story.splitlines()
-                         if line.lstrip().startswith("#"))
-    assert "unchanged_since_escalation" in comments
-    assert "self-route exemption" in comments

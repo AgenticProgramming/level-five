@@ -1059,48 +1059,11 @@ def test_the_bare_call_the_coordinator_makes_is_not_reported():
 
 
 # ==========================================================================
-# The non-refusal is stated where it is written
-# ==========================================================================
-
-
-#: What a comment has to say for a later reader to meet the rule before they
-#: change the thing it protects.
-THE_RULE = "must not refuse"
-
-SWEEP_SOURCE = (ORCHESTRATION / "outbox_sweep.py").read_text(encoding="utf-8")
-SYNC_SCRIPT_SOURCE = (SCRIPTS / "l5-sync").read_text(encoding="utf-8")
-
-
-def test_the_sweep_module_says_that_this_sweep_may_not_refuse():
-    assert THE_RULE in SWEEP_SOURCE
-
-
-def test_both_coordinator_call_sites_say_it_too():
-    """Both, and each in its own comment: the rule is met where the call is
-    written rather than once at the top of a five-thousand-line module.
-
-    The check is the text immediately above each call, taken back to the last
-    line that is neither a comment nor blank, which is the comment block a
-    reader about to change that line would be reading.
-    """
-    lines = COORDINATOR_SOURCE.splitlines()
-    calls = [index for index, line in enumerate(lines)
-             if f"{outbox_sweep.__name__}.{outbox_sweep.sweep.__name__}(" in line]
-    assert len(calls) == 2, calls
-    for index in calls:
-        above = []
-        cursor = index - 1
-        while cursor >= 0 and (lines[cursor].strip().startswith("#")
-                               or not lines[cursor].strip()):
-            above.append(lines[cursor])
-            cursor -= 1
-        assert THE_RULE in "\n".join(above), lines[index]
-
-
-# ==========================================================================
 # scripts/l5-sync: unchanged, plus one refusal in the same shape
 # ==========================================================================
 
+
+SYNC_SCRIPT_SOURCE = (SCRIPTS / "l5-sync").read_text(encoding="utf-8")
 
 MINIMAL_CONFIG = "workflow: story-workflow\n"
 

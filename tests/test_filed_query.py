@@ -928,13 +928,6 @@ def test_a_command_printing_prose_beside_its_document_is_not_parsed_anyway(
     assert MINIMAL_ITEM["key"] not in answer.reason
 
 
-def test_the_reference_script_says_where_diagnostics_belong():
-    """A live harness artifact: what this repository ships is read as it ships."""
-    header = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    assert "stderr" in header
-    assert "NOTHING ELSE" in header
-
-
 # --------------------------------------------------------------------------
 # No bound is silent
 # --------------------------------------------------------------------------
@@ -1439,8 +1432,7 @@ def sources_reading(key: str, root: Path) -> set[str]:
     Both forms the harness uses, with a key named through a module-level
     constant resolved — which is how this module's own reads are spelled, so a
     scan that did not resolve them would find nothing and say so cheerfully.
-    A *mention* is not a read: `orchestration/target_init.py` names the key in
-    a comment, and this scan must not report it.
+    A *mention* is not a read: a comment naming the key is not reported.
     """
     found = set()
     for path in harness_sources(root):
@@ -1516,15 +1508,12 @@ def test_the_scan_reports_a_second_source_reading_the_command_key(tmp_path):
 
 
 def test_a_mention_of_the_key_is_not_read_as_a_read(tmp_path):
-    """`orchestration/target_init.py`, which holds l5-init's install steps,
-    names the key in a comment, which is why the scan is an AST read rather
-    than a substring search — and why the control below plants a comment and
-    requires silence."""
+    """A comment may name the key without reading it, which is why the scan is
+    an AST read rather than a substring search — and why this plants a comment
+    and requires silence."""
     root = planted_root(tmp_path, "only_a_mention.py",
                         f"# a target opts in by naming {COMMAND_KEY}\n")
     assert sources_reading(COMMAND_KEY, root) == set()
-    assert COMMAND_KEY in (REPO_ROOT / "orchestration" / "target_init.py").read_text(
-        encoding="utf-8")
 
 
 def test_the_seams_callers_are_the_two_producers_and_the_brief_fetch():
@@ -1690,41 +1679,6 @@ def test_the_marker_comparison_reports_a_pair_that_drifted(tmp_path):
     assert drifted != shipped
     assert declared_marker(drifted) != declared_marker(shipped)
     assert declared_marker(drifted) == "l5-other-marker: "
-
-
-def test_the_merged_script_states_every_contract_it_satisfies():
-    """Its header is the documentation a target writing its own script reads,
-    and it now carries the contract of each job it answers rather than one.
-
-    The three headers said things the harness relies on and cannot enforce, so
-    none of them could be lost in the merge: the file states each contract and
-    says which branch it belongs to.
-    """
-    header = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    for stated in ("stdin", "stdout", "stderr", "exit 0"):
-        assert stated in header, stated
-
-    # One contract heading per job, each naming the argument it belongs to.
-    for job in (SYNC_JOB, QUERY_JOB, ITEM_JOB):
-        assert f"github.sh {job}" in header, job
-
-    # The sync contract's two unenforceable promises.
-    assert "IDEMPOTENT GIVEN THE KEY" in header
-    assert "MUST NOT COMMIT" in header
-    # The query contract's one-document rule and its policy on which items to
-    # report, where a script author meets them.
-    assert "NOTHING ELSE" in header
-    assert "REJECTED" in header
-    assert "COMPLETED" in header
-    # The item contract's idempotency and its obligation to the other markers.
-    assert "IDEMPOTENT GIVEN THE STORY ID" in header
-    assert "MUST NOT DISTURB THE MARKERS" in header
-
-
-def test_the_reference_script_names_the_pairing_as_an_unenforced_contract():
-    header = TEMPLATE_SCRIPT.read_text(encoding="utf-8")
-    assert "cannot enforce" in header
-    assert "no dedupe" in header
 
 
 # --------------------------------------------------------------------------

@@ -448,9 +448,9 @@ def census_section_of_the_coordinator() -> str:
 
     Bounded at the block the check is defined in — from the section's own
     heading to the heading of the section after it — rather than taken as the
-    whole module, so a phrase written somewhere else in a five-thousand-line
-    file cannot satisfy an assertion about what the census says about itself,
-    and so a name the census section may not carry cannot hide in it either.
+    whole module, so a name the census section may not carry cannot hide in a
+    five-thousand-line file's other sections, and so a name elsewhere in that
+    file cannot redden an assertion about the section alone.
     """
     source = (REPO_ROOT / "orchestration" / "story_coordinator.py").read_text(
         encoding="utf-8")
@@ -459,44 +459,32 @@ def census_section_of_the_coordinator() -> str:
     return source[start:end]
 
 
-def test_the_limit_is_stated_in_each_place_a_reader_meets_the_verdict():
-    """The target's census, the artifact's schema, and the coordinator's own
-    definition of the check. A reader arriving at any one of the three learns
-    what a permitted census does not claim."""
+def test_the_limit_is_stated_in_the_result_schema_description():
+    """The artifact's schema, which is what a stage reading the record is
+    handed, says what a permitted census does not claim.
+
+    Story-281 took out the same reading of the shipped census script and of
+    the coordinator's comments on the check, and removed the reading of the
+    census script's own docstring, under the criterion for a check of the
+    wording of documentation prose."""
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    for name, text in (("the shipped census", SHIPPED_CENSUS.read_text(encoding="utf-8")),
-                       ("the result schema", schema["description"]),
-                       ("the coordinator", census_section_of_the_coordinator())):
-        assert states_the_blind_spot(text), name
-
-
-def test_this_repositorys_census_says_in_its_own_docstring_what_it_cannot_see():
-    """Where a reader of the counters meets them: the file that produces them.
-
-    Not that some text somewhere says it — the census script's own module
-    docstring, which is what a developer adding a counter reads first."""
-    docstring = subprocess.run(
-        [sys.executable, "-c",
-         "import ast,sys;print(ast.get_docstring(ast.parse(open(sys.argv[1])"
-         ".read())))", str(SHIPPED_CENSUS)],
-        capture_output=True, text=True, check=True).stdout.lower()
-    assert "invisible" in docstring
-    assert "moves no counter" in docstring
-    assert states_the_blind_spot(docstring)
+    assert states_the_blind_spot(schema["description"])
 
 
 def test_the_predicate_reports_a_text_that_does_not_state_it():
     """The control for the assertion above: a predicate loose enough to match
-    anything would pass it whatever those three said."""
+    anything would pass it whatever the schema said."""
     assert not states_the_blind_spot(
         (REPO_ROOT / "workflows" / "story-workflow.json").read_text(encoding="utf-8"))
 
 
-def test_the_census_says_it_counts_a_run_time_skip_as_unskipped(tmp_path):
-    """The narrower limit the shipped census states, demonstrated.
+def test_the_census_counts_a_run_time_skip_as_unskipped(tmp_path):
+    """The narrower limit of the shipped census, demonstrated.
 
     Parsing sees declared markers and nothing else, so a body that calls
-    `pytest.skip` is counted. The census says so; this shows it is so."""
+    `pytest.skip` is counted. Story-281 took out the check that the census's
+    text says so, under the criterion for a check of the wording of
+    documentation prose; this shows it is so."""
     directory = tmp_path / "runtime-skip"
     write(directory / "test_runtime.py", '''\
 import pytest
@@ -507,7 +495,6 @@ def test_skipped_at_run_time():
     assert False
 ''')
     assert json.loads(run_shipped_census(directory).stdout)["unskipped_tests"] == 1
-    assert "run time" in SHIPPED_CENSUS.read_text(encoding="utf-8")
 
 
 # --------------------------------------------------------------------------

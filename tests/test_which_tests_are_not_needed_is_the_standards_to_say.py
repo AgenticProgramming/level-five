@@ -47,6 +47,19 @@ The subjects, in the order the criteria state them:
   * **the Inspector's prompt** names a test that is not needed among the
     defects in the validation it reports, and leaves its removal to a story.
 
+Story-281 added a sixth criterion, that a test is not needed when it checks
+the wording of documentation prose, to both standards, and this module holds
+it there as their stages receive it: as one more entry of the same list, so
+the reading the restatement checks use refuses a list that loses or merges
+it; what documentation prose is, in the sentence directly after the list, and
+what it is not; what checking its wording is, and that its truth is the
+judging stage's to establish; which checks of it are not checks of its
+wording; and, directly after the sentence keeping the only test that would
+fail if a behaviour broke, that what documentation prose says is not a
+behaviour in that sense. What the writing guidance says of a count no test
+may hold is held where that guidance is the subject, in
+`tests/test_a_question_to_the_developer_is_about_consequences.py`.
+
 Every absence asserted here sits beside a copy with the violation planted,
 put back through the same reading:
 
@@ -178,9 +191,49 @@ EACH_CRITERION = (
     ("when it tests another test",
      "reading its source, running it, or checking what it asserts, names or "
      "holds"),
+    ("when it checks the wording of documentation prose",),
 )
 CRITERIA_CLAIMS = tuple(claim for criterion in EACH_CRITERION
                         for claim in criterion)
+
+#: What the sentences after the criteria say of documentation prose, each
+#: sentence by the words that find it and the claims it must make. What the
+#: two standards say alike is held here; what each says in its own way — the
+#: repository's naming its readme and its docstrings, the starter's worded for
+#: any target — is held by the fixture below.
+DOCUMENTATION_PROSE = ("Documentation prose is prose that describes the "
+                       "system to whoever reads it")
+DOCUMENTATION_PROSE_CLAIMS = (
+    "and the other documents",
+    "a comment",
+    "the usage text a command prints",
+    "a reason or note a definition or configuration file carries for its "
+    "reader",
+)
+NOT_DOCUMENTATION = "It is not what an agent is handed to act on"
+NOT_DOCUMENTATION_CLAIMS = (
+    "a prompt, a standard, a skill or a schema",
+    "composes from what happened",
+    "a message, a log line or a commit",
+)
+ITS_WORDING = ("To check its wording is to hold which words or sentences it "
+               "carries or leaves out")
+ITS_WORDING_CLAIMS = (
+    "whether what it says is true is for the stage that judges",
+    "that such a check is not a copy, under the rule on copies, does not make "
+    "it needed",
+)
+NOT_ITS_WORDING = "is not checking its wording"
+NOT_ITS_WORDING_CLAIMS = (
+    "Checking that it carries no secret",
+    "such as a token, a personal path or an account",
+    "that a reference in it resolves",
+    "such as a heading a message names, an anchor a link uses or a path a "
+    "document names",
+    "that a piece of it is present where a convention puts one",
+    "nor is a scan that holds source, code and prose alike, to a rule about "
+    "what that source may name",
+)
 #: What the same bullet says of a removal, and of a story removing wording.
 REMOVED_ONLY_BY = "removed only by a story planned and approved to remove it"
 REMOVAL_CLAIMS = (
@@ -197,9 +250,20 @@ NO_STANDING_GUARD_CLAIMS = (
 
 #: What stays however it looks.
 STAYS = "stay however they look"
-STAYS_CLAIMS = (
+ONLY_THING_THAT_WOULD_FAIL = (
     "A test that is the only thing that would fail if a behaviour broke "
-    "stays, however old it is",
+    "stays, however old it is")
+#: The sentence beside it saying what documentation prose says is not a
+#: behaviour in its sense, by the words that find it, and what it must say.
+NOT_A_BEHAVIOUR = "What documentation prose says is not a behaviour in that sense"
+NOT_A_BEHAVIOUR_CLAIMS = (
+    NOT_A_BEHAVIOUR,
+    "a test is not kept for being the only one that would fail if what that "
+    "prose says changed",
+)
+STAYS_CLAIMS = (
+    ONLY_THING_THAT_WOULD_FAIL,
+    *NOT_A_BEHAVIOUR_CLAIMS,
     "A scan that enforces a written rule about how tests are written, across "
     "the whole suite, stays with its planted controls, wherever that rule is "
     "written",
@@ -211,11 +275,15 @@ STAYS_CLAIMS = (
 
 @dataclasses.dataclass(frozen=True)
 class Standard:
-    """One testing standard as its stages receive it, and the words finding
-    its rule on copies — the copy-rule module's, for each standard."""
+    """One testing standard as its stages receive it, the words finding its
+    rule on copies — the copy-rule module's, for each standard — and the kinds
+    of documentation prose it names in its own way: this repository's names
+    its readme and its docstrings, and the starter, worded for any target,
+    names a readme and the documentation written in the code."""
 
     text: str
     copy_rule: str
+    prose_kinds: tuple[str, ...]
 
 
 @pytest.fixture(params=["repository", "starter"])
@@ -224,8 +292,11 @@ def standard(request) -> Standard:
     starter a new target receives, installed by the harness's own installer
     and read back through the same assembler."""
     if request.param == "repository":
-        return Standard(repository_testing_standard(), COPY_RULE_OPENING)
-    return Standard(request.getfixturevalue("starter_standard"), STARTER_RULE)
+        return Standard(repository_testing_standard(), COPY_RULE_OPENING,
+                        ("the README", "a docstring or a comment"))
+    return Standard(request.getfixturevalue("starter_standard"), STARTER_RULE,
+                    ("a readme", "a comment or other documentation written in "
+                     "the code"))
 
 
 def bullet_index(text: str, phrase: str) -> int:
@@ -241,12 +312,80 @@ def test_the_standard_states_when_a_test_is_not_needed(standard):
     that wording is a rule an agent tends to drift back toward — when another
     test asserts the same behaviour at the same point and fails in every case
     this one does, when it can no longer fail, when it tests the behaviour of
-    a test helper, or, since story-249, when it tests another test, reading
-    its source, running it, or checking what it asserts, names or holds. Said
+    a test helper, since story-249 when it tests another test, reading its
+    source, running it, or checking what it asserts, names or holds, and,
+    since story-281, when it checks the wording of documentation prose. Said
     in one sentence of one bullet."""
     said = sentence_carrying(bullet_carrying(standard.text, CRITERIA), CRITERIA)
     assert said.startswith(CRITERIA), said
     assert unsaid(said, CRITERIA_CLAIMS) == [], said
+
+
+def test_each_criterion_is_an_entry_of_its_own(standard):
+    """Story-281's criterion is one more entry of the same list, in both
+    standards, so a removal can be recorded under it in the standard's own
+    words: the reading the restatement checks use splits the sentence into
+    one entry per criterion, and refuses a list in which a criterion is
+    missing, merged into another entry or split across two."""
+    items = criteria_items(standard.text)
+    assert len(items) == len(EACH_CRITERION), items
+
+
+def documentation_sentences(standard: Standard) -> list[str]:
+    """The sentences of the criteria bullet, from the one stating the
+    criteria on."""
+    walked = sentences(bullet_carrying(standard.text, CRITERIA))
+    (at,) = [index for index, one in enumerate(walked)
+             if one.startswith(CRITERIA)]
+    return walked[at:]
+
+
+def test_the_standard_says_what_documentation_prose_is_and_is_not(standard):
+    """Directly after the sentence stating the criteria, the standard says
+    what documentation prose is — prose describing the system to whoever
+    reads it: the readme and the other documents kept for people to read, a
+    comment and the like written in the code, the usage text a command
+    prints, and a reason or note a definition or configuration file carries
+    for its reader — and, in a sentence after it, what it is not: what an
+    agent is handed to act on, and what the program composes from what
+    happened."""
+    walked = documentation_sentences(standard)
+    assert len(walked) > 1 and walked[1].startswith(DOCUMENTATION_PROSE), walked
+    assert unsaid(walked[1], DOCUMENTATION_PROSE_CLAIMS) == [], walked[1]
+    assert unsaid(walked[1], standard.prose_kinds) == [], walked[1]
+
+    bullet = bullet_carrying(standard.text, CRITERIA)
+    not_it = sentence_carrying(bullet, NOT_DOCUMENTATION)
+    assert not_it in walked[2:], walked
+    assert unsaid(not_it, NOT_DOCUMENTATION_CLAIMS) == [], not_it
+
+
+def test_the_standard_says_what_checking_its_wording_is(standard):
+    """After what documentation prose is, the standard says that checking its
+    wording is holding which words or sentences it carries or leaves out,
+    that whether what it says is true is for the stage that judges to
+    establish, and that such a check not being a copy under the rule on
+    copies does not make it needed."""
+    walked = documentation_sentences(standard)
+    said = sentence_carrying(bullet_carrying(standard.text, CRITERIA),
+                             ITS_WORDING)
+    assert said in walked[2:], walked
+    assert said.startswith(ITS_WORDING), said
+    assert unsaid(said, ITS_WORDING_CLAIMS) == [], said
+
+
+def test_the_standard_says_which_checks_of_it_are_not_checks_of_its_wording(
+        standard):
+    """After what documentation prose is, the standard says that checking it
+    carries no secret, that a reference in it resolves, or that a piece of it
+    is present where a convention puts one is not checking its wording, and
+    neither is a scan holding source, code and prose alike, to a rule about
+    what that source may name."""
+    walked = documentation_sentences(standard)
+    said = sentence_carrying(bullet_carrying(standard.text, CRITERIA),
+                             NOT_ITS_WORDING)
+    assert said in walked[2:], walked
+    assert unsaid(said, NOT_ITS_WORDING_CLAIMS) == [], said
 
 
 def test_the_standard_says_how_a_test_that_is_not_needed_is_removed(standard):
@@ -269,9 +408,18 @@ def test_the_standard_states_what_stays_however_it_looks(standard):
     enforcing a written rule about how tests are written across the whole
     suite stays with its planted controls wherever that rule is written; and a
     planted control stays where its check reads something the repository
-    ships rather than only input the test built for itself."""
+    ships rather than only input the test built for itself. Since story-281,
+    the sentence directly after the first says what documentation prose says
+    is not a behaviour in its sense, so a test is not kept for being the only
+    one that would fail if that prose changed."""
     bullet = bullet_carrying(standard.text, STAYS)
     assert unsaid(bullet, STAYS_CLAIMS) == [], bullet
+
+    walked = sentences(bullet)
+    (only,) = [index for index, one in enumerate(walked)
+               if ONLY_THING_THAT_WOULD_FAIL in one]
+    assert only + 1 < len(walked), walked
+    assert walked[only + 1].startswith(NOT_A_BEHAVIOUR), walked
 
 
 def test_the_standard_gives_one_account_of_weakening(standard):
@@ -396,8 +544,9 @@ STARTER_ADDITIONS = (WEAKENING_RULE, ACCOUNT, CRITERIA, STAYS)
 def test_the_starters_rules_name_no_language_toolchain_or_directory(
         starter_standard, phrase):
     """The fifth criterion's last clause, an absence: what the starter says of
-    weakening, of a test that is not needed and of what stays names no
-    language, no toolchain, no test-layout path and no directory of this
+    weakening, of a test that is not needed and of what stays — since
+    story-281 what it says documentation prose is and is not among it — names
+    no language, no toolchain, no test-layout path and no directory of this
     repository. Its control plants a stack token and a directory into a copy
     of the whole installed standard, in the bullet read, and the same reading
     reports both."""

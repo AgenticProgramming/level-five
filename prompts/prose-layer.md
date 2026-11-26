@@ -24,6 +24,10 @@ red when the number and the thing it counts stop agreeing. A number nothing
 checks is a number that will be wrong, and a reader has no way to tell which
 one they are looking at.
 
+Where the repository's testing standards say no test is needed to check the
+wording of the text a count would sit in, nothing holds the count, so it is
+left out.
+
 When you ask a person to decide something, or explain something to them in a
 session, lead with the consequence rather than with the code. They are not
 reading the file while they answer, and a question they cannot evaluate

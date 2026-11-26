@@ -23,8 +23,7 @@ repository does not ship, through the same `story_coordinator.stage_restrictions
 the check itself reads them through — no stage name and no prefix is written
 into a test below any more than into the module under test. Where the subject
 genuinely *is* a shipped artifact — story-060's committed plan, story-056's,
-the schema, the module's own prose, `prompts/planner.md` — the shipped thing is
-what is read.
+the schema, `prompts/planner.md` — the shipped thing is what is read.
 
 Every absence asserted here carries a demonstration that it can fail:
 
@@ -101,7 +100,6 @@ import story_coordinator  # noqa: E402
 #: because story-004 holds the suite to naming no path under the repository's
 #: own run directory that way.
 STORIES_DIR = HARNESS_ROOT.joinpath(".harness", "stories")
-PLAN_VALIDATION = HARNESS_ROOT / "orchestration" / "plan_validation.py"
 PLANNER_PROMPT = HARNESS_ROOT / "prompts" / "planner.md"
 STORY_SCHEMA = HARNESS_ROOT / "schemas" / "story.schema.json"
 
@@ -983,70 +981,6 @@ def flowed(text: str) -> str:
     breaks fall, so searching for one must not depend on the wrapping.
     """
     return " ".join(text.split())
-
-
-def modification_comment() -> str:
-    """The comment block introducing the modification fault, and only that.
-
-    Read as the run of `#:` lines immediately above the constant, so an
-    assertion about this comment cannot be satisfied by prose somewhere else in
-    the module.
-    """
-    lines = PLAN_VALIDATION.read_text(encoding="utf-8").splitlines()
-    index = next(number for number, line in enumerate(lines)
-                 if line.startswith("_MODIFICATION = "))
-    block = []
-    while index and lines[index - 1].lstrip().startswith("#"):
-        index -= 1
-        block.insert(0, lines[index].lstrip("# "))
-    assert block, "the modification fault carries no comment to read"
-    return flowed(" ".join(block))
-
-
-def fourth_check_section() -> str:
-    """The docstring section this story corrects, and only that section.
-
-    Sliced at its own heading and the next one, for the same reason: a
-    correction asserted against the whole docstring would be satisfied by any
-    other section happening to say the words.
-    """
-    doc = plan_validation.__doc__
-    after = doc.split("What the fourth check is", 1)[1]
-    return flowed(after.split("What the fifth check is", 1)[0])
-
-
-@pytest.mark.parametrize("named,reading", [
-    ("the module docstring's fourth-check section", fourth_check_section),
-    ("the modification fault's comment", modification_comment),
-])
-def test_both_passages_name_the_forced_adaptation_beside_the_two_they_had(
-        named: str, reading):
-    """Three categories, and what each of the two run-time checks does with it.
-
-    Positive readings of produced prose, each failing on its own the moment
-    the passage stops saying its half.
-    """
-    text = reading()
-
-    assert re.search(r"(?i)implementation change", text), (named, text)
-    assert re.search(r"(?i)comment-only", text), (named, text)
-    assert re.search(r"(?i)forced", text), (named, text)
-    assert re.search(r"(?i)revert check", text), (named, text)
-    assert FIELD in text, (named, text)
-
-
-def test_the_docstring_says_plan_time_cannot_compute_which_category_it_is():
-    """The reason the judgement is the planner's rather than a check's."""
-    section = fourth_check_section()
-
-    assert re.search(r"(?i)nothing at plan time can compute|plan time cannot "
-                     r"compute", section), section
-    assert re.search(r"(?i)does not exist yet", section), section
-    # And the declaration is stated as where the planner says it, beside the
-    # grant it is not interchangeable with.
-    assert re.search(r"(?i)grant", section), section
-    assert re.search(r"(?i)no run-time check is weakened, anticipated or told",
-                     section), section
 
 
 def test_the_planner_prompt_distinguishes_the_declaration_from_the_grant():

@@ -1306,25 +1306,8 @@ def test_the_schema_still_accepts_a_grant_at_every_granularity():
 
 
 # --------------------------------------------------------------------------
-# The module docstring says what the new check is
+# The clause-level scan beside the new check
 # --------------------------------------------------------------------------
-
-
-def test_the_module_docstring_distinguishes_the_structural_check_from_the_scan():
-    doc = flowed(plan_validation.__doc__)
-    assert re.search(r"(?i)structural", doc)
-    assert re.search(r"(?i)plan time only|plan-time only|plan time is the only",
-                     doc)
-    assert re.search(r"(?i)pre-flight would refuse|adding (?:it|either) to "
-                     r"pre-flight", doc)
-    assert re.search(r"(?i)likely_file_changes", doc)
-    assert re.search(r"(?i)scope\.modify", doc)
-
-
-def test_the_new_check_states_why_likely_file_changes_is_its_subject():
-    doc = flowed(plan_validation.assignment_problems.__doc__)
-    assert "likely_file_changes" in doc
-    assert "scope.modify" in doc
 
 
 def test_the_clause_level_scan_is_untouched_by_this_story(tmp_path: Path):
@@ -1784,71 +1767,6 @@ def test_the_corpus_costs_the_artifacts_it_reports_nothing():
             (STORIES_DIR / f"{name}.yaml").read_text(encoding="utf-8"))
         ).problems == [], name
         assert story_coordinator.stage_exception_problems(story, STAGES) == [], name
-
-
-# --------------------------------------------------------------------------
-# The module still names neither half of the restriction, docstring included
-# --------------------------------------------------------------------------
-
-
-def test_the_module_names_no_stage_and_no_prefix_in_its_prose_either():
-    """The raw text, not the stripped text: the docstring was rewritten here.
-
-    `literals_named` strips docstrings and comments, which is right for the
-    promise about *code* and would miss a stage name written into the
-    rewritten prose. Beside the same scan over the same text with each literal
-    planted in it.
-    """
-    module = (HARNESS_ROOT / "orchestration" / "plan_validation.py").read_text(
-        encoding="utf-8")
-
-    for name in STAGE_NAMES:
-        assert not re.search(rf"\b{re.escape(name)}\b", module), name
-    for restriction in RESTRICTIONS:
-        assert restriction.prefix not in module, restriction.prefix
-
-    for planted in (RESTRICTED_STAGE, UNRESTRICTED_STAGE):
-        assert re.search(rf"\b{re.escape(planted)}\b", module + f"\n{planted}\n")
-    assert RESTRICTED_PREFIX in module + f"\n{RESTRICTED_PREFIX}\n"
-
-
-def test_the_docstring_states_the_rule_as_it_now_stands():
-    """What the check decides, what existence decides, and what it leaves alone.
-
-    Each assertion is a positive reading of produced prose, so each fails on
-    its own the moment the section stops saying its half.
-    """
-    doc = flowed(plan_validation.__doc__)
-    # The rule: an offending entry needs a grant or, where the file is already
-    # there, a declaration that the edit was forced.
-    assert re.search(r"(?i)no grant on that stage covers it", doc)
-    assert re.search(r"(?i)does not declare the edit a forced test adaptation",
-                     doc)
-    # What existence decides. story-042 wrote that it decides the wording and
-    # not the verdict; story-068 made it decide whether the declaration is read
-    # at all, so the second half of that sentence is asserted absent here and
-    # the third check's own docstring is where the phrase now lives, if at all.
-    assert re.search(r"(?i)existence decides the \*\*wording\*\*|existence "
-                     r"decides the wording", doc)
-    assert re.search(r"(?i)whether the declaration is read at all", doc)
-    assert not re.search(r"(?i)decides the wording and not the verdict", doc), doc
-    # Control for that absence: the same search over the same text with the
-    # retired clause planted back into it.
-    assert re.search(r"(?i)decides the wording and not the verdict",
-                     f"{doc} Existence decides the wording and not the verdict.")
-    assert re.search(r"(?i)describes a creation", doc)
-    assert re.search(r"(?i)describes a modification", doc)
-    # Both run-time checks are named, and stated as untouched by this.
-    assert re.search(r"(?i)ownership check", doc)
-    assert re.search(r"(?i)revert check", doc)
-    assert re.search(r"(?i)neither run-time check is weakened, anticipated or "
-                     r"duplicated", doc)
-    # And what it still is: a plan-time prediction resolved against the target.
-    assert re.search(r"(?i)target root", doc)
-    assert re.search(r"(?i)neither the harness root nor the process working "
-                     r"directory|not the harness root and not the process "
-                     r"working directory", doc)
-    assert re.search(r"(?i)prediction", doc)
 
 
 # --------------------------------------------------------------------------

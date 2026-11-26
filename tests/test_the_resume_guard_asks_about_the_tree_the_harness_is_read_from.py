@@ -58,28 +58,27 @@ the situation it exists to catch:
     clear it under one checkout standing on the branch;
   * "an escalation from inside the worktree resumed from the base finds no
     evidence" sits beside the same escalation resumed from that worktree,
-    which the same guard refuses with all three comparisons established;
-  * "the prose no longer carries the two false claims" is a scan whose control
-    is today's text with each claim written back into it, which the same scan
-    reports.
+    which the same guard refuses with all three comparisons established.
+
+Story-281 removed the readings of what the guard's docstring and its harness
+leg's comments say, and of what `same_repository`'s docstring says, under the
+criterion for a check of the wording of documentation prose.
 
 Nothing here invokes a model: every run goes through the fake agent runner
 `tests/test_resume_guard.py` defines, and no baseline is resolved out of this
 repository's commit graph.
 """
-import ast
 import json
 from pathlib import Path
 
 import conftest
-from conftest import function_source
 
 import story_coordinator
 
-from test_resume_guard import (COORDINATOR_PATH, DEFAULT_BRANCH, FAIL, PASS,
-                               QUIET_GITIGNORE, STAGE_NAMES, STORY_BRANCH,
-                               STORY_ID, VERIFIER_STAGE, Runner, build_target,
-                               escalate, git, guard, run_dir_in, write)
+from test_resume_guard import (DEFAULT_BRANCH, FAIL, PASS, QUIET_GITIGNORE,
+                               STAGE_NAMES, STORY_BRANCH, STORY_ID,
+                               VERIFIER_STAGE, Runner, build_target, escalate,
+                               git, guard, run_dir_in, write)
 
 #: What a harness fix on the base says, appended to the verifying stage's
 #: prompt template and looked for in the prompt the resumed stage receives.
@@ -90,17 +89,6 @@ FIXED_TEXT = "The harness was fixed on the base before this resume."
 #: the checkout. Which one a refusal carries is how the two are told apart.
 RECORDED_REVISION_PHRASE = "still at revision"
 SHARED_CHECKOUT_PHRASE = "the same checkout as the target"
-
-#: The two claims the guard's prose carried about a shared root and no longer
-#: may: that the recorded revision could not serve as the comparison, and that
-#: an off-branch resume of a shared checkout is let through unrefused. Each is
-#: scanned for in the docstring and in the comments separately.
-FALSE_CLAIMS = ("cannot be reached for", "the resume proceeds",
-                "is no longer refused")
-
-#: What both places must say instead: where the harness is read from, and
-#: that a worktree of the same repository takes the recorded-revision form.
-TRUE_CLAIMS = ("harness_root", "worktree", "recorded revision")
 
 
 # --------------------------------------------------------------------------
@@ -539,105 +527,3 @@ def test_an_escalation_from_inside_the_worktree_resumed_from_another_checkout_is
     assert code == 0
     assert admitted.calls[0] == recorded_stage
     assert state_in(tree)["status"] == "completed"
-
-
-#: What the guard's docstring and its harness leg's comment both say the leg
-#: compares, and what they both say of an escalation invoked from inside the
-#: run's worktree and resumed from another checkout — the case driven above.
-LEG_COMPARES = ("the harness root this resume was invoked from",
-                "recorded from the harness root the escalation was invoked from",
-                "invoked from inside its own worktree",
-                "admitted though nothing changed")
-
-
-def test_the_prose_at_the_leg_says_which_two_trees_it_compares():
-    """The guard's docstring and its harness leg's comment each say that the
-    leg compares the revision of the harness root the resume was invoked from
-    with the one recorded from the harness root the escalation was invoked
-    from, and that an escalation invoked from inside the run's worktree and
-    resumed from another checkout is admitted though nothing changed — read
-    apart, so neither place can carry the other."""
-    source = function_source(COORDINATOR_PATH.read_text(encoding="utf-8"),
-                             "unchanged_since_escalation")
-    docstring, comments = leg_prose(source)
-    for claim in LEG_COMPARES:
-        assert claim in docstring, claim
-        assert claim in comments, claim
-
-
-# --------------------------------------------------------------------------
-# What the prose says now
-# --------------------------------------------------------------------------
-
-
-def leg_prose(source: str) -> tuple[str, str]:
-    """One function's docstring and its comment lines, read apart, because
-    the story asks both to say the same thing and a joined text would let
-    either carry the other.
-
-    Each is flattened to single spaces, so a phrase wrapped across two lines
-    of prose is found as the phrase and not missed at the line break.
-    """
-    docstring = ast.get_docstring(ast.parse(source).body[0]) or ""
-    comments = " ".join(line.lstrip().lstrip("#") for line in source.splitlines()
-                        if line.lstrip().startswith("#"))
-    return " ".join(docstring.split()), " ".join(comments.split())
-
-
-def test_the_prose_at_the_leg_says_what_it_decides_now():
-    """The fourth acceptance criterion, in both places the leg is described.
-
-    Neither the docstring nor the comments says the recorded revision cannot
-    be reached for, or that an off-branch shared resume proceeds; both say the
-    harness is read from `harness_root` and that a worktree of the same
-    repository falls to the recorded-revision comparison; the docstring still
-    records the rejected tree hash and the words "which directories".
-
-    The control is today's text with each false claim written back into the
-    docstring and into a comment, which the same scan reports — so an absence
-    here is the prose having changed rather than the scan seeing nothing.
-    """
-    source = function_source(COORDINATOR_PATH.read_text(encoding="utf-8"),
-                             "unchanged_since_escalation")
-    docstring, comments = leg_prose(source)
-
-    for claim in FALSE_CLAIMS:
-        assert claim not in docstring, claim
-        assert claim not in comments, claim
-    for claim in TRUE_CLAIMS:
-        assert claim in docstring, claim
-        assert claim in comments, claim
-    assert "tree hash" in docstring
-    assert "which directories" in docstring
-
-    for claim in FALSE_CLAIMS:
-        with_claim = source.replace(
-            '    """Evidence that resuming',
-            f'    """Evidence that resuming ({claim})', 1,
-        ).replace(
-            "    # The harness is read from",
-            f"    # The harness is read from ({claim})\n    # The harness is read from",
-            1,
-        )
-        assert with_claim != source
-        put_back_docstring, put_back_comments = leg_prose(with_claim)
-        assert claim in put_back_docstring                          # control
-        assert claim in put_back_comments                           # control
-
-
-def test_same_repository_says_it_decides_one_working_tree():
-    """The helper's docstring says what it decides — one working tree, by
-    toplevel — and that a linked worktree and its primary are not one tree,
-    which the fixture above demonstrates in git.
-
-    The control is the same scan for a phrase the docstring does not carry.
-    """
-    docstring = ast.get_docstring(ast.parse(function_source(
-        COORDINATOR_PATH.read_text(encoding="utf-8"), "same_repository"
-    )).body[0]) or ""
-
-    assert "working tree" in docstring
-    assert "toplevel" in docstring
-    assert "worktree" in docstring
-    assert "recorded-revision" in docstring
-    assert "a phrase this docstring does not carry" not in docstring   # control

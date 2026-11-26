@@ -69,8 +69,6 @@ import suite_pass
 import worktrees
 from agent_runner import AgentResult
 
-REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
-
 #: The tests directory the target below configures, and the one the writing
 #: stage declares it may not create. Written once so the config and the
 #: declaration cannot drift apart, and written *resolved* rather than as the
@@ -2658,20 +2656,3 @@ def test_the_completion_commit_stages_the_same_way(target, harness_root):
     assert resumed.calls[0] == VALIDATING
     assert STRAY not in files_in(crashed)
     assert STRAY in files_in(crashed, developers)          # the control
-
-
-def test_the_coordinator_states_that_where_the_commits_are_made():
-    """Stated in the coordinator as a property of the coordinator. story-020
-    put a limit here and story-021 repointed it to the guarantee and its one
-    exclusion, which is why one statement moved rather than prose being hunted
-    for; story-256 removed the exclusion, so the statement now covers a run
-    whose process died. The control is that the same search finds nothing in a
-    rendering with the prose stripped out."""
-    source = (REPO_ROOT / "orchestration" / "story_coordinator.py").read_text(
-        encoding="utf-8")
-    stated = [line for line in source.splitlines()
-              if "working tree" in line and ("add -A" in line or "stage" in line)]
-    assert stated
-    assert any("process died" in line for line in source.splitlines())
-    assert [line for line in executable_source(source).splitlines()
-            if "working tree" in line and "add -A" in line] == []

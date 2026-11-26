@@ -1,0 +1,11 @@
+{"story_id": "story-281", "operation": "implementer", "duration_seconds": 603.507, "timestamp": "2026-11-25 22:59:58"}
+{"story_id": "story-281", "operation": "suite-run", "duration_seconds": 2411.316, "timestamp": "2026-11-25 23:56:14"}
+{"story_id": "story-281", "operation": "tester", "duration_seconds": 3375.981, "timestamp": "2026-11-25 23:56:14"}
+{"story_id": "story-281", "operation": "documenter", "duration_seconds": 432.293, "timestamp": "2026-11-26 00:03:26"}
+{"story_id": "story-281", "operation": "inspection", "duration_seconds": 885.317, "timestamp": "2026-11-26 00:18:12"}
+{"story_id": "story-281", "operation": "verifier", "duration_seconds": 1391.487, "timestamp": "2026-11-26 00:41:23"}
+{"story_id": "story-281", "operation": "documenter", "duration_seconds": 71.268, "timestamp": "2026-11-26 00:42:35"}
+{"story_id": "story-281", "operation": "verifier", "duration_seconds": 1142.65, "timestamp": "2026-11-26 01:01:37"}
+{"story_id": "story-281", "operation": "documenter", "duration_seconds": 38.029, "timestamp": "2026-11-26 01:02:15"}
+{"story_id": "story-281", "operation": "verifier", "duration_seconds": 1257.743, "timestamp": "2026-11-26 01:23:13"}
+{"story_id": "story-281", "operation": "clean-clone", "duration_seconds": 2326.2, "timestamp": "2026-11-26 02:01:59"}

@@ -50,9 +50,26 @@ Replace these starter standards with your repository's real expectations.
   removed, unless that wording is a rule an agent tends to drift back toward;
   when another test asserts the same behaviour at the same point and fails in
   every case this one does; when it can no longer fail; when it tests the
-  behaviour of a test helper; or when it tests another test, reading its
-  source, running it, or checking what it asserts, names or holds. A test
-  that could pass by checking nothing asserts for itself that it has
+  behaviour of a test helper; when it tests another test, reading its
+  source, running it, or checking what it asserts, names or holds; or when it
+  checks the wording of documentation prose. Documentation prose is prose
+  that describes the system to whoever reads it: a readme and the other
+  documents the repository keeps for people to read, a comment or other
+  documentation written in the code, the usage text a command prints, and a
+  reason or note a definition or configuration file carries for its reader.
+  It is not what an agent is handed to act on — a prompt, a standard, a skill
+  or a schema — nor what the code under test composes from what happened,
+  such as a message, a log line or a commit. To check its wording is to hold
+  which words or sentences it carries or leaves out; whether what it says is
+  true is for the stage that judges the work to establish, and that such a
+  check is not a copy, under the rule on copies, does not make it needed.
+  Checking that it carries no secret, such as a token, a personal path or an
+  account, that a reference in it resolves, such as a heading a message
+  names, an anchor a link uses or a path a document names, or that a piece of
+  it is present where a convention puts one, is not checking its wording; nor
+  is a scan that holds source, code and prose alike, to a rule about what
+  that source may name, such as that nothing names an internal hostname. A
+  test that could pass by checking nothing asserts for itself that it has
   something to check, in its own body or in the helper or fixture it rests
   on, rather than leaving that to a test of its own. A test that is not
   needed is not written, and one the suite held before the run is removed
@@ -63,7 +80,9 @@ Replace these starter standards with your repository's real expectations.
   that judges the work establishes the removal from the diff.
 - Whatever the criteria above would say of them, these stay however they
   look. A test that is the only thing that would fail if a behaviour broke
-  stays, however old it is. A scan that enforces a written rule about how
+  stays, however old it is. What documentation prose says is not a behaviour
+  in that sense: a test is not kept for being the only one that would fail if
+  what that prose says changed. A scan that enforces a written rule about how
   tests are written, across the whole suite, stays with its planted
   controls, wherever that rule is written. A scan that runs the same check
   over the same modules as another scan is the exception: the copy goes, and

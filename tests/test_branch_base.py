@@ -89,11 +89,6 @@ to produce their own sentence. What each of those sentences then makes
 `run_story` print is a different subject and lives in
 `test_a_run_that_could_not_ask_the_remote_says_so.py`.
 
-The baseline for anything read out of git is `conftest.story_commit_range`,
-never HEAD and never the working tree against the repository root: the
-coordinator commits the tree at the end of a successful run, so those go
-vacuously green the moment this story commits.
-
 No model is invoked anywhere in this file.
 """
 import ast
@@ -107,7 +102,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import BASELINE, ENDPOINT, function_source
+from conftest import function_source
 import conftest
 
 from test_foreign_work_refusal import (
@@ -1999,50 +1994,6 @@ def test_one_positive_constant_bounds_the_fetches_and_no_key_configures_it():
     assert {"sync_timeout_seconds", "filed_query_timeout_seconds"} <= set(keys)
 
 
-#: How a docstring may say that a remote answered with nothing. A vocabulary
-#: rather than one wording, so a later author rephrasing the promise is
-#: measured against what the promise has to cover rather than against the
-#: sentence that happened to cover it first.
-ANSWERED_WITH_NOTHING = ("never comes back", "never answers", "does not answer",
-                         "answers with nothing", "did not answer")
-
-
-def coordinator_docstring(function: str) -> str:
-    return function_source(COORDINATOR_PATH.read_text(encoding="utf-8"),
-                           function).split('"""')[1]
-
-
-def test_refresh_bases_promise_covers_a_remote_that_answers_with_nothing():
-    """The docstring promised that offline, an unreachable remote and absent
-    credentials leave the check exactly where it was. That held for a remote
-    which answered with an error and not for one that answered with nothing,
-    and the promise is what a reader of this function goes on.
-
-    Asserted on the paragraph that makes the promise rather than on the
-    docstring as a whole: a mention of the bound somewhere else in the text
-    would not be the promise having been widened.
-    """
-    docstring = coordinator_docstring("refresh_base")
-    promises = [paragraph for paragraph in docstring.split("\n\n")
-                if "exactly where it was" in paragraph]
-    assert len(promises) == 1, docstring
-    assert any(wording in promises[0].lower()
-               for wording in ANSWERED_WITH_NOTHING), promises[0]
-
-    # And the reason the bound exists is written where the fetch is.
-    assert "FETCH_TIMEOUT_SECONDS" in docstring
-    assert "process group" in docstring
-    assert "GIT_TERMINAL_PROMPT" in docstring
-
-
-def test_fetch_story_branch_records_the_bound_it_is_now_held_to():
-    """The other fetch's docstring says it is bounded and says that being
-    bounded changes nothing about what it answers."""
-    docstring = coordinator_docstring("fetch_story_branch")
-    assert "FETCH_TIMEOUT_SECONDS" in docstring
-    assert "bound" in docstring.lower()
-
-
 def test_base_problems_keeps_its_signature_and_decides_nothing_new(based):
     """The refresh changes what the second leg reads, never what the check
     decides, so the check the rest of this module asserts against is the one it
@@ -2724,34 +2675,3 @@ def test_the_same_scan_stays_silent_about_prose(planted):
     source = COORDINATOR_PATH.read_text(encoding="utf-8")
     assert literal_branch_names(source + "\n\ndef _prose():\n    " + planted
                                 + "    return None\n") == ["main"]
-
-
-# --------------------------------------------------------------------------
-# The promise story_branch used to make
-# --------------------------------------------------------------------------
-
-
-def story_branch_source(bound: str) -> str:
-    """`story_branch`'s own text at one end of this story's range.
-
-    The baseline is a frozen past text and is carried as a committed fixture
-    since story-053; resolving it out of this repository's commit graph made
-    the control below depend on the graph rather than on the docstring. The
-    endpoint is read from the working tree, which is where the promise's
-    absence has to hold: asserted at a past endpoint it said nothing about
-    whether the promise has since come back.
-    """
-    if bound == BASELINE:
-        return conftest.history_fixture(
-            "story_coordinator.story_branch.at-story-030-baseline.py.txt")
-    assert bound == ENDPOINT, bound
-    return function_source(COORDINATOR_PATH.read_text(encoding="utf-8"),
-                           "story_branch")
-
-
-def test_the_docstring_says_why_the_promise_was_revised():
-    """A promise removed silently is a promise nobody can audit."""
-    docstring = story_branch_source(ENDPOINT).split('"""')[1]
-    assert "resolve_base" in docstring
-    assert "revis" in docstring.lower()
-    assert "story-030" in docstring

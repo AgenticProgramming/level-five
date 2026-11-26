@@ -25,11 +25,13 @@ lists, so what is validated here is the scan's *reach* and the lists'
   * **the matcher.** The boundary cases the story names are constructed
     around a declared token and run through the real `scan`, not reasoned
     about.
-  * **the stated limits.** Read out of `orchestration/harness_source.py`'s
-    own docstring, and then *exercised* — a language absent from
+  * **the stated limits.** The limits `orchestration/harness_source.py`'s
+    docstring states are *exercised* — a language absent from
     `STACK_TOKENS` really is invisible, and the layout half really cannot
     see `orchestration/` — so the limits are known to match the behaviour
-    rather than to overstate or undersell it.
+    rather than to overstate or undersell it. Since story-281 nothing here
+    reads which words that docstring carries: a check of a docstring's
+    wording is not needed under the testing standard.
 
 Every absence asserted here carries a demonstration that it can fail, and
 every demonstration is built against a throwaway repository root rather
@@ -54,8 +56,6 @@ than by editing this one:
     tokens, which is reported;
   * "every permanent mention carries a reason" sits beside an entry with
     none, which the same check reports;
-  * "the module states its limits" sits beside a rendering of that module
-    with each stated limit stripped out, which the same check reports;
   * "the repaired files carry no mention at all" sits beside each of the
     three historical ties replanted in a throwaway copy of the file it used
     to sit in, which the same scan reports and which turns the same
@@ -63,7 +63,6 @@ than by editing this one:
 
 Nothing here invokes a model, and nothing here writes to this repository.
 """
-import ast
 import shutil
 from pathlib import Path
 
@@ -645,51 +644,8 @@ def test_the_exemption_covers_the_declaring_module_alone(throwaway):
 
 
 # ==========================================================================
-# The stated limits: read, then exercised
+# The stated limits, exercised
 # ==========================================================================
-
-
-#: Each limit the module must state, as the fragments that have to appear in
-#: its docstring. Lowercased before searching, so casing is not the subject.
-STATED_LIMITS = {
-    "the token list is a guess": ("stack_tokens", "guess"),
-    "the token list is incomplete": ("incomplete",),
-    "the layout half cannot read orchestration": ("cannot read `orchestration/`",),
-    "harness and tests are outside the scan": ("`.harness/` and `tests/` are outside",),
-    "the exemption is by name": ("exempt from its own scan by name",),
-}
-
-
-def module_docstring(text: str) -> str:
-    return ast.get_docstring(ast.parse(text)) or ""
-
-
-def unstated_limits(docstring: str) -> list[str]:
-    lowered = docstring.lower()
-    return sorted(label for label, fragments in STATED_LIMITS.items()
-                  if not all(fragment in lowered for fragment in fragments))
-
-
-def test_the_module_states_what_it_does_not_catch():
-    """Read out of the module rather than eyeballed."""
-    docstring = module_docstring(
-        (REPO_ROOT / DECLARING_MODULE).read_text(encoding="utf-8"))
-    assert docstring
-    assert not unstated_limits(docstring)
-
-
-@pytest.mark.parametrize("label", sorted(STATED_LIMITS))
-def test_a_missing_limit_is_reported_by_the_same_check(label):
-    """The control: each stated limit stripped out of a rendering of the
-    docstring, which the same search has to report as missing."""
-    docstring = module_docstring(
-        (REPO_ROOT / DECLARING_MODULE).read_text(encoding="utf-8"))
-    stripped = docstring
-    for fragment in STATED_LIMITS[label]:
-        stripped = stripped.replace(fragment, "")
-        stripped = stripped.replace(fragment.upper(), "")
-        stripped = stripped.replace(fragment.capitalize(), "")
-    assert label in unstated_limits(stripped)
 
 
 def test_the_stated_incompleteness_is_true_rather_than_modest(throwaway):

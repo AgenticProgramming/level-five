@@ -17,8 +17,9 @@ What is asserted here, and what each assertion's subject is:
 
   * The rule itself, called directly: a pure function over two sequences of
     strings, so the cases are written as values and nothing is resolved.
-  * Its docstring, because the story asks the limit of a string comparison to be
-    stated where the rule is written rather than left for a reader to discover.
+    Story-281 removed the reading of its docstring, and that reading's
+    control, under the criteria for a check of the wording of documentation
+    prose and for a test of a test helper.
   * The two places it fires and the routing a refusal takes, driven through
     `story_coordinator.run_story` with a fake runner against a target repository
     built under `tmp_path`. The workflow, the target and the fake runner are
@@ -84,8 +85,6 @@ Every absence asserted here carries a demonstration that it can fail:
     beside the entries it does relate — so the verdicts differ by what the rule
     does rather than by the scan looking nowhere — and structurally, by a scan
     of the rule's own source that reports an interpreting body planted in it;
-  * "the docstring states the limit" sits beside the same reading of a docstring
-    that states the rule and stops there, which the reading rejects;
   * "the field is empty by default" sits beside the same load of a state file
     carrying a failure, which reads it back;
   * "the non-shadowing rerun takes no self-route" sits beside the carry-forward
@@ -338,53 +337,6 @@ def test_the_same_scan_reports_an_interpreting_body_planted_in_it():
         1)
     assert planted != RULE_SOURCE
     assert interpretation_in(planted) == ["normalise", "split", "strip"]
-
-
-# --------------------------------------------------------------------------
-# What the rule's docstring has to say
-# --------------------------------------------------------------------------
-
-
-DOCSTRING = inspect.getdoc(story_coordinator.suite_run_shadows).lower()
-
-#: A docstring that states the rule and stops there. The control for the limit
-#: being stated: it is what the real one would be with the limit dropped, and
-#: nothing about it needs resolving out of a history.
-RULE_WITHOUT_THE_LIMIT = (
-    "whether a passing suite run supersedes an earlier failing one. the rule: "
-    "a later pass supersedes an earlier failure only when the pass ran at "
-    "least as much as the failure did, which is recorded scope by set "
-    "containment - the passing run's scope must be a subset of the failing "
-    "run's."
-)
-
-
-def states_the_rule(text: str) -> bool:
-    return "subset" in text and "supersede" in text
-
-
-def states_the_limit(text: str) -> bool:
-    """Whether the text says an entry is compared as an opaque string, and says
-    what that costs: a rerun made broader by rewriting a selection rather than
-    by dropping one is not seen as broader."""
-    return ("opaque" in text and "string" in text
-            and "rewrit" in text and "broader" in text)
-
-
-def test_the_docstring_states_the_rule_and_states_the_limit():
-    """Both halves, because either alone misleads: a rule with no limit reads as
-    an understanding of what the rerun covered, and a limit with no rule leaves
-    a reader to guess which way containment runs."""
-    assert states_the_rule(DOCSTRING)
-    assert states_the_limit(DOCSTRING)
-
-
-def test_the_same_reading_rejects_a_docstring_that_states_the_rule_alone():
-    """The control for the absence the limit half is asserting away: a docstring
-    saying only what the rule is passes the first reading and fails the
-    second."""
-    assert states_the_rule(RULE_WITHOUT_THE_LIMIT)
-    assert not states_the_limit(RULE_WITHOUT_THE_LIMIT)
 
 
 # --------------------------------------------------------------------------

@@ -1258,23 +1258,6 @@ def test_the_same_scan_reports_a_name_that_was_planted(planted):
     assert names_in(doctored) != []
 
 
-def test_the_check_says_in_the_code_that_the_evidence_is_a_finished_run():
-    """The reasoning that replaced the ahead-of-base test, stated where the
-    check is rather than only in the story.
-
-    The control is the same search over a rendering with the prose stripped
-    out, which finds nothing — otherwise a search that had stopped matching
-    would look the same as prose that had been deleted.
-    """
-    lines = COORDINATOR_SOURCE.splitlines()
-    assert [line for line in lines if "finished run" in line]
-    assert [line for line in lines if "ahead-of-base" in line]
-    assert [line for line in lines if "partial progress" in line]
-    stripped = executable_source(COORDINATOR_SOURCE).splitlines()
-    assert [line for line in stripped if "finished run" in line] == []
-    assert [line for line in stripped if "ahead-of-base" in line] == []
-
-
 # --------------------------------------------------------------------------
 # The refusal the new one must not have replaced
 # --------------------------------------------------------------------------
