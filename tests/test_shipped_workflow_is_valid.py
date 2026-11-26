@@ -1443,8 +1443,11 @@ def test_the_coordinator_source_names_no_stage_this_deployment_declares():
 
     # And the same of the capture, which may not name the verifying stage
     # either: nothing about a pre-stage baseline turns on which stage judges.
+    # Its listing is `governed_listing`, which the capture calls and a resume
+    # rebuilding a turn reference shares, so both are read as the capture.
     capture = _executable_source(
-        inspect.getsource(story_coordinator.capture_stage_baseline))
+        inspect.getsource(story_coordinator.capture_stage_baseline)
+    ) + _executable_source(inspect.getsource(story_coordinator.governed_listing))
     assert "ls-files" in capture                    # the control
     for name in SHIPPED_NAMES:
         assert name not in capture, name

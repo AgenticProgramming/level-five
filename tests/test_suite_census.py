@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -1441,3 +1442,345 @@ def test_a_census_capture_accounting_for_nothing_would_have_let_the_retry_lower_
     assert record["after"][ANOTHER_STAGES_COUNTER] == LOWERED_BY_THE_RETRY
     assert ANOTHER_STAGES_COUNTER not in record["baseline"]
     assert not (Path(record["baseline_path"]) / ANOTHER_STAGES_FILE).exists()
+
+
+# --------------------------------------------------------------------------
+# The census carried across the upgrade from a shared directory (story-276)
+#
+# A harness older than story-270 kept a stage's census and revert-check
+# captures in one directory, merged first seen winning, and took no turn
+# reference. This harness keeps the census in a directory of its own, so in a
+# run begun under the older harness that directory does not exist, and without
+# the carry-forward the census's first capture would be taken from the tree as
+# it then stands — after the stage's earlier turn had already lowered a
+# counter. The run below is stopped inside the census stage's turn after it
+# lowers the counter, its run directory is reshaped into what the older
+# harness leaves, and it is resumed.
+# --------------------------------------------------------------------------
+
+#: A file under the revert check's prefix, so the shared copy holds something
+#: the census's paths do not reach.
+REVERT_GOVERNED_FILE = f"{REVERT_GOVERNED}module.py"
+assert not REVERT_GOVERNED_FILE.startswith(GOVERNED), REVERT_GOVERNED_FILE
+
+SHARED_NAME = BESIDE_STAGE["revert_check"]["baseline"]
+CENSUS_OWN_NAME = story_coordinator.census_baseline_name(BESIDE_STAGE)
+COUNTER_FILE = f"{GOVERNED}{COUNTER}.txt"
+
+
+def held_by(directory: Path) -> list[str]:
+    """Every file a copy holds, by its repository-relative path."""
+    return sorted(path.relative_to(directory).as_posix()
+                  for path in directory.rglob("*") if path.is_file())
+
+
+class StoppedRunner(Runner):
+    """The module's runner, raising after the writing stage's first
+    invocation has made its change and written its record — a process that
+    died there, before the coordinator's checks on that turn."""
+
+    def __call__(self, prompt, *, stage, **keywords):
+        result = super().__call__(prompt, stage=stage, **keywords)
+        if stage == WRITING:
+            raise KeyboardInterrupt(f"{stage} interrupted")
+        return result
+
+
+def as_an_older_harness_left_it(run_dir: Path) -> None:
+    """Reshape a stopped turn's run directory into the one a harness older
+    than story-270 leaves: one shared copy holding what the census and the
+    revert check captured, merged first seen winning, no census copy of its
+    own, and no turn reference."""
+    shared = story_coordinator.stage_baseline_dir(run_dir, SHARED_NAME, WRITING)
+    own = story_coordinator.stage_baseline_dir(run_dir, CENSUS_OWN_NAME, WRITING)
+    for rel in held_by(own):
+        destination = shared / rel
+        if not destination.exists():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(own / rel, destination)
+    shutil.rmtree(run_dir / CENSUS_OWN_NAME)
+    (run_dir / story_coordinator.turn_reference_file(WRITING)).unlink()
+
+
+def stopped_under_an_older_harness(root: Path, harness: Path) -> Path:
+    """The census stage's first turn lowers the counter and the process dies
+    before its checks; the run directory is left as the older harness leaves
+    it, holding the counter as the stage first found it in the shared copy,
+    and what the run left is committed. Returns the run directory."""
+    write(root / REVERT_GOVERNED_FILE, "VALUE = 1\n")
+    conftest.commit_setup(root, "a file under the revert check's prefix")
+    with pytest.raises(KeyboardInterrupt):
+        story_coordinator.run_story(STORY_ID, harness, root,
+                                    StoppedRunner(root, lower_the_counter))
+    run_dir = run_dir_of(root)
+    as_an_older_harness_left_it(run_dir)
+    shared = story_coordinator.stage_baseline_dir(run_dir, SHARED_NAME, WRITING)
+    assert held_by(shared) == sorted([COUNTER_FILE, REVERT_GOVERNED_FILE])
+    assert (shared / COUNTER_FILE).read_text(encoding="utf-8").strip() \
+        == str(COUNTER_AT_BASELINE)
+    conftest.commit_setup(conftest.run_root_for(root, STORY_ID),
+                          "what the resumed run starts from")
+    return run_dir
+
+
+def test_a_census_begun_under_an_older_harness_still_sees_a_decrease_made_before_the_upgrade(
+    censused_beside, beside_harness,
+):
+    """Resumed, the census's own copy is seeded from what the shared copy
+    holds under the census's paths — the counter as the stage first found it,
+    and nothing under the revert check's prefix — so the census compares the
+    lowered counter against that and stops the run. events.log says the copy
+    was seeded."""
+    run_dir = stopped_under_an_older_harness(censused_beside, beside_harness)
+    code, runner = run(censused_beside, beside_harness, lower_the_counter)
+
+    assert code == 2, runner.calls
+    assert state_of(censused_beside)["status"] == "escalated"
+    record = record_of(censused_beside)
+    assert record["permitted"] is False
+    assert record["regressions"] == [
+        {"counter": COUNTER, "baseline": COUNTER_AT_BASELINE, "after": 1}]
+
+    own = Path(record["baseline_path"])
+    assert own == story_coordinator.stage_baseline_dir(run_dir, CENSUS_OWN_NAME,
+                                                       WRITING)
+    assert held_by(own) == [COUNTER_FILE]
+    shared = story_coordinator.stage_baseline_dir(run_dir, SHARED_NAME, WRITING)
+    assert REVERT_GOVERNED_FILE in held_by(shared)                   # control
+    note = story_coordinator.census_seed_note(WRITING, 1)
+    assert WRITING in note
+    assert note in (run_dir / "events.log").read_text(encoding="utf-8")
+
+
+#: The resume's seeding of a census's own copy from the shared one. Answered
+#: with nothing, the census's first capture in the resumed run is taken from
+#: the tree as it then stands.
+SEEDS_THE_CENSUS = "            seeded = seed_census_from_shared_copy(run_dir, each)\n"
+
+
+def test_without_the_carry_forward_the_census_would_have_missed_that_decrease(
+    censused_beside, beside_harness, tmp_path,
+):
+    """The control: through a coordinator that seeds nothing, the same resume
+    takes the census's first capture from the tree the stopped turn left, so
+    the census compares the lowered counter against itself, finds no
+    regression, and the run completes."""
+    stopped_under_an_older_harness(censused_beside, beside_harness)
+    coordinator = conftest.load_mutant(
+        Path(story_coordinator.__file__),
+        [(SEEDS_THE_CENSUS, "            seeded = None\n")],
+        name="coordinator_seeding_no_census", tmp_path=tmp_path)
+    runner = Runner(censused_beside, lower_the_counter)
+    code = coordinator.run_story(STORY_ID, beside_harness, censused_beside,
+                                 runner)
+
+    assert code == 0, runner.calls
+    record = record_of(censused_beside)
+    assert record["permitted"] is True
+    assert record["baseline"][COUNTER] == record["after"][COUNTER]
+    assert record["baseline"][COUNTER] < COUNTER_AT_BASELINE
+
+
+def shared_copy_an_older_harness_left(run_dir: Path) -> Path:
+    shared = story_coordinator.stage_baseline_dir(run_dir, SHARED_NAME, WRITING)
+    write(shared / COUNTER_FILE, f"{COUNTER_AT_BASELINE}\n")
+    write(shared / REVERT_GOVERNED_FILE, "VALUE = 1\n")
+    return shared
+
+
+def _own_copy_already_there(run_dir: Path):
+    own = story_coordinator.stage_baseline_dir(run_dir, CENSUS_OWN_NAME, WRITING)
+    own.mkdir(parents=True)
+    return BESIDE_STAGE, lambda: shutil.rmtree(own)
+
+
+def _a_turn_reference_there(run_dir: Path):
+    reference = run_dir / story_coordinator.turn_reference_file(WRITING)
+    reference.write_text(json.dumps({story_coordinator.TURN_ENDED: False,
+                                     "paths": {}}), encoding="utf-8")
+    return BESIDE_STAGE, reference.unlink
+
+
+def _no_shared_copy(run_dir: Path):
+    shared = story_coordinator.stage_baseline_dir(run_dir, SHARED_NAME, WRITING)
+    aside = shared.with_name(shared.name + ".aside")
+    shared.rename(aside)
+    return BESIDE_STAGE, lambda: aside.rename(shared)
+
+
+def _a_census_beside_no_revert_check(run_dir: Path):
+    return CENSUS_STAGE, lambda: None
+
+
+#: Each input under which a resume has nothing to carry forward, as the stage
+#: to hand the seeding and how to take the obstacle away again.
+NOTHING_TO_SEED = {
+    "the census already has a copy of its own": _own_copy_already_there,
+    "the stage has a turn reference": _a_turn_reference_there,
+    "there is no shared copy": _no_shared_copy,
+    "the census and a revert check do not share a directory":
+        _a_census_beside_no_revert_check,
+}
+
+
+@pytest.mark.parametrize("obstacle", sorted(NOTHING_TO_SEED))
+def test_a_census_copy_is_seeded_only_from_a_shared_copy_an_older_harness_left(
+    obstacle, tmp_path,
+):
+    """Each obstacle leaves the seeding answering nothing, with no census
+    copy written and an existing one left empty. The control, in the same
+    test, is the same call with that one obstacle taken away, which seeds the
+    census's own copy with the counter file and nothing under the revert
+    check's prefix."""
+    run_dir = tmp_path / "run"
+    shared_copy_an_older_harness_left(run_dir)
+    own = story_coordinator.stage_baseline_dir(run_dir, CENSUS_OWN_NAME, WRITING)
+    stage, take_away = NOTHING_TO_SEED[obstacle](run_dir)
+    before = held_by(own) if own.exists() else None
+
+    assert story_coordinator.seed_census_from_shared_copy(run_dir, stage) is None
+    assert (held_by(own) if own.exists() else None) == before
+
+    take_away()
+    assert story_coordinator.seed_census_from_shared_copy(
+        run_dir, BESIDE_STAGE) == 1                                  # control
+    assert held_by(own) == [COUNTER_FILE]
+    assert (own / COUNTER_FILE).read_text(encoding="utf-8").strip() \
+        == str(COUNTER_AT_BASELINE)
+
+
+# --------------------------------------------------------------------------
+# A run this harness stopped during the census stage's first turn is not
+# mistaken for one an older harness began (story-276)
+#
+# The seed above fires where the census's own copy is absent, the shared copy
+# is present and the stage has no turn reference. Taking a turn's copy writes
+# the shared copy first and the turn reference last, so a run this harness
+# stops between the two leaves the shared copy and no reference. What keeps
+# that run from being seeded is that the stage loop takes the census's own
+# capture before the turn's copy, so the census's own copy is already there.
+# The run below is stopped as it writes the census stage's first turn
+# reference, before the stage is invoked, and resumed with a stage that
+# lowers the counter.
+# --------------------------------------------------------------------------
+
+
+def stopped_writing_the_turn_reference(root: Path, harness: Path, monkeypatch,
+                                       coordinator=story_coordinator) -> Path:
+    """Run the story until it first writes the census stage's turn reference,
+    and stop the process there, as an interrupt or a kill stops it, after the
+    turn's copy was taken. The write is restored, what the run left is
+    committed, and the run directory is returned."""
+    reference = story_coordinator.turn_reference_file(WRITING)
+    real_write = coordinator._write_text
+    stopped_at: list[Path] = []
+
+    def write_text(path, text):
+        if Path(path).name == reference and not stopped_at:
+            stopped_at.append(Path(path))
+            raise KeyboardInterrupt(f"stopped writing {reference}")
+        return real_write(path, text)
+
+    monkeypatch.setattr(coordinator, "_write_text", write_text)
+    with pytest.raises(KeyboardInterrupt):
+        coordinator.run_story(STORY_ID, harness, root,
+                              Runner(root, lower_the_counter))
+    monkeypatch.setattr(coordinator, "_write_text", real_write)
+
+    run_dir = run_dir_of(root)
+    # The premises: the stop came at the reference's write, the turn's copy
+    # was taken before it, and no reference was left.
+    assert [path.resolve() for path in stopped_at] \
+        == [(run_dir / reference).resolve()]
+    assert story_coordinator.stage_baseline_dir(
+        run_dir, SHARED_NAME, WRITING).is_dir()
+    assert not (run_dir / reference).exists()
+    conftest.commit_setup(conftest.run_root_for(root, STORY_ID),
+                          "what the resumed run starts from")
+    return run_dir
+
+
+def test_a_run_this_harness_stopped_writing_the_census_stages_first_turn_reference_still_sees_the_decrease(
+    censused_beside, beside_harness, monkeypatch,
+):
+    """The census's own copy was taken before the turn's copy, holding the
+    counter as the stage first found it, so the resume seeds nothing: the
+    census compares the lowered counter against that and stops the run, and
+    events.log carries no seed."""
+    run_dir = stopped_writing_the_turn_reference(censused_beside, beside_harness,
+                                                 monkeypatch)
+    own = story_coordinator.stage_baseline_dir(run_dir, CENSUS_OWN_NAME, WRITING)
+    assert held_by(own) == [COUNTER_FILE]
+
+    code, runner = run(censused_beside, beside_harness, lower_the_counter)
+
+    assert code == 2, runner.calls
+    assert state_of(censused_beside)["status"] == "escalated"
+    record = record_of(censused_beside)
+    assert record["permitted"] is False
+    assert record["regressions"] == [
+        {"counter": COUNTER, "baseline": COUNTER_AT_BASELINE, "after": 1}]
+    assert Path(record["baseline_path"]) == own
+    # Controlled by the test below, where the same stop and resume through a
+    # coordinator taking the census after the turn's copy do carry this line.
+    # The shared copy holds nothing under the census's paths, which the
+    # revert check's prefix does not reach, so a seed would copy no file.
+    assert story_coordinator.census_seed_note(WRITING, 0) not in (
+        run_dir / "events.log").read_text(encoding="utf-8")
+
+
+#: Where the stage loop's census capture begins, where the turn block it is
+#: taken before begins, and the line the turn block is followed by. A
+#: coordinator moving the capture from before the turn block to after it takes
+#: the census after the turn's copy, the order before story-276's repair.
+CENSUS_CAPTURE_BEGINS = "        census_key = census_baseline_name(stage)\n"
+TURN_BLOCK_BEGINS = ('        if (stage.get("changed_files") or reference_kept_in)'
+                     ' and rerun is None:\n')
+TURN_BLOCK_IS_FOLLOWED_BY = (
+    "        baseline_dir = (\n"
+    "            stage_baseline_dir(run_dir, reference_kept_in, name)\n")
+
+
+def census_captured_after_the_turns_copy(tmp_path: Path):
+    """The coordinator with the stage loop's census capture moved from just
+    before the turn block to just after it, every line of it unchanged."""
+    path = Path(story_coordinator.__file__)
+    source = path.read_text(encoding="utf-8")
+    assert CENSUS_CAPTURE_BEGINS in source, CENSUS_CAPTURE_BEGINS
+    begins = source.index(CENSUS_CAPTURE_BEGINS)
+    assert TURN_BLOCK_BEGINS in source[begins:], TURN_BLOCK_BEGINS
+    capture = source[begins:source.index(TURN_BLOCK_BEGINS, begins)]
+    return conftest.load_mutant(
+        path,
+        [(capture + TURN_BLOCK_BEGINS, TURN_BLOCK_BEGINS),
+         (TURN_BLOCK_IS_FOLLOWED_BY, capture + TURN_BLOCK_IS_FOLLOWED_BY)],
+        name="coordinator_census_captured_after_the_turns_copy",
+        tmp_path=tmp_path)
+
+
+def test_a_census_taken_after_the_turns_copy_would_have_been_seeded_and_missed_that_decrease(
+    censused_beside, beside_harness, monkeypatch, tmp_path,
+):
+    """The control: through a coordinator taking the census after the turn's
+    copy, the same stop leaves no census copy of its own beside the shared
+    copy, so the resume seeds one with nothing under the census's paths. The
+    census's later captures admit only what another stage recorded, the
+    counter is missing from its baseline, and the run completes with no
+    regression."""
+    coordinator = census_captured_after_the_turns_copy(tmp_path)
+    run_dir = stopped_writing_the_turn_reference(
+        censused_beside, beside_harness, monkeypatch, coordinator=coordinator)
+    own = story_coordinator.stage_baseline_dir(run_dir, CENSUS_OWN_NAME, WRITING)
+    assert not own.exists()
+
+    runner = Runner(censused_beside, lower_the_counter)
+    code = coordinator.run_story(STORY_ID, beside_harness, censused_beside,
+                                 runner)
+
+    assert code == 0, runner.calls
+    record = record_of(censused_beside)
+    assert record["permitted"] is True
+    assert record["regressions"] == []
+    assert COUNTER not in record["baseline"]
+    assert story_coordinator.census_seed_note(WRITING, 0) in (
+        run_dir / "events.log").read_text(encoding="utf-8")

@@ -2179,6 +2179,14 @@ def test_a_path_another_stage_created_between_invocations_is_in_the_retrys_refer
 #: replaced.
 TURN_ENDS = "        end_turn(run_dir, name)\n"
 
+#: The stage loop's marking of every other open turn when a stage begins one.
+#: With no turn ever ending, every later stage would mark the budgeted stage's
+#: never-ended turn, and its retry would take the other stages' recorded work
+#: as it stands — the re-base a resume entering at an earlier stage needs —
+#: so the control below removes the marking too, keeping it the stage-keyed,
+#: first-found baseline its docstring describes.
+MARKS_OPEN_TURNS = "                mark_open_turns(run_dir, stages, name)\n"
+
 #: The stage loop's question whether an invocation begins a new turn. Answered
 #: yes unconditionally, every invocation takes a reference of its own, a
 #: self-route's re-run included.
@@ -2198,7 +2206,7 @@ def test_a_reference_kept_from_the_first_turn_would_have_deleted_that_path(
     coordinator permits is refused and undone.
     """
     mutant = load_mutant(
-        COORDINATOR_PATH, [(TURN_ENDS, "")],
+        COORDINATOR_PATH, [(TURN_ENDS, ""), (MARKS_OPEN_TURNS, "")],
         name="mutant_coordinator_ending_no_turn", tmp_path=tmp_path)
 
     code, _ = drive_with(mutant, suite_target, harness_root,
