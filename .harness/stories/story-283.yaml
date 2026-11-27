@@ -1,0 +1,253 @@
+story:
+  id: story-283
+  title: The Windows CI job finishes in under an hour by running the suite in parallel shares, and its one verdict holds the suite's limit on inconclusive results over every share
+  description: |
+    Every pull request waits more than three hours for the Windows CI check.
+    The whole test suite runs there in one job on a two-core machine, and on
+    Windows each test costs about seven times what it costs on Linux, because
+    the suite starts processes and runs git constantly and Windows is slow at
+    both. The time is spread evenly over about ten thousand tests, so no fix to
+    individual tests brings it down, and every merge waits on it.
+
+    This story runs the Windows suite as eight parallel jobs, called shares,
+    each running an eighth of the tests on a machine of its own, so the whole
+    suite still runs on every pull request but in roughly half an hour. One
+    check, still named tests (windows), gives the result and passes only when
+    every share passed. Splitting the run would also split one of the suite's
+    safeguards: the limit on tests that report the machine was too busy for
+    them to reach their question is counted per run, so eight runs could each
+    stay under it while together going far past it. So each share writes down
+    what it counted, and the verdict adds the counts up and fails past the
+    limit, or when it cannot find every share's count.
+
+    It leaves the Linux job and its trusted-pass lookup as they are, since they
+    are quick and correct, and each share repeats unchanged the steps the
+    Windows job runs before its tests. The runner size and plan stay as they
+    are. The story was planned from the brief filed under 601.
+
+    The Windows job in .github/workflows/tests.yml becomes a matrix job of
+    shares on windows-latest with fail-fast off. Each share repeats the
+    long-paths step, the full-history checkout, the Defender exclusions, the
+    interpreter setup and the install from requirements-dev.txt, and runs
+    python -m pytest tests/ -q -n auto --durations=30 with TEMP and TMP as now
+    and pytest-split's options added: the split count taken from the matrix
+    itself, so the number of shares is written once, the share's own group
+    number, and the least_duration algorithm. pytest-split is declared in
+    requirements-dev.txt. With no durations file, least_duration deals the
+    tests out to the shares in turn, in name order, so each module's tests are
+    spread across the shares; the plugin's default algorithm,
+    duration_based_chunks, would give each share a run of consecutive modules
+    instead. The cited run
+    shows the time spread evenly (its thirty slowest tests sum to about 1300 s
+    of about 23900 s of worker time), so the even split should land within a
+    couple of minutes of a perfect balance, and no file of per-test times has
+    to be kept fresh; the only times worth recording would be Windows times,
+    which no stage of a run can measure. -n auto gives two workers in each
+    share, as in the cited run (gw0 and gw1), because each share has a
+    two-core runner of its own.
+
+    The estimate behind eight shares, from CI run 45903747082 (job
+    140195457278, on pull request #599): about 25 minutes of divided work per
+    share, plus about five minutes each share pays whole, namely the job's
+    setup (65 s in that run), starting pytest and collecting the suite (about
+    two minutes), and the session fixtures each worker builds once (the
+    slowest at 141 s), so roughly 30 to 35 minutes; the story's own pull
+    request is the measurement, and the share count is one edit. Windows
+    minutes rise by roughly a fifth, each share paying those minutes of its
+    own, and a private repository is billed twice for them.
+
+    A job named tests (windows) runs on ubuntu-latest after the shares under
+    if: always(), because GitHub reads a skipped check as a passing one. It
+    sets up the interpreter the other jobs set up, installs from
+    requirements-dev.txt, downloads every share's record the run holds, runs
+    the judgement in tests/machine_load.py over them, and fails unless the
+    share job's combined result is success.
+
+    The limit is MAX_INCONCLUSIVE in tests/machine_load.py, decided once on
+    the xdist controller over every worker's reports because, as that module
+    says, a count read per shard is a looser ceiling than the one the suite
+    declares. A CI share is a pytest run of its own, so without this story's
+    addition each share would be held to the ceiling alone. machine_load gains
+    a pytest option, --inconclusive-record PATH, declared through
+    CEILING_HOOKS, so tests/conftest.py takes it with no edit and a pytest
+    session a test starts inside a recorded run never receives it. A run given
+    it writes, when it ends on the controller, a JSON record of the
+    inconclusive results its own ceiling counted, with the ceiling, the share
+    and share count of the split it ran under, and the CI run attempt it ran
+    in. Run as python tests/machine_load.py RECORD..., the module judges a set
+    of records by the rule a single run applies, decided by one function both
+    use: it keeps each share's newest record, requires one from every share,
+    and fails past the ceiling in total, naming each result and its reason, or
+    naming the share whose record is missing, unreadable or doubled. Each
+    share uploads its record whatever its outcome, under a name carrying its
+    share number and the run attempt.
+
+    What the change would break, as the planning interview traced it. A second
+    implementation: the verdict counts with the suite's own rule rather than a
+    copy of it in the workflow, and the record holds exactly the results the
+    run's own ceiling counted, so neither the rule nor MAX_INCONCLUSIVE's value
+    is written twice, and the split is pytest-split's rather than a splitter of
+    this repository's own; the search for an existing split or cross-run count
+    covered the system (orchestration/, scripts/, hooks/, templates/ and
+    .github/) and the machinery that validates it (tests/conftest.py,
+    tests/machine_load.py, and build_suite and run_suite in
+    tests/test_no_test_bounds_the_machine.py, the nested-suite builders the
+    new demonstrations reuse rather than copy). The second time through:
+    GitHub's re-run of failed jobs re-runs the failed shares and the verdict; a
+    re-run share's upload never collides with its earlier one, since the name
+    carries the attempt, and the judgement keeps each share's newest record,
+    so a partial re-run is counted correctly wherever the verdict can see the
+    earlier attempts' records. Whether GitHub lists them to a later attempt is
+    something nothing in a run can show, so the verdict never passes on a
+    count that misses a share: it fails naming the share and saying that
+    re-running all jobs gives it a whole count. Whether the validation can
+    fail: each reading check is shown failing on a copy of the shipped
+    workflow with its property taken away, and the judgement's demonstrations
+    run real nested suites through the shipped hooks and fail where records
+    that together pass the ceiling, or a missing share, would be accepted.
+    What none of it can show is GitHub's own behaviour, namely how it reports
+    a matrix's result to the job that needs it and how it lists artifacts
+    across attempts, and the time itself; the story's pull request is the
+    first evidence of each. A value absent or unreadable: without pytest-split
+    installed every share stops at once naming the option it does not
+    recognise; a record that cannot be written fails the share's run; a record
+    missing, unreadable or doubled at the verdict fails it naming the share;
+    each is told in the pull request's checks, in the log of the job that
+    failed. Written statements made untrue: the comments in
+    .github/workflows/tests.yml (two jobs, and a Windows job that runs the
+    whole suite), README.md's account of the workflow, requirements-dev.txt's
+    header (the dependencies the configured command needs), the ceiling bullet
+    in .harness/standards/testing.md, tests/machine_load.py's docstring, the
+    docstring of tests/test_the_whole_suite_runs_on_windows_in_ci.py and that
+    module's reason in tests/test_baseline_honesty.py, the sections of
+    .harness/docs/ARCHITECTURE.md describing the Windows job,
+    requirements-dev.txt and the ceiling, and the comment in
+    .github/workflows/close-brief-on-merge.yml that tests.yml asks for no
+    permission at all, which is already untrue and would be further from true
+    once the verdict reads the run's artifacts; looked for them in the source
+    directories, both architecture documents, .harness/standards/, tests/,
+    README.md, .harness/config.yaml (its comment on the pass the Linux job
+    trusts stays true), .github/ and templates/, which installs no CI workflow
+    into a target. The question of another path doing the same job found
+    nothing that has to move with this one: the Linux job keeps running the
+    suite as one run under its own ceiling, the harness's gates run the
+    configured test_command, which gains no option, and the public mirror runs
+    this same workflow; looked in .github/, .harness/config.yaml,
+    orchestration/ and scripts/, where the gates' suite runs are made, and the
+    paragraph of .harness/docs/ARCHITECTURE.md on the public mirror.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. Turn the Windows job in .github/workflows/tests.yml into a matrix job of shares on windows-latest with fail-fast off, eight to start. Each share repeats unchanged the steps the job runs before its suite, and its suite step runs the configured command's tests under pytest-split with the split count taken from the matrix, the share's own group number and the least_duration algorithm, keeps --durations=30 and the TEMP and TMP settings, passes --inconclusive-record with a path of the share's own, and is followed by a step that uploads that record whatever the suite's outcome, under an artifact name carrying the share number and the run attempt.
+  - Implementer. Add the verdict job named tests (windows) to the same workflow. It needs the share job, runs under if: always(), runs on ubuntu-latest with the interpreter the other jobs set up, installs from requirements-dev.txt, downloads every share's record the run holds whichever attempt made it, runs python tests/machine_load.py over them, and fails unless the share job's combined result is success. It carries only the permissions it needs, which includes reading the run's artifacts where the download goes through the API.
+  - Implementer. Declare pytest-split in requirements-dev.txt, and say in the file's header what it is for, since it is not something the configured test_command needs.
+  - Implementer. Correct the statements the change makes untrue in the comments of .github/workflows/tests.yml, in README.md's account of the workflow (saying too that the Windows check to require, for anyone who requires one, is tests (windows) rather than a share), in the ceiling bullet of .harness/standards/testing.md, and in the comment of .github/workflows/close-brief-on-merge.yml about the permissions tests.yml asks for.
+  - Tester. In tests/machine_load.py, add the --inconclusive-record option through CEILING_HOOKS, the record a run given it writes when it ends on the controller, and the judgement over a set of records with its command line, deciding a single run and a set of records by one function; bring the module's docstring up to date.
+  - Tester. Demonstrate the record and the judgement in tests/test_no_test_bounds_the_machine.py with nested suites built and run through build_suite and run_suite, beside the ceiling's existing demonstrations.
+  - Tester. Rewrite tests/test_the_whole_suite_runs_on_windows_in_ci.py for the shares and the verdict, and bring that module's reason in tests/test_baseline_honesty.py up to date.
+  - Documenter. Update the sections of .harness/docs/ARCHITECTURE.md that describe the Windows job, requirements-dev.txt and the ceiling.
+
+acceptance_criteria:
+  - The Windows suite runs as parallel jobs on Windows, on the interpreter the Linux job sets up, each running the tests the configured test_command names and narrowed only by the split, so that every test the configured command collects runs in exactly one share; the groups the shares run are the first through the last of the split count, each once, and the shares run one command differing only in its group.
+  - The number of shares is written once in the workflow, so changing it changes the split count every share runs under with no second edit.
+  - The split spreads each module's tests across the shares rather than giving each share a run of consecutive modules, and needs no file of recorded times; a test with no recorded time still runs in its share.
+  - The shares carry no condition of their own, so every pull request and push that starts the workflow starts them, and one share failing does not stop the others; every share runs to its end whatever another share's outcome.
+  - Each share repeats unchanged the steps the Windows job runs before its suite, and its suite step still reports its slowest tests and points TEMP and TMP at the runner's temporary folder.
+  - A check named `tests (windows)` reports the Windows result. It runs after the shares whatever their outcome, so it is never skipped, and it passes only when every share passed and the judgement over every share's record passed.
+  - Neither a share nor the verdict looks up or records a trusted pass.
+  - The plugin the share command's split options need is declared in requirements-dev.txt, which every share installs, and the configured test_command is as it was.
+  - A pytest run given the record option writes, when it ends, a record of the inconclusive results its own ceiling counted, with the ceiling and, where there are any, the share and share count of the split it ran under and the CI attempt it ran in, whether it passed, failed or went past its own ceiling. A run not given the option writes no record, and a pytest session a test starts inside a recorded run writes none and leaves that record as the run wrote it.
+  - The judgement over records applies the rule a single run applies, decided by the same code. Past the ceiling in total it exits non-zero naming each inconclusive result and its reason, though no record alone is past it; within the ceiling it exits zero; it keeps each share's newest record; and it exits non-zero, naming the share, when a share's record is missing, unreadable or given twice for one attempt, or when it is given no record, so it never passes on a count that leaves a share out.
+  - Every share hands its record to the verdict whatever its outcome, under a name no other share or attempt uses, and the verdict runs the judgement over every share's record.
+  - The statements the change makes untrue are corrected where they stand, in the comments of .github/workflows/tests.yml, README.md's account of the workflow, requirements-dev.txt's header, the ceiling bullet of .harness/standards/testing.md, the comment in .github/workflows/close-brief-on-merge.yml about tests.yml's permissions, tests/machine_load.py's docstring, the Windows test module's docstring and its reason in tests/test_baseline_honesty.py, and the sections of .harness/docs/ARCHITECTURE.md describing the Windows job, requirements-dev.txt and the ceiling; no text still describes the Windows job as one job running the whole suite.
+  - The standing test of the Windows job holds what reading the workflow can establish of the properties above, namely that the shares together run the configured tests with every test in exactly one share, that the shares carry no condition and no share cancels another, that the verdict runs whatever the shares' outcome and judges every share's record, that the record option the shares pass and the judgement the verdict runs are the ones tests/machine_load.py provides, and that no pass is looked up or recorded; each of its checks fails on a copy of the workflow with its property taken away.
+
+technical_plan:
+  implementation_steps:
+    - Implementer, first. Write the share job and the verdict job in .github/workflows/tests.yml, then requirements-dev.txt, then the corrected statements. Take the split count from strategy.job-total and the group from the share's matrix value (or from strategy.job-index plus one), so the count is written once. Pass --splitting-algorithm least_duration, since the plugin's default cuts the suite into runs of consecutive modules. Name the share jobs so a pull request's check list tells them from the verdict. Upload each record under a name carrying matrix.share and github.run_attempt, so no upload collides with another share's or an earlier attempt's. In the verdict, download through the artifact action given the job's token and this run's id, or another way that lists every attempt's artifacts, and judge every record it gets. Nothing in the run executes the workflow, so read the actions' documentation for what each input does.
+    - Tester, next. Add the option, the record and the judgement to tests/machine_load.py, keeping one function that decides whether a set of inconclusive results is past the ceiling and what to print, used by pytest_sessionfinish and by the judgement alike. Take the share and share count from the split options the run was given (pytest-split's splits and group, read with a default so a run without the plugin records none) and the attempt from the environment GitHub Actions sets. Demonstrate the judgement on records the test writes, and the record on nested runs given the option, so no test needs pytest-split installed. Then rewrite the Windows module, reading the option's name and the judgement's path from tests/machine_load.py rather than typing them, and showing each check failing on a mutated copy of the workflow text.
+    - Documenter, last. Update the sections the last task names.
+  likely_file_changes:
+    - file: .github/workflows/tests.yml
+      stage: implementer
+      reason: The one Windows job becomes a matrix of shares and a verdict job named tests (windows), and its comments describe them.
+    - file: requirements-dev.txt
+      stage: implementer
+      reason: pytest-split is declared, and the header says what it is for.
+    - file: README.md
+      stage: implementer
+      reason: Its account of the workflow describes the shares and the verdict, and names the Windows check to require.
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: The ceiling bullet says a suite run in shares is held to the ceiling over every share.
+    - file: .github/workflows/close-brief-on-merge.yml
+      stage: implementer
+      reason: Its comment on the permissions tests.yml asks for is corrected.
+    - file: tests/machine_load.py
+      stage: tester
+      reason: The record option, the record a run writes, and the judgement over records with its command line.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: Demonstrations of the record and the judgement beside the ceiling's existing ones.
+    - file: tests/test_the_whole_suite_runs_on_windows_in_ci.py
+      stage: tester
+      reason: The standing test of the Windows job is rewritten for the shares and the verdict.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: The Windows module's reason describes its new subject.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The sections on the Windows job, requirements-dev.txt and the ceiling describe what was built.
+
+scope:
+  modify:
+    - .github/workflows/tests.yml
+    - .github/workflows/close-brief-on-merge.yml
+    - requirements-dev.txt
+    - README.md
+    - .harness/standards/testing.md
+    - tests/machine_load.py
+    - tests/test_no_test_bounds_the_machine.py
+    - tests/test_the_whole_suite_runs_on_windows_in_ci.py
+    - tests/test_baseline_honesty.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - The Linux job named tests in .github/workflows/tests.yml (it is quick and correct: its lookup trusts a pass only for exactly the tree and interpreter version it would test, and it records only a first-attempt pass; the work must not change what that job runs, installs or is named)
+    - The steps the Windows job runs before its suite (each share repeats them unchanged: long paths turned on before the checkout, the full-history checkout the modules reading past commits need, and the Defender exclusions, which never fail the job)
+    - .harness/config.yaml (its test_command is what every gate of the harness runs unnarrowed, so the split and record options stay CI's alone, and its comment on the pass the Linux job trusts stays true)
+    - tests/conftest.py (it installs the ceiling's hooks from the one statement of them in tests/machine_load.py, so the record option reaches it with no edit; an edit there would state the hooks a second time)
+    - tests/test_suite_parallelism.py (its checks, that every install step installs from requirements-dev.txt, that nothing is hand-listed and that the configured command pins no worker count, hold for the shares and the verdict as they stand and must go on holding)
+    - tests/test_the_reference_script_publishes_and_finds_a_trusted_pass.py (it reads the Linux job's lookup and record, which this story leaves as they are)
+    - tests/test_contract_assertions_bite.py, tests/test_schema_inventory_location.py and tests/test_config_keys_are_obeyed.py (they copy tests/machine_load.py into the suites they build, and keep working only while it imports nothing beyond the standard library and pytest)
+    - The paragraphs of .harness/docs/ARCHITECTURE.md on the Linux job's retry and on the full-history checkout (they stay true: the retry is the Linux job's alone, and every share still checks out the whole history)
+    - README.md's Tests section (its install instructions stay true: requirements-dev.txt is still installed into both interpreters, and the new plugin changes nothing a local run does)
+
+verification_requirements:
+  - Confirm by reading .github/workflows/tests.yml, which nothing in the run executes, that the shares and the verdict have the properties the criteria state, and that the Linux job and the steps before the Windows suite are as they were.
+  - Confirm that the record option the shares pass, the record they upload and the judgement the verdict runs agree with what tests/machine_load.py provides, and that a single run's ceiling and the judgement over records are decided by one piece of code.
+  - Confirm that the judgement's demonstrations run nested suites through the shipped hooks, and that each fails where the judgement would wrongly pass.
+  - Confirm that no test holds the share count, the check's name or MAX_INCONCLUSIVE to a typed copy, and that no test needs pytest-split installed.
+  - Confirm that each corrected statement is true of what was built, and that the files they sit in changed only where the work needed them to.
+  - Confirm that the whole suite passes.
+
+constraints:
+  - The Linux job named tests, its trusted-pass lookup and its record step are as they were.
+  - The configured test_command in .harness/config.yaml is as it was.
+  - MAX_INCONCLUSIVE keeps its value, and every pytest run still applies the ceiling to itself exactly as now; the judgement over records is added beside the per-run ceiling and replaces nothing.
+  - tests/machine_load.py imports nothing beyond the standard library and pytest.
+  - The ceiling's hooks stay stated once, in CEILING_HOOKS, and reach tests/conftest.py through install_the_ceiling.
+  - Every install step in the workflow installs from requirements-dev.txt and lists no package by hand.
+  - In .harness/standards/testing.md only the ceiling's bullet changes.
+
+gaps_left:
+  - The tests that fail on Windows today still fail in their shares, so the Windows check stays red until they are fixed (a different part of the system, what those tests do on Windows rather than how CI runs them; carried by brief #596, already filed)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-26 19:45:20
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 601
+brief_label: #601
