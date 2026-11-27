@@ -5,26 +5,29 @@ on:
     branches: [main]
   pull_request:
 
-# What the calls below need and no more: reading the repository to check it
-# out, reading and writing commit statuses to look for a pass and to record
+# What the Linux job's calls need and no more: reading the repository to check
+# it out, reading and writing commit statuses to look for a pass and to record
 # one, and reading which pull requests a pushed commit belongs to. A fork's
 # pull request runs with a read-only token whatever this says, so its record
-# cannot be posted — which is a warning, and changes nothing.
+# cannot be posted — which is a warning, and changes nothing. The Windows
+# shares and the Windows verdict below each declare their own permissions,
+# which replace these for that job.
 permissions:
   contents: read
   statuses: write
   pull-requests: read
 
 jobs:
-  # Two jobs. This one, under one stable check name, runs on Linux on the
-  # oldest interpreter the project supports. Every commit merged to main
-  # needs one passing whole-suite run on exactly its files, made once,
-  # somewhere: before a story's branch can be merged the harness has already
-  # run the whole suite on it in a fresh clone, on this same interpreter, and
-  # records that pass as a commit status naming the tree it tested. So this
-  # job first works out the
-  # tree it would test and asks whether a trusted pass names exactly that tree
-  # on this interpreter's version; where one does, it succeeds without
+  # This job runs on Linux, beside the Windows shares and the verdict below
+  # that reports the Windows result, under one stable check name and on the
+  # oldest interpreter the project supports. Every commit
+  # merged to main needs one passing whole-suite run on exactly its files,
+  # made once, somewhere: before a story's branch can be merged the harness
+  # has already run the whole suite on it in a fresh clone, on this same
+  # interpreter, and records that pass as a commit status naming the tree it
+  # tested. So this job first works out the tree it would test and asks
+  # whether a trusted pass names exactly that tree on this interpreter's
+  # version; where one does, it succeeds without
   # installing or running anything and says which record it trusted.
   # Otherwise it runs the suite once and, on a first-attempt pass, records its
   # own pass the same way, so the push after a merge it has already tested is
@@ -151,29 +154,64 @@ jobs:
             echo "::warning title=Pass not recorded::This first-attempt pass of tree ${TREE} could not be recorded on ${commit}, so a later run of the same tree will run the suite again."
           fi
 
-  # The second job runs the whole suite on Windows, on the same triggers and
-  # the same interpreter, every time: the harness runs natively there, and
-  # this is where the tests of what calls Windows itself first run. It looks
-  # for no trusted pass and records none, because the harness's clean-clone
-  # check runs on the developer's machine and makes no Windows pass to trust.
-  # Git for Windows is on the runner, so the reference tracker command and
-  # every test that starts a POSIX shell find Git Bash's `bash`; the
-  # repository's .gitattributes checks every file out with Unix line endings.
+  # The Windows suite runs as a matrix of shares, each running one share of the
+  # tests on a two-core runner of its own, so the whole suite still runs on
+  # every pull request and push to main, in roughly a share's time rather than
+  # the whole suite's. The shares run on the same triggers and the same
+  # interpreter as the job above, and every one of them runs: no share carries
+  # a condition, and fail-fast is off, so one share failing stops none of the
+  # others. The harness runs natively on Windows, and this is where the tests
+  # of what calls Windows itself first run. No share looks for a trusted pass
+  # or records one, because the harness's clean-clone check runs on the
+  # developer's machine and makes no Windows pass to trust. Git for Windows is
+  # on the runner, so the reference tracker command and every test that starts
+  # a POSIX shell find Git Bash's `bash`; the repository's .gitattributes
+  # checks every file out with Unix line endings.
   #
-  # Its steps, in order: git is told to accept long paths before anything is
-  # checked out; the repository is checked out; Defender's real-time
-  # scanning is told to skip the workspace and the runner's temporary folder,
-  # where the suite builds every repository it tests, and the log says
-  # whether real-time protection was on -- a refusal there is a warning and
-  # never fails the job, since a scanned suite is slower and no less right;
-  # and the suite runs with TEMP and TMP pointed at the runner's own
-  # temporary folder, on its faster drive, listing its slowest tests so a
-  # slow run says where the time went. TEMP and TMP are set on the suite step
-  # rather than on the job, because a job-level env cannot read the runner
-  # context.
-  test-windows:
-    name: tests (windows)
+  # Each share's steps before its suite are the ones the Windows job ran
+  # before its suite was split, unchanged and in the same order: git is told
+  # to accept long paths before anything is checked out; the repository is
+  # checked out; Defender's real-time scanning is told to skip the workspace
+  # and the runner's temporary folder, where the suite builds every repository
+  # it tests, and the log says whether real-time protection was on -- a
+  # refusal there is a warning and never fails the job, since a scanned suite
+  # is slower and no less right; and the interpreter is set up and
+  # requirements-dev.txt installed.
+  #
+  # The suite step runs the configured command's tests, narrowed only by the
+  # split pytest-split makes. The split count is the matrix's own size,
+  # strategy.job-total, so the number of shares is written once, in the
+  # matrix's list of shares; the group is the share's own number; and the
+  # least_duration algorithm deals the tests out to the shares in turn, in
+  # name order, so each module's tests are spread across the shares, where the
+  # plugin's default algorithm would give each share a run of consecutive
+  # modules, and no file of recorded test times has to be kept. Every test the
+  # configured command collects runs in exactly one share. The step still
+  # points TEMP and TMP at the runner's own temporary folder, on its faster
+  # drive, and lists its slowest tests, so a slow share says where its time
+  # went. TEMP and TMP are set on the suite step rather than on the job,
+  # because a job-level env cannot read the runner context.
+  #
+  # The suite's limit on inconclusive results, MAX_INCONCLUSIVE in
+  # tests/machine_load.py, is counted once per pytest run, and each share is a
+  # run of its own, so the shares could each stay under it while together
+  # going far past it. So each share passes --inconclusive-record, and its run
+  # writes down what its own ceiling counted; the step after the suite hands
+  # that record to the verdict whatever the suite's outcome, under an artifact
+  # name carrying the share's number and the run attempt, which no other share
+  # or attempt uses. A share asks for no permission beyond reading the
+  # repository: the artifact upload uses the runner's own token, not the job's.
+  test-windows-share:
+    name: windows share ${{ matrix.share }} of ${{ strategy.job-total }}
     runs-on: windows-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      INCONCLUSIVE_RECORD: inconclusive-record.json
     steps:
       # A worktree the tests cut, nested under the runner's working directory,
       # can run past Windows' 260-character path limit, which git refuses
@@ -211,4 +249,85 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: python -m pytest tests/ -q -n auto --durations=30
+          SPLITS: ${{ strategy.job-total }}
+          GROUP: ${{ matrix.share }}
+        run: python -m pytest tests/ -q -n auto --durations=30 --splits $env:SPLITS --group $env:GROUP --splitting-algorithm least_duration --inconclusive-record $env:INCONCLUSIVE_RECORD
+      # Whatever the suite's outcome, including a share that failed or stopped
+      # before its run wrote a record: the verdict names a share whose record
+      # is missing, so a missing file here is a warning rather than a second
+      # failure of the same share.
+      - name: hand this share's record to the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inconclusive-record-share-${{ matrix.share }}-attempt-${{ github.run_attempt }}
+          path: ${{ env.INCONCLUSIVE_RECORD }}
+          if-no-files-found: warn
+
+  # The verdict, named tests (windows), is the one check that reports the
+  # Windows result: a branch rule requiring a Windows check requires this one,
+  # not a share. It runs after the shares whatever their outcome, because
+  # GitHub reads a skipped check as a passing one, so a verdict skipped because
+  # a share failed would have passed. It runs on Linux, on the interpreter the
+  # other jobs set up, installs from requirements-dev.txt, downloads every
+  # share's record the run holds, and runs the judgement in
+  # tests/machine_load.py over them. The judgement decides the records by the
+  # rule a single run applies to itself: it keeps each share's newest record,
+  # requires one from every share, and fails past the ceiling in total, naming
+  # each result and its reason, or naming any share whose record is missing,
+  # unreadable or given twice. The verdict then fails unless the shares'
+  # combined result is success.
+  #
+  # Re-running failed jobs re-runs the failed shares and this verdict. A re-run
+  # share's record is named for its attempt, so it never collides with the
+  # earlier one, and the judgement keeps each share's newest record. The
+  # records are downloaded through the artifact API, given this job's token and
+  # this run's id, rather than through the current attempt's own listing, so
+  # the records earlier attempts uploaded can be found; where GitHub does not
+  # list them to a later attempt, the judgement fails naming the share rather
+  # than passing on a count that misses it. Reading the run's artifacts
+  # through the API is why this job asks for actions: read, beside
+  # contents: read for the checkout, and for nothing else. Like the shares, it
+  # looks for no trusted pass and records none.
+  test-windows:
+    name: tests (windows)
+    needs: test-windows-share
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r requirements-dev.txt
+      # Every share's record lands in a folder of its own, named for its
+      # artifact. A download that cannot be made does not stop the job before
+      # the judgement, which names each share it was given no record for.
+      - name: download every share's record
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: inconclusive-record-share-*
+          path: records
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+      # With no record downloaded the glob expands to nothing, so the judgement
+      # is given no record and says so, rather than being handed the pattern.
+      - name: judge every share's record
+        run: |
+          shopt -s nullglob
+          python tests/machine_load.py records/*/*.json
+      - name: every share passed
+        if: ${{ !cancelled() }}
+        env:
+          SHARES: ${{ needs.test-windows-share.result }}
+        run: |
+          if [ "$SHARES" != success ]; then
+            echo "::error title=A Windows share did not pass::The shares' combined result is ${SHARES}; each share's own job says which failed and why."
+            exit 1
+          fi
+          echo "Every Windows share passed."
