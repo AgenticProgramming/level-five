@@ -153,7 +153,6 @@ reason to lose the findings.
 from __future__ import annotations
 
 import json
-import subprocess
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -161,6 +160,7 @@ from pathlib import Path
 import agent_runner
 import context_assembler
 import filed_query
+import git_process
 import git_words
 import harness_config
 import outbox
@@ -529,10 +529,7 @@ def _tracked(target_root: Path, under: Scope) -> list[str]:
     if under.path:
         argv.append(under.path)
     try:
-        completed = subprocess.run(  # noqa: S603 - a fixed argument list
-            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-            encoding="utf-8", errors="replace",
-        )
+        completed = git_process.run(argv)
     except OSError:
         return []
     if completed.returncode != 0:
@@ -2069,10 +2066,10 @@ def ignored_paths(target_root: Path, paths) -> frozenset:
     if not paths:
         return frozenset()
     try:
-        completed = subprocess.run(  # noqa: S603 - a fixed argument list
-            ["git", "-C", str(target_root), "check-ignore", "--stdin", "-z"],
+        completed = git_process.git(
+            target_root, "check-ignore", "--stdin", "-z",
             input="".join(f"{one}\0" for one in paths),
-            capture_output=True, text=True, encoding="utf-8", errors="surrogateescape",
+            errors="surrogateescape",
         )
     except OSError:
         return frozenset()
@@ -2123,21 +2120,15 @@ def commit_record_paths(target_root: Path, paths, subject: str) -> Recorded:
         # failure, and staging would only have git say so less clearly.
         return Recorded(written=True, committed=False,
                         detail=NOT_TRACKED_DETAIL)
-    argv = ["git", "-C", str(target_root)]
-    added = subprocess.run(  # noqa: S603 - a fixed argument list
-        [*argv, "add", "--", *paths], capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
-    )
+    added = git_process.git(target_root, "add", "--", *paths)
     if added.returncode != 0:
         return Recorded(
             written=True, committed=False,
             detail="git add failed: " + git_words.said(
                 added, f"exit status {added.returncode}"),
         )
-    staged = subprocess.run(  # noqa: S603 - a fixed argument list
-        [*argv, "diff", "--cached", "--quiet", "--", *paths],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
+    staged = git_process.git(
+        target_root, "diff", "--cached", "--quiet", "--", *paths)
     if staged.returncode == 0:
         # Nothing of ours is staged, so there is nothing to commit: an empty
         # commit here would be a commit about a record that is not there.
@@ -2145,19 +2136,14 @@ def commit_record_paths(target_root: Path, paths, subject: str) -> Recorded:
             written=True, committed=False,
             detail="nothing staged: the record paths are unchanged",
         )
-    committed = subprocess.run(  # noqa: S603 - a fixed argument list
-        [*argv, "commit", "-m", subject, "--", *paths],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
+    committed = git_process.git(
+        target_root, "commit", "-m", subject, "--", *paths)
     if committed.returncode == 0:
         return Recorded(written=True, committed=True)
     # Put the index back as the commit found it: the same paths, and only
     # those, unstaged. The working tree keeps the record; the next run's
     # pre-flight refuses on it and the detail says which inspection left it.
-    subprocess.run(  # noqa: S603 - a fixed argument list
-        [*argv, "restore", "--staged", "--", *paths],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
+    git_process.git(target_root, "restore", "--staged", "--", *paths)
     return Recorded(
         written=True, committed=False,
         detail="git commit failed: " + git_words.said(

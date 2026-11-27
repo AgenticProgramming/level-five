@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import directory_link
+import git_process
 import git_words
 import held_answers
 
@@ -109,13 +110,6 @@ class BuildState:
     how: dict[str, str] = field(default_factory=dict)
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
-    )
-
-
 def _problems(result: subprocess.CompletedProcess, fallback: str) -> list[str]:
     """Git's own words, one problem per line, never an empty list on failure.
 
@@ -184,7 +178,7 @@ def _common_dir(root: Path) -> tuple[Path | None, list[str]]:
 
 
 def _ask_common_dir(root: Path) -> tuple[tuple[Path | None, list[str]], bool]:
-    result = _git(root, "rev-parse", "--git-common-dir")
+    result = git_process.git(root, "rev-parse", "--git-common-dir")
     answer = result.stdout.strip() if result.returncode == 0 else ""
     if not answer:
         fallback = "git could not name the common git directory"
@@ -397,7 +391,7 @@ def standing_branch(root: Path) -> str:
     other reader of a target repository here takes, where nothing establishable
     is reported as nothing rather than as something false.
     """
-    result = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    result = git_process.git(root, "rev-parse", "--abbrev-ref", "HEAD")
     if result.returncode != 0:
         return ""
     name = result.stdout.strip()
@@ -460,7 +454,7 @@ def _ask_primary_root(root: Path) -> tuple[Path, bool]:
     # repository's parent is whatever it happens to sit in. Git is asked which
     # tree that directory belongs to, and the answer has to be that directory
     # itself for it to be the primary working tree.
-    toplevel = _git(candidate, "rev-parse", "--show-toplevel")
+    toplevel = git_process.git(candidate, "rev-parse", "--show-toplevel")
     if toplevel.returncode != 0 or not toplevel.stdout.strip():
         return root, False
     if Path(toplevel.stdout.strip()).resolve() != candidate.resolve():
@@ -476,7 +470,7 @@ def working_trees(root: Path) -> list[tuple[Path, str]]:
     `branch refs/heads/<name>` or `detached`. A detached tree reports "" for
     its branch, which is what `standing_branch` answers for one as well.
     """
-    result = _git(root, "worktree", "list", "--porcelain")
+    result = git_process.git(root, "worktree", "list", "--porcelain")
     if result.returncode != 0:
         return []
     found: list[tuple[Path, str]] = []
@@ -529,7 +523,7 @@ def add(
         args = ["worktree", "add", str(path), branch]
     else:
         args = ["worktree", "add", "-b", branch, str(path), start_point]
-    result = _git(root, *args)
+    result = git_process.git(root, *args)
     if result.returncode != 0:
         return WorktreeResult(
             path, branch, _problems(result, "git refused to add the worktree")
@@ -545,7 +539,7 @@ def add_detached(root: Path, path: Path, start_point: str) -> WorktreeResult:
     than from the id the invocation guessed it would carry.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    result = _git(root, "worktree", "add", "--detach", str(path), start_point)
+    result = git_process.git(root, "worktree", "add", "--detach", str(path), start_point)
     if result.returncode != 0:
         return WorktreeResult(
             path, "", _problems(result, "git refused to add the worktree")
@@ -559,7 +553,7 @@ def create_branch(root: Path, branch: str) -> list[str]:
     Reported rather than raised, one problem per line git wrote, so a caller
     refuses the way its neighbours refuse.
     """
-    result = _git(root, "checkout", "-b", branch)
+    result = git_process.git(root, "checkout", "-b", branch)
     if result.returncode != 0:
         return _problems(result, "git refused to create the branch")
     return []
@@ -579,7 +573,7 @@ def stand_on_branch(root: Path, branch: str, start_point: str) -> list[str]:
     Reported rather than raised, one problem per line git wrote, so a caller
     refuses the way its neighbours refuse.
     """
-    result = _git(root, "checkout", "-B", branch, start_point)
+    result = git_process.git(root, "checkout", "-B", branch, start_point)
     if result.returncode != 0:
         return _problems(result, "git refused to stand the worktree on the branch")
     return []
@@ -596,7 +590,7 @@ def remove(root: Path, path: Path, branch: str = "") -> Removal:
     whether removal is safe. This repository's callers remove one only after the
     push that made the work durable elsewhere has landed.
     """
-    removed = _git(root, "worktree", "remove", "--force", str(path))
+    removed = git_process.git(root, "worktree", "remove", "--force", str(path))
     if removed.returncode != 0:
         return Removal(
             path,
@@ -607,7 +601,7 @@ def remove(root: Path, path: Path, branch: str = "") -> Removal:
         )
     if not branch:
         return Removal(path, branch, True, False)
-    deleted = _git(root, "branch", "-D", branch)
+    deleted = git_process.git(root, "branch", "-D", branch)
     if deleted.returncode != 0:
         return Removal(
             path,
