@@ -1,0 +1,581 @@
+story:
+  id: story-286
+  title: Each pass of a story run runs the whole suite once, in a fresh clone before the verifier judges, and runs nothing again over code a passing run already tested
+  description: |
+    Every pass of a story run tests the whole suite twice over nearly the same
+    code: once in the run's own working tree as soon as the tests are written,
+    on the developer's everyday interpreter, and once more in a fresh clone of
+    the repository after the verifier has passed the story, on the interpreter
+    CI uses. Between the two, only the documenter's edits to the architecture
+    documents change anything. Over the last 23 runs those two runs were about
+    64% of all run time.
+
+    This story makes it one run per pass. The fresh-clone run moves to just
+    before the verifier, after the documenter, so the verifier judges the code
+    and the documents together by its result; the working-tree run goes. A red
+    run is handed to the verifier to diagnose and route, as a red working-tree
+    run is today, instead of sending the story straight back to the
+    implementer unread. A verification whose tree is one a passing run in the
+    same story already tested is not given a fresh run. A repair pass still
+    starts only from a tree that passed, and a run still finishes only on a
+    tree a fresh-clone run passed, so the pass the harness publishes for CI is
+    what it was. The refactor workflow gets the same ordering. Because the
+    resume of a stopped fresh-clone run now takes the verifier's turn, the
+    story also keeps a retried attempt's retry category and destination where
+    a later process can read them, so a stage of that attempt is shown them
+    however the run continues.
+
+    It leaves alone the revert check and the refactor workflow's suite census,
+    which have their own triggers; the correction pass, whose suite run
+    already waits for the verification it returns to, which this ordering
+    keeps; and the verifier's own runs of the modules a story touched. It
+    gives up the only whole-suite run on the developer's own interpreter
+    during a story, which the developer accepted: CI's Linux job uses the
+    interpreter the fresh clone does.
+
+    This story is planned from the brief filed under 603. It also folds in
+    brief 531, whose fix this story's resume path needs, and brief 113, whose
+    subject this story deletes; both are closed as superseded by it.
+
+    Decisions the developer approved. The run sits before the verifier's turn
+    each time a new verification begins — after the documenter, after a
+    retry, after a correction or repair pass, after a resume — rather than
+    after the documenter's turn, so every verdict is given a run of exactly
+    the tree it judges however the verifier was reached; it runs ahead of the
+    inspection that precedes the verifier, so a run that cannot start stops
+    the story before an inspection is paid for. A red run is recorded as the
+    outstanding failure and handed to the verifier; the coordinator takes no
+    retry of its own on it, and the existing refusal at the end of a run still
+    stops a run that ends carrying one. A verification is not given a fresh
+    run where the tree is one any passing run in this story already tested
+    under the same test command and runner — any earlier pass, not only the
+    latest, because a rejected repair's roll-back usually restores a tree that
+    passed; a red result is never reused for a new verification; and a
+    verifier re-running its own turn in place, on a self-route or continuing
+    after a pause, keeps the run its verification was given. A passing
+    verdict after which the coordinator rolled back a rejected repair is no
+    longer the last word on the tree: the run returns to a verification of the
+    rolled-back tree, which costs one verifier turn in a case no run in the
+    history has reached. The working-tree run is removed rather than left
+    dormant, because workflows are the harness's own and no target can
+    declare one, and a workflow still declaring it, or the old retry target on
+    the fresh-clone check, is refused before a run starts. The brief said the
+    fresh-clone run's pass and failure event lines stay as they are; the pass
+    line does, but the failure line says the retry was rerouted to the
+    implementer, which stops being true, so it says the failure is handed to
+    the verifier instead. A target configuring no test command stops cleanly
+    today at the working-tree run; with that run gone the fresh-clone check
+    would raise instead, and the revert check already does when it is reached
+    first, so both get one shared reading of the setting that stops the run
+    naming it — the one change this story makes to the revert check, which
+    changes how it reads the command and never when it runs. Briefs 381 and
+    383, about stating once the text several prompts share, concern how
+    prompts are assembled and are not folded; this story edits each copy of
+    the sentences it changes in step. Estimates read high for a few runs,
+    because the tester's recorded stage times include the working-tree run;
+    that is how estimates from past runs behave after any speed-up, so nothing
+    is changed for it. story-285, planned on the same base, touches the same
+    coordinator, suite-pass and architecture files and one of the same test
+    modules; whichever merges second resolves the overlap.
+
+    The single run. The verifier stage's `clean_clone` declaration keeps
+    turning the check on, keeps naming `clean-clone-result.json`, and loses
+    `retry_stage`. The coordinator runs the configured `test_command`,
+    unnarrowed, under `verification_runner`, in a fresh clone with the working
+    tree committed, before `story_inspection.inspect_before_stage` and before
+    the verifier's start line, on each new verification. The `suite_run` key
+    goes from the story workflow's tester and the refactor workflow's
+    implementer, and with it `suite_run_check`, `_suite_run_completed`,
+    `suite_run_declaration`, the declared-rerun shadowing note, `UNRUN_SUITE_RUN`
+    from the checks a resume re-runs, `schemas/suite-run-result.schema.json`
+    and its manifest entry. What the fresh-clone run needs from the removed
+    code moves onto it rather than being written a second time: a retained
+    record and output keyed so no later run or resume writes over a red run's
+    evidence (`retained_suite_result_file`, `repoint_outstanding_failure`),
+    the outstanding-failure record (`state.unshadowed_suite_failure`), and the
+    handling of an absent test command. The clean-clone retry path goes:
+    `_clean_clone_route`, the retries-exhausted escalation,
+    `_clean_clone_failed`'s retry fields, the retry-history entry and the
+    guidance clearing it made.
+
+    A red run. Its event, `clean-clone-failed`, says the failure is handed to
+    the verifier, names the retained record and output, carries no retry
+    decision, and carries the run's duration under the clean-clone operation
+    so the duration log still records it. The verifier is given the run's
+    record, and its failed verdict routes by the category it reports. A later
+    passing run clears the outstanding failure on the existing scope rule,
+    `suite_run_shadows`, with a note in events.log. The end-of-run refusal
+    stays.
+
+    Reuse. The fingerprint is the one `suite_pass.fingerprint` already records
+    on each run, so a tested tree is named one way at check time, at reuse
+    time and at publish time. The coordinator records each passing run's
+    fingerprint, command and runner on state.json, compares the tree's
+    fingerprint before running the suite, and where it matches writes an
+    event naming the run it reuses and gives the verification that run's
+    record, which says it was reused and from where. The canonical
+    `clean-clone-result.json` that the completion's suite-pass publication
+    reads always describes the run, made or reused, that tested the tree the
+    verification judged. A fingerprint that cannot be read means the suite
+    runs.
+
+    Passes and the roll-back. A repair pass is routed only from a verification
+    whose run, made or reused, passed on the tree as it then stands; the
+    repair-pass record's `clean_clone_checked` and `repair_pass_statement`
+    keep their meaning, with the wording moved to before the verdict. The
+    correction-pass block is unchanged except that no run follows the verdict
+    that routes it. `roll_back_rejected_story_code` stays where it is; a
+    passing verdict after which it changed the tree routes its correction pass
+    if it has one and otherwise returns the run to a verification, and neither
+    routes a repair pass nor completes from that verdict.
+
+    Resume. A stop because the fresh-clone run could not run is recorded as
+    `UNRUN_CLEAN_CLONE` on the verifier, as now, and its resume — story and
+    branch unchanged, no `--stage` — runs the check again and then takes the
+    verifier's turn, invoking no stage before it and not refused as unchanged.
+    The replay of an already-recorded verdict (`replaying`, and
+    `judge_rejections(..., recording=False)` where nothing else uses it) goes,
+    since no check now runs after a verdict. A run stopped under the earlier
+    ordering resumes without refusal or crash: a recorded working-tree run
+    re-enters the stage it stopped at through the existing branch for a check
+    the workflow no longer declares, and a recorded after-verdict check runs
+    before a fresh verifier turn. The retried attempt's route,
+    `routed_category` and `routed_stage`, moves from locals of `run_story`
+    onto the state: set where a retry is routed, cleared where a pass routes,
+    reset with the retry count on a re-entry, and read by every continuation.
+
+    What the stages are told. One record, the latest fresh-clone run's, read
+    off the verifier's declaration and passed in, replaces both
+    `{{suite_run_result}}` and `{{clean_clone_result}}` — the latter read today
+    from a name written in `context_assembler.py` — for the implementer,
+    tester and verifier prompts of both workflows. The verifier is told the
+    coordinator ran the whole suite once for this verification, in a fresh
+    clone with the story's code and documents committed, under the
+    verification runner, or reused the earlier passing run that tested this
+    exact tree, naming it; that nothing runs the suite after the verdict; that
+    it was not run in the working tree or on the developer's interpreter; to
+    run the modules the story touched; and that a non-zero exit is a failed
+    verdict routed by the category of the defect that caused it.
+    `hooks/bash_guard.py`'s `SUITE_REASON` stops telling every stage the suite
+    runs after its turn ends.
+
+    Announcements. The fresh-clone run's start event opens "running the
+    suite" and continues only with the estimate `_announcement` adds, or with
+    the cost clause where the history holds too little, under the
+    `suite-rerun-started` kind the history schemas already declare. The
+    revert check's, nomination selector's and census's announcements keep
+    their wording, and the pass line is unchanged. The operation name stays
+    `clean-clone`, so its estimates carry over; `suite-run` stays in
+    `NON_STAGE_OPERATIONS` and in the history schemas' enums, so duration
+    records and events already written are still read as checks and still
+    valid, and the whole-story estimate keeps counting every story it counts
+    now.
+
+    The sweep. The fact changing is that the whole suite runs twice per pass
+    — in the working tree after the stage that writes the tests, and in a
+    fresh clone after a passing verdict, whose failure retries to the
+    implementer — and that a retried attempt's route lives in memory only.
+    The search covered the source directories, the architecture documents and
+    `tests/`, and beyond them `README.md`, `.harness/standards/`,
+    `.harness/config.yaml`, `templates/`, `.harness/scripts/`,
+    `.github/workflows/`, `plugin/`, `rules/`, `.harness/census.py` and the
+    open briefs. Each text found is in scope.modify, with what changes in it in
+    likely_file_changes, or in do_not_modify with what leaving it protects.
+
+    What the change would break. A second implementation: the system
+    (orchestration, scripts, hooks) and the machinery that validates it
+    (`tests/conftest.py`'s run and workflow builders, the fake runners, the
+    fixture targets) were searched. Writing the retained red record, the
+    outstanding failure and the absent-command handling fresh for the
+    fresh-clone run would duplicate the removed run's code, so the plan moves
+    them; the reuse fingerprint is `suite_pass.fingerprint`, not a second
+    hash; the absent-command reading is one helper both checks share; and the
+    tests build on the existing whole-run fixtures. Another path doing the
+    same job: the refactor workflow's implementer carries the other
+    working-tree run and moves in step; the revert check runs the whole suite
+    through the same `run_clean_clone` and reads `test_command` with no
+    fallback, so it shares the absent-command fix; the CI pass publication
+    (`_publish_suite_pass`, `suite_pass.decide`, `.github/workflows/tests.yml`,
+    the installed `github.sh pass`) reads the fresh-clone record, so that
+    record must describe the run that tested the final tree, reuse included;
+    and the retry route is read by every stage's prompt, so it moves for all
+    of them at once. The second time through: a self-route, a pause and a
+    crash inside the verifier's turn must not re-run the suite for the same
+    verification, while a retry, a pass and a resume begin a new verification
+    and get a run or a reuse; a resume moves counter-keyed records into the
+    entry directory, so the retained red record moves with them and the
+    outstanding failure follows it, as the working-tree run's already do;
+    every verdict, not only the first, may be followed by a roll-back, which
+    is why a roll-back returns to verification; a re-run that now takes the
+    verifier's turn in a fresh process needs the attempt's route, which is
+    brief 531; and runs stopped under the old ordering resume through existing
+    branches. Validation that cannot fail: the tests drive the coordinator
+    through whole passes with a fake runner and read the order off
+    events.log, so a suite run after the tester, after a verdict or twice for
+    one verification turns them red; reuse is tested over a changed tree as
+    well as an unchanged one; a roll-back on a passing verdict is driven to
+    the run's end; and the retry route is compared with what the in-place
+    wait renders, each way of continuing. An absent or unreadable value: no
+    `test_command` stops the run naming the key; a fingerprint that cannot be
+    read means the suite runs and the record carries none, as today, and the
+    publication says why it published nothing; a state.json written before
+    the reuse record or the route existed gives no reuse and no route, so the
+    run is made and the stage is shown what it is shown today; and a workflow
+    still declaring a retired key is refused at pre-flight naming it. Written
+    statements made untrue: every text in scope.modify, plus the architecture
+    sections the documenter brings in step; the places the sweep covered and
+    the ones listed beyond them were searched, and `.harness/config.yaml`,
+    `templates/config.yaml`, both copies of `github.sh`,
+    `.github/workflows/tests.yml`, `orchestration/suite_pass.py` and
+    `schemas/harness-config.schema.json` describe the fresh-clone run and its
+    published pass in terms that stay true. Event kinds and operation names
+    already in the history schemas are kept, because history already written
+    carries them. Every question found something, so none is answered as
+    having found nothing.
+
+    The tester's share is large: about 60 test modules touch the two runs,
+    roughly 45 need edits, and more than a dozen fail at import as soon as the
+    old declarations and names go, because they read them at module level.
+    likely_file_changes names each, so the tester does not rediscover them.
+    Each existing test whose subject this story removes — the working-tree
+    run, the clean-clone retry, the verdict replay — is rewritten to assert
+    what replaces it; where that leaves two tests asserting the same thing at
+    the same point, this story calls for removing one under the testing
+    standard's criterion for a duplicate, listed in the record of removed
+    tests with that criterion and why.
+  workflow: story-workflow
+
+tasks:
+  - Move the fresh-clone run to before the verifier's turn on each new verification, ahead of the pre-stage inspection, under the verifier's `clean_clone` declaration, and run nothing after a verdict, in both workflows.
+  - Hand a red fresh-clone run to the verifier as the outstanding failure, with a retained record and output that no later run or resume overwrites; remove the clean-clone retry route, `retry_stage` and its pre-flight; keep the end-of-run refusal.
+  - Skip the run where the tree's fingerprint equals one a passing run in this story tested under the same command and runner, giving the verification that run's record and saying so in the record and in events.log; keep the canonical record the publication reads describing the run that tested the judged tree.
+  - Keep a verifier's in-place re-run of its own turn, on a self-route or a continuation after a pause, on the run its verification was given.
+  - Route a repair pass, and complete, only from a verification given a passing run of the tree as it stands; return a run whose passing verdict was followed by a roll-back to a verification.
+  - Remove the working-tree run's mechanism, moving what the fresh-clone run needs onto it, and the replay of a recorded verdict; refuse at pre-flight a workflow declaring `suite_run`, a `retry_stage` on `clean_clone`, or `clean_clone` on any stage but the judging one.
+  - Resume a stop at an unrun fresh-clone run by running it and then taking the verifier's turn; keep runs stopped under the old ordering resumable.
+  - Keep a retried attempt's retry category and destination on the run's state, so every way of continuing that attempt renders them as the in-place wait does (brief 531).
+  - Change the fresh-clone start event to open "running the suite" followed by the estimate or the cost clause, and the failure event to say the failure goes to the verifier; keep `suite-run` readable as a non-stage operation in the history.
+  - Stop a run, through one shared reading of `test_command`, where the fresh-clone check or the revert check finds none configured.
+  - Hand the implementer, tester and verifier of both workflows one record of the latest fresh-clone run, read off the declaration, in place of `{{suite_run_result}}` and `{{clean_clone_result}}`.
+  - Rewrite every text in scope.modify outside the tests and the architecture document so it says what the coordinator now does, including the comments that describe the old order (brief 113's among them).
+  - Write the tests the criteria need and rewrite the existing tests whose subject this story replaces.
+  - Bring every section of `.harness/docs/ARCHITECTURE.md` that describes either run, the clean-clone retry, the replay, the passes' relation to the check, the retry route, the announcements or the run directory's suite records in step with the code, in particular: Components (workflow definitions, artifact schemas, prompts, orchestration); Story lifecycle; A check that could not run is run again on resume; A passing whole-suite run is made once and counted wherever it happened; Where a retry goes; The documenter runs before the verifier; A minor, correct finding has somewhere to go; A finding about the story's own change is fixed by the stage that owns it; A check that re-runs the suite announces itself before it starts; Every estimate says whether its time is part of a stage, and each minute is counted once; The coordinator runs the suite a stage declares; A red suite is carried forward rather than attributed; Every prompt describes the red suite where it lands; A rerun only shadows a broader failure; A stage runs a selection, the checks run the whole suite; The suite denial is a filter, not a boundary; Suite runs in flight at once share the machine; A pass grant ends with the pass, and a malformed verdict stops before the suite runs; A gap in the story's own code is finished under a recorded decision; Run directory anatomy; Decisions and constraints.
+
+acceptance_criteria:
+  - Under each shipped workflow, every verification is preceded by exactly one whole-suite run of the configured test command, unnarrowed, under the configured verification runner, in a fresh clone holding the working tree committed — or by the reuse the next criterion but one describes — made after every other stage of that pass has taken its turn; no whole-suite run is made in the target's own working tree, and none after a verdict, apart from the revert check's, which keeps its own trigger.
+  - A fresh-clone run that exits non-zero is handed to the verifier — the verifier's turn is taken with that run's record, the coordinator routes no retry on the run's result, and the stage the run goes to next is the one the verdict routes to — and the red run's record and whole output stay readable at the paths the outstanding failure names after every later run and after a resume.
+  - A verification whose tree has the fingerprint of a tree a passing fresh-clone run in this story already tested, under the same configured command and runner, is given that run's record without the suite being run, and the record it is given and an event in events.log say the result was reused and name the run it came from; a tree whose fingerprint differs from every such run's, or cannot be read, is tested, and a red run's result is never reused for a later verification.
+  - A verifier that runs its own turn again in place — a self-route of either budget, or a continuation after a pause in the same process or a later one — is given the run its verification was given, and no suite run is made for it.
+  - A repair pass is routed only from a verification whose run, made or reused, passed on the tree as it stands when the pass is routed; a run completes only on a tree whose final verification was given a passing run of that tree; and a passing verdict after which the coordinator rolled back a rejected repair returns the run to a verification of the rolled-back tree, through the correction pass the verdict routes where it routes one.
+  - The verdict that routes a correction pass is followed by no suite run, and the verification that pass returns to is preceded by a run or a reuse.
+  - A run reaching the end of its workflow with a red fresh-clone result that no later passing run superseded is refused, naming the red run's record and output, and is not completed.
+  - A completed run's suite-pass publication decides as it does now, against the record of the run that tested the pushed tree, so a run whose final verification reused an earlier pass publishes that pass wherever a run made for it would have been published.
+  - A run stopped because the fresh-clone run could not run resumes — with no --stage, and its story and branch as the stop left them — by running the fresh-clone check again and then taking the verifier's turn, without re-running any earlier stage or check and without being refused as unchanged; a run stopped under the earlier ordering, at a stage's working-tree run or at a fresh-clone check after a recorded verdict, resumes without refusal or error, the first re-entering the stage it stopped at and the second taking a verifier turn after the check.
+  - Every way a retried attempt continues — waiting in place, continued by a later l5-run after a pause, or re-run after a check that could not run — renders each of that attempt's stages the retry category and destination the in-place wait renders them; a correction or repair pass routed since leaves none, and so does a re-entry.
+  - The event announcing the fresh-clone run's start opens "running the suite" and continues only with the estimate where the history holds one, or the cost clause where it does not; the announcements of the revert check, its nomination selector and the suite census, and the passing run's event, are as they were; a red run's event says the failure is handed to the verifier, names its record and output, records no retry decision, and carries the run's duration under the clean-clone operation, so the duration log records red runs as it records green ones.
+  - A target that configures no test command is stopped wherever the fresh-clone check or the revert check is reached, as a check that could not run, naming the missing setting and leaving the record a resume re-runs from; neither check raises.
+  - A workflow declaring a stage's `suite_run`, a `retry_stage` on a `clean_clone` declaration, or a `clean_clone` declaration on any stage but the one that judges the work is refused before the run creates anything, naming the stage and the key.
+  - Every stage of either workflow that is told the suite's result is told the record of the latest fresh-clone run, read off the workflow's declaration rather than a name written in the code; no prompt, schema description, workflow reason, hook message, usage text, README passage, standard, code comment or architecture section describes a whole-suite run in the working tree, a fresh-clone run after the verdict, or a clean-clone failure retrying to the implementer as something the harness does.
+  - Each verifier prompt says what the coordinator ran for this verification and what it did not — the whole suite once, in a fresh clone holding the story's code and documents, under the verification runner, or the earlier passing run reused for this exact tree; nothing after the verdict; nothing in the working tree or on the developer's interpreter — and still tells the verifier to run the modules the story touched and that a non-zero exit is a failed verdict routed by the category of the defect that caused it.
+  - Duration records and events already written under the retired operation name and kinds are read and validated as before, so a story recorded with a working-tree run counts toward the whole-story estimate exactly as it does now.
+  - Each criterion above is asserted by a test that fails where its property breaks; every existing test whose subject is behaviour this story replaces asserts the behaviour that replaces it, and no test of behaviour the story keeps is loosened.
+
+technical_plan:
+  implementation_steps:
+    - Implementer, first. The coordinator — the run before the verifier, the hand-off of a red run, the reuse, the passes and the roll-back, the resume, the retry route on the state, the announcements, the shared reading of the test command and the pre-flight refusals — then remove the working-tree run, the clean-clone retry and the verdict replay, moving what the fresh-clone run needs onto it. Then the context assembler, the workflows, the prompts, the schemas, the hook, the usage text, the README and the standards clause. Many existing tests fail once this lands, some at import; rewriting them is the tester's work next.
+    - Tester, next. First the modules that fail at import — tests/test_coordinator_runs_the_suite.py, whose record-schema registry is built from the shipped workflow and its size asserted at import, so every module importing it fails with it; tests/test_retry_routing.py, which reads the shipped retry_stage at import and takes its importers down; tests/test_a_check_that_could_not_run_is_run_again_on_resume.py, which reads UNRUN_SUITE_RUN at import — and the mutants anchored on coordinator lines this story changes, in tests/test_clean_clone_check.py, tests/test_retry_history.py and the resume module. Then rewrite each module whose subject is the replaced behaviour to the behaviour that replaces it, write the new tests the criteria need, and last the tests of shipped prompt and hook wording.
+    - Documenter, last. The architecture sections the last task names.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: Both runs, the hand-off of a red run, the reuse, the passes and the roll-back, the resume, the retry route on the state, the announcements, the pre-flight refusals, the shared reading of the test command, and the comments describing the old order.
+    - file: orchestration/context_assembler.py
+      stage: implementer
+      reason: The fresh-clone record read by a name written in the code, and the comments saying a clean-clone retry has no finding behind it and describing the suite-run and repair-pass records.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: The comment on NOT_STARTED_GROUND names a failed clean-clone check among the ways a fix goes unstarted.
+    - file: workflows/story-workflow.json
+      stage: implementer
+      reason: The tester's suite_run and the verifier's retry_stage go; the inspection's result_reason and the repair pass's budget_reason describe the old order.
+    - file: workflows/refactor-workflow.json
+      stage: implementer
+      reason: The implementer's suite_run and the verifier's retry_stage go; the repair pass's budget_reason describes the old order.
+    - file: prompts/story-verifier.md
+      stage: implementer
+      reason: What the coordinator has run and will run, the suite record block, and the repair-pass and roll-back passages.
+    - file: prompts/refactor-verifier.md
+      stage: implementer
+      reason: The same passages as the story verifier's.
+    - file: prompts/story-implementer.md
+      stage: implementer
+      reason: The list of whole-suite runs after the stage, the clean-clone result block, and the repair-pass passage.
+    - file: prompts/refactor-implementer.md
+      stage: implementer
+      reason: The runs after the stage, the red-suite paragraph, the clean-clone result block, and the repair-pass passage.
+    - file: prompts/story-tester.md
+      stage: implementer
+      reason: The suite run after its turn, the red-suite paragraph, the suite record block, and the repair-pass passage.
+    - file: prompts/documenter.md
+      stage: implementer
+      reason: The clean-clone check said to run after the pass, and the repair-pass passage.
+    - file: prompts/assist.md
+      stage: implementer
+      reason: It names suite-run-result.json among the coordinator's records.
+    - file: schemas/clean-clone-result.schema.json
+      stage: implementer
+      reason: It says the command runs a second time on the passing verdict; it gains a way to say a result was reused and from which run.
+    - file: schemas/suite-run-result.schema.json
+      stage: implementer
+      reason: Deleted with the run it describes.
+    - file: schemas/manifest.json
+      stage: implementer
+      reason: Its entry for the deleted schema.
+    - file: schemas/test-results.schema.json
+      stage: implementer
+      reason: It says the coordinator runs the suite after the tester's turn and records it in suite-run-result.json.
+    - file: schemas/execution-history.schema.json
+      stage: implementer
+      reason: Descriptions naming the suite run a stage declares and a clean-clone failure as a retry with no category; its enums keep every kind already recorded.
+    - file: schemas/cross-run-history.schema.json
+      stage: implementer
+      reason: The duration log's list of operations names the suite run a stage declares; its enums keep every kind already recorded.
+    - file: schemas/retry-history.schema.json
+      stage: implementer
+      reason: It gives a clean-clone failure after a passing verdict as the retry that carries no guidance.
+    - file: schemas/correction-pass.schema.json
+      stage: implementer
+      reason: The description of clean_clone_checked.
+    - file: hooks/bash_guard.py
+      stage: implementer
+      reason: SUITE_REASON tells every stage the suite runs after its turn ends and is injected as the suite-run record.
+    - file: scripts/l5-run
+      stage: implementer
+      reason: Its usage text says a resume re-runs a check after a stage without invoking the stage's agent.
+    - file: README.md
+      stage: implementer
+      reason: The run's steps put the fresh-clone run after a passing verdict, and the gates include the coordinator's suite run in the tree.
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: The first bullet's list of the harness's gates includes the coordinator's suite run.
+    - file: tests/test_a_tree_a_passing_run_tested_is_not_tested_again.py
+      stage: tester
+      reason: New. The reuse — an unchanged tree reused, a changed tree tested, a red result never reused, an unreadable fingerprint tested, the record and the event saying so, and a reused pass published.
+    - file: tests/test_a_retried_attempt_shows_its_route_however_the_run_continues.py
+      stage: tester
+      reason: New. The retry state rendered in place, after a pause continued by a later process, and on a re-run, compared with each other.
+    - file: tests/test_coordinator_runs_the_suite.py
+      stage: tester
+      reason: Its subject is the working-tree run; rewritten to the fresh-clone run before the verifier, and its record-schema registry stops expecting a suite_run declaration.
+    - file: tests/test_clean_clone_check.py
+      stage: tester
+      reason: The check's order, failure route, announcement, prompt record, switch and mutant anchor move to the run before the verifier.
+    - file: tests/test_a_red_suite_reaches_the_verifier.py
+      stage: tester
+      reason: The red run that reaches the verifier is the fresh-clone run.
+    - file: tests/test_retained_suite_runs.py
+      stage: tester
+      reason: The retained records move from the declared run to the fresh-clone run.
+    - file: tests/test_suite_run_shadow.py
+      stage: tester
+      reason: A failure is cleared by a later fresh-clone run, not by a declared rerun or an after-verdict check.
+    - file: tests/test_suite_run_scope.py
+      stage: tester
+      reason: The record schemas it is parametrised over lose the suite-run record.
+    - file: tests/test_a_check_that_could_not_run_is_run_again_on_resume.py
+      stage: tester
+      reason: The stops lose the working-tree run, the fresh-clone re-run takes the verifier's turn, the replay mutant goes with the replay, and runs stopped under the old ordering resume.
+    - file: tests/test_a_red_suite_is_described_where_it_lands.py
+      stage: tester
+      reason: Its roles were derived from suite_run declarations; the red suite now lands only at the judging stage.
+    - file: tests/test_turn_ending_instructions.py
+      stage: tester
+      reason: The implementer passage, and its requirement that a shipped stage declare suite_run.
+    - file: tests/test_refactor_workflow.py
+      stage: tester
+      reason: The refactor implementer declares no suite_run, and there is one fresh-clone record.
+    - file: tests/test_retry_routing.py
+      stage: tester
+      reason: The retry_stage pre-flight becomes the refusal of a retired key.
+    - file: tests/test_retry_history.py
+      stage: tester
+      reason: No retry entry for a fresh-clone failure, and its mutant anchor goes.
+    - file: tests/test_shipped_workflow_is_valid.py
+      stage: tester
+      reason: The shipped declarations and the new pre-flight refusals.
+    - file: tests/test_repair_pass.py
+      stage: tester
+      reason: A pass routes from a verification given a passing run, the run before the returning verification, and the counts of runs.
+    - file: tests/test_correction_pass.py
+      stage: tester
+      reason: No run after the routing verdict, one before the returning verification, and the statement and documenter prompt wording.
+    - file: tests/test_pass_grants_expire_with_the_pass.py
+      stage: tester
+      reason: A malformed verdict's stop now follows the run, and the repair statement's wording.
+    - file: tests/test_a_gap_in_the_storys_own_code_is_finished_under_a_recorded_decision.py
+      stage: tester
+      reason: The roll-back returns the run to verification, and the prompt sentence about it.
+    - file: tests/test_a_completed_run_says_what_became_of_its_findings.py
+      stage: tester
+      reason: A red run before the verdict, not a failed check after it, is what leaves a fix unstarted.
+    - file: tests/test_what_became_of_a_finding_is_true_on_every_path.py
+      stage: tester
+      reason: The same, through the helper it imports.
+    - file: tests/test_defective_retry_guidance.py
+      stage: tester
+      reason: No clean-clone reroute is left to clear guidance.
+    - file: tests/test_documenter_before_verification.py
+      stage: tester
+      reason: The run follows the documenter and precedes the verdict.
+    - file: tests/test_documenter_is_governed.py
+      stage: tester
+      reason: A documenter edit that leaves the suite red is judged by the verifier.
+    - file: tests/test_escalation_summary.py
+      stage: tester
+      reason: Its after-verdict shapes become before-verdict ones.
+    - file: tests/test_self_routing_retry.py
+      stage: tester
+      reason: A fresh-clone run that cannot run, or is red, before the verifier's turn.
+    - file: tests/test_archived_check_results.py
+      stage: tester
+      reason: The records archived per attempt.
+    - file: tests/test_a_worktree_carries_its_build_state.py
+      stage: tester
+      reason: The test command resolving in the worktree was observed through the removed run's record.
+    - file: tests/test_an_estimate_says_whether_it_is_part_of_the_stage_around_it.py
+      stage: tester
+      reason: Where the fresh-clone run's estimate sits.
+    - file: tests/test_an_operation_announces_what_it_has_taken_before.py
+      stage: tester
+      reason: The fresh-clone announcement and the duration records.
+    - file: tests/test_a_run_announces_what_it_is_waiting_on.py
+      stage: tester
+      reason: The fresh-clone caller no longer renders the re-running opening.
+    - file: tests/test_runs_of_one_repository_run_their_suites_side_by_side.py
+      stage: tester
+      reason: The overlapping runs are fresh-clone runs.
+    - file: tests/test_foreign_work_refusal.py
+      stage: tester
+      reason: The event stream it derives from the declarations.
+    - file: tests/test_rerun_refusal.py
+      stage: tester
+      reason: The event stream it derives from the declarations.
+    - file: tests/test_refused_edit_is_reverted.py
+      stage: tester
+      reason: The next suite run after a refused edit is the fresh-clone run.
+    - file: tests/test_revert_check.py
+      stage: tester
+      reason: The clone counts and the record the context carries.
+    - file: tests/test_a_passing_fresh_clone_is_published_for_the_pushed_tree.py
+      stage: tester
+      reason: Its direct call to the removed run, and a reused pass being published.
+    - file: tests/test_config_keys_are_obeyed.py
+      stage: tester
+      reason: The absent test command, for both checks.
+    - file: tests/test_a_resumed_stage_is_told_why_it_is_running_again.py
+      stage: tester
+      reason: Its stops move before the verifier's turn.
+    - file: tests/test_a_resume_names_the_work_its_stop_could_not_commit_as_the_runs.py
+      stage: tester
+      reason: Its stop moves before the verifier's turn.
+    - file: tests/test_unfinishable_retry_verdict.py
+      stage: tester
+      reason: Its passing runs' checks move before the verdict.
+    - file: tests/test_a_run_that_cannot_write_stops_with_the_reason.py
+      stage: tester
+      reason: Its fault point is the clean-clone record after the judging stage.
+    - file: tests/test_bookkeeping_self_route_budget.py
+      stage: tester
+      reason: Its built workflow declares suite_run.
+    - file: tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+      stage: tester
+      reason: Its classification lists the removed run's read of the command's output.
+    - file: tests/test_baseline_honesty.py
+      stage: tester
+      reason: Its register of modules that read live artifacts.
+    - file: tests/test_suite_run_denial.py
+      stage: tester
+      reason: The guard's reason and the tester prompt paragraph.
+    - file: tests/test_a_routed_finding_is_repaired_unless_the_verdict_says_why.py
+      stage: tester
+      reason: The verifier prompt's repairable and red-suite paragraphs.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The workflow builders' clean-clone declaration and the prompt fields they render.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: Every section the last task names, brought in step with the single run before the verifier, the reuse, the roll-back's return, the resume and the retry route on the state.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/context_assembler.py
+    - orchestration/story_inspection.py
+    - workflows/story-workflow.json
+    - workflows/refactor-workflow.json
+    - prompts/story-verifier.md
+    - prompts/refactor-verifier.md
+    - prompts/story-implementer.md
+    - prompts/refactor-implementer.md
+    - prompts/story-tester.md
+    - prompts/documenter.md
+    - prompts/assist.md
+    - schemas/clean-clone-result.schema.json
+    - schemas/suite-run-result.schema.json
+    - schemas/manifest.json
+    - schemas/test-results.schema.json
+    - schemas/execution-history.schema.json
+    - schemas/cross-run-history.schema.json
+    - schemas/retry-history.schema.json
+    - schemas/correction-pass.schema.json
+    - hooks/bash_guard.py
+    - scripts/l5-run
+    - README.md
+    - .harness/standards/testing.md
+    - tests/
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/suite_pass.py (its fingerprint is the one way a tested tree is named, at check time and at publish time, and its decision publishes only a pass whose fingerprint equals the pushed tip's; the reuse and the publication rest on both exactly as they are)
+    - orchestration/worktrees.py (its build-state linking is how a clone gets the interpreters the suite needs, and the fresh-clone run keeps using it unchanged)
+    - orchestration/harness_source.py (it names clean_clone_python only as an example identifier for the stack scan, which says nothing about when the suite runs)
+    - .github/workflows/tests.yml (CI trusts the pass the fresh-clone run publishes, and what it says about that pass stays true)
+    - .harness/scripts/github.sh (the installed pass command reads the same record and says only that the clean-clone check ran the whole suite on the pushed files, which stays true)
+    - templates/scripts/github.sh (the template of the same pass command, saying the same thing, which stays true)
+    - .harness/config.yaml (its comments on verification_runner and suite_pass_command describe the fresh-clone run correctly, and test_command is what every gate runs)
+    - templates/config.yaml (the same comments for a new target, which stay true)
+    - schemas/harness-config.schema.json (its descriptions of test_command, verification_runner and suite_pass_command — no fallback, run by the clean-clone and revert checks, published after the push — stay true)
+    - prompts/prose-layer.md (its example names run_clean_clone to show the altitude of an explanation, not to say when the suite runs)
+    - .harness/standards/areas.md (the verification-checks area still names the clean-clone check and suite runs, which still exist)
+    - .harness/docs/model-accounts.md (it says nothing about either run, and its planned sections are kept as written)
+    - .harness/census.py (the census counts tests without running them, under its own trigger)
+    - tests/history-fixtures/ (copies of shipped files at named past revisions that other tests compare against; an edit would break the comparison they exist for)
+
+verification_requirements:
+  - Establish each criterion from the coordinator's code and from tests that drive whole passes and read the order of events; this run's own events come from the installed coordinator and show the old ordering, so they are evidence of neither.
+  - Search the source, prompts, schemas, workflows, hooks, scripts, README, standards and architecture documents for a statement of the old order, the working-tree run, a clean-clone retry to the implementer or the verdict replay, and confirm none is left describing what the harness does.
+  - Read every edited test module's diff for an assertion removed, skipped or loosened, and confirm each rewritten test still fails where the behaviour it now asserts breaks.
+  - Confirm the architecture sections the last task names describe the code as built.
+  - Run the modules the story touched.
+
+constraints:
+  - The revert check's and the suite census's triggers, decisions, records and announcements are unchanged; the revert check changes only in how it reads the configured test command.
+  - The correction pass routes as it does now; the only change on its path is that no run follows the verdict that routes it.
+  - The verifier keeps may_not_run_suite and its own runs of the modules a story touched.
+  - The fresh-clone run is the configured test command as configured, unnarrowed, with only its first word replaced by verification_runner, as now.
+  - Every routing decision the change adds — a reuse, a red run handed on, a roll-back's return to verification, the kept retry route — is reconstructable from state.json and events.log.
+  - Every event kind, operation name and record field already written to a run's history stays valid against the history schemas.
+  - The coordinator makes no model call, and git is started only through git_process.
+  - No test holds a workflow-declared artifact name, an operation name or a configured value to a typed copy.
+  - The edit to the testing standard changes only the clause naming the harness's gates.
+  - Names whose meaning carries over — clean_clone_check, run_clean_clone, suite_run_shadows, CLEAN_CLONE_CHECKED, repair_pass_statement's keywords, the event kinds and the record fields — keep their spelling.
+  - No existing test is deleted because its subject was removed; it is rewritten to assert what replaces that subject, and a duplicate that rewriting leaves is removed only under the testing standard's criterion for a duplicate, recorded in removed_tests with that criterion and why.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-27 15:30:17
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 603
+brief_label: #603
