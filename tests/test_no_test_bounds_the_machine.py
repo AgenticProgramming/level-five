@@ -39,13 +39,32 @@ than merely be written down:
     on the latter only; and the firing run repeated under xdist reports once,
     from the controller, over every worker's reports.
 
+  * **the record, and the judgement over every share's record.** A suite run
+    in shares is a pytest run per share, each held to the ceiling alone, so
+    each share records what its own ceiling counted and the judgement in
+    `tests/machine_load.py` holds the ceiling over them together. The same
+    nested suites, given the record option, write a record of the
+    inconclusive results their ceiling counted -- whether the run passed,
+    failed or went past its own ceiling -- with the split they ran under and
+    the CI attempt they ran in; a run not given the option writes none, and
+    neither does a session one of its tests starts. The judgement is run as
+    the program CI runs, over records nested runs wrote: shares each within
+    the ceiling are judged past it together, naming each result and its
+    reason; a share with no record is named; each share is counted by its
+    newest record; and two records for one share and attempt, a file that is
+    not a record, records disagreeing on the split, and no record at all each
+    fail it. No run needs the plugin that splits a suite: a share's run is
+    told its share by a stand-in declaring the plugin's options.
+
 What this module does not do is wait for a loaded machine. Every inconclusive
 result it observes is one it constructed.
 """
 from __future__ import annotations
 
 import ast
+import dataclasses
 import inspect
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -1068,20 +1087,75 @@ import {machine_load.__name__}
 """
 
 
+#: The name of the plugin standing in for the one that splits a suite into
+#: shares. It declares the split's options by the names `tests/machine_load.py`
+#: reads a share by and splits nothing, so a nested run can be told it is one
+#: share of a split without the plugin installed. The suites standing for the
+#: shares of one split carry tests of their own instead, under modules named
+#: apart, so their node ids differ as a real split's shares' do.
+SPLIT_STAND_IN = "split_options_stand_in"
+
+SPLIT_STAND_IN_SOURCE = f"""\
+def pytest_addoption(parser):
+    parser.addoption({machine_load.SPLIT_COUNT_OPTION!r}, type=int, default=None)
+    parser.addoption({machine_load.SPLIT_GROUP_OPTION!r}, type=int, default=None)
+"""
+
+#: What a suite carrying the stand-in adds to its conftest: its own directory
+#: on the path, so the stand-in is found by its name, and the stand-in loaded.
+SPLIT_STAND_IN_CONFTEST = f"""
+import os
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+pytest_plugins = [{SPLIT_STAND_IN!r}]
+"""
+
+#: What a run of a suite carrying the stand-in adds to its environment: no
+#: plugin installed in the environment is loaded on its own. Where the real
+#: plugin is installed -- every CI share installs it -- it would otherwise
+#: collide with the stand-in's options, and split the suite the test built.
+NO_PLUGIN_AUTOLOAD = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+
+#: The module `build_suite` writes its tests into unless told otherwise.
+GENERATED_MODULE = "test_generated.py"
+
+#: The test `build_suite` writes for an inconclusive result.
+MISSED = "test_a_precondition_that_was_missed_{ordinal}"
+
+#: The test `build_suite` writes to start a suite as a session of its own.
+STARTER = "test_that_starts_a_session_of_its_own"
+
+
 def reason_for(ordinal: int) -> str:
     return (f"precondition number {ordinal} that this constructed suite "
             f"could not meet")
 
 
 def build_suite(directory: Path, *, inconclusive: int = 0,
-                declared_skips: int = 0, passing: int = 1) -> Path:
-    """A runnable suite carrying exactly the results asked for."""
+                declared_skips: int = 0, passing: int = 1, failing: int = 0,
+                module: str = GENERATED_MODULE, split_stand_in: bool = False,
+                starts: tuple[Path, Path, tuple[str, ...]] | None = None
+                ) -> Path:
+    """A runnable suite carrying exactly the results asked for.
+
+    `failing` tests fail. `module` names the file the tests are written into.
+    `split_stand_in` gives the suite `SPLIT_STAND_IN`, to be run with
+    `NO_PLUGIN_AUTOLOAD`. `starts`, where given, is `(suite, record,
+    arguments)`: one more test starts that suite as a pytest session of its
+    own, handed `arguments` and this process's environment, and fails if,
+    once that session has ended, anything is at `record`.
+    """
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "conftest.py").write_text(NESTED_CONFTEST, encoding="utf-8")
+    conftest_text = NESTED_CONFTEST
+    if split_stand_in:
+        conftest_text += SPLIT_STAND_IN_CONFTEST
+        (directory / f"{SPLIT_STAND_IN}.py").write_text(
+            SPLIT_STAND_IN_SOURCE, encoding="utf-8")
+    (directory / "conftest.py").write_text(conftest_text, encoding="utf-8")
 
     lines = ["import pytest", "", "import machine_load", "", ""]
     for ordinal in range(inconclusive):
-        lines += [f"def test_a_precondition_that_was_missed_{ordinal}():",
+        lines += [f"def {MISSED.format(ordinal=ordinal)}():",
                   f"    machine_load.inconclusive({reason_for(ordinal)!r})",
                   "", ""]
     for ordinal in range(declared_skips):
@@ -1092,16 +1166,35 @@ def build_suite(directory: Path, *, inconclusive: int = 0,
     for ordinal in range(passing):
         lines += [f"def test_that_passes_{ordinal}():", "    assert True",
                   "", ""]
-    (directory / "test_generated.py").write_text("\n".join(lines),
-                                                 encoding="utf-8")
+    for ordinal in range(failing):
+        lines += [f"def test_that_fails_{ordinal}():", "    assert False",
+                  "", ""]
+    if starts is not None:
+        suite, record, arguments = starts
+        command = [sys.executable, "-m", "pytest", "-q", "-p",
+                   "no:cacheprovider", str(suite), *arguments]
+        lines += [f"def {STARTER}():",
+                  "    import pathlib",
+                  "    import subprocess",
+                  f"    started = subprocess.run({command!r}, "
+                  f"cwd={str(suite.parent)!r}, capture_output=True, text=True)",
+                  "    assert started.stdout, started.stderr",
+                  f"    assert not pathlib.Path({str(record)!r}).exists(), "
+                  f"'the session this test started wrote the record'",
+                  "", ""]
+    (directory / module).write_text("\n".join(lines), encoding="utf-8")
     return directory
 
 
-def run_suite(directory: Path, *extra: str) -> subprocess.CompletedProcess:
+def run_suite(directory: Path, *extra: str,
+              environment: dict[str, str] | None = None
+              ) -> subprocess.CompletedProcess:
+    """Run the suite at `directory` with `extra` among its arguments, in
+    `environment` where one is given and in this process's otherwise."""
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
          str(directory), *extra],
-        cwd=directory.parent, capture_output=True, text=True)
+        cwd=directory.parent, capture_output=True, text=True, env=environment)
 
 
 def output_of(result: subprocess.CompletedProcess) -> str:
@@ -1174,3 +1267,387 @@ def test_the_ceiling_is_decided_once_on_the_controller(tmp_path):
     assert printed.count("inconclusive results, more than the") == 1, printed
     for ordinal in range(past):
         assert reason_for(ordinal) in printed
+
+
+# --------------------------------------------------------------------------
+# 5. The record a run writes, and the judgement over every share's record
+#
+# CI runs the Windows suite in shares, each share a pytest run of its own and
+# so held to the ceiling alone. Each share is given the record option and
+# writes down what its own ceiling counted, and the judgement in
+# `tests/machine_load.py` holds the ceiling over every share's record. The
+# records here are written by nested runs through the shipped hooks, installed
+# as the ceiling's demonstrations above install them, and the judgement is run
+# as the program CI runs.
+# --------------------------------------------------------------------------
+
+def suite_environment(*, attempt: int | None = None,
+                      split: bool = False) -> dict[str, str]:
+    """This process's environment for a nested run: the CI attempt set to
+    `attempt`, or taken away where that is None, so a record says only the
+    attempt the test chose; and `NO_PLUGIN_AUTOLOAD` added for a suite
+    carrying the split stand-in."""
+    environment = dict(os.environ)
+    environment.pop(machine_load.ATTEMPT_VARIABLE, None)
+    if attempt is not None:
+        environment[machine_load.ATTEMPT_VARIABLE] = str(attempt)
+    if split:
+        environment.update(NO_PLUGIN_AUTOLOAD)
+    return environment
+
+
+def recorded(record: Path) -> dict[str, str]:
+    """The inconclusive results the record at `record` holds, read through the
+    module that writes it, each by its test's module and name with its
+    reason."""
+    return {nodeid.rsplit("/", 1)[-1]: reason for nodeid, reason
+            in machine_load.read_record(record).inconclusive.items()}
+
+
+def missed(count: int, module: str = GENERATED_MODULE) -> dict[str, str]:
+    """The inconclusive results a suite `build_suite` wrote with `count` of
+    them reports, as `recorded` reads them."""
+    return {f"{module}::{MISSED.format(ordinal=ordinal)}": reason_for(ordinal)
+            for ordinal in range(count)}
+
+
+def files_under(directory: Path) -> set[Path]:
+    """Every file under `directory`, but the bytecode Python writes as it
+    imports a module."""
+    return {path for path in directory.rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts}
+
+
+#: Nested suites given the record option, one for each way a run ends: passed,
+#: with a test that failed, and past its own ceiling.
+RECORDED_OUTCOMES = {
+    "passed": {"inconclusive": MAX_INCONCLUSIVE, "declared_skips": 1,
+               "passing": 1},
+    "failed": {"inconclusive": 1, "failing": 1},
+    "past its own ceiling": {"inconclusive": MAX_INCONCLUSIVE + 1},
+}
+
+
+@pytest.mark.parametrize("outcome", sorted(RECORDED_OUTCOMES))
+def test_a_run_given_the_record_option_records_what_its_ceiling_counted(
+        outcome, tmp_path):
+    """However the run ended: a share that failed, or went past its own
+    ceiling, is a share whose count the judgement over every share still
+    needs. The record holds the inconclusive results and not the declared
+    skip, and the ceiling they were counted under."""
+    results = RECORDED_OUTCOMES[outcome]
+    suite = build_suite(tmp_path / "recorded", **results)
+    record = tmp_path / "record.json"
+    result = run_suite(suite, machine_load.RECORD_OPTION, str(record),
+                       environment=suite_environment())
+    printed = output_of(result)
+
+    assert (result.returncode == 0) == (outcome == "passed"), printed
+    assert recorded(record) == missed(results["inconclusive"]), printed
+    written = machine_load.read_record(record)
+    assert written.ceiling == MAX_INCONCLUSIVE
+    # Neither split nor run in CI, so the record says neither.
+    assert (written.share, written.shares, written.attempt) == (None, None,
+                                                                None)
+
+
+def test_a_recorded_run_records_the_share_it_ran_as_and_the_attempt_it_ran_in(
+        tmp_path):
+    """The share and the split's count from the split's options, and the
+    attempt from the variable GitHub Actions sets, so the judgement can tell
+    the shares apart and keep each one's newest record."""
+    shares, share, attempt = 3, 2, 4
+    suite = build_suite(tmp_path / "a-share", inconclusive=1,
+                        split_stand_in=True)
+    record = tmp_path / "record.json"
+    result = run_suite(
+        suite, machine_load.SPLIT_COUNT_OPTION, str(shares),
+        machine_load.SPLIT_GROUP_OPTION, str(share),
+        machine_load.RECORD_OPTION, str(record),
+        environment=suite_environment(attempt=attempt, split=True))
+
+    assert result.returncode == 0, output_of(result)
+    written = machine_load.read_record(record)
+    assert (written.share, written.shares, written.attempt) == (share, shares,
+                                                                attempt)
+    assert recorded(record) == missed(1)
+
+
+def test_the_record_is_written_on_the_controller_over_every_workers_reports(
+        tmp_path):
+    """Under xdist, as each CI share runs its tests, a worker sees only its
+    own: a record a worker wrote would hold part of the share's count."""
+    past = MAX_INCONCLUSIVE + 1
+    suite = build_suite(tmp_path / "sharded", inconclusive=past, passing=4)
+    record = tmp_path / "record.json"
+    result = run_suite(suite, "-n", "2", machine_load.RECORD_OPTION,
+                       str(record), environment=suite_environment())
+
+    assert result.returncode != 0, output_of(result)
+    assert recorded(record) == missed(past)
+
+
+def test_a_run_not_given_the_record_option_writes_no_record(tmp_path):
+    suite = build_suite(tmp_path / "unrecorded", inconclusive=1)
+    before = files_under(tmp_path)
+    result = run_suite(suite, environment=suite_environment())
+
+    assert result.returncode == 0, output_of(result)
+    assert files_under(tmp_path) == before
+    # The control: the same run given the option, with its record where the
+    # run starts, is seen by the same listing, so the listing above found
+    # nothing new because nothing was written rather than because it looks
+    # nowhere a record goes.
+    record = suite.parent / "record.json"
+    recording = run_suite(suite, machine_load.RECORD_OPTION, str(record),
+                          environment=suite_environment())
+    assert recording.returncode == 0, output_of(recording)
+    assert files_under(tmp_path) - before == {record}
+
+
+def test_a_session_a_test_starts_inside_a_recorded_run_writes_no_record(
+        tmp_path):
+    """Many tests here start a pytest session of their own, and under CI they
+    start it inside a recorded share. Such a session is handed nothing by the
+    record option, so it writes no record, and the run's record, written when
+    the run ends, holds the run's own results alone.
+
+    The starter test fails if anything is at the run's record once the session
+    it started has ended, so the run passing is that absence. The test then
+    shows the starter failing itself: the same session, handed the record
+    option with the run's own record, writes it, and the starter finds it and
+    fails the run.
+    """
+    inside = build_suite(tmp_path / "started-inside", inconclusive=1,
+                         module="test_started_inside.py")
+    record = tmp_path / "record.json"
+    run = build_suite(tmp_path / "recorded", inconclusive=1,
+                      starts=(inside, record, ()))
+    before = files_under(tmp_path)
+    result = run_suite(run, machine_load.RECORD_OPTION, str(record),
+                       environment=suite_environment())
+
+    assert result.returncode == 0, output_of(result)
+    assert files_under(tmp_path) - before == {record}
+    assert recorded(record) == missed(1)
+
+    # The control: a starter whose session is handed the record option and
+    # the run's own record finds that record once its session has ended, and
+    # fails the run, so the pass above is no session writing it rather than
+    # a starter that cannot see one.
+    handed = build_suite(tmp_path / "control-started-inside", inconclusive=1,
+                         module="test_started_inside.py")
+    handed_record = tmp_path / "control-record.json"
+    handing = build_suite(tmp_path / "control-recorded", inconclusive=1,
+                          starts=(handed, handed_record,
+                                  (machine_load.RECORD_OPTION,
+                                   str(handed_record))))
+    control = run_suite(handing, machine_load.RECORD_OPTION,
+                        str(handed_record), environment=suite_environment())
+    printed = output_of(control)
+
+    assert control.returncode != 0, printed
+    assert STARTER in printed, printed
+
+
+def test_a_record_that_cannot_be_written_fails_the_run_naming_where(tmp_path):
+    """A share whose record is lost is a share the judgement cannot count, so
+    the share's own run fails, saying where the record could not go."""
+    suite = build_suite(tmp_path / "unwritable", passing=1)
+    taken = tmp_path / "a-folder-where-the-record-would-go"
+    taken.mkdir()
+    result = run_suite(suite, machine_load.RECORD_OPTION, str(taken),
+                       environment=suite_environment())
+    printed = output_of(result)
+
+    assert result.returncode != 0, printed
+    assert str(taken) in printed, printed
+    # The control: the same run handed a record it can write passes, so what
+    # failed the run above was the record.
+    writable = run_suite(suite, machine_load.RECORD_OPTION,
+                         str(tmp_path / "record.json"),
+                         environment=suite_environment())
+    assert writable.returncode == 0, output_of(writable)
+
+
+@pytest.fixture(scope="module")
+def share_record(tmp_path_factory):
+    """A record a nested run wrote as one share of a split, asked for by its
+    share, the split's count, its CI attempt and how many inconclusive results
+    it reports.
+
+    Each is made once in the module and handed to every test asking for the
+    same one. Every share's run is within its own ceiling, which its passing
+    says, so whatever a judgement finds past the ceiling over several of them,
+    no share's own run found.
+    """
+    made: dict[tuple[int, int, int, int], Path] = {}
+
+    def record(share: int, shares: int, attempt: int, inconclusive: int
+               ) -> Path:
+        key = (share, shares, attempt, inconclusive)
+        if key not in made:
+            directory = tmp_path_factory.mktemp(f"share-{share}-of-{shares}")
+            suite = build_suite(directory / "suite", inconclusive=inconclusive,
+                                module=f"test_share_{share}.py",
+                                split_stand_in=True)
+            path = directory / "record.json"
+            result = run_suite(
+                suite, machine_load.SPLIT_COUNT_OPTION, str(shares),
+                machine_load.SPLIT_GROUP_OPTION, str(share),
+                machine_load.RECORD_OPTION, str(path),
+                environment=suite_environment(attempt=attempt, split=True))
+            assert result.returncode == 0, output_of(result)
+            made[key] = path
+        return made[key]
+
+    return record
+
+
+def judged(*records: Path, cwd: Path) -> subprocess.CompletedProcess:
+    """The judgement over `records`, run as the program CI runs: this
+    repository's `tests/machine_load.py` handed each record's path."""
+    return subprocess.run(
+        [sys.executable, str(Path(machine_load.__file__).resolve()),
+         *map(str, records)],
+        cwd=cwd, capture_output=True, text=True)
+
+
+def test_shares_each_within_the_ceiling_are_judged_past_it_together(
+        share_record, tmp_path):
+    """What the judgement is for: neither share's run is past the ceiling, and
+    together they are past it by one. The judgement exits non-zero naming each
+    result with its reason, as a single run past the ceiling does."""
+    records = [share_record(1, 2, 1, MAX_INCONCLUSIVE),
+               share_record(2, 2, 1, 1)]
+    result = judged(*records, cwd=tmp_path)
+    printed = output_of(result)
+
+    assert result.returncode != 0, printed
+    named = [(nodeid, reason) for record in records for nodeid, reason
+             in machine_load.read_record(record).inconclusive.items()]
+    assert len(named) == MAX_INCONCLUSIVE + 1, named
+    lines = printed.splitlines()
+    for nodeid, reason in named:
+        assert any(nodeid in line and reason in line for line in lines), (
+            nodeid, printed)
+
+
+def test_shares_within_the_ceiling_together_are_judged_within_it(
+        share_record, tmp_path):
+    """The control for the case above: the same split with one result fewer,
+    at the ceiling rather than past it, passes."""
+    result = judged(share_record(1, 2, 1, MAX_INCONCLUSIVE),
+                    share_record(2, 2, 1, 0), cwd=tmp_path)
+    assert result.returncode == 0, output_of(result)
+
+
+def test_a_share_with_no_record_fails_the_judgement_naming_the_share(
+        share_record, tmp_path):
+    """Share 1's record alone is within the ceiling, so a judgement counting
+    whatever it was given would pass on a count that leaves share 2 out. The
+    case above, given share 2's record as well, is the control."""
+    result = judged(share_record(1, 2, 1, 0), cwd=tmp_path)
+    printed = output_of(result)
+
+    assert result.returncode != 0, printed
+    assert machine_load.named_share(2, 2) in printed, printed
+
+
+def test_each_share_is_counted_by_its_newest_record(share_record, tmp_path):
+    """A share run again on a later attempt -- GitHub's re-run of failed jobs
+    -- is counted by the attempt that ran last, whichever order its records
+    are given in, and not by whichever of them is kinder."""
+    first = share_record(1, 2, 1, MAX_INCONCLUSIVE)
+    # Share 2's older record would put the total past the ceiling and its
+    # newer one would not, so passing is the newer one counted.
+    older_with_one, newer_with_none = (share_record(2, 2, 1, 1),
+                                       share_record(2, 2, 2, 0))
+    kept = judged(first, older_with_one, newer_with_none, cwd=tmp_path)
+    assert kept.returncode == 0, output_of(kept)
+    # And the other way about, with the newer record given first: its one
+    # result puts the total past the ceiling.
+    newer_with_one, older_with_none = (share_record(2, 2, 2, 1),
+                                       share_record(2, 2, 1, 0))
+    kept_again = judged(first, newer_with_one, older_with_none, cwd=tmp_path)
+    assert kept_again.returncode != 0, output_of(kept_again)
+
+
+def test_a_share_given_two_records_for_one_attempt_fails_naming_both(
+        share_record, tmp_path):
+    """Two records for one share and one attempt cannot both be the share's
+    count, and keeping either would be a guess."""
+    first = share_record(1, 2, 1, 0)
+    original = share_record(2, 2, 1, 0)
+    again = tmp_path / "the-same-share-again.json"
+    again.write_bytes(original.read_bytes())
+    result = judged(first, original, again, cwd=tmp_path)
+    printed = output_of(result)
+
+    assert result.returncode != 0, printed
+    assert machine_load.named_share(2, 2) in printed, printed
+    assert str(original) in printed and str(again) in printed, printed
+    # The control: the same records with share 2's given once pass.
+    once = judged(first, original, cwd=tmp_path)
+    assert once.returncode == 0, output_of(once)
+
+
+def _another_ceiling(path: Path, record: Path) -> None:
+    machine_load.write_record(path, dataclasses.replace(
+        machine_load.read_record(record), ceiling=MAX_INCONCLUSIVE + 1))
+
+
+#: Files handed to the judgement in place of share 2's record, each a way a
+#: file can fail to be one it can count, written at the first path from the
+#: share's own record at the second.
+NOT_RECORDS = {
+    "a file that is not JSON":
+        lambda path, record: path.write_text("not a record\n",
+                                             encoding="utf-8"),
+    "JSON that is not a record":
+        lambda path, record: path.write_text("{}\n", encoding="utf-8"),
+    "a record counted under another ceiling": _another_ceiling,
+    "no file at all": lambda path, record: None,
+}
+
+
+@pytest.mark.parametrize("not_a_record", sorted(NOT_RECORDS))
+def test_a_file_that_is_not_a_record_it_can_count_fails_the_judgement(
+        not_a_record, share_record, tmp_path):
+    """Handed in place of share 2's record, so the judgement names the file
+    and the share it has no count for."""
+    first, own = share_record(1, 2, 1, 0), share_record(2, 2, 1, 0)
+    in_place = tmp_path / "in-place-of-share-2.json"
+    NOT_RECORDS[not_a_record](in_place, own)
+    result = judged(first, in_place, cwd=tmp_path)
+    printed = output_of(result)
+
+    assert result.returncode != 0, printed
+    assert str(in_place) in printed, printed
+    assert machine_load.named_share(2, 2) in printed, printed
+    # The control: share 2's own record in its place passes.
+    instead = judged(first, own, cwd=tmp_path)
+    assert instead.returncode == 0, output_of(instead)
+
+
+def test_records_disagreeing_on_the_split_fail_the_judgement(share_record,
+                                                             tmp_path):
+    """Records of a split into two and of one into three are not the shares
+    of one split, and no count over them covers every share of either."""
+    two = [share_record(1, 2, 1, 0), share_record(2, 2, 1, 0)]
+    of_three = tmp_path / "a-share-of-another-split.json"
+    machine_load.write_record(of_three, dataclasses.replace(
+        machine_load.read_record(two[1]), share=3, shares=3))
+    result = judged(*two, of_three, cwd=tmp_path)
+
+    assert result.returncode != 0, output_of(result)
+    # The control: the split into two alone passes.
+    alone = judged(*two, cwd=tmp_path)
+    assert alone.returncode == 0, output_of(alone)
+
+
+def test_the_judgement_given_no_record_fails(tmp_path):
+    """No record is no count of any share, which is never a pass. As CI runs
+    the judgement, a download that found nothing hands it nothing."""
+    result = judged(cwd=tmp_path)
+    assert result.returncode != 0, output_of(result)

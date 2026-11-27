@@ -1,0 +1,2 @@
+{"story_id": "story-283", "mode": "narrow", "position": "pre-stage", "cost_usd": 4.416970400000001, "scope_files": 60, "invocations": 1, "timestamp": "2026-11-26 21:02:14", "findings": 2, "filed": 0, "dropped": 0, "dedupe_ran": true, "inspection_made": true, "min_severity": 2}
+{"story_id": "story-283", "timestamp": "2026-11-26 21:22:16", "filed": 0, "dropped": 0, "routed": 2, "acted_on": 2}

@@ -1,4 +1,5 @@
-# The test dependencies this repository's configured test_command needs.
+# The test dependencies this repository's suite needs, as its configured
+# test_command runs it and as CI runs it.
 #
 # The harness itself has no third-party runtime dependency; this file is the
 # target's declaration of what running its suite requires, and it is tracked so
@@ -10,5 +11,13 @@
 # suite — the one a developer runs it in and the one verification_runner names —
 # because a suite that is green in the first and missing the plugin in the
 # second dies on an unrecognized argument in the clean-clone check.
+#
+# pytest-split is not something the configured test_command needs. It is what
+# .github/workflows/tests.yml splits the Windows suite into shares with, one
+# share per job, through its --splits, --group and --splitting-algorithm
+# options. The configured command, and so every gate of the harness, passes
+# none of them, and the plugin changes nothing about a run that passes none,
+# so installing it beside the others changes nothing a local run does.
 pytest
 pytest-xdist
+pytest-split
