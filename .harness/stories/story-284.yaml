@@ -1,0 +1,294 @@
+story:
+  id: story-284
+  title: Every module runs git through one helper that changes no byte on the way in or out, so the fresh-clone check carries a story's uncommitted changes into the clone byte for byte on every system
+  description: |
+    On Windows the harness's fresh-clone check fails whenever the story has
+    changes it has not committed yet, and the run's own history records are
+    always among them. The check clones the repository and carries those
+    changes across as a patch: it reads the patch from git and writes it back
+    to git as text. Python rewrites line endings on both legs. Reading turns
+    every Windows line ending into a Unix one on every system, so a file that
+    really holds Windows line endings loses them even on a Mac. Writing on
+    Windows turns every line ending into a Windows one, so git gets a patch
+    that no longer matches the files and refuses it. The run then stops at the
+    check. The same text-mode reading is copied into every module of the
+    harness that runs git: planning, inspection, worktrees, story ids, the run
+    status, the mandate, the remote lookup and the suite-pass fingerprint each
+    have their own small helper.
+
+    This story gives the harness one helper that every module uses to run git.
+    It hands back exactly what git wrote and passes git its input as bytes, so
+    no system rewrites a line ending in either direction. The copies go. The
+    clone check uses the helper to carry the patch byte for byte. Two other
+    faults in the same check are fixed as well. A git step whose failure was
+    ignored, which let the check pass on a clone missing the story's changes,
+    now stops the build and says why. And a clone that cannot be built is now
+    recorded as a check that could not run, as the revert check already
+    records it, rather than ending the run with a Python crash report. New
+    tests cover the rest. A change to a file holding both kinds of line
+    ending, a carriage return on its own, bytes that are not UTF-8, and a
+    change to a binary file all arrive in the clone unchanged on every system.
+    A standing test fails if any module starts git itself.
+
+    These stay as they are: how the clone is made and which changes go into
+    it; what each caller decides from git's answer; the arguments each git
+    command runs with; and what each reader does with a byte that is not
+    UTF-8. The coordinator keeps such bytes, because a name it reads must
+    point at the same file. The other modules replace them, because their
+    text ends up in a message, a plan or a prompt that has to stay writable.
+    Planning's pushes and remote lookups keep running with no time limit and
+    may still ask for a password, because a developer is at the terminal to
+    answer. The tests keep their own git helpers, so a fault in the new
+    helper cannot hide inside the fixtures that test it. The suite-pass
+    fingerprint still computes the same value for the same tree. Its calls
+    move onto the helper only because the developer asked for every module to
+    use it; the brief had left them alone because they already pass bytes.
+
+    The story was planned from the brief filed under 600. The brief asked for
+    the patch alone to be carried as bytes and for each other caller of the
+    coordinator's git helper to be checked; during planning the developer
+    widened it to one helper that every module uses.
+
+    The defect, in the code. _build_clone in orchestration/story_coordinator.py
+    reads the patch with _git(target_root, "diff", "--binary", "HEAD").stdout,
+    and _git runs git with text=True, whose reading turns \r\n and a lone \r
+    into \n on every system; its comment says the reading "carries a file's
+    bytes unchanged", which that reading does not. The patch is then written to
+    git apply - with input=diff and text=True, which on Windows writes \r\n for
+    every \n. In the Windows CI job for PR #599 (run 45903747082, job
+    140195457278) "patch does not apply" appears 128 times in the log and in 50
+    of the 375 summary lines, each reading "Could not apply the working tree to
+    ...\clone: error: patch failed: .harness/history/story-001/duration-log.jsonl:1"
+    or the same for execution-log.jsonl or state.json. Many of the tests there
+    reporting assert 2 == 0, a run that stopped where it should have finished,
+    are likely the same cause one step removed.
+
+    The helper. orchestration/git_process.py (the implementer may choose a
+    better name) becomes the one module that starts git for the harness. A
+    command it waits on has what git writes captured as bytes and handed back
+    either as those bytes or as text in which no line ending is translated,
+    the caller saying what a byte that is not UTF-8 becomes; input is written
+    to git as bytes. A command sent to a remote is started through
+    process_tree with its output going to files and the environment
+    launching.remote_git_environment gives, waited on under its bound and
+    killed with everything it started when the bound passes, as _bounded_remote
+    does today; _bounded_remote keeps its name, its bounds read at call time,
+    its wording and its _RemoteOutcome, and only its start of git moves. What
+    git writes to its error stream comes back as text a report can always
+    write: today the coordinator keeps a byte that is not UTF-8 in git's
+    messages, and appending such a message to the events log fails on it.
+
+    The modules moved onto it, each losing its own copy: story_coordinator
+    (its _git, kept as the name the coordinator's calls and several tests use,
+    and its direct git clone, git apply, checkpoint git show and bounded remote
+    start), git_remote, plan_commit, plan_approval, worktrees, story_ids,
+    run_status (its _git and its cat-file --batch), plan_mandate (its _git and
+    its add and commit), inspection (its scope listing, its check-ignore and
+    its record commit), story_inspection (its scope listing) and suite_pass
+    (its bytes _git, which keeps raising _Unanswered). Each keeps the argument
+    list it starts git with, its treatment of a byte that is not UTF-8 and
+    what it decides from git's answer, including where git cannot be started.
+    The rule goes into .harness/standards/architecture.md beside the
+    platform-layer rule, so a later stage is told it before it writes a git
+    call. The helper asks no question about which system it is on, because it
+    uses bytes everywhere, so it is not part of the platform layer.
+
+    The clone check. _build_clone hands git apply the diff as the bytes
+    git diff --binary HEAD wrote, reads the untracked listing exactly so a
+    name holding a carriage return names the file it names, and stops the
+    build in git's own words where the diff, the untracked listing or the
+    git add -A inside the clone fails, as it already does where the clone,
+    the apply or the commit fails. Today those three failures are ignored, so
+    the clone silently lacks the story's changes and the clean-clone check can
+    pass, or the revert check decide, on the wrong tree. clean_clone_check
+    lets a RuntimeError from the build escape through its finally, ending the
+    run with a traceback and no recorded stop, while the revert check's
+    clone runs and the suite census record "the clone could not be built";
+    it now records such a clone as a check that could not run, naming why,
+    and the run escalates through the route an unrun clean-clone check
+    already takes.
+
+    What the change would break, asked before the tasks were written. A second
+    implementation: the story removes them rather than adding one, since every
+    module's own git helper and direct git call above goes through the one
+    helper. The places searched for them were the harness's own source
+    directories (scripts/ start no git, hooks/bash_guard.py only reads git
+    command lines an agent writes, templates/ hold no Python), the installed
+    tracker script .harness/scripts/github.sh, which runs no git, and the
+    validation machinery, where tests/conftest.py and test modules keep their
+    own git helpers to build fixtures. The new tests reuse
+    tests/test_clean_clone_check.py's git, write and commit_setup helpers and
+    its target fixtures rather than adding helpers of their own. Another path
+    doing the same job: the revert check and the suite census build their
+    clones through the same _build_clone, so they get the exact patch and the
+    stop on a failed step with no change of their own, and clone_sites
+    already holds that _build_clone is the only cloner; the clean-clone check
+    was the one caller that let an unbuildable clone escape, fixed above.
+    Planning's pushes and remote lookups resemble the coordinator's bounded
+    ones but run with a developer present to answer a prompt, so they keep
+    their behaviour. Validation that can fail: a change to a file holding
+    mixed line endings fails on every system on today's code, since reading
+    drops the carriage returns and git then refuses the patch or the clone
+    holds different bytes; a binary change, and the helper's input half, fail
+    only on Windows, the one place writing adds carriage returns, so the
+    Windows CI job running the same tests holds them, and the macOS run cannot
+    observe that half, which the verifier establishes from the code instead; an
+    untracked file whose name holds a carriage return fails on macOS and Linux
+    today, and Windows cannot hold such a name; the one-module scan has a
+    planted control. A value absent or unreadable: the three ignored git
+    failures above, now stopped; a git that cannot be started is handled by
+    each module as it is today; a byte that is not UTF-8 is treated by each
+    reader as it is today, and reports of git's words become writable. Written
+    statements made untrue: the coordinator's _git comment; the platform bullet
+    of .harness/docs/ARCHITECTURE.md saying "the diffs the coordinator reads and
+    applies with surrogateescape so a file's bytes cross unchanged"; its
+    worktrees paragraph saying "Each module's small _git wrapper stays as it
+    was"; its account of _build_clone and of the clean-clone check, which say
+    nothing of a failed step or an unbuildable clone; story_inspection's
+    docstring calling its listing a module-local subprocess call in the idiom
+    inspection._tracked uses; and any other docstring describing a module's own
+    git call. The places searched for them were the source directories, both
+    architecture documents, README.md, .harness/standards/ and tests/. The
+    question about the second time through found nothing: the helper keeps no
+    state, every verdict builds a fresh clone, and a resume re-enters a
+    clean-clone check that could not run through the route such a check
+    already takes. The question about another path or another text beyond the
+    places the sweep covered also found nothing: the harness runs from the main
+    checkout of this same repository, plugin/ holds only the brief-filing
+    skill, and the CI workflow runs no Python git call of its own.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. Add orchestration/git_process.py, the one module that starts git for the harness. A command it waits on has what git writes captured as bytes and handed back as those bytes or as text with no line ending translated, the caller saying what a byte that is not UTF-8 becomes; input is written to git as bytes. A command sent to a remote is started through process_tree with output to files and the environment launching.remote_git_environment gives, under its bound and killed with everything it started when the bound passes. What git writes to its error stream comes back as text a report can always write.
+  - Implementer. Move every module's git onto the helper and delete each module's own copy - story_coordinator, git_remote, plan_commit, plan_approval, worktrees, story_ids, run_status, plan_mandate, inspection, story_inspection and suite_pass - keeping each call's argument list, its treatment of a byte that is not UTF-8 and what its caller decides from git's answer. The coordinator keeps _git as its name for calls into the helper, _bounded_remote keeps its name, bounds, wording and outcome with only its start of git moving, and suite_pass keeps raising _Unanswered.
+  - Implementer. In _build_clone, hand git apply the diff as the bytes git diff --binary HEAD wrote, read the untracked listing exactly, and stop the build in git's words where the diff, the untracked listing or the staging inside the clone fails.
+  - Implementer. In clean_clone_check, record a clone that could not be built as a check that could not run, naming why, as the revert check and the suite census already record it.
+  - Implementer. Correct the comments and docstrings the move makes untrue, the coordinator's _git comment and story_inspection's docstring among them, and add to .harness/standards/architecture.md the rule that git is started by the one helper and by no other module.
+  - Implementer. Where the clone is now made through the helper and the clone_sites scan in tests/test_clean_clone_check.py stops recognising _build_clone as the cloner, adapt the scan to find a clone made through the helper, keeping its planted control.
+  - Tester. In tests/test_clean_clone_check.py, show that a story's uncommitted change reaches the clone exactly whatever the changed file holds, that an untracked file whose name holds a carriage return reaches it on a system that allows one, that a failed diff, untracked listing or staging stops the build in git's words, and that an unbuildable clone is recorded as a clean-clone check that could not run.
+  - Tester. In tests/test_git_runs_through_one_helper_that_changes_no_byte.py, show the helper hands back what git wrote and hands git what it was given on every system, that a report of what git said is always writable, and hold with a planted control that no other Python program of the harness's source starts git.
+  - Documenter. In .harness/docs/ARCHITECTURE.md, describe the helper in the module list, and correct the platform bullet on text, the worktrees paragraph on each module's _git wrapper, and the accounts of _build_clone and of the clean-clone check.
+
+acceptance_criteria:
+  - A story's uncommitted change to a tracked file reaches the clone's commit exactly as the working tree holds it, on every system, whatever the file holds - Windows line endings, Unix line endings and a carriage return alone in one file, bytes that are not UTF-8, or binary content.
+  - An untracked file reaches the clone whatever its name holds, a carriage return included on a system that allows one in a name.
+  - One module of the harness's own source starts git. No other Python program in the harness's source directories starts git itself, whether the command is waited on or bounded against a remote, and a test fails when one does.
+  - What the helper hands back is what git wrote - the bytes where a caller asks for them, otherwise text in which no line ending is translated - and what a caller hands git reaches git as exactly the bytes given, on every system.
+  - Moving a module's git calls onto the helper changes nothing else about them. Each starts git with the argument list it starts it with today, treats a byte that is not UTF-8 as it does today, and decides from git's answer what it decides today, including where git cannot be started. The suite-pass fingerprint of a tree is the one it was.
+  - A report of what git said can be appended to a run's records and printed whatever bytes git wrote.
+  - Where reading the tracked edits, listing the untracked files or staging them inside the clone fails, the clone build stops and says why in git's words, rather than producing a clone that lacks the story's changes.
+  - A clean-clone check whose clone cannot be built is recorded as a check that could not run, with the reason, and the run escalates the way an unrun clean-clone check already does.
+  - The architecture standards state that git is started by the one helper and by no other module, and .harness/docs/ARCHITECTURE.md describes the helper and no longer says the diff crosses unchanged by surrogateescape, nor that each module keeps its own git wrapper.
+
+technical_plan:
+  implementation_steps:
+    - Implementer, first. Write the helper, then move the coordinator onto it, then each other module, then the clone build and the clean-clone check, then the corrected comments, docstrings and standard. Run the moved modules' existing tests as each moves, since each move changes how git is started and nothing else.
+    - Implementer. Keep every git command's argument list as it is, so a test that watches the argument lists git is started with, by replacing the subprocess module's own run or Popen or process_tree.start, still sees each one. Start git through the subprocess module's own attributes and through process_tree.start for that reason.
+    - Tester, next. Build the changes the clone must carry in the target the module's fixtures give, with git's own line-ending conversion off as the suite already sets it, and compare the clone's committed bytes with the working tree's. Skip the carriage-return name on Windows for the reason that Windows cannot hold such a name.
+    - Documenter, last. Update the sections the documenter's task names.
+  likely_file_changes:
+    - file: orchestration/git_process.py
+      stage: implementer
+      reason: The new module, the one place the harness starts git and reads what it writes.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: Its _git, its direct git calls and its bounded remote start move onto the helper, _build_clone carries the patch as bytes and stops on a failed step, clean_clone_check records an unbuildable clone, and the _git comment is corrected.
+    - file: orchestration/git_remote.py
+      stage: implementer
+      reason: Its own _git copy goes and its calls use the helper.
+    - file: orchestration/plan_commit.py
+      stage: implementer
+      reason: Its own _git copy goes and its calls use the helper.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: Its own _git copy goes and its calls use the helper.
+    - file: orchestration/worktrees.py
+      stage: implementer
+      reason: Its own _git copy goes and its calls use the helper.
+    - file: orchestration/story_ids.py
+      stage: implementer
+      reason: Its own _git copy goes and its calls use the helper.
+    - file: orchestration/run_status.py
+      stage: implementer
+      reason: Its own _git copy and its cat-file --batch call use the helper.
+    - file: orchestration/plan_mandate.py
+      stage: implementer
+      reason: Its own _git copy and its add and commit calls use the helper.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: Its scope listing, its check-ignore and its record commit use the helper.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: Its scope listing uses the helper and its docstring stops describing a module-local subprocess call.
+    - file: orchestration/suite_pass.py
+      stage: implementer
+      reason: Its bytes _git calls the helper, keeping _Unanswered and the fingerprint it computes.
+    - file: orchestration/git_words.py
+      stage: implementer
+      reason: Where the writability of a report of git's words is made here rather than in the helper.
+    - file: .harness/standards/architecture.md
+      stage: implementer
+      reason: The rule that git is started by the one helper and by no other module.
+    - file: tests/test_clean_clone_check.py
+      stage: implementer
+      reason: The clone_sites scan learns to find a clone made through the helper, where the move stops it recognising _build_clone.
+      reverting_breaks_the_suite: Once _build_clone makes its clone through the helper rather than through an argument list of its own, the scan as written finds no cloner and its assertion that _build_clone is the only one goes red, so reverting the adaptation breaks the suite.
+    - file: tests/test_clean_clone_check.py
+      stage: tester
+      reason: The tests of exact carrying, of a carriage-return name, of a failed git step in the build and of an unbuildable clone recorded as a check that could not run.
+    - file: tests/test_git_runs_through_one_helper_that_changes_no_byte.py
+      stage: tester
+      reason: The helper's exactness in both directions, the writability of a report of git's words, and the scan holding that no other module starts git, with its planted control.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The module list, the platform bullet on text, the worktrees paragraph on each module's _git wrapper, and the accounts of _build_clone and the clean-clone check.
+
+scope:
+  modify:
+    - orchestration/git_process.py
+    - orchestration/story_coordinator.py
+    - orchestration/git_remote.py
+    - orchestration/plan_commit.py
+    - orchestration/plan_approval.py
+    - orchestration/worktrees.py
+    - orchestration/story_ids.py
+    - orchestration/run_status.py
+    - orchestration/plan_mandate.py
+    - orchestration/inspection.py
+    - orchestration/story_inspection.py
+    - orchestration/suite_pass.py
+    - orchestration/git_words.py
+    - .harness/standards/architecture.md
+    - tests/test_clean_clone_check.py
+    - tests/test_git_runs_through_one_helper_that_changes_no_byte.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - How _build_clone makes the clone and which changes it carries (the clone over git's normal transport and the tracked edits plus the untracked files git does not ignore are correct; the work changes how the patch and the listing are handed across and what a failed step does, never which files reach the clone or how it is cloned)
+    - orchestration/process_tree.py (the platform layer's start and kill of a process tree; the bounded remote commands keep starting through it unchanged, and only where that start is called from moves)
+    - orchestration/launching.py (the environment a remote git command starts with, which the helper takes from it as _bounded_remote does today; what that environment holds must not change)
+    - tests/conftest.py and the test modules' own git helpers (fixtures build repositories with git directly, never through the code under test, so a fault in the helper cannot hide inside the fixture that tests it)
+    - hooks/bash_guard.py (it reads the git command lines an agent writes and starts no git; its reading of which git subcommands mutate a tree is not the helper's concern)
+
+verification_requirements:
+  - Confirm from the code that what reaches git apply is the bytes git diff wrote, never passed through a text-mode write, and that no input the helper hands git is written through one; the macOS run cannot observe the Windows translation, and the Windows CI job meets it after the push.
+  - Confirm that the scan holding that no other module starts git fails on its planted control.
+  - Confirm that each moved call keeps its argument list, its handling of a failed or unstartable git, and its treatment of a byte that is not UTF-8, and that suite_pass computes the same fingerprint for a tree.
+  - Confirm that the corrected comments, docstrings, standard and document are true of what was built, and changed only where the work needed them to.
+  - Confirm that the whole suite passes.
+
+constraints:
+  - Every git command keeps the argument list it is started with today, so a recorded argument list and a command a developer is told to run are unchanged.
+  - A test that watches or replaces git's spawns by replacing the subprocess module's own run or Popen, or process_tree.start, still sees every git the harness starts.
+  - The coordinator keeps _git as the name its calls into the helper go through, because tests call and replace it by that name.
+  - The helper imports none of the modules that call it, and asks no question about which system it is on.
+  - The bounded remote commands keep their bounds, their prompt-free environment, their kill of everything they started and their wording, and planning's remote commands keep running unbounded with prompts allowed.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-27 08:33:01
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 600
+brief_label: #600

@@ -25,10 +25,10 @@ Every function returns what happened rather than printing it, the shape
 from __future__ import annotations
 
 import re
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import git_process
 import git_words
 import story_coordinator
 
@@ -98,13 +98,6 @@ class Release:
     detail: str = ""
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
-    )
-
-
 def _numbers(names) -> list[int]:
     return [
         int(match.group(1))
@@ -132,7 +125,7 @@ def story_branch_refs(target_root: Path, config: dict) -> list[str]:
     the branches beneath it, where `refs/remotes/*/story*` reaches none.
     """
     prefix = config.get("branch_prefix", "story/")
-    listed = _git(
+    listed = git_process.git(
         target_root,
         "for-each-ref",
         "--format=%(refname)",
@@ -177,7 +170,7 @@ def remote_unreachable(target_root: Path, remote: str) -> str:
     """
     if not remote:
         return ""
-    result = _git(target_root, "ls-remote", "--exit-code", "--heads", remote, "HEAD")
+    result = git_process.git(target_root, "ls-remote", "--exit-code", "--heads", remote, "HEAD")
     # An exit code of 2 is "no matching refs", which is a remote that answered
     # about a repository with no branches. Only a failure to reach it counts.
     if result.returncode in (0, 2):
@@ -204,7 +197,7 @@ def claim(
     created it, `=` when there was nothing to do and `!` when it was rejected —
     so a claim is made only where the push *created* the ref.
     """
-    result = _git(
+    result = git_process.git(
         target_root,
         "push",
         "--porcelain",
@@ -291,7 +284,7 @@ def release(target_root: Path, remote: str, branch: str) -> Release:
     """
     if not remote:
         return Release(branch, "", True, "no remote, so the claim was local")
-    result = _git(target_root, "push", remote, "--delete", branch)
+    result = git_process.git(target_root, "push", remote, "--delete", branch)
     if result.returncode != 0:
         return Release(
             branch,

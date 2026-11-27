@@ -38,24 +38,14 @@ nothing establishable is reported as nothing rather than as something false.
 """
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
+import git_process
 import held_answers
 
 #: The kinds of answer this module holds within a run; see `held_answers`.
 REMOTE_FOR_A_BRANCH = "remote for a branch"
 PUSH_ADDRESS = "push address"
-
-
-def _git(target_root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(target_root), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
 
 
 def current_branch(target_root: Path) -> str:
@@ -66,7 +56,7 @@ def current_branch(target_root: Path) -> str:
     branch is the caller's, and `resolve` below reads that value as a branch
     that tracks nothing.
     """
-    result = _git(target_root, "rev-parse", "--abbrev-ref", "HEAD")
+    result = git_process.git(target_root, "rev-parse", "--abbrev-ref", "HEAD")
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
@@ -127,7 +117,7 @@ def answered(target_root: Path, branch: str) -> bool:
 
 def _ask_remote(target_root: Path, branch: str) -> tuple[str, bool]:
     if branch and branch != "HEAD":
-        configured = _git(target_root, "config", f"branch.{branch}.remote")
+        configured = git_process.git(target_root, "config", f"branch.{branch}.remote")
         # `git config` exits 1 for a key that is not set, which is an answer;
         # anything else it exits with is git failing to give one.
         if configured.returncode not in (0, 1):
@@ -135,7 +125,7 @@ def _ask_remote(target_root: Path, branch: str) -> tuple[str, bool]:
         remote = configured.stdout.strip() if configured.returncode == 0 else ""
         if remote:
             return remote, True
-    remotes = _git(target_root, "remote")
+    remotes = git_process.git(target_root, "remote")
     if remotes.returncode != 0:
         return "", False
     names = remotes.stdout.split()
@@ -167,7 +157,7 @@ def push_address(target_root: Path, remote: str) -> str:
 
 
 def _ask_push_address(target_root: Path, remote: str) -> tuple[str, bool]:
-    result = _git(target_root, "remote", "get-url", "--push", remote)
+    result = git_process.git(target_root, "remote", "get-url", "--push", remote)
     if result.returncode != 0:
         return "", False
     return result.stdout.strip(), True

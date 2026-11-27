@@ -38,12 +38,12 @@ answer rather than giving this module a second way of writing a declared log.
 """
 from __future__ import annotations
 
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, TextIO, TypeVar
 
+import git_process
 import git_words
 import harness_config
 import plan_run_offer
@@ -225,18 +225,16 @@ def git_identity(target_root: Path) -> str:
     refuses the stamp: recording an act with nobody attached to it would be a
     block that resolves to a human who is not named.
     """
-    name = _git(target_root, "config", "user.name")
-    email = _git(target_root, "config", "user.email")
+    name = _configured(target_root, "user.name")
+    email = _configured(target_root, "user.email")
     if name and email:
         return f"{name} <{email}>"
     return name or email
 
 
-def _git(target_root: Path, *args: str) -> str:
-    finished = subprocess.run(
-        ["git", "-C", str(target_root), *args], capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
-    )
+def _configured(target_root: Path, key: str) -> str:
+    """The value git's configuration gives `key`, or "" where git gives none."""
+    finished = git_process.git(target_root, "config", key)
     return finished.stdout.strip() if finished.returncode == 0 else ""
 
 
@@ -420,23 +418,11 @@ def commit_records(target_root: Path, directory: Path, conferred) -> Commit:
     subject = f"Record the mandate conferred for {ids}"
     if not paths:
         return Commit((), subject, False, "no conferring record was written")
-    staged = subprocess.run(
-        ["git", "-C", str(target_root), "add", "--", *paths],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    staged = git_process.git(target_root, "add", "--", *paths)
     if staged.returncode != 0:
         return Commit(paths, subject, False, git_words.said(
             staged, f"git add exited {staged.returncode}"))
-    committed = subprocess.run(
-        ["git", "-C", str(target_root), "commit", "-m", subject, "--", *paths],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    committed = git_process.git(target_root, "commit", "-m", subject, "--", *paths)
     if committed.returncode != 0:
         return Commit(paths, subject, False, git_words.said(
             committed, f"git commit exited {committed.returncode}"))
