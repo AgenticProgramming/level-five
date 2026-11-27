@@ -506,7 +506,8 @@ def plant_past_the_bound(target: Path) -> dict[str, str]:
     for relative, text in planted.items():
         path = directory / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        # With Unix line endings, as the harness writes records.
+        path.write_text(text, encoding="utf-8", newline="\n")
     conftest.commit_setup(target, "a bound, and records past it")
     return planted
 
@@ -758,7 +759,9 @@ def test_a_run_gathers_a_root_level_record_and_leaves_its_file_untouched(
     planted = planted_root_record()
     root_log = target_root / HISTORY_DIR / OUTCOME_LOG
     root_log.parent.mkdir(parents=True)
-    root_log.write_text(planted, encoding="utf-8")
+    # With Unix line endings, as the harness writes records, so the bytes
+    # compared below are the ones written on every system.
+    root_log.write_text(planted, encoding="utf-8", newline="\n")
     conftest.commit_setup(target_root, "a record written before the segments")
 
     tree = complete(target_root, harness_root, FIRST_STORY, [PASS])
@@ -827,7 +830,9 @@ def build_history(directory: Path) -> dict[str, bytes]:
     for relative, text in files.items():
         path = directory / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        # With Unix line endings, as the harness writes records, so the bytes
+        # a test compares are the same on every system.
+        path.write_text(text, encoding="utf-8", newline="\n")
     return snapshot(directory)
 
 

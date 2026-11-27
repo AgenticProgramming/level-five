@@ -21,7 +21,6 @@ import ast
 import inspect
 import json
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -31,6 +30,7 @@ import pytest
 from conftest import STORY, story_diff
 import conftest
 
+import command_words
 import context_assembler
 import harness_config
 import schema_validator
@@ -119,8 +119,8 @@ def declared_fields() -> set[str]:
 PASS = {"status": "passed", "blocking_issues": [], "unverified": [],
         "retry_recommended": False}
 
-TEST_COMMAND = shlex.join([sys.executable, "-m", "pytest", "tests", "-q",
-                           "-p", "no:cacheprovider"])
+TEST_COMMAND = command_words.join([sys.executable, "-m", "pytest", "tests", "-q",
+                                   "-p", "no:cacheprovider"])
 
 CONFIG = f"""\
 workflow: {WORKFLOW["name"]}
@@ -1395,10 +1395,11 @@ SUBSTITUTION = story_coordinator.TEST_SUBSTITUTION
 SELECTION_KEY = "test_selection_command"
 
 #: The target's own selector syntax, which the harness neither parses nor
-#: understands. Assembled as a string rather than through `shlex.join`, so the
-#: substitution point stays the bare literal a developer would write.
+#: understands. Assembled as a string rather than joined whole, so the
+#: substitution point stays the bare literal a developer would write; the
+#: interpreter alone is joined, by the rule the harness splits it back by.
 TEST_SELECTION_COMMAND = (
-    f"{shlex.quote(sys.executable)} -m pytest {SUBSTITUTION} -q "
+    f"{command_words.join([sys.executable])} -m pytest {SUBSTITUTION} -q "
     f"-p no:cacheprovider"
 )
 
@@ -1529,8 +1530,8 @@ def test_the_permitting_nomination_never_ran_the_configured_test_command(
                                          NOMINATION_REPAIRED)})[0] == 0
 
     reverting = [call for call in clone_runs if call[1]]
-    assert [shlex.split(command) for command, _ in reverting] == \
-        [shlex.split(nomination_of(target)["command"])] * len(reverting)
+    assert [command_words.split(command) for command, _ in reverting] == \
+        [command_words.split(nomination_of(target)["command"])] * len(reverting)
     assert TEST_COMMAND not in [command for command, _ in reverting]
     assert suite_runs(clone_runs) == [(TEST_COMMAND, ())]
 
@@ -1549,7 +1550,7 @@ def test_the_command_the_nomination_ran_is_the_configured_one_substituted(
     assert run(target, harness_root,
                {WRITING: with_nomination(forced_repair,
                                          NOMINATION_REPAIRED)})[0] == 0
-    assert shlex.split(nomination_of(target)["command"]) == [
+    assert command_words.split(nomination_of(target)["command"]) == [
         sys.executable, "-m", "pytest", NOMINATION_REPAIRED, "-q",
         "-p", "no:cacheprovider"]
 
@@ -1747,7 +1748,7 @@ def test_a_selection_command_with_no_substitution_point_falls_through_naming_it(
     reaches the suite — and the recorded reason names the substitution point
     that was missing rather than reporting an unexplained fall-through.
     """
-    enable_selection(target, f"{shlex.quote(sys.executable)} -m pytest -q")
+    enable_selection(target, f"{command_words.join([sys.executable])} -m pytest -q")
     code, _ = run(target, harness_root,
                   {WRITING: with_nomination(forced_repair, NOMINATION_REPAIRED)})
     assert code == 0

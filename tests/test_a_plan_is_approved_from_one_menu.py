@@ -66,7 +66,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import signal
 import subprocess
 import sys
@@ -76,6 +75,7 @@ import pytest
 
 import brief_key as brief_key_field
 import item_update
+import launching
 import plan_approval
 import plan_mandate
 import plan_run_offer
@@ -447,7 +447,9 @@ def a_recording_pager(directory: Path) -> tuple[dict, Path]:
     pager.write_text(RECORDING_PAGER, encoding="utf-8")
     pager.chmod(0o755)
     record = directory / "paged.txt"
-    named = shlex.quote(str(pager))
+    # The standard library's pager hands MANPAGER to a shell, so the path is
+    # quoted as one word for the POSIX shell that reads it.
+    named = launching.shell_path(pager)
     return {"MANPAGER": named, "PAGER": named, "L5_PAGED": str(record),
             "L5_PAGER_CLOSED": PAGER_CLOSED}, record
 

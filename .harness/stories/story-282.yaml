@@ -1,0 +1,349 @@
+story:
+  id: story-282
+  title: The suite's fixtures work on Windows as they do elsewhere, every report of what git said leads with git's reason, and the Windows CI job names its slowest tests
+  description: |
+    The Windows CI job runs the whole test suite on Windows on every pull
+    request, and it has never passed. Its first run, on pull request #590, had
+    603 failures and 68 errors among about 10,280 tests and took two and a half
+    hours, where the Linux job takes under half an hour. Most of those failures
+    come from the tests rather than the harness. The tests' shared setup assumes
+    a Mac or Linux machine in several ways. It writes the commands it hands the
+    harness with Linux-style quoting, which Windows reads differently. It opens
+    /dev/null, which Windows does not have. It lets Git for Windows silently
+    convert line endings in the throwaway repositories it builds. And its
+    stand-in programs write files with Windows line endings where the tests
+    expect Unix ones. While the job is red on every pull request, it cannot tell
+    a new Windows bug from the failures that are always there.
+
+    This story removes those habits where the tests share them, so each fix
+    lands once, and adds a standing check that no test quotes or splits a
+    command the Linux-only way. It also changes one thing in the harness that
+    the Windows run exposed. Wherever the harness reports what git said about a
+    failed command, it puts git's actual reason first and keeps the report to
+    one line. On Windows, git prints line-ending warnings ahead of the reason,
+    so today the warning is what the developer reads first and the reason ends
+    up on a line of its own in the run's log. That reporting is written
+    separately in several places; it becomes one rule, with a check that keeps
+    it the only one. Finally, the Windows job becomes cheaper to run and easier
+    to read when it is slow: virus scanning skips the folders the tests work in,
+    temporary files move to the runner's faster drive, and the job lists its
+    slowest tests. The first Windows run after this story is the measurement.
+    That run will take longer before these changes shorten it, because the
+    largest group of failing tests currently dies at once instead of running
+    the suites it sets up.
+
+    It leaves alone what every test asserts on macOS and Linux, since a test is
+    changed only so that it also runs on Windows, and the Linux CI job, which
+    already passes and is quick.
+
+    Planned from the brief filed under 594.
+
+    Where the plan departs from the brief. Splitting moves with joining. Many
+    tests read a command back with shlex.split, and a command that
+    command_words.join joined on Windows splits into the wrong words that way.
+    So the rule and its check cover joining, quoting and splitting alike.
+
+    Line endings have two causes, not one. Git's conversion explains the
+    record-commit warnings and the clean-clone builds whose patches failed in
+    CI run 45838668490 (job 139974190923). The approval tests' mismatched bytes
+    come from something else: the stand-in planning session in
+    tests/test_plan_commit.py, which several dozen modules borrow, writes the
+    files it is handed with Path.write_text, and so with Windows line endings.
+    tests/test_l5_prune.py and tests/test_two_runs_merge_without_contending.py
+    compare bytes they wrote the same way.
+
+    The fake processes that open /dev/null are the three the brief names, plus
+    a fourth in tests/test_stage_tool_grants.py. The brief left one question to
+    the plan: whether the harness's commit-failure message should put git's
+    reason ahead of git's warnings. The developer chose yes, for every place
+    the harness reports git's words, which roughly doubles the story.
+
+    The command rule. A command a test configures for the harness, hands it, or
+    reads back from what the harness recorded or printed is joined, quoted and
+    split by the harness's own rule for whoever reads it. For a command the
+    harness splits, that is command_words, which follows the system the suite
+    runs on. For one a POSIX shell reads on every system, such as a hook
+    command or a script sh runs, it is launching.shell_word, launching.shell_path
+    or command_words told the system is POSIX. For one the harness prints for a
+    person, it is launching.printed_command. tests/test_configured_commands_split_by_the_rules_of_their_system.py
+    and tests/test_harness_scripts_and_claude_code_start_on_each_system.py
+    have the POSIX rule itself as their subject, and keep shlex as their
+    independent statement of it. The new standing check,
+    tests/test_no_test_joins_or_splits_a_command_by_posix_rules_alone.py,
+    classifies them, and .harness/standards/testing.md states the rule and
+    names the check.
+
+    The git rule. orchestration/git_words.py states once how the harness
+    reports what git said about a command that did not succeed:
+    - git's reason comes first, meaning what git or a hook it ran wrote that git does not mark as a warning ("warning:") or as advice ("hint:");
+    - the lines git marks as warnings follow, and advice is left out, as the remote reporting already leaves it out;
+    - the report is one line, or the same lines in that order where a caller lists problems one per line;
+    - where git said nothing, the report is the caller's own fallback.
+
+    The rule takes the finished command whole, so no site reads git's error
+    output itself. tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+    holds the rule and holds that every read of a command's error output under
+    orchestration/, scripts/ and hooks/ outside that module is classified as a
+    read of a command that is not git. The suite turns git's conversion off for
+    every git command it starts, through git's environment configuration
+    (GIT_CONFIG_COUNT and its keys) rather than GIT_CONFIG_NOSYSTEM, because the
+    Windows job writes core.longpaths into git's system configuration, and
+    GIT_CONFIG_NOSYSTEM would drop it.
+
+    Every edit under tests/ falls to the tester. Those edits change nothing on
+    macOS and Linux, and the revert check keeps an edit another stage makes
+    under tests/ only where undoing it breaks the suite. The planning trace
+    answered each question as follows.
+
+    Second implementation: none is added. The fixture fixes use what exists:
+    orchestration/command_words.py and orchestration/launching.py for joining,
+    splitting, quoting and printing; conftest.interpreter_command; os.devnull;
+    and git's own environment configuration. The two new checks reach shlex
+    through the resolver tests/test_no_test_bounds_the_machine.py already
+    shares (_reached and _is_member), as the access-time check does. They
+    enumerate the harness's modules through shipped_modules() in
+    tests/test_each_os_difference_is_decided_in_the_platform_layer.py.
+
+    The line-ending setting is not a second statement of conftest's
+    QUIET_GIT_SETTINGS. Those reach only the repositories conftest builds and
+    their copies, through each repository's own configuration. This setting has
+    to reach every repository any module builds or clones, which only the
+    environment does, so it sits beside them with that reason.
+
+    The git rule replaces copies that are written separately today, rather than
+    adding another. They are _git_said in inspection.py; _git_words,
+    _without_hints and the inline reads in story_coordinator.py; _problems in
+    worktrees.py; _said in plan_approval.py; and the joins and raw reads in
+    story_ids.py, plan_commit.py, plan_mandate.py and suite_pass.py. The fake
+    process classes stay separate, each shaped for its own module's question,
+    and each is fixed in place. I searched both the system (orchestration/,
+    scripts/, hooks/) and the machinery that validates it (tests/, conftest.py,
+    and the checks' shared helpers).
+
+    Another path doing the same job: yes, and each is folded in. A command's
+    split side moves with its join. A command a POSIX shell reads and a command
+    the harness prints are two more paths, and the rule names both. The
+    stand-ins' text-mode writes are a second source of Windows line endings
+    beside git's conversion. Every place the harness reports git's words moves
+    to the one rule. This covers every such path in the part of the system this
+    story changes. I looked in the places the sweep covered and in the Windows
+    job's log.
+
+    Second time through: both checks read every module on every run. The git
+    setting is made when conftest is imported, in every session and every
+    worker, and nested suites and every program the harness starts inherit it.
+    It is added after any GIT_CONFIG_COUNT settings the environment already
+    carries, so an outer session's settings are kept.
+
+    Validation that can fail: each check has planted controls and is held in
+    both directions. The git rule has unit tests, and the converting-target
+    test asserts its own premise, that git's output began with a warning. The
+    line-ending setting has no test, because one would test a test helper (the
+    position the architecture document records for QUIET_GIT_SETTINGS). It
+    rests instead on the trace the tester records, whose control shows the
+    trace can detect conversion. The null-device and stand-in fixes and the CI
+    steps can fail only on Windows, so the Windows job on this story's pull
+    request is their first run.
+
+    Absent values: a git older than 2.31 ignores the environment setting. That
+    matters only where conversion is on, which means Git for Windows, and every
+    Git for Windows release since 2021 reads the setting. A Defender command
+    that is missing or refused gives a warning and the job goes on. A git that
+    said nothing gives the site's own fallback. A check reports a module it
+    cannot parse, and a directory holding none.
+
+    Statements made untrue, each in the tasks:
+    - in .harness/docs/ARCHITECTURE.md, the paragraph "The suite on Windows", the test-windows account, the statements naming _git_words, _without_hints, the hint lines left out of a remote detail and worktrees' list of git's own words, and the sample-target section's account of the suite's git settings;
+    - the docstrings of the changed modules;
+    - the comments in .github/workflows/tests.yml;
+    - the docstring of tests/test_the_whole_suite_runs_on_windows_in_ci.py;
+    - README.md's sentence saying the workflow is one job, which has been untrue since #564.
+
+    I searched README.md, both architecture documents, .harness/standards/,
+    prompts/, schemas/, templates/, .harness/scripts/, and the docstrings and
+    comments of the changed modules.
+  workflow: story-workflow
+
+tasks:
+  - Join, quote and split every command a test configures for the harness, hands it, or reads back from what the harness recorded or printed, by the harness's own rule for whoever reads that command, in every module under tests/ that does it with shlex today and in the Python programs those modules write out and run. The brief's sites in tests/test_revert_check.py, tests/test_revert_baseline.py, tests/test_stage_baseline.py and tests/test_coordinator_runs_the_suite.py are among them. The rule is command_words for a command the harness splits, launching.shell_word, launching.shell_path or command_words told the system is POSIX for a command a POSIX shell reads on every system, and launching.printed_command for a command the harness prints for a person. Use conftest.interpreter_command where a command runs a script through the suite's interpreter.
+  - Add tests/test_no_test_joins_or_splits_a_command_by_posix_rules_alone.py. It reads every module under the configured tests directory, both its own code and each string constant that parses as a Python module, and reports a module that joins, quotes or splits by shlex however it reaches shlex. It classifies, each with its reason, tests/test_configured_commands_split_by_the_rules_of_their_system.py and tests/test_harness_scripts_and_claude_code_start_on_each_system.py, whose subject is the POSIX rule, and reports a classified module that no longer reaches shlex. Each route has a planted control (a join, a quote, a split, an aliased import, a from-import and a written-out program) set beside a module that goes through the harness's rule. A module it cannot parse and a directory holding no module are reported.
+  - In the Windows paragraph of .harness/standards/testing.md, state how a test joins, quotes and splits a command. A command the harness splits goes through command_words, which follows the system the suite runs on. A command a POSIX shell reads on every system goes through launching.shell_word, launching.shell_path or command_words told the system is POSIX. A command the harness prints for a person goes through launching.printed_command. Never shlex directly, which is POSIX's rule alone and whose quoting of a Windows path the harness does not read. A module whose subject is the POSIX rule names shlex as an independent statement of it. Name tests/test_no_test_joins_or_splits_a_command_by_posix_rules_alone.py as the test that holds the rule.
+  - Make every fake process that opens the null device open it as os.devnull. That means tests/test_capacity_pause.py, whose fake several modules borrow, tests/test_cost_ceiling.py, tests/test_a_stage_declares_how_hard_its_agent_thinks.py and tests/test_stage_tool_grants.py.
+  - In tests/conftest.py, turn git's line-ending conversion off for every git command the suite starts, setting core.autocrlf to false through GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n when conftest is imported, after any such settings the environment already carries. Put it beside QUIET_GIT_SETTINGS with the reason it lives in the environment, and state it once in a form a test whose subject is conversion can lift for itself.
+  - Record in the tester's report a trace of the line-ending setting. Point GIT_CONFIG_SYSTEM at a stand-in file that sets core.autocrlf to true and a second key, then commit an LF file and clone it. With the suite's environment, git warns of no conversion, the clone holds LF and git still reads the second key. Without the suite's setting, git warns and the clone holds CRLF.
+  - Make every stand-in a test writes for a program the harness starts write each file it is told to write exactly as it was handed it, starting with the planning-session stand-in in tests/test_plan_commit.py. Make tests/test_l5_prune.py and tests/test_two_runs_merge_without_contending.py write the records they compare byte for byte with Unix line endings, as the harness writes records.
+  - Add orchestration/git_words.py, the one statement of how the harness reports what git said about a command that did not succeed. It takes the finished command whole (anything carrying stderr, stdout and returncode, as text or bytes). Git's reason comes first: the lines of stderr, or of stdout where stderr holds none, that are neither lines starting warning: nor lines starting hint:. The lines starting warning: follow, and the lines starting hint: are left out. It returns one line, or the same lines in that order for a caller that lists problems one per line, and the caller's own fallback where git said nothing. It asks no question about which system it is on.
+  - Make every place that reports what git said read it through orchestration/git_words.py, keeping each site's own opening words and fallback. The places are inspection.commit_record_paths; plan_commit.commit_paths and plan_commit.push_commit; plan_mandate.commit_records; story_ids.remote_unreachable, story_ids.claim and story_ids.release; worktrees._problems; plan_approval._said; and suite_pass._git. In story_coordinator they are prune_store, _remote_detail, _build_clone, claim_support_check, _presence_at, story_lines, older_line_touched, make_checkpoint, _commit_paths, _restore_paths and the callers of _git_words. Remove _git_said, _git_words, _without_hints, _said and the inline joins, and update each docstring that describes what its site reports.
+  - Add tests/test_a_report_of_what_git_said_leads_with_its_reason.py. It holds the rule with unit tests: reason first, warnings after, advice left out, one line, stdout used where stderr holds no reason, the fallback where git said nothing, and bytes as well as text. It also holds that every read of a command's error output under orchestration/, scripts/ and hooks/ outside orchestration/git_words.py is classified, with its reason, as a read of a command that is not git: the suite's output in the clean-clone check and in the declared suite run, the census command's output, and the platform's answer to a junction in directory_link. It reports a classification whose read is gone, and has planted controls for both.
+  - In tests/test_a_record_commit_that_fails_is_reported.py, add a test of a record commit the existing hook refuses on a target whose own configuration sets core.autocrlf to true, with the suite's line-ending setting lifted for that test alone. Assert first that git's own output began with its line-ending warning. Then assert that the line l5-inspect prints and the note the run's events.log carries each lead with the hook's words on a single line. Update the module's account of what it holds.
+  - Adapt every existing test that the new wording of git's words breaks, keeping what it checks and taking its expected words from the input it built.
+  - In the Windows job of .github/workflows/tests.yml, add a pwsh step after checkout and before the suite. It prints whether Defender's real-time protection is on and excludes the workspace and the runner's temporary folder from real-time scanning, and a failure there is a warning annotation that never fails the job. Give the suite step TEMP and TMP set to the runner's temporary folder, at step level because a job-level env cannot read the runner context. Make the suite command python -m pytest tests/ -q -n auto --durations=30, still on one run line. Keep the long-paths step first, and make the comments above the job describe the new steps. Leave the job named tests exactly as it is.
+  - In tests/test_the_whole_suite_runs_on_windows_in_ci.py, add a test that the Windows job's suite command asks pytest to report its slowest tests, whatever count it names, and update the module's docstring to say so.
+  - In README.md, replace the sentence saying .github/workflows/tests.yml is one job with an account of its two jobs: the job named tests, which is the reference for honouring a pass, and the Windows job beside it, which looks for no pass and records none.
+  - In .harness/docs/ARCHITECTURE.md, update the paragraph "The suite on Windows" for the command rule and its check, the null device, the suite's line-ending setting and how a test lifts it, and stand-ins that write files as handed. Update the test-windows account in "A passing whole-suite run is made once and counted wherever it happened" for the Defender step, the temporary folder and the slowest-tests report. Add an orchestration module-list entry for git_words.py. Change every statement naming _git_words, _without_hints, the hint lines left out of a remote detail, or worktrees' list of git's own words. Update the sample-target section's account of the suite's git settings.
+
+acceptance_criteria:
+  - Every command a module under tests/ configures for the harness, hands it, or reads back from what the harness recorded or printed is joined, quoted and split by the harness's own rule for whoever reads that command. That rule is the running system's for a command the harness splits, a POSIX shell's for one a POSIX shell reads on every system, and the harness's printed form for one it prints for a person. So on Windows a configured command starts the program it names and a recorded command splits back into the words it was given, while on macOS and Linux every such test asserts what it asserted before.
+  - A standing test reddens on any module under tests/ that joins, quotes or splits by shlex, in its own code or in a Python program it writes out to run, however it reaches shlex. The one exception is a module classified there, with its reason, as one whose subject is the POSIX rule itself, and a classified module that no longer reaches shlex reddens it too. Each route has a planted control that is reported beside a module that goes through the harness's rule and is not, and a module the test cannot parse and a directory holding no module are each reported.
+  - .harness/standards/testing.md states the rule that test holds and names the test.
+  - No fake process a test builds opens the null device by a name that only macOS and Linux have.
+  - Every git command the suite starts, whether directly, through the harness or in a program the suite runs, runs with line-ending conversion off, set once when the suite starts. Every other setting the machine's git configuration makes still applies, the long-paths setting the Windows job writes into git's system configuration among them, and a test whose subject is conversion can turn it back on for itself. The tester's report records a trace showing conversion off and a system-configuration setting still read under the suite's environment, beside a control without the suite's setting in which conversion is on.
+  - A stand-in a test writes for a program the harness starts writes each file it is told to write with exactly the bytes it was handed, and the prune and two-runs tests write the records they compare byte for byte with Unix line endings.
+  - One rule, stated once in orchestration/git_words.py, decides how the harness reports what git said about a command that did not succeed. Git's reason comes first, meaning what git or a hook it ran said that git does not mark as a warning or as advice. The lines git marks as warnings follow, and the lines it marks as advice are left out. The report is one line, or, where a caller lists git's problems one per line, the same lines in that order. Where git said nothing, the report is the caller's own fallback naming what failed. Every place under orchestration/, scripts/ and hooks/ that reports git's words reads them through this rule, and no module keeps a copy of it.
+  - On a target whose git converts line endings, a record commit a hook refuses is reported with the hook's own words first, on a single line, both on the line l5-inspect prints and in the note the run's events.log carries, though git's own output began with its line-ending warning. A test holds this and asserts as its premise that the warning was there, and unit tests hold the rule itself.
+  - A standing test reddens on any read of a command's error output under orchestration/, scripts/ or hooks/ outside the rule's module, unless the read is classified there, with its reason, as a read of a command that is not git. A classification naming a read that is gone reddens it too, and planted controls show both.
+  - Before its suite runs, the Windows CI job excludes the workspace and the temporary folder the suite writes into from Defender's real-time scanning, says in the job's log whether real-time protection was on, and does not fail where an exclusion cannot be made. It runs the suite with TEMP and TMP pointed at the runner's own temporary folder, and its suite command reports the slowest tests, which a test holds whatever number it names.
+  - The Linux job is unchanged, including its steps, its triggers, its trusted-pass lookup and the pass it records.
+  - .harness/docs/ARCHITECTURE.md describes the suite on Windows, the Windows job and how git's words are reported as the code now does them, and README.md describes the workflow's two jobs.
+
+technical_plan:
+  implementation_steps:
+    - Implementer, first. Write orchestration/git_words.py and move every site the task names onto it, then make the Windows job's changes, the testing standard's paragraph and the README's sentence. The implementer's turn has no suite run after it, so a test the new wording breaks is the tester's to find and adapt.
+    - Tester, next, in this order. Write the line-ending setting in conftest.py and record its trace, then convert the commands, then fix the fakes and the stand-ins. Then write the two checks, the git rule's unit tests and the converting-target test, and finally adapt the tests the wording change broke.
+    - Tester, the command check. Reach shlex through _reached and _is_member from tests/test_no_test_bounds_the_machine.py, and read string constants that parse as Python modules as the programs a module writes out.
+    - Tester, the git-words check. Take the harness's modules from shipped_modules() in tests/test_each_os_difference_is_decided_in_the_platform_layer.py, and read each attribute read of stderr outside orchestration/git_words.py.
+    - Tester, the converting-target test. In tests/test_a_record_commit_that_fails_is_reported.py, build the target with core.autocrlf set to true in its own configuration and the existing refusing hook, lifting the suite's setting through what conftest states for it.
+    - Documenter, last. Update the paragraphs, the module entry and the statements the last task names.
+  likely_file_changes:
+    - file: orchestration/git_words.py
+      stage: implementer
+      reason: New module stating once how the harness reports what git said about a command that did not succeed.
+    - file: orchestration/inspection.py
+      stage: implementer
+      reason: The record commit reads git's words through the rule, and _git_said goes.
+    - file: orchestration/plan_commit.py
+      stage: implementer
+      reason: The plan commit and its push read git's words through the rule.
+    - file: orchestration/plan_mandate.py
+      stage: implementer
+      reason: The conferring record's commit reads git's words through the rule.
+    - file: orchestration/story_ids.py
+      stage: implementer
+      reason: The reachability check, the claim and the release read git's words through the rule.
+    - file: orchestration/worktrees.py
+      stage: implementer
+      reason: The list of problems takes the rule's lines, in its order.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: Its git answers read through the rule, and _said goes.
+    - file: orchestration/suite_pass.py
+      stage: implementer
+      reason: The fingerprint's git questions report git's words through the rule.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: Every site reporting git's words reads them through the rule, and _git_words and _without_hints go.
+    - file: .github/workflows/tests.yml
+      stage: implementer
+      reason: The Windows job's Defender step, temporary folder and slowest-tests report, and the comments describing them.
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: The rule for joining, quoting and splitting a command, naming the check that holds it.
+    - file: README.md
+      stage: implementer
+      reason: The account of the workflow's two jobs.
+    - file: tests/conftest.py
+      stage: tester
+      reason: The suite's line-ending setting, and how a test lifts it.
+    - file: tests/test_no_test_joins_or_splits_a_command_by_posix_rules_alone.py
+      stage: tester
+      reason: New standing check that no test joins, quotes or splits a command by shlex outside its classified modules.
+    - file: tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+      stage: tester
+      reason: New unit tests of the git rule and the standing check that every read of git's error output goes through it.
+    - file: tests/test_a_record_commit_that_fails_is_reported.py
+      stage: tester
+      reason: The refused record commit on a target whose git converts line endings.
+    - file: tests/test_the_whole_suite_runs_on_windows_in_ci.py
+      stage: tester
+      reason: The slowest-tests test, and its own commands split through command_words.
+    - file: tests/test_revert_check.py
+      stage: tester
+      reason: Its configured, selection and recorded commands go through command_words.
+    - file: tests/test_revert_baseline.py
+      stage: tester
+      reason: Its configured command goes through command_words.
+    - file: tests/test_stage_baseline.py
+      stage: tester
+      reason: Its configured command goes through command_words.
+    - file: tests/test_coordinator_runs_the_suite.py
+      stage: tester
+      reason: Its configured and recorded commands go through command_words.
+    - file: tests/test_capacity_pause.py
+      stage: tester
+      reason: Its fake process opens os.devnull.
+    - file: tests/test_cost_ceiling.py
+      stage: tester
+      reason: Its fake process opens os.devnull.
+    - file: tests/test_a_stage_declares_how_hard_its_agent_thinks.py
+      stage: tester
+      reason: Its fake process opens os.devnull.
+    - file: tests/test_stage_tool_grants.py
+      stage: tester
+      reason: Its fake process opens os.devnull, and its split of a hook command names POSIX.
+    - file: tests/test_plan_commit.py
+      stage: tester
+      reason: The stand-in planning session writes the files it is handed exactly as handed.
+    - file: tests/test_l5_prune.py
+      stage: tester
+      reason: Its store's records are written with Unix line endings, as the harness writes them.
+    - file: tests/test_two_runs_merge_without_contending.py
+      stage: tester
+      reason: Its root-level record is written with Unix line endings, as the harness writes it.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The suite on Windows, the Windows job, the git_words entry and every statement of how git's words are reported.
+
+scope:
+  modify:
+    - tests/
+    - .github/workflows/tests.yml
+    - .harness/standards/testing.md
+    - README.md
+    - .harness/docs/ARCHITECTURE.md
+    - orchestration/git_words.py
+    - orchestration/inspection.py
+    - orchestration/plan_commit.py
+    - orchestration/plan_mandate.py
+    - orchestration/story_ids.py
+    - orchestration/worktrees.py
+    - orchestration/plan_approval.py
+    - orchestration/suite_pass.py
+    - orchestration/story_coordinator.py
+  do_not_modify:
+    - The Linux job in .github/workflows/tests.yml, the job named tests (it already passes and is quick, and its trusted-pass lookup and the pass it records are what let a pass the harness made stand in for a CI run; the work must not change what that job runs, when it runs, or what it trusts and records)
+    - tests/test_configured_commands_split_by_the_rules_of_their_system.py and tests/test_harness_scripts_and_claude_code_start_on_each_system.py (they state the POSIX rule through shlex, independently of the harness's own functions; that independence is what lets them catch a wrong command_words or launching, and it must not be traded for a call to the code they check)
+    - orchestration/command_words.py and orchestration/launching.py (they are the harness's rules for joining, splitting, quoting and printing a command, which the tests now follow; what they decide on each system must stay as it is, because every configured and printed command already depends on it)
+    - tests/history-fixtures/ (copies of past source that history tests read as text; they must stay byte for byte what that source was)
+
+verification_requirements:
+  - Every module under tests/ that reached shlex before this story either goes through the harness's rules now or is classified by the new check with the reason that its subject is the POSIX rule, and each converted command uses the rule of whoever reads it.
+  - No assertion in a converted module was removed, skipped or loosened, and on macOS and Linux each converted fixture produces the command, words and bytes it produced before.
+  - Each new check's planted controls are present and reported, and each classification is held in both directions.
+  - Every place under orchestration/, scripts/ and hooks/ that reports what git said reads it through orchestration/git_words.py, no copy of the rule is left elsewhere, and each site's opening words and fallback are as they were.
+  - The record-commit test turns line-ending conversion on for its own repository and lifts the suite's setting only for itself, and it asserts that git's own output began with a warning before it asserts that the report leads with the hook's words.
+  - The tester's report carries the line-ending trace with its control.
+  - The diff of .github/workflows/tests.yml leaves the lines of the job named tests as they were, and the Windows job's new steps run before its suite step and cannot fail the job.
+  - The architecture document's new and changed statements describe the code as built, and README.md describes the workflow's two jobs.
+
+constraints:
+  - What each test asserts on macOS and Linux stays as it is, and on those systems every changed fixture produces what it produced before.
+  - No test is skipped, excused or loosened to get the Windows job green; a test that still fails on Windows after this work is left failing.
+  - A report of what git said keeps every line git wrote except the lines it marks as advice; warnings move after the reason and are not dropped.
+  - The suite's git setting changes core.autocrlf and nothing else.
+  - No test holds a declared value to a typed copy, and the check of the Windows job's slowest-tests option accepts any count.
+  - orchestration/git_words.py asks no question about which system it is on.
+
+gaps_left:
+  - What still fails on Windows once these fixes land, meaning commands configured as a bare shell script, expected paths built with the wrong separator, the no-model guard's controls, status listings across worktrees, push reports, census counts, the reference tracker script's carriage returns, and any other test that compares bytes it wrote in Python's text mode (it cannot be done under the story's workflow: these can be told apart only from a Windows run made after these fixes, and no stage of this run runs on Windows; #596, already filed, carries them and holds the tracker-script diagnosis as a comment, and #595, already filed, carries the fetch killed at its time limit on Windows)
+  - The two Windows skips that name a counterpart checking something else, and the fake-command wrapper copied into several test modules with two rules for writing a command into a YAML line (it waits on a decision the developer chooses not to make now: the form of a lawful marker for macOS-and-Linux-only test machinery, and the one wrapper's rule for a path nothing was written at, which the developer left to #596's planning in filing it; #596, already filed, carries them)
+  - The harness's checks and commits on a target whose git converts line endings, which the suite stops exercising once its fixtures build their repositories without conversion (it lies in a different part of the system, the clean-clone and revert checks, the baselines and the commits; filed during planning as #597, blocked by #594)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-26 12:08:53
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 594
+brief_label: #594

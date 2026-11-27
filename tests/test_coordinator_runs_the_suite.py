@@ -62,12 +62,11 @@ Every absence asserted here carries a demonstration that it can fail:
 it to the documenter, the stage that runs after this one.
 """
 import json
-import shlex
-import sys
 from pathlib import Path
 
 import pytest
 
+import command_words
 import conftest
 import context_assembler
 import schema_validator
@@ -127,11 +126,11 @@ sys.exit(0 if state == "{REPAIRED}" else 1)
 
 #: The configured command, spelled as an interpreter invocation rather than a
 #: shell builtin: the check runs the command directly, not through a shell.
-TEST_COMMAND = shlex.join([sys.executable, "check.py"])
+TEST_COMMAND = conftest.interpreter_command("check.py")
 
 #: A command whose executable does not exist, which is how the check reports
 #: that it could not run at all.
-UNRUNNABLE_COMMAND = shlex.join(
+UNRUNNABLE_COMMAND = command_words.join(
     [str(Path("no-such-runner-anywhere-on-this-machine")), "--all"])
 
 TAIL = story_coordinator.CLEAN_CLONE_OUTPUT_TAIL
@@ -513,7 +512,7 @@ def test_the_declared_suite_run_executes_the_configured_command(green_run):
     assert code == 0
     assert record["ran"] is True
     assert record["command"] == TEST_COMMAND
-    assert record["runner"] == shlex.split(TEST_COMMAND)[0]
+    assert record["runner"] == command_words.split(TEST_COMMAND)[0]
     assert record["exit_code"] == 0
     # The command reads a file by a path relative to the target repository, so
     # a run that produced this output ran there.

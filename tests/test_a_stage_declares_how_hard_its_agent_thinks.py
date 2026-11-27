@@ -74,6 +74,7 @@ repository *declares* is the subject of the last section alone.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -467,7 +468,7 @@ class FakePopen:
 
     def __init__(self, cmd, **kwargs):
         FakePopen.calls.append(list(cmd))
-        self.stdin = open("/dev/null", "w")
+        self.stdin = open(os.devnull, "w")
         self.stdout = iter([json.dumps({"type": "result",
                                         "result": "done"}) + "\n"])
 

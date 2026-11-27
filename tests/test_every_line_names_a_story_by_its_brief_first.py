@@ -103,7 +103,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import subprocess
 from pathlib import Path
 
@@ -113,6 +112,7 @@ import conftest
 from agent_runner import AgentResult
 
 import brief_key
+import command_words
 import filed_query
 import harness_config
 import inspection
@@ -199,6 +199,9 @@ from test_a_waiting_plan_is_found_by_the_id_it_carries import (
     reserved_beside,
 )
 from test_an_approved_plan_is_published_onto_the_item_it_names import carrying
+from test_a_planning_session_that_ends_with_a_draft_can_be_gone_back_to import (
+    typed_words,
+)
 from test_plan_commit import PLANNED_WORKFLOW, remote_refs, writes
 from test_plan_from_a_brief import KEY, a_brief
 from test_the_status_lists_every_story_in_flight_wherever_its_work_lives import (  # noqa: F401
@@ -365,12 +368,17 @@ RUN_SCRIPT = plan_run_offer.run_script(HARNESS_ROOT).name
 
 def skip_lines(output: str) -> list[str]:
     """The lines a declined offer prints, each handing over an `l5-run`
-    command after " with: "."""
+    command after " with: ".
+
+    The command is printed for a person by the harness's printed form, so it
+    is read back as `typed_words` reads a printed command on each system. A
+    line handing over some other command is not read as one."""
     found = []
     for line in output.splitlines():
         if " with: " not in line:
             continue
-        words = shlex.split(line.split(" with: ", 1)[1])
+        handed = line.split(" with: ", 1)[1]
+        words = typed_words(handed) if RUN_SCRIPT in handed else []
         if words and Path(words[0]).name == RUN_SCRIPT:
             found.append(line)
     return found
@@ -378,7 +386,7 @@ def skip_lines(output: str) -> list[str]:
 
 def arguments_of(line: str) -> list[str]:
     """What a printed command hands `l5-run`: the words after the script."""
-    return shlex.split(line.split(" with: ", 1)[1])[1:]
+    return typed_words(line.split(" with: ", 1)[1])[1:]
 
 
 def test_the_screen_the_offer_and_the_skip_line_name_the_story_and_the_command_reaches_it(
@@ -809,14 +817,17 @@ def test_each_resume_command_the_coordinator_writes_reaches_the_story_it_names(
     story_id = "story-002"
     on_a_local_story_branch(repository, tmp_path, story_id, "a-key-of-its-own")
     command = story_coordinator.resume_command(story_id)
-    assert shlex.split(command)[0] == RUN_SCRIPT
+    # Joined with spaces from words no system quotes, so the running system's
+    # split reads back the words it was joined from.
+    assert command_words.split(command)[0] == RUN_SCRIPT
 
     escalated = tmp_path / "an-escalated-run"
     escalated.mkdir()
     for where, text in coordinator_texts(story_id, escalated).items():
         assert command in text, where
 
-    status, started = l5_run(monkeypatch, repository, *shlex.split(command)[1:])
+    status, started = l5_run(monkeypatch, repository,
+                             *command_words.split(command)[1:])
     assert status == 0
     assert started.stories == [story_id]
 

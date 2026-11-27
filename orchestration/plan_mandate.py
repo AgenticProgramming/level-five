@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, TextIO, TypeVar
 
+import git_words
 import harness_config
 import plan_run_offer
 import story_coordinator
@@ -427,7 +428,8 @@ def commit_records(target_root: Path, directory: Path, conferred) -> Commit:
         errors="replace",
     )
     if staged.returncode != 0:
-        return Commit(paths, subject, False, staged.stderr.strip())
+        return Commit(paths, subject, False, git_words.said(
+            staged, f"git add exited {staged.returncode}"))
     committed = subprocess.run(
         ["git", "-C", str(target_root), "commit", "-m", subject, "--", *paths],
         capture_output=True,
@@ -436,7 +438,8 @@ def commit_records(target_root: Path, directory: Path, conferred) -> Commit:
         errors="replace",
     )
     if committed.returncode != 0:
-        return Commit(paths, subject, False, committed.stderr.strip())
+        return Commit(paths, subject, False, git_words.said(
+            committed, f"git commit exited {committed.returncode}"))
     return Commit(paths, subject, True, "")
 
 

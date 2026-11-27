@@ -51,7 +51,6 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,6 +58,7 @@ from typing import Callable
 
 import pytest
 
+import command_words
 import harness_config
 import suite_pass
 from test_filed_query import (
@@ -94,7 +94,7 @@ BOTH_COPIES = [pytest.param(TEMPLATE_SCRIPT, id="template"),
 
 #: This repository's configured pass command, split as the harness splits it
 #: before running it: the script, then the job.
-CONFIGURED_PASS_COMMAND = shlex.split(
+CONFIGURED_PASS_COMMAND = command_words.split(
     harness_config.load_config(REPO_ROOT)[suite_pass.COMMAND_KEY])
 PASS_JOB = CONFIGURED_PASS_COMMAND[-1]
 

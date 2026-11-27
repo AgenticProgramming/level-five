@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import directory_link
+import git_words
 import held_answers
 
 #: The configured key naming where worktrees live. Declared in
@@ -118,11 +119,12 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
 def _problems(result: subprocess.CompletedProcess, fallback: str) -> list[str]:
     """Git's own words, one problem per line, never an empty list on failure.
 
-    A refusal with no problems under it says only that something went wrong, so
-    a git that said nothing still reports something.
+    The lines are the ones `git_words` states and in its order: git's reason
+    first, its warnings after, its advice left out. A refusal with no problems
+    under it says only that something went wrong, so a git that said nothing
+    still reports something.
     """
-    lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
-    return lines or [fallback]
+    return git_words.said_lines(result) or [fallback]
 
 
 def interpreter_roots(words: Sequence[str | None]) -> list[str]:

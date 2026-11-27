@@ -59,6 +59,7 @@ Nothing here invokes a model: every run goes through a fake agent runner, and
 the one test that exercises the real `run_agent` substitutes its `Popen`.
 """
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -454,7 +455,7 @@ class FakePopen:
 
     def __init__(self, cmd, **kwargs):
         FakePopen.calls.append(list(cmd))
-        self.stdin = open("/dev/null", "w")
+        self.stdin = open(os.devnull, "w")
         self.stdout = iter([json.dumps(FakePopen.event) + "\n"])
 
     def wait(self):

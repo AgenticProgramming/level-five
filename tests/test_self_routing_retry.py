@@ -59,7 +59,6 @@ Nothing here invokes a model. Every run goes through a fake runner, and the
 `no_model` guard below turns the one call that would reach one into a failure.
 """
 import json
-import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -86,6 +85,7 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
 import agent_runner  # noqa: E402
+import command_words  # noqa: E402
 import context_assembler  # noqa: E402
 import harness_config  # noqa: E402
 import schema_validator  # noqa: E402
@@ -189,7 +189,8 @@ PASS = {"status": "passed", "blocking_issues": [], "unverified": [],
 
 #: A test command that fails, spelled as an interpreter invocation rather than
 #: a shell builtin: the check runs the command directly, not through a shell.
-FAILING_TEST_COMMAND = shlex.join([sys.executable, "-c", "raise SystemExit(1)"])
+FAILING_TEST_COMMAND = command_words.join(
+    [sys.executable, "-c", "raise SystemExit(1)"])
 
 
 def declaration_of(stage_name: str, workflow: dict | None = None) -> dict:

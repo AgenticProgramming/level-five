@@ -54,7 +54,6 @@ import ast
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -62,12 +61,14 @@ from pathlib import Path
 import pytest
 
 import agent_runner
+import command_words
 import context_assembler
 import harness_config
 import launching
 import output_check
 import story_coordinator
 from agent_runner import AgentResult
+from operating_system import POSIX
 from conftest import HARNESS_ROOT
 import conftest
 
@@ -967,8 +968,9 @@ def test_the_resolved_command_is_composed_for_a_stage(target_root):
     assert command == output_check.command_line(
         HARNESS_ROOT, run_dir_of(target_root), SUBJECT_NAME)
     # Started through the interpreter running the harness, then the entry
-    # point's absolute path.
-    words = shlex.split(command)
+    # point's absolute path. Written for the POSIX shell a stage's Bash tool
+    # runs, so split by POSIX's rules on every system.
+    words = command_words.split(command, system=POSIX)
     assert words[:2] == [launching.posix_path(word) for word in
                          launching.script_argv(entry_point(HARNESS_ROOT))]
     assert Path(words[1]).is_absolute()
@@ -1226,7 +1228,8 @@ def test_an_invocation_naming_no_run_directory_gets_the_guard_and_nothing_else(
         commands = [hook["command"] for entry in hooks["PreToolUse"]
                     for hook in entry["hooks"]]
         assert len(commands) == 1
-        interpreter, named = shlex.split(commands[0])
+        # A hook command, which the hook runner's POSIX shell reads.
+        interpreter, named = command_words.split(commands[0], system=POSIX)
         assert interpreter == launching.posix_path(launching.interpreter())
         assert Path(named).resolve() == (
             HARNESS_ROOT / "hooks" / agent_runner.GUARD_NAME).resolve()
@@ -1241,7 +1244,7 @@ def test_a_stage_invocation_is_given_the_stop_entry(tmp_path):
     commands = [hook["command"] for entry in hooks[agent_runner.STOP_EVENT]
                 for hook in entry["hooks"]]
     assert len(commands) == 1
-    interpreter, named, *arguments = shlex.split(commands[0])
+    interpreter, named, *arguments = command_words.split(commands[0], system=POSIX)
     assert interpreter == launching.posix_path(launching.interpreter())
     assert Path(named).resolve() == (
         HARNESS_ROOT / "hooks" / agent_runner.STOP_NAME).resolve()

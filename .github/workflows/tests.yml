@@ -159,6 +159,18 @@ jobs:
   # Git for Windows is on the runner, so the reference tracker command and
   # every test that starts a POSIX shell find Git Bash's `bash`; the
   # repository's .gitattributes checks every file out with Unix line endings.
+  #
+  # Its steps, in order: git is told to accept long paths before anything is
+  # checked out; the repository is checked out; Defender's real-time
+  # scanning is told to skip the workspace and the runner's temporary folder,
+  # where the suite builds every repository it tests, and the log says
+  # whether real-time protection was on -- a refusal there is a warning and
+  # never fails the job, since a scanned suite is slower and no less right;
+  # and the suite runs with TEMP and TMP pointed at the runner's own
+  # temporary folder, on its faster drive, listing its slowest tests so a
+  # slow run says where the time went. TEMP and TMP are set on the suite step
+  # rather than on the job, because a job-level env cannot read the runner
+  # context.
   test-windows:
     name: tests (windows)
     runs-on: windows-latest
@@ -172,9 +184,31 @@ jobs:
         with:
           # Full history, for the reason the job above gives.
           fetch-depth: 0
+      - name: defender exclusions
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          try {
+            $status = Get-MpComputerStatus -ErrorAction Stop
+            Write-Output "Defender real-time protection on: $($status.RealTimeProtectionEnabled)"
+          } catch {
+            Write-Output "::warning title=Defender status not read::Whether Defender's real-time protection is on could not be read: $($_.Exception.Message)"
+          }
+          foreach ($path in @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP)) {
+            try {
+              Add-MpPreference -ExclusionPath $path -ErrorAction Stop
+              Write-Output "Excluded $path from Defender's real-time scanning."
+            } catch {
+              Write-Output "::warning title=Defender exclusion not made::$path could not be excluded from Defender's real-time scanning, so the suite runs with it scanned: $($_.Exception.Message)"
+            }
+          }
+          exit 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
       - run: pip install -r requirements-dev.txt
       - name: tests
-        run: python -m pytest tests/ -q -n auto
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: python -m pytest tests/ -q -n auto --durations=30

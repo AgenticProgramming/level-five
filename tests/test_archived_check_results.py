@@ -56,8 +56,6 @@ it to the documenter, the stage that runs after this one.
 Nothing here invokes a model: every run goes through a fake agent runner.
 """
 import json
-import shlex
-import sys
 from pathlib import Path
 
 import pytest
@@ -129,7 +127,7 @@ sys.exit(0 if governed == token else 1)
 
 #: The configured command, spelled as an interpreter invocation rather than a
 #: shell builtin: the checks run the command directly, not through a shell.
-TEST_COMMAND = shlex.join([sys.executable, "check.py"])
+TEST_COMMAND = conftest.interpreter_command("check.py")
 
 
 # --------------------------------------------------------------------------

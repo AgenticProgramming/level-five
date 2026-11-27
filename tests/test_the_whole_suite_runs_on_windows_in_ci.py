@@ -6,21 +6,25 @@ The harness's clean-clone check runs on the developer's machine, and a pass
 made there says nothing about Windows, so the Windows job never looks for a
 trusted pass and never writes one. It runs the suite every time, on the same
 interpreter the other job runs, against the same tests the configured test
-command names, and with git told to accept long paths, which a Windows
-checkout of this repository's deepest fixtures needs.
+command names, with git told to accept long paths, which a Windows checkout of
+this repository's deepest fixtures needs, and with pytest asked to report the
+suite's slowest tests, so a slow Windows run says where its time went; the
+check of that report accepts whatever count the command names.
 
 The subject is the shipped workflow, `.github/workflows/tests.yml`, read as
 text: each job is the block under its key in `jobs:`. Every expectation is
 derived — the interpreter from the other job, the tests from the configured
 test command, the record step from the configured pass command — so the job
-is held to agreeing with them rather than to a copy.
+is held to agreeing with them rather than to a copy. The configured commands
+are split by `command_words`, the rule the harness splits them by, and a run
+line by the same rule, so the two are compared word for word.
 """
 from __future__ import annotations
 
 import re
-import shlex
 from pathlib import Path
 
+import command_words
 import conftest
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
@@ -110,17 +114,45 @@ def test_the_windows_job_runs_on_every_trigger_the_workflow_declares():
     assert job_level(the_windows_job(), "if") == []
 
 
+def suite_runs(lines: list[str]) -> list[str]:
+    """The run lines of a job that start the suite."""
+    return [value for value in setting(lines, "run") if "pytest" in value]
+
+
 def test_the_windows_job_runs_the_tests_the_configured_command_runs():
-    configured = shlex.split(conftest.repository_config()["test_command"])
-    runs = [value for value in setting(the_windows_job(), "run") if "pytest" in value]
+    configured = command_words.split(conftest.repository_config()["test_command"])
+    runs = suite_runs(the_windows_job())
     assert runs, "the Windows job runs no suite"
     for command in runs:
-        assert positional(shlex.split(command)) == positional(configured), command
+        assert positional(command_words.split(command)) == positional(configured), command
+
+
+#: pytest's option asking for a report of the slowest tests, which takes the
+#: count as `--durations=N` or as the word after it.
+DURATIONS = "--durations"
+
+
+def reports_slowest_tests(words: list[str]) -> bool:
+    """Whether a suite command's words ask pytest for its slowest tests, at any count."""
+    for index, word in enumerate(words):
+        if re.fullmatch(re.escape(DURATIONS) + r"=\d+", word):
+            return True
+        if word == DURATIONS and index + 1 < len(words) and words[index + 1].isdigit():
+            return True
+    return False
+
+
+def test_the_windows_job_reports_its_slowest_tests():
+    """Whatever count it names: the count is the job's to choose."""
+    runs = suite_runs(the_windows_job())
+    assert runs, "the Windows job runs no suite"
+    for command in runs:
+        assert reports_slowest_tests(command_words.split(command)), command
 
 
 def recorded_pass_script() -> str:
     """The script the configured pass command names, which looks up and records."""
-    return shlex.split(conftest.repository_config()["suite_pass_command"])[0]
+    return command_words.split(conftest.repository_config()["suite_pass_command"])[0]
 
 
 def test_the_windows_job_neither_looks_for_a_pass_nor_records_one():

@@ -24,6 +24,13 @@ What this module holds the two producers to:
     that was staged left exactly as it was;
   * neither producer raises to its caller, and `inspect_after_story` still
     returns None on a refused commit;
+  * on a target whose git converts line endings, where git's own output for
+    the refused commit begins with its line-ending warning, the line
+    `scripts/l5-inspect` prints and the note events.log carries each lead
+    with the hook's words, on one line, with git's warning after them rather
+    than dropped. The target turns conversion on in its own configuration,
+    the test lifts the suite's line-ending setting for itself, and it asserts
+    first that git's output really did begin with the warning;
   * nothing retries, amends, resets past the staged paths or pushes.
 
 The failure is constructed rather than described: a pre-commit hook this
@@ -59,6 +66,7 @@ import pytest
 
 import agent_runner
 import conftest
+import git_words
 import harness_config
 import inspection
 import launching
@@ -551,6 +559,125 @@ def test_a_raise_inside_commit_record_becomes_a_noted_result(
     lines = events_log_lines(run_dir)
     assert len(lines) == 1, lines
     assert RAISED in lines[0]
+
+
+# ==========================================================================
+# A target whose git converts line endings: git warns before the hook's
+# refusal, and the report still leads with the refusal
+# ==========================================================================
+
+
+def converting(root: Path, monkeypatch) -> None:
+    """Turn line-ending conversion on in `root`'s own configuration.
+
+    The suite turns conversion off for every git it starts, through the
+    environment, and that setting is read after a repository's own, so it is
+    lifted for this test alone and the repository's own setting decides.
+    """
+    conftest.lift_line_ending_setting(monkeypatch)
+    _git(root, "config", "core.autocrlf", "true")
+
+
+def recording_commits(monkeypatch) -> list[subprocess.CompletedProcess]:
+    """Every git commit run during the test, as git finished it, so what git
+    itself said can be read beside what the harness reported of it."""
+    finished: list[subprocess.CompletedProcess] = []
+    real = subprocess.run
+
+    def run(*args, **keywords):
+        completed = real(*args, **keywords)
+        argv = args[0] if args else keywords.get("args")
+        if isinstance(argv, (list, tuple)) and "commit" in argv:
+            finished.append(completed)
+        return completed
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return finished
+
+
+def _as_text(output) -> str:
+    if isinstance(output, bytes):
+        return output.decode("utf-8", errors="replace")
+    return output or ""
+
+
+def warned_before_it_refused(commits: list[subprocess.CompletedProcess]) -> None:
+    """The premise: git's own output for the refused commit began with its
+    line-ending warning and carried the hook's words after it. Without this a
+    report leading with the hook's words would say nothing, since git would
+    have put them first itself."""
+    refused = [one for one in commits if one.returncode != 0]
+    assert refused, "no commit was refused, so there was nothing to report"
+    said = [line for line in _as_text(refused[-1].stderr).splitlines()
+            if line.strip()]
+    assert said and said[0].startswith(git_words.WARNING), refused[-1].stderr
+    assert any(HOOK_SAID in line for line in said[1:]), refused[-1].stderr
+
+
+def leads_with_the_hooks_words(line: str) -> None:
+    """The hook's words come before anything git marked as a warning, and the
+    warning follows them on the same line rather than being dropped. The
+    absence of a warning ahead of them is controlled by the premise above,
+    which shows git's own order put one there."""
+    assert HOOK_SAID in line, line
+    before, _, after = line.partition(HOOK_SAID)
+    assert git_words.WARNING not in before, line
+    assert git_words.WARNING in after, line
+
+
+def lines_starting_with_a_warning(lines: list[str]) -> list[str]:
+    return [line for line in lines if line.lstrip().startswith(git_words.WARNING)]
+
+
+def test_on_a_converting_target_the_printed_line_leads_with_the_hooks_words(
+        target, harness, arm, monkeypatch):
+    """Broad mode, through the script's own `report`: one line names the
+    record as NOT committed, and it leads with the hook's words, though git
+    itself began with a warning. No line of the report is a warning standing
+    on its own, which is where git's own order would have left it."""
+    rejecting_hook(target, arm)
+    converting(target, monkeypatch)
+    commits = recording_commits(monkeypatch)
+    arm.write_text("armed\n", encoding="utf-8")
+
+    report, _inspector = broad_inspection(target, harness)
+
+    assert report.record.written
+    assert not report.record.committed
+    warned_before_it_refused(commits)
+    printed, code = printed_report(report, report.dry_run)
+    assert code == 0
+    lines = record_lines(printed)
+    assert len(lines) == 1, printed
+    assert "NOT committed" in lines[0]
+    leads_with_the_hooks_words(lines[0])
+    assert lines_starting_with_a_warning(printed.splitlines()) == [], printed
+
+
+def test_on_a_converting_target_the_events_log_note_leads_with_the_hooks_words(
+        target, harness, arm, tmp_path, history_of, no_model, monkeypatch):
+    """Narrow mode, through `inspect_after_story`: the one note events.log
+    gains leads with the hook's words, though git itself began with a
+    warning, and no line of events.log is that warning on its own."""
+    rejecting_hook(target, arm)
+    converting(target, monkeypatch)
+    commits = recording_commits(monkeypatch)
+    arm.write_text("armed\n", encoding="utf-8")
+    run_dir = out_of_scope_run_dir(tmp_path)
+    config = harness_config.load_config(target)
+
+    result = story_inspection.inspect_after_story(
+        run_dir, target, config, harness, STORY_ID, WORKFLOW["stages"])
+
+    assert result is None
+    assert no_model.calls == 0
+    warned_before_it_refused(commits)
+    lines = events_log_lines(run_dir)
+    said = [line for line in lines if HOOK_SAID in line]
+    assert len(said) == 1, lines
+    assert STORY_ID in said[0]
+    leads_with_the_hooks_words(said[0])
+    assert lines_starting_with_a_warning(lines) == [], lines
 
 
 # ==========================================================================

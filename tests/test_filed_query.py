@@ -175,7 +175,6 @@ import difflib
 import json
 import os
 import re
-import shlex
 import shutil
 import stat
 import subprocess
@@ -4600,7 +4599,7 @@ def test_this_repository_configures_its_query_command_at_its_installed_script():
     config = harness_config.load_config(REPO_ROOT)
     # The harness splits a configured command into words before running it, so
     # the first word is the path and the rest are the command's own arguments.
-    configured = shlex.split(config[COMMAND_KEY])
+    configured = command_words.split(config[COMMAND_KEY])
 
     command = (REPO_ROOT / configured[0]).resolve()
     assert command.is_file()

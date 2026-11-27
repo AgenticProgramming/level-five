@@ -36,13 +36,13 @@ Nothing here invokes a model: every run goes through the fake runner below.
 from __future__ import annotations
 
 import json
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+import command_words
 import conftest
 import story_coordinator
 from agent_runner import AgentResult
@@ -103,9 +103,9 @@ PASS = {"status": "passed", "blocking_issues": [], "unverified": [],
         "retry_recommended": False}
 EMPTY = {"modified": [], "created": [], "deleted": []}
 
-TEST_COMMAND = shlex.join([sys.executable, "-m", "pytest",
-                           CONFINED_TO.rstrip("/"), "-q",
-                           "-p", "no:cacheprovider"])
+TEST_COMMAND = command_words.join([sys.executable, "-m", "pytest",
+                                   CONFINED_TO.rstrip("/"), "-q",
+                                   "-p", "no:cacheprovider"])
 
 CONFIG = f"""\
 workflow: {WORKFLOW["name"]}

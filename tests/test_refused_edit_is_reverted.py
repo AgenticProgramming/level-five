@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import inspect
 import json
-import shlex
 import shutil
 import subprocess
 import sys
@@ -54,6 +53,7 @@ from pathlib import Path
 
 import pytest
 
+import command_words
 import conftest
 import story_coordinator
 from agent_runner import AgentResult
@@ -133,9 +133,9 @@ PASS = {"status": "passed", "blocking_issues": [], "unverified": [],
         "retry_recommended": False}
 EMPTY = {"modified": [], "created": [], "deleted": []}
 
-TEST_COMMAND = shlex.join([sys.executable, "-m", "pytest",
-                           GOVERNED_PREFIX.rstrip("/"), "-q",
-                           "-p", "no:cacheprovider"])
+TEST_COMMAND = command_words.join([sys.executable, "-m", "pytest",
+                                   GOVERNED_PREFIX.rstrip("/"), "-q",
+                                   "-p", "no:cacheprovider"])
 
 CONFIG_TEMPLATE = """\
 workflow: {workflow}

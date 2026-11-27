@@ -76,7 +76,6 @@ rather than about a run.
 """
 import ast
 import json
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -87,10 +86,12 @@ import conftest
 from conftest import HARNESS_ROOT, load_mutant
 
 import agent_runner
+import command_words
 import harness_source
 import launching
 import story_coordinator
 from agent_runner import AgentResult
+from operating_system import POSIX
 
 GUARD_REL = "hooks/bash_guard.py"
 GUARD_PATH = HARNESS_ROOT / GUARD_REL
@@ -908,8 +909,9 @@ def test_the_guard_registered_for_a_declaring_stage_carries_the_command(
     registered = hook_command(with_command)
     plain = hook_command(without)
     # The guard is started through the interpreter running the harness, the
-    # two written as the hook runner's POSIX shell reads them.
-    assert shlex.split(plain) == [
+    # two written as the hook runner's POSIX shell reads them, and so split
+    # by POSIX's rules on every system.
+    assert command_words.split(plain, system=POSIX) == [
         launching.posix_path(word) for word in launching.script_argv(
             agent_runner.hooks_dir() / agent_runner.GUARD_NAME)]
     assert registered.startswith(plain)
@@ -918,7 +920,8 @@ def test_the_guard_registered_for_a_declaring_stage_carries_the_command(
     # quotes survive the word splitting the hook runner performs. Read back
     # through the same splitting rather than compared to a spelling of the
     # quoting, so what is asserted is what the guard would receive.
-    assert shlex.split(registered) == [*shlex.split(plain), awkward]
+    assert command_words.split(registered, system=POSIX) == [
+        *command_words.split(plain, system=POSIX), awkward]
 
 
 # ---------------------------------------------------------------------------

@@ -86,6 +86,7 @@ before the decision is reported through `machine_load.inconclusive`.
 import ast
 import dataclasses
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -484,7 +485,7 @@ class FakePopen:
     exit_code = 0
 
     def __init__(self, cmd, **kwargs):
-        self.stdin = open("/dev/null", "w")
+        self.stdin = open(os.devnull, "w")
         self.stdout = iter([json.dumps(event) + "\n"
                             for event in FakePopen.events])
 

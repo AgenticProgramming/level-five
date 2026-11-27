@@ -51,7 +51,6 @@ Every absence asserted here carries a demonstration that it can fail:
 """
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -59,8 +58,10 @@ from pathlib import Path
 
 import pytest
 
+import command_words
 import conftest
 import harness_config
+import launching
 import story_coordinator
 import worktrees
 
@@ -117,7 +118,7 @@ ABSENT_INTERPRETER = f"{ABSENT_ROOT}/bin/{INTERPRETER_NAME}"
 #: what lets a tree-relative first word drive the reused target's real suite
 #: script, so what these runs exercise is where the command resolved from
 #: rather than a command written for the occasion.
-STAND_IN = f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n'
+STAND_IN = f'#!/bin/sh\nexec {launching.shell_path(sys.executable)} "$@"\n'
 
 #: The same stand-in on Windows, which reads no first line: a command script
 #: handing every argument to the same interpreter.
@@ -125,11 +126,11 @@ WINDOWS_STAND_IN = f'@"{sys.executable}" %*\r\n'
 
 #: The configured command whose first word is tree-relative: the reused
 #: target's suite script, run under the interpreter above.
-SUITE_COMMAND = shlex.join([SUITE_INTERPRETER, "check.py"])
+SUITE_COMMAND = command_words.join([SUITE_INTERPRETER, "check.py"])
 
 #: The same command with a first word whose root is absent from the invoked
 #: tree, so nothing can be linked for it.
-UNLINKABLE_COMMAND = shlex.join([ABSENT_INTERPRETER, "check.py"])
+UNLINKABLE_COMMAND = command_words.join([ABSENT_INTERPRETER, "check.py"])
 
 
 def write(path: Path, text: str) -> Path:
@@ -286,7 +287,7 @@ def test_the_configuration_read_is_the_commands_the_target_already_names():
     restatement of the fixture.
     """
     assert worktrees.interpreter_roots(
-        [shlex.split(SUITE_COMMAND)[0],
+        [command_words.split(SUITE_COMMAND)[0],
          RUNNER_INTERPRETER]) == [SUITE_ROOT, RUNNER_ROOT]
 
 
@@ -899,12 +900,17 @@ def test_reverting_the_linking_leaves_the_run_unable_to_run_the_suite(
 #: than asserting, so the test decides and the failure says which half broke.
 PLANNING_STUB = """\
 #!/usr/bin/env python3
-import json, os, shlex, subprocess, sys
+import json, os, subprocess, sys
 from pathlib import Path
+
+# The command is split by the harness's own rule for a configured command,
+# which is the rule the harness splits it by on this system.
+sys.path.insert(0, os.environ["L5_PROBE_HARNESS"])
+import command_words
 
 outcome = {"cwd": os.getcwd()}
 try:
-    ran = subprocess.run(shlex.split(os.environ["L5_PROBE_COMMAND"]),
+    ran = subprocess.run(command_words.split(os.environ["L5_PROBE_COMMAND"]),
                          capture_output=True, text=True)
     outcome["started"], outcome["exit_code"] = True, ran.returncode
 except OSError as error:
@@ -915,14 +921,16 @@ Path(os.environ["L5_PROBE_LOG"]).write_text(json.dumps(outcome),
 for relative, text in json.loads(os.environ.get("L5_STUB_WRITE", "{}")).items():
     path = Path(relative)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    # Exactly the bytes it was handed: a text-mode write on Windows would turn
+    # each line ending into CRLF.
+    path.write_bytes(text.encode("utf-8"))
 sys.exit(0)
 """
 
 #: The configured command the planning target names: the tree-relative
 #: interpreter, asked for nothing but its own version, so what is exercised is
 #: whether it is there rather than what it does.
-PLANNING_COMMAND = shlex.join([SUITE_INTERPRETER, "--version"])
+PLANNING_COMMAND = command_words.join([SUITE_INTERPRETER, "--version"])
 
 
 def build_planning_probe(tmp_path: Path, name: str, *,
@@ -952,7 +960,8 @@ def plan_with_probe(target, probe: Path):
     """One l5-plan invocation, and what the session it opened reported."""
     result = target.plan("a request", L5_STUB_WRITE=planned(),
                          L5_PROBE_LOG=str(probe),
-                         L5_PROBE_COMMAND=PLANNING_COMMAND)
+                         L5_PROBE_COMMAND=PLANNING_COMMAND,
+                         L5_PROBE_HARNESS=str(Path(command_words.__file__).parent))
     assert probe.is_file(), result.stdout + result.stderr
     return result, json.loads(probe.read_text(encoding="utf-8"))
 

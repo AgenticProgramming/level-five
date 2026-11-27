@@ -60,7 +60,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import stat
 import subprocess
 import sys
@@ -1173,7 +1172,7 @@ def test_this_repository_carries_the_installed_script_and_both_live_keys():
     # word is the path and the rest are the command's own arguments — which
     # since story-130 is the job this one file is being asked for. Which job
     # that is, is held by what running the command does, in the test below.
-    configured = shlex.split(config["sync_command"])
+    configured = command_words.split(config["sync_command"])
     command = REPO_ROOT / configured[0]
     assert command.is_file()
     assert os.access(command, os.X_OK)

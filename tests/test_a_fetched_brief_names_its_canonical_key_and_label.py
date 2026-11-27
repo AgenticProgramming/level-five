@@ -43,14 +43,15 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
 from pathlib import Path
 
 import pytest
 
 import brief_fetch
 import brief_key
+import command_words
 import filed_query
+import launching
 import plan_approval
 import schema_validator
 import story_coordinator
@@ -205,8 +206,13 @@ COPIES = [pytest.param(INSTALLED_SCRIPT, id="installed"),
 
 
 def the_query_of(script: Path) -> str:
-    """The copy answering the query job, as a configured command line."""
-    return f"{INTERPRETER} {shlex.quote(str(script))} {QUERY_JOB}"
+    """The copy answering the query job, as a configured command line.
+
+    Joined by the running system's rules, which the harness splits a
+    configured command back by, and with the script written as the bash it is
+    handed to reads it on every system.
+    """
+    return command_words.join([INTERPRETER, launching.posix_path(script), QUERY_JOB])
 
 
 def one_filed_issue(tmp_path: Path, environment: dict, ledger: Path, brief: dict,

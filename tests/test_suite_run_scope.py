@@ -48,12 +48,12 @@ Every absence asserted below carries a demonstration that it can fail:
 """
 import ast
 import dataclasses
-import shlex
 import sys
 from pathlib import Path
 
 import pytest
 
+import command_words
 import schema_validator
 import story_coordinator
 
@@ -555,7 +555,7 @@ NOMINATED = "tests/test_something.py::test_the_thing"
 
 #: A command that runs in a clone and exits zero. Its content is irrelevant —
 #: what is asserted is the scope the result carries, not what it decided.
-SELECTION_COMMAND = shlex.join([sys.executable, "-c", "pass"])
+SELECTION_COMMAND = command_words.join([sys.executable, "-c", "pass"])
 
 
 def test_the_result_a_selection_returns_carries_the_nomination_as_its_scope(

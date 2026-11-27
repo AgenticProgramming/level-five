@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 import git_remote
+import git_words
 import story_coordinator
 
 
@@ -173,12 +174,14 @@ def _commit_exactly(
     """
     staged = _git(target_root, "add", "--", *relative)
     if staged.returncode != 0:
-        return CommitResult(relative, subject, "", staged.stderr.strip())
+        return CommitResult(relative, subject, "", git_words.said(
+            staged, f"git add exited {staged.returncode}"))
     committed = _git(target_root, "commit", "-m", subject, "--", *relative)
     if committed.returncode != 0:
         if unstage_if_refused:
             _git(target_root, "restore", "--staged", "--", *relative)
-        return CommitResult(relative, subject, "", committed.stderr.strip())
+        return CommitResult(relative, subject, "", git_words.said(
+            committed, f"git commit exited {committed.returncode}"))
     revision = _git(target_root, "rev-parse", "HEAD")
     sha = revision.stdout.strip() if revision.returncode == 0 else ""
     return CommitResult(relative, subject, sha)
@@ -209,5 +212,6 @@ def push_commit(target_root: Path, remote: str = "") -> PushResult:
         return PushResult(False, "", branch, "no remote configured")
     pushed = _git(target_root, "push", remote, "HEAD")
     if pushed.returncode != 0:
-        return PushResult(False, remote, branch, pushed.stderr.strip())
+        return PushResult(False, remote, branch, git_words.said(
+            pushed, f"git push exited {pushed.returncode}"))
     return PushResult(True, remote, branch)

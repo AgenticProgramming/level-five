@@ -68,13 +68,14 @@ Nothing here reaches a network or a model.
 from __future__ import annotations
 
 import json
-import shlex
 import subprocess
 from pathlib import Path
 
 import pytest
 
+import command_words
 import item_update
+import launching
 
 from test_filed_query import (
     BOTH_SYNC_COPIES,
@@ -219,8 +220,13 @@ def a_copy_with_no_retry(root: Path) -> Path:
 
 
 def a_command_line(script: Path, job: str) -> str:
-    """One copy of the script launched at one job, as a configured command."""
-    return f"{INTERPRETER} {shlex.quote(str(script))} {job}"
+    """One copy of the script launched at one job, as a configured command.
+
+    Joined by the running system's rules, which the harness splits a
+    configured command back by, and with the script written as
+    `reference_script` writes the template's, for the bash it is handed to.
+    """
+    return command_words.join([INTERPRETER, launching.posix_path(script), job])
 
 
 # --------------------------------------------------------------------------

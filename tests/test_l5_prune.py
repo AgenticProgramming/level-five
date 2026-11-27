@@ -167,7 +167,9 @@ def build_store(target: Path, *, retention: object = RETENTION_DAYS,
     for relative, text in files.items():
         path = directory / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        # With Unix line endings, as the harness writes records, so the bytes
+        # the snapshot compares are the same on every system.
+        path.write_text(text, encoding="utf-8", newline="\n")
     conftest.commit_setup(target, "a history with records past the bound")
     return Store(
         target=target,

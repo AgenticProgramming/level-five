@@ -40,7 +40,6 @@ Nothing here invokes a model: every run goes through a fake agent runner.
 from __future__ import annotations
 
 import json
-import shlex
 import shutil
 import subprocess
 import sys
@@ -48,6 +47,7 @@ from pathlib import Path
 
 import pytest
 
+import command_words
 import conftest
 import context_assembler
 import harness_config
@@ -294,9 +294,9 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 '''
 
-TEST_COMMAND = shlex.join([sys.executable, "-m", "pytest", "tests", "-q",
-                           "-p", "no:cacheprovider"])
-CENSUS_COMMAND = shlex.join([sys.executable, str(SHIPPED_CENSUS), TESTS_DIR])
+TEST_COMMAND = command_words.join([sys.executable, "-m", "pytest", "tests", "-q",
+                                   "-p", "no:cacheprovider"])
+CENSUS_COMMAND = conftest.interpreter_command(SHIPPED_CENSUS, TESTS_DIR)
 
 CONFIG = """\
 workflow: {workflow}

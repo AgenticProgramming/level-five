@@ -41,7 +41,6 @@ repository's commit graph.
 from __future__ import annotations
 
 import json
-import shlex
 import shutil
 import subprocess
 import sys
@@ -49,6 +48,7 @@ from pathlib import Path
 
 import pytest
 
+import command_words
 import conftest
 import harness_config
 import schema_validator
@@ -153,7 +153,7 @@ def counted_target(tmp_path: Path) -> Path:
 
 def shipped_census_command(directory: str = GOVERNED) -> str:
     """This repository's census, pointed at a directory inside the tree it runs in."""
-    return shlex.join([sys.executable, str(SHIPPED_CENSUS), directory])
+    return conftest.interpreter_command(SHIPPED_CENSUS, directory)
 
 
 def delete_a_test(root: Path) -> None:
@@ -596,7 +596,7 @@ def harness_root(tmp_path: Path) -> Path:
 
 
 def fixture_census_command(root: Path) -> str:
-    return shlex.join([sys.executable, str(root / FIXTURE_CENSUS_REL), GOVERNED])
+    return conftest.interpreter_command(root / FIXTURE_CENSUS_REL, GOVERNED)
 
 
 def configure(root: Path, **overrides: object) -> None:
@@ -825,7 +825,7 @@ def test_a_census_command_that_cannot_be_read_stops_the_run_saying_which(
         case, marker_target, harness_root):
     program, phrase = BROKEN_CENSUSES[case]
     configure(marker_target,
-              census_command=shlex.join([sys.executable, "-c", program]))
+              census_command=command_words.join([sys.executable, "-c", program]))
 
     code, runner = run(marker_target, harness_root)
     assert code == 2, case
