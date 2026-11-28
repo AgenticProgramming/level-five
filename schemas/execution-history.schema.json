@@ -85,7 +85,7 @@
       },
       "operation": {
         "type": "string",
-        "description": "The name of the timed operation the entry completes, beside its duration_seconds: a stage's own name for a stage (implementer, tester, documenter, verifier) and a fixed name for each check and the inspection (clean-clone, suite-run, revert-check, suite-census, inspection). It is what the cross-run duration log keys an estimate by, so the name an announcement reads an estimate under and the name a completion is recorded under are one string; it is also how a run tells, from its own history, whether a stage's next entry would be that stage's first completion in the story, which decides the kind of estimate its start line shows. Present only on an entry that completes a timed operation. The escalated entry alone carries the stage's elapsed time in duration_seconds without an operation, since it completes nothing an estimate is keyed by; the self-routed, budget-stopped, capacity-paused and login-paused entries carry neither field; and a revert check decided by its nomination selector alone, which runs no suite, completes with neither field."
+        "description": "The name of the timed operation the entry completes, beside its duration_seconds: a stage's own name for a stage (implementer, tester, documenter, verifier) and a fixed name for each check and the inspection (clean-clone, revert-check, suite-census, inspection; suite-run on entries an older harness wrote for the working-tree suite run a stage once declared). It is what the cross-run duration log keys an estimate by, so the name an announcement reads an estimate under and the name a completion is recorded under are one string; it is also how a run tells, from its own history, whether a stage's next entry would be that stage's first completion in the story, which decides the kind of estimate its start line shows. Present only on an entry that completes a timed operation. The escalated entry alone carries the stage's elapsed time in duration_seconds without an operation, since it completes nothing an estimate is keyed by; the self-routed, budget-stopped, capacity-paused and login-paused entries carry neither field; and a revert check decided by its nomination selector alone, which runs no suite, completes with neither field."
       },
       "verifier_outcome": {
         "type": "string",
@@ -103,7 +103,7 @@
       },
       "retry_category": {
         "type": "string",
-        "description": "The retry category the verifier reported, as the workflow's retry_routing table declares it. Absent on a retry that carries no category, such as a clean-clone failure, and on events that route nothing."
+        "description": "The retry category the verifier reported, as the workflow's retry_routing table declares it. Absent on events that route nothing, and on a retry an older harness routed with no category — a clean-clone failure, which a run now hands to the verifier rather than routing."
       },
       "retry_stage": {
         "type": "string",

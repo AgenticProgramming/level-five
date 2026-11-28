@@ -2308,8 +2308,8 @@ def guidance_in_force(run_dir: Path) -> list[str]:
     Read off `state.json`, which is where story-050 put the routing input for
     the defective-guidance check: a fake verifier that answers this answers
     exactly what the coordinator will compare it against, whichever path
-    routed the attempt — including the clean-clone reroute, which writes no
-    guidance and so leaves none in force.
+    routed the attempt — including a correction or repair pass, which writes
+    no guidance and so leaves none in force.
     """
     state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
     return list(state.get("guidance_in_force", []))
@@ -2415,7 +2415,12 @@ VERIFYING_STAGE = story_coordinator.VERIFYING_STAGE
 #: orchestration declares as a named constant, the tester's results record, is
 #: read from that constant as `VERIFYING_STAGE` is. The others are written here
 #: because the harness reads each by a literal no named constant holds.
-#: `tests/test_shipped_workflow_is_valid.py` holds the harness to them.
+#: `tests/test_shipped_workflow_is_valid.py` holds the harness to them. The
+#: clean-clone record is the exception since story-286: the coordinator reads
+#: it off the judging stage's `clean_clone` declaration and hands it to every
+#: stage, so `CLEAN_CLONE_RESULT` is only the name the fixtures here declare it
+#: under, and a module proving the name is read off the declaration declares a
+#: name of its own.
 CHANGED_FILES = "changed-files.json"
 TESTER_CHANGED_FILES = "tester-changed-files.json"
 DOCUMENTER_CHANGED_FILES = "documenter-changed-files.json"

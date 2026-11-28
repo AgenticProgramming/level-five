@@ -5,20 +5,20 @@ ran it and what it exited with. It did not say what the run *covered*: a run of
 the configured `test_command` and a run narrowed to a single nominated test both
 exit zero, and nothing downstream could tell them apart. `CleanCloneResult` now
 carries a `scope` — the selections the coordinator substituted into the
-configured command, verbatim — and the three records that shape carries it into
-serialize it always.
+configured command, verbatim — and the two records that shape carries it into,
+the fresh-clone run's and the revert check's, serialize it always.
 
 What `scope` claims is narrow and this module holds it to that. An empty scope
 says *the coordinator narrowed the configured command by nothing*. It is not the
 claim that the configured command covers the whole of the target's tests, which
 is the target's business and is nowhere in this record; and it is not the same
-statement as an absent field, which is why the field is required in all three
+statement as an absent field, which is why the field is required in both
 schemas and written even when it is empty.
 
-The subjects here are the dataclass, the source of `orchestration/`, the three
+The subjects here are the dataclass, the source of `orchestration/`, the two
 shipped schemas and the records a real run writes. The run is driven through
 `tests/test_coordinator_runs_the_suite.py`'s built workflow — the one that
-declares all three coordinator suite runs at once — so the artifact names come
+declares both of the coordinator's whole-suite runs at once — so the artifact names come
 off a definition a test built rather than off what this repository deploys. The
 schemas are read as shipped, deliberately: an assertion about what this harness
 ships has to read what it ships. Which shipped schema describes each of those
@@ -57,20 +57,20 @@ import command_words
 import schema_validator
 import story_coordinator
 
-# The all-three-suite-runs fixture, its target builder and its readers. Reused
-# rather than rebuilt: one run there already makes the revert check, the
-# declared suite run and the clean-clone check, which is exactly the set of
+# The every-suite-run fixture, its target builder and its readers. Reused
+# rather than rebuilt: one run there already makes the revert check and the
+# fresh-clone run before the verifier's turn, which is exactly the set of
 # records this field has to appear in.
 from test_coordinator_runs_the_suite import (  # noqa: F401
-    ALL_THREE,
+    ALL_RUNS,
     COORDINATOR_RECORD_SCHEMAS,
     PROMPTS,
     SUITE_DECLARATION_KEYS,
     VERIFIER_PROMPT,
     VERIFYING,
     WORKFLOW,
-    all_three_run,
     drive,
+    every_run,
     make_target,
     materialize,
     record_of,
@@ -371,19 +371,19 @@ def test_the_same_scan_reports_a_decision_planted_in_that_source(planted):
 
 
 # --------------------------------------------------------------------------
-# The three schemas
+# The two schemas
 #
 # Which checks make a coordinator suite run is read off the built definition
-# that declares all three; which shipped record each of those writes is read off
+# that declares both; which shipped record each of those writes is read off
 # the shipped workflow, because a shipped schema is the subject here.
 # --------------------------------------------------------------------------
 
 
-FIXTURE_ARTIFACTS = suite_declarations_in(ALL_THREE["stages"])
+FIXTURE_ARTIFACTS = suite_declarations_in(ALL_RUNS["stages"])
 
 #: Declaration key to the shipped schema describing that check's record, paired
 #: off the two collections `test_coordinator_runs_the_suite` already derives —
-#: the keys off the fixture that declares all three, the schema names off what
+#: the keys off the fixture that declares both, the schema names off what
 #: this repository ships. Reused rather than derived a second time here, so
 #: this module resolves no shipped workflow of its own.
 RECORD_SCHEMAS = dict(zip(SUITE_DECLARATION_KEYS, COORDINATOR_RECORD_SCHEMAS))
@@ -407,8 +407,7 @@ def minimal_instance(schema: dict) -> dict:
 def the_record_written_for(key: str, scope: tuple[str, ...]) -> dict:
     """The record the coordinator writes for the check a declaration key names:
     the revert check embeds the clean-clone result in a record of its own, and
-    the declared suite run and the clean-clone check write that result as it
-    is."""
+    the fresh-clone run writes that result as it is."""
     result = RESULT(**MINIMAL, scope=scope)
     if key == "revert_check":
         return story_coordinator.RevertCheckResult(
@@ -514,13 +513,13 @@ def test_the_same_reading_reports_a_description_that_does_claim_coverage():
 
 @pytest.mark.parametrize("key", sorted(FIXTURE_ARTIFACTS))
 def test_a_run_of_the_configured_command_records_an_empty_scope(
-    all_three_run, key,
+    every_run, key,
 ):
-    """One run making all three coordinator suite runs, each of them the
-    configured `test_command` as configured. Each record carries the field, each
-    carries it empty, and each still validates against the schema that describes
-    it."""
-    code, _, run_dir = all_three_run
+    """One run making both of the coordinator's whole-suite runs, each of them
+    the configured `test_command` as configured. Each record carries the field,
+    each carries it empty, and each still validates against the schema that
+    describes it."""
+    code, _, run_dir = every_run
     record = record_of(run_dir, FIXTURE_ARTIFACTS[key])
 
     assert code == 0

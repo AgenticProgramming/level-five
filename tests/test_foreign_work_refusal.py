@@ -408,8 +408,9 @@ def stage_stream(target_root: Path) -> list[str]:
     """The stream with the coordinator's suite-rerun announcements dropped.
 
     Since story-058 a check that re-runs the configured test command announces
-    itself first, so a reader who has just seen `verification passed` is not
-    left watching a silent console for the length of a suite run. That message
+    itself first, so a reader who has just seen the last stage before the
+    verifier complete is not left watching a silent console for the length of
+    a suite run. That message
     is composed inside the check that makes it; restating it here would be a
     second spelling of text this module has nothing to say about, and would
     have to be retyped every time another check learns to announce itself.
@@ -685,16 +686,13 @@ def clean_run_events(workflow: dict) -> list[str]:
     ]
     for stage in workflow["stages"]:
         name = stage["name"]
+        if "clean_clone" in stage:
+            # story-286: the stage declaring the fresh-clone check is preceded
+            # by its run — after every other stage of the pass, before its own
+            # start line — so its pass line sits ahead of that stage's start,
+            # after the announcement `stage_stream` drops.
+            events.append("clean-clone suite passed with the story committed")
         events.append(f"{name} stage started")
-        if "suite_run" in stage:
-            # story-173: the suite a stage declares says it finished, with its
-            # exit code, so how long it took is an observation the cross-run
-            # duration log records. It sits after the announcement
-            # `stage_stream` drops and before the stage completes, and is
-            # listed rather than dropped for the reason the claim-support line
-            # below is.
-            events.append(
-                f"the suite the {name} stage declares finished with exit code 0")
         if "claim_support" in stage:
             # story-051: a stage declaring a claim-support check records what
             # the check saw before the stage completes. Listed rather than
@@ -707,8 +705,6 @@ def clean_run_events(workflow: dict) -> list[str]:
             events.append("verification passed")
         else:
             events.append(f"{name} stage completed")
-        if "clean_clone" in stage:
-            events.append("clean-clone suite passed with the story committed")
     events.append("story completed on branch story/story-001")
     return events
 

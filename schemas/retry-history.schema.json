@@ -5,7 +5,7 @@
   "type": "array",
   "items": {
     "type": "object",
-    "description": "One retry that was taken. The guidance is optional because a retry can be routed without a verifier writing any — a clean-clone failure follows a passing verdict.",
+    "description": "One retry that was taken. The guidance is optional because a retry can be routed without a verifier writing any — a failed verdict that wrote none, or, in a record an older harness wrote, a clean-clone failure that followed a passing verdict.",
     "required": ["attempt", "blocking_issues", "retry_stage", "archive_directory"],
     "properties": {
       "attempt": {

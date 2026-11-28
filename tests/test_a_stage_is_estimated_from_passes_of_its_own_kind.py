@@ -188,7 +188,10 @@ def test_an_entry_whose_kind_cannot_be_decided_carries_no_estimate():
 
 
 #: The checks and the inspection, each seeded with occurrences that would
-#: split into a first-and-later pair if they were read as a stage's.
+#: split into a first-and-later pair if they were read as a stage's. The
+#: suite-run operation is among them: no run makes the working-tree suite run
+#: it names any longer, but records an older harness wrote under it are
+#: still history a run reads, and are still read as a check's.
 NOT_STAGES = (story_coordinator.SUITE_RUN_OPERATION,
               story_coordinator.CLEAN_CLONE_OPERATION,
               story_coordinator.INSPECTION_OPERATION)

@@ -280,9 +280,6 @@ CLASSIFICATION = {
     ("orchestration/story_coordinator.py", "run_clean_clone", "result.stderr"):
         "the suite's output in the clean-clone check, kept whole as the run's "
         "evidence: the command is the target's test command, not git",
-    ("orchestration/story_coordinator.py", "suite_run_check", "result.stderr"):
-        "the declared suite run's output, kept whole as the run's evidence: "
-        "the command is the target's test command, not git",
     ("orchestration/story_coordinator.py", "_take_census", "result.stderr"):
         "the census command's output, whose tail says why a census failed: "
         "the command is the target's census command, not git",

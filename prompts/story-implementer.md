@@ -79,9 +79,9 @@ Not the whole suite. The whole of it runs after you, and every one of those
 runs is a coordinator subprocess rather than an agent's own command: the
 revert check re-runs it with your edits under a governed path reverted; the
 tester's revert check and the documenter's each re-run it with that stage's
-edits outside its confinement reverted; the coordinator runs it again once
-the stage that authors the validation has ended its turn; and the clean-clone
-check runs it in a fresh clone with the story committed. At this repository's
+edits outside its confinement reverted; and the clean-clone check runs it
+once, in a fresh clone with the story committed, before the verifier's turn.
+At this repository's
 size the whole suite takes over ten minutes, and a stage that starts a
 ten-minute command late in its turn can end the turn still waiting for it,
 having produced nothing. Run what tells you your change is sound and leave
@@ -125,8 +125,12 @@ Most recent verifier finding:
 Retry guidance:
 {{retry_guidance}}
 
-Clean-clone result — the suite run in a fresh clone with the story
-committed into it. When it failed, this is what the retry must resolve:
+Clean-clone result — the coordinator's record of the latest whole-suite
+run, made once in a fresh clone with the story committed before the verifier's
+turn. It is evidence for the verifier's findings rather than a route of its
+own: a failing run reaches you through the verifier's verdict and the retry
+guidance above, and where it failed, read the file its output_path names for
+what failed:
 {{clean_clone_result}}
 
 Resume record:
@@ -149,8 +153,9 @@ the suite must pass unchanged. No retry was spent and the verdict still stands:
 Repair pass — present only when you are running because a passing
 verification recorded findings it judges correct, too small to fail the run,
 and fixable by one stage in the file each names. The coordinator wrote it, not
-an agent; its statement says whether the suite was also run in a fresh clone
-on that verdict, and says it passed there only where it was run. Each finding
+an agent; its statement says whether the verification that routed it was
+also given a run of the suite in a fresh clone, and says it passed there only
+where it was run. Each finding
 names the stage its category resolved to; make the correction each of your
 findings names, in the file it names, and nothing else — those files are yours
 to change for this pass, and an edit to any other governed file is undone

@@ -11,8 +11,9 @@ cores. This module is named for that, and holds:
     processes, against two worktrees of one constructed repository whose
     configured test command records the interval it ran and holds until it has
     seen another run's command running beside it. What is asserted is what the
-    command itself recorded, never the runs' events: the first run's declared
-    suite run saw the second run's running, and the two intervals overlap.
+    command itself recorded, never the runs' events: the first run's
+    fresh-clone run, made before its verifier's turn, saw the second run's
+    running, and the two intervals overlap.
     When suites take turns, the first command never sees another, holds for
     its whole ceiling — a limit that only stops a hang — and the test fails
     naming that limit. It is not reported inconclusive, because by then the
@@ -38,7 +39,7 @@ cores. This module is named for that, and holds:
 
 Every absence asserted here sits beside a demonstration that it can fail:
 
-  * "the two declared suite runs overlap" is read by a reading shown reporting
+  * "the two fresh-clone runs overlap" is read by a reading shown reporting
     a constructed pair that does and nothing in a pair that does not;
   * "the old lock file is as it was" sits beside the same comparison over the
     same file once something has written to it, which it reports;
@@ -82,8 +83,8 @@ import story_coordinator
 import worktrees
 from test_an_operation_announces_what_it_has_taken_before import duration_records
 from test_coordinator_runs_the_suite import (
-    DECLARING, SUITE_ARTIFACT, WORKFLOW, build_suite_target, drive, history_of,
-    materialize, record_of,
+    AUTHORING, SUITE_ARTIFACT, VERIFYING, WORKFLOW, build_suite_target, drive,
+    history_of, materialize, record_of,
 )
 from test_self_routing_retry import build_target, write
 from test_suite_parallelism import worker_count
@@ -179,7 +180,8 @@ def files_beside_the_worktrees(target: Path) -> list[str]:
 
 
 # --------------------------------------------------------------------------
-# The fixture target for in-process runs: the suite-run module's, unchanged
+# The fixture target for in-process runs: the coordinator-suite module's,
+# unchanged
 # --------------------------------------------------------------------------
 
 
@@ -442,16 +444,16 @@ def two_runs(tmp_path: Path):
 def test_two_runs_of_one_repository_run_their_suites_at_the_same_moment(two_runs):
     """The central claim, from what the command recorded.
 
-    The first run is started and its declared suite run's command is seen
+    The first run is started and its fresh-clone run's command is seen
     holding. The second is started and seen finishing the stage its own
-    declared suite run follows. Then the first command's record is read: it
+    fresh-clone run follows. Then the first command's record is read: it
     must have seen a second command running beside it rather than holding for
     its whole ceiling, and when suites take turns that is exactly what it
     cannot see, because the second run's command is waiting for the first's
     to end. The release then lets every later command through without
     holding, both runs finish, and every interval the command recorded is
     matched to the record the coordinator wrote for it: the two runs'
-    declared suite runs were running at the same moment.
+    fresh-clone runs were running at the same moment.
     """
     first = two_runs.start(FIRST_STORY)
     wait_for(lambda: len(two_runs.started_pids()) >= 1,
@@ -460,7 +462,7 @@ def test_two_runs_of_one_repository_run_their_suites_at_the_same_moment(two_runs
     [held] = two_runs.started_pids()
 
     second = two_runs.start(SECOND_STORY)
-    wait_for(lambda: two_runs.finished_stage(SECOND_STORY, DECLARING),
+    wait_for(lambda: two_runs.finished_stage(SECOND_STORY, AUTHORING),
              "the second run finished the stage its suite run follows",
              processes=[(FIRST_STORY, first), (SECOND_STORY, second)])
 
@@ -489,10 +491,9 @@ def test_two_runs_of_one_repository_run_their_suites_at_the_same_moment(two_runs
         run_dir = two_runs.run_dir(story_id)
         by_run[story_id] = {
             artifact: interval_of(record_of(run_dir, artifact), recorded)
-            for artifact in (SUITE_ARTIFACT, conftest.CLEAN_CLONE_RESULT)}
-        for artifact in (SUITE_ARTIFACT, conftest.CLEAN_CLONE_RESULT):
-            record = record_of(run_dir, artifact)
-            assert record["ran"] is True and record["exit_code"] == 0, record
+            for artifact in (SUITE_ARTIFACT,)}
+        record = record_of(run_dir, SUITE_ARTIFACT)
+        assert record["ran"] is True and record["exit_code"] == 0, record
 
     # Every whole-suite run either coordinator announced left one interval,
     # and every interval the command recorded belongs to one of them.
@@ -502,12 +503,12 @@ def test_two_runs_of_one_repository_run_their_suites_at_the_same_moment(two_runs
                     for story in (FIRST_STORY, SECOND_STORY))
     assert len(every_interval) == len(recorded) == announced
 
-    # The held command is the first run's declared suite run, and what it saw
+    # The held command is the first run's fresh-clone run, and what it saw
     # beside it is the second run's: the two were running at the same moment.
-    declared = [by_run[story][SUITE_ARTIFACT] for story in (FIRST_STORY, SECOND_STORY)]
-    assert declared[0]["pid"] == held
-    assert first_record["beside"] == declared[1]["pid"]
-    assert overlapping(declared) != []
+    fresh = [by_run[story][SUITE_ARTIFACT] for story in (FIRST_STORY, SECOND_STORY)]
+    assert fresh[0]["pid"] == held
+    assert first_record["beside"] == fresh[1]["pid"]
+    assert overlapping(fresh) != []
 
     # Neither run recorded a wait for the suite, and neither left a lock
     # beside the repository's worktrees.
@@ -528,10 +529,10 @@ def test_the_overlap_reading_reports_a_constructed_pair_that_does_overlap():
 def test_the_wait_reading_reports_an_entry_or_a_record_that_carries_one():
     """The control for "no entry or record carries a wait": an entry of the
     retired kind and a duration record carrying the wait's field are each
-    reported, and the ordinary suite-run entry and duration record beside
+    reported, and the ordinary announcement and stage duration record beside
     them are not."""
     plain_entry = {"event": RERUN_STARTED, "message": "re-running the suite"}
-    plain_record = {"story_id": FIRST_STORY, "operation": DECLARING,
+    plain_record = {"story_id": FIRST_STORY, "operation": AUTHORING,
                     "duration_seconds": 12.5, "timestamp": "2026-11-17 04:32:00"}
     assert carrying_a_wait([plain_entry, plain_record]) == []
 
@@ -618,10 +619,11 @@ def test_a_run_ignores_a_lock_an_older_harness_holds_beside_the_worktrees(
     after = as_found(lock)
 
     assert code == 0, runner.calls
-    for artifact in (SUITE_ARTIFACT, conftest.CLEAN_CLONE_RESULT):
-        record = record_of(run_dir, artifact)
-        assert record["ran"] is True and record["exit_code"] == 0, record
-    assert kinds_of(run_dir).count(RERUN_STARTED) == 2
+    record = record_of(run_dir, SUITE_ARTIFACT)
+    assert record["ran"] is True and record["exit_code"] == 0, record
+    # One whole-suite run for each verification, each made while the file was
+    # held by something else.
+    assert kinds_of(run_dir).count(RERUN_STARTED) == runner.calls.count(VERIFYING)
     assert after == before
 
     # No wait was recorded either, in the run's history or in the duration
@@ -776,7 +778,9 @@ def test_the_command_sees_exactly_the_configured_arguments(two_runs):
     wait_for(lambda: first.poll() is not None, "the run finished")
     assert first.returncode == 0, two_runs.output(FIRST_STORY)
     recorded = two_runs.intervals_recorded()
-    assert len(recorded) == 2
+    announced = kinds_of(two_runs.run_dir(FIRST_STORY)).count(RERUN_STARTED)
+    assert announced, "the run made no whole-suite run to read the argv of"
+    assert len(recorded) == announced
     for entry in recorded.values():
         # What the script saw is everything after the interpreter, as written.
         assert entry["argv"] == configured[1:]

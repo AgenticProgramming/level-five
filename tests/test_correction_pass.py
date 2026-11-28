@@ -7,9 +7,12 @@ verification again, and completes. That is a retry's shape minus everything a
 retry spends: no `retry_count`, no `attempts/attempt-N/` archive, no
 `retry-history.json` entry, and the verdict that routed it still stands.
 
-The entry stage is declared rather than derived from a finding's category, and
-the clean-clone check runs after the pass rather than before it — both
-story-067's, and both driven here as runs rather than argued from source. What
+The entry stage is declared rather than derived from a finding's category —
+story-067's — and the clean-clone check is the one the coordinator runs before
+every new verification: no suite run follows the verdict that routes the
+pass, and the verification the pass returns to is given a run of its own, or
+the reuse of an earlier passing run of the same tree. Both are driven here as
+runs rather than argued from source. What
 a finding's category still does is name the kind of prose; one the workflow
 does not declare still escalates.
 
@@ -48,9 +51,9 @@ Every absence asserted here carries a demonstration that it can fail:
   * "no name for this mechanism is written into orchestration source" sits
     beside the same names being present in the workflow definition, and beside
     a run that carries a renamed artifact all the way to the run directory;
-  * "the clean-clone check ran once on a run that took a pass" sits beside the
-    same run's two passing verdicts, and beside a run whose every passing
-    verdict does produce a check;
+  * "no suite run between the verdict that routes the pass and the stage it
+    enters" sits beside a history built from the same run with a run inserted
+    after that verdict, which the same reading reports;
   * "a refused declaration created no run state" sits beside the same harness
     with the declaration repaired, which creates all of it;
   * "the statement no longer tells the stage to establish the suite" sits
@@ -74,6 +77,10 @@ import story_coordinator
 from agent_runner import AgentResult
 from conftest import StageRef, workflow_stage
 import conftest
+from test_coordinator_runs_the_suite import (
+    runs_after_the_last_verdict,
+    runs_before_each_verification,
+)
 
 REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
 COORDINATOR_SOURCE = Path(story_coordinator.__file__).read_text(encoding="utf-8")
@@ -102,9 +109,9 @@ CORRECTION_ARTIFACT = "correction-probe.json"
 #: The workflow these runs execute. Four stages, because "the entry stage is
 #: the declared one rather than the one a category routes to" needs categories
 #: routing somewhere other than where the declaration points, and a verifier to
-#: route from. The clean-clone declaration is here because the correction pass
-#: is read before that check and the check runs on the verification the pass
-#: returns to, which is an ordering this module asserts.
+#: route from. The clean-clone declaration is here because no run follows the
+#: verdict that routes the pass and the verification the pass returns to is
+#: given a run before it, which is an ordering this module asserts.
 WORKFLOW = conftest.build_workflow(
     workflow_stage(
         outputs=(conftest.CHANGED_FILES, conftest.IMPLEMENTATION_SUMMARY),
@@ -125,8 +132,7 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": StageRef(0)},
+        clean_clone={"result": conftest.CLEAN_CLONE_RESULT},
         correction_pass={"result": CORRECTION_ARTIFACT, "budget": 1,
                          "stage": StageRef(2)},
         retry_routing={
@@ -1025,7 +1031,8 @@ def test_the_declared_budget_is_what_bounds_the_run(target_root, tmp_path):
 
 
 # --------------------------------------------------------------------------
-# One clean-clone check, and it runs after the pass
+# No run after the verdict that routes the pass, and one before the
+# verification it returns to
 # --------------------------------------------------------------------------
 
 #: What the check writes into the event stream, either way. Read from the
@@ -1036,10 +1043,14 @@ CLEAN_CLONE_PASSED = "clean-clone-passed"
 CLEAN_CLONE_FAILED = "clean-clone-failed"
 ROUTED = "correction-pass-routed"
 
+#: The announcement every fresh-clone run of the suite opens with, the kind
+#: `_suite_rerun_started` appends.
+SUITE_RUN_STARTED = "suite-rerun-started"
+
 #: A suite that fails once the pass has written this file, and passes while it
 #: is absent. story-053's case in miniature: a stage's prose edit left the tree
-#: in a state the suite does not survive, which the check in a fresh clone is
-#: what catches.
+#: in a state the suite does not survive, which the run in a fresh clone before
+#: the returning verification is what catches.
 BREAKAGE = "broken-by-the-correction-pass.txt"
 SUITE_BROKEN_BY = f"sh -c '! test -f {BREAKAGE}'"
 
@@ -1047,6 +1058,56 @@ SUITE_BROKEN_BY = f"sh -c '! test -f {BREAKAGE}'"
 def clean_clone_events(run_dir: Path) -> list[str]:
     return [event for event in events_of(run_dir)
             if event in (CLEAN_CLONE_PASSED, CLEAN_CLONE_FAILED)]
+
+
+def verifier_starts(history: list[dict]) -> list[int]:
+    """Where in the history each verification began."""
+    return [index for index, entry in enumerate(history)
+            if entry["event"] == "stage-started"
+            and entry.get("stage") == VERIFYING]
+
+
+def routing_verdict_and_corrected_start(history: list[dict]) -> tuple[int, int]:
+    """Where the verdict that routed the pass sits, and where the stage the
+    pass entered next started: the passing verdict before the routed event,
+    and the entered stage's first start after it."""
+    routed = next(index for index, entry in enumerate(history)
+                  if entry["event"] == ROUTED)
+    verdict = max(index for index, entry in enumerate(history[:routed])
+                  if entry["event"] == "verification-passed")
+    corrected = next(index for index, entry in enumerate(history)
+                     if index > routed and entry["event"] == "stage-started"
+                     and entry.get("stage") == DECLARED_ENTRY)
+    return verdict, corrected
+
+
+def runs_after_the_routing_verdict(history: list[dict]) -> int:
+    """How many suite runs were announced between the verdict that routed
+    the pass and the start of the stage it entered — the stretch in which
+    nothing runs the suite."""
+    verdict, corrected = routing_verdict_and_corrected_start(history)
+    return sum(1 for entry in history[verdict + 1:corrected]
+               if entry["event"] == SUITE_RUN_STARTED)
+
+
+def outcomes_before_the_returning_verification(history: list[dict]) -> list[str]:
+    """The clean-clone outcomes between the start of the corrected stage and
+    the start of the verification the pass returned to: a run, or the reuse
+    of an earlier passing one, each of which ends in one outcome."""
+    _, corrected = routing_verdict_and_corrected_start(history)
+    returning = next(index for index in verifier_starts(history)
+                     if index > corrected)
+    return [entry["event"] for entry in history[corrected:returning]
+            if entry["event"] in (CLEAN_CLONE_PASSED, CLEAN_CLONE_FAILED)]
+
+
+def with_a_run_after_the_routing_verdict(history: list[dict]) -> list[dict]:
+    """The same history with a suite run announced right after the verdict
+    that routed the pass — the violation the reading above has to report."""
+    verdict, _ = routing_verdict_and_corrected_start(history)
+    inserted = {**history[verdict], "event": SUITE_RUN_STARTED,
+                "message": story_coordinator.FRESH_CLONE_OPENING}
+    return [*history[:verdict + 1], inserted, *history[verdict + 1:]]
 
 
 class BreakingRunner(Runner):
@@ -1076,117 +1137,163 @@ class BreakingRunner(Runner):
 
 
 def test_a_run_that_takes_a_pass_runs_the_clean_clone_check_once(corrected_run):
-    """Two passing verdicts, one check: the verdict that routed the pass
-    skipped it and the verification the pass returned to ran it.
+    """Two verifications, each given one clean-clone check before it, and
+    none after the verdict that routed the pass: no suite run is announced
+    between that verdict and the start of the stage the pass entered, and the
+    verification the pass returned to is given a run, or the reuse of the
+    earlier passing one, between that stage's start and its own.
 
-    `verification_iterations` is asserted beside the count, because "once" is
-    only interesting against a run that reached the check's precondition
-    twice — otherwise a coordinator that had stopped running the check at all
-    would satisfy it.
+    `verification_iterations` is asserted beside the count, because "one
+    before each" is only interesting against a run that verified twice.
     """
     _, _, run_dir = corrected_run
+    history = history_of(run_dir)
     assert read_state(run_dir)["verification_iterations"] == 2
-    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED]
+    assert len(verifier_starts(history)) == 2
+    assert runs_after_the_routing_verdict(history) == 0
+    assert outcomes_before_the_returning_verification(history) == [
+        CLEAN_CLONE_PASSED]
+    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED, CLEAN_CLONE_PASSED]
     record = json.loads(
         (run_dir / conftest.CLEAN_CLONE_RESULT).read_text(encoding="utf-8"))
     assert record["ran"] is True
     assert record["exit_code"] == 0
 
 
+def test_the_same_reading_reports_a_run_after_the_routing_verdict(corrected_run):
+    """The control for the absence above: the same run's history with a
+    suite run announced right after the routing verdict is reported by the
+    reading that found none there."""
+    _, _, run_dir = corrected_run
+    history = history_of(run_dir)
+    assert runs_after_the_routing_verdict(
+        with_a_run_after_the_routing_verdict(history)) == 1
+
+
 def test_that_check_runs_after_the_pass_rather_than_before_it(corrected_run):
-    """Ordering off the event stream, which is where the run records it."""
+    """Ordering off the event stream, which is where the run records it: the
+    first verification's check before it began, the pass routed on its
+    verdict, and the returning verification's check after the pass and
+    before that verification began."""
     _, _, run_dir = corrected_run
     events = events_of(run_dir)
-    assert events.index(ROUTED) < events.index(CLEAN_CLONE_PASSED)
+    first, second = verifier_starts(history_of(run_dir))
+    first_check = events.index(CLEAN_CLONE_PASSED)
+    second_check = events.index(CLEAN_CLONE_PASSED, first_check + 1)
+    assert first_check < first < events.index(ROUTED)
+    assert events.index(ROUTED) < second_check < second
 
 
 def test_a_passing_verdict_that_routes_no_pass_does_run_the_check(
     uncorrected_run,
 ):
-    """The control for "once": a passing verdict ordinarily produces a check,
-    so the corrected run's single check across two passing verdicts is one
-    verdict skipping it rather than the check having gone missing."""
+    """The control for the counts above: a verification is ordinarily given
+    one check, so the corrected run's two are one for each verification
+    rather than a check the pass added or took away."""
     _, _, run_dir = uncorrected_run
     assert read_state(run_dir)["verification_iterations"] == 1
     assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED]
 
 
-def test_a_run_that_takes_no_pass_meets_the_check_where_it_always_did(
+def test_a_run_that_takes_no_pass_is_given_its_check_before_the_verification(
     uncorrected_run,
 ):
-    """After the passing verdict, before the run completes — the position the
-    reordering was not allowed to cost anything."""
+    """Before the verifier's turn, and nothing after its verdict, before the
+    run completes."""
     code, _, run_dir = uncorrected_run
     events = events_of(run_dir)
+    history = history_of(run_dir)
     assert code == 0
-    assert events.index("verification-passed") < events.index(CLEAN_CLONE_PASSED)
-    assert events.index(CLEAN_CLONE_PASSED) < events.index("story-completed")
+    (start,) = verifier_starts(history)
+    assert events.index(CLEAN_CLONE_PASSED) < start
+    assert events.index("verification-passed") < events.index("story-completed")
+    assert runs_before_each_verification(history) == [1]
+    assert runs_after_the_last_verdict(history) == 0
     assert ROUTED not in events
 
 
-def test_a_workflow_declaring_no_correction_pass_meets_it_there_too(
+def test_a_workflow_declaring_no_correction_pass_is_given_it_there_too(
     target_root, tmp_path,
 ):
-    """The switch read at the ordering's end: with the declaration gone the
-    check sits exactly where it sits on any other passing verdict, even for a
-    verdict that carries findings."""
+    """The switch: with the declaration gone the check sits exactly where it
+    sits before any other verification, even for a verdict that carries
+    findings, and nothing runs after that verdict."""
     harness = without_the_declaration(tmp_path, target_root,
                                       "no-correction-pass-ordering")
     code, _, run_dir = drive(target_root, harness,
                              [passing_with(CHECKS_FINDING)])
     events = events_of(run_dir)
+    history = history_of(run_dir)
 
     assert code == 0
     assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED]
-    assert events.index("verification-passed") < events.index(CLEAN_CLONE_PASSED)
-    assert events.index(CLEAN_CLONE_PASSED) < events.index("story-completed")
+    (start,) = verifier_starts(history)
+    assert events.index(CLEAN_CLONE_PASSED) < start
+    assert runs_after_the_last_verdict(history) == 0
+    assert events.index("verification-passed") < events.index("story-completed")
 
 
 def test_a_spent_budget_still_runs_the_check(exhausted_run):
-    """The fall-through the reordering had to preserve: the verification that
-    records the findings the run declines to correct is checked like any
-    other, so a spent budget does not leave a run unchecked."""
+    """The verification that records the findings the run declines to
+    correct is given its check before it like any other, so a spent budget
+    does not leave a verification unchecked, and nothing runs after its
+    verdict."""
     _, _, run_dir = exhausted_run
     events = events_of(run_dir)
-    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED]
+    history = history_of(run_dir)
+    starts = verifier_starts(history)
+    assert len(starts) == 2
+    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED, CLEAN_CLONE_PASSED]
+    second_check = events.index(CLEAN_CLONE_PASSED,
+                                events.index(CLEAN_CLONE_PASSED) + 1)
+    assert second_check < starts[1] < events.index("correction-pass-recorded")
+    assert runs_after_the_last_verdict(history) == 0
     assert events.index("correction-pass-recorded") < events.index(
-        CLEAN_CLONE_PASSED)
-    assert events.index(CLEAN_CLONE_PASSED) < events.index("story-completed")
+        "story-completed")
 
 
 def test_a_correction_that_breaks_the_suite_is_caught_after_the_pass(
     target_root, harness_root,
 ):
-    """The check the pass no longer runs in front of is the one that catches
-    it. The pass edits the tree into a state the configured suite fails in,
-    and the check that follows the pass reports it and reroutes as a
-    clean-clone failure does on any other run."""
+    """The run before the returning verification catches it. The pass edits
+    the tree into a state the configured suite fails in; the run made before
+    the routing verification passed, and the one made after the pass and
+    before the verification it returns to is red. That red run is handed to
+    the verifier with no retry of the coordinator's own, and a run ending
+    with it outstanding is refused, naming its retained record."""
     configure(target_root, test_command=SUITE_BROKEN_BY)
-    runner = BreakingRunner(
-        target_root,
-        [passing_with(CHECKS_FINDING), *[PASS] * (MAX_RETRIES + 2)])
+    runner = BreakingRunner(target_root, [passing_with(CHECKS_FINDING), PASS])
     code = story_coordinator.run_story(
         "story-001", harness_root, target_root, runner)
     run_dir = run_dir_of(target_root)
     events = events_of(run_dir)
+    history = history_of(run_dir)
+    state = read_state(run_dir)
 
     assert code == 2
     assert ROUTED in events
-    assert events.index(ROUTED) < events.index(CLEAN_CLONE_FAILED)
-    assert CLEAN_CLONE_PASSED not in events
-    failure = next(e for e in history_of(run_dir)
-                   if e["event"] == CLEAN_CLONE_FAILED)
-    assert failure["retry_decision"] == "retry"
-    assert failure["retry_stage"] == VERIFIER_STAGE["clean_clone"]["retry_stage"]
-    assert read_state(run_dir)["retry_count"] >= 1
+    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED, CLEAN_CLONE_FAILED]
+    assert runs_after_the_routing_verdict(history) == 0
+    assert outcomes_before_the_returning_verification(history) == [
+        CLEAN_CLONE_FAILED]
+    failure = next(e for e in history if e["event"] == CLEAN_CLONE_FAILED)
+    assert "retry_decision" not in failure
+    assert state["retry_count"] == 0
+    assert state["status"] == "escalated"
+    assert "story-completed" not in events
+    red = story_coordinator.retained_suite_result_file(
+        VERIFIER_STAGE["clean_clone"]["result"], VERIFYING, 1, 2)
+    assert state["unshadowed_suite_failure"]["result_path"] == red
+    assert red in history[-1]["message"]
 
 
 def test_the_same_runner_against_an_unbroken_suite_completes(
     target_root, harness_root,
 ):
     """The control: `BreakingRunner` is the ordinary runner plus one file, and
-    with the suite indifferent to that file the run passes its check and
-    completes. So the failure above is the breakage rather than the runner."""
+    with the suite indifferent to that file the returning verification's run
+    passes and the run completes. So the failure above is the breakage rather
+    than the runner."""
     runner = BreakingRunner(target_root, [passing_with(CHECKS_FINDING), PASS])
     code = story_coordinator.run_story(
         "story-001", harness_root, target_root, runner)
@@ -1195,7 +1302,7 @@ def test_the_same_runner_against_an_unbroken_suite_completes(
     assert code == 0
     # In the tree the run worked in, which is where the runner wrote it.
     assert (conftest.run_root_for(target_root, "story-001") / BREAKAGE).is_file()
-    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED]
+    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED, CLEAN_CLONE_PASSED]
 
 
 # --------------------------------------------------------------------------
@@ -1369,11 +1476,12 @@ def test_the_rendered_statement_does_not_ask_the_stage_to_prove_the_suite():
 
 def test_the_rendered_statement_names_the_check_that_confirms_it_instead():
     """What replaces the removed clause: the constraint still stated, and the
-    clean-clone check named as what establishes it, after the pass."""
+    clean-clone check named as what establishes it, run by the coordinator
+    before the verification this pass returns to."""
     statement = story_coordinator.correction_pass_statement(DECLARED_ENTRY)
     assert "never behaviour" in statement
     assert "clean-clone check" in statement
-    assert "after this pass" in statement
+    assert "before the verification this pass returns to" in statement
 
 
 def test_the_rendered_statement_tells_the_stage_to_leave_the_story_alone():
@@ -1432,7 +1540,7 @@ def test_the_shipped_entered_stages_prompt_makes_the_same_two_changes():
         (REPO_ROOT / "prompts" / stage["prompt"]).read_text(encoding="utf-8")))
     assert suite_demands(paragraph) == []
     assert "clean-clone check" in paragraph
-    assert "after the pass" in paragraph
+    assert "before the verification the pass returns to" in paragraph
     assert THE_STORY_ARTIFACT_CLAUSE in paragraph
 
 

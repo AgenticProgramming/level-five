@@ -17,15 +17,18 @@ pass alone: the record carries both pass counts at the moment it was written,
 and the grant ends when a retry moves the attempt or a pass of the other kind
 routes, which `tests/test_pass_grants_expire_with_the_pass.py` drives.
 
-Because a repair may change behaviour, it is built on a verified tree: it
-routes only after the clean-clone check on the routing verdict has passed
-where the workflow declares one, and the verification it returns to runs the
-check again. That is the opposite ordering from the correction pass, which
-routes before the check, and both orderings are driven here as runs rather
-than argued from source. A malformed verdict — a category the table does not
-define, a path ending in a slash — is refused above both, before the check
-spends a suite run; the record says whether a check ran, and the statement
-the entered stage reads says the check passed only where it did.
+Because a repair may change behaviour, it is built on a verified tree: the
+coordinator runs the whole suite once in a fresh clone before every new
+verification, and a repair pass routes only from a verification whose run,
+made or reused, passed on the tree as it stands, where the workflow declares
+the check; the verification the pass returns to is given a run of its own.
+A verification given a red run routes no repair, and the run is refused at
+its end on the outstanding failure. Nothing runs the suite after a verdict,
+so a malformed verdict — a category the table does not define, a path ending
+in a slash — stops after the one run its verification was given and before
+any pass record is written; the record says whether the routing verification
+was given a passing run, and the statement the entered stage reads says the
+check passed only where it did.
 
 Every claim below is read off what a real run wrote: the stages the fake
 runner was invoked for, the event stream, `state.json`, the run directory and
@@ -56,10 +59,12 @@ Every absence asserted here carries a demonstration that it can fail:
     findings being recorded as an event, so a spent budget is distinguishable
     from a mechanism that never ran;
   * "an undeclared category escalates" sits beside a declared one that routes;
-  * "the clean-clone check ran before the pass" sits beside a run whose check
-    fails, which takes the retry route and writes no pass record;
-  * "no clean-clone event precedes the escalation" sits beside the routed run
-    above, whose check ran and passed before the pass;
+  * "a verification given a red run routes no repair pass" sits beside the
+    same verdict given a green run, which routes one and writes no held-back
+    event;
+  * "no clean-clone event follows the malformed verdict" sits beside the
+    routed run, whose returning verification is given one after the first
+    verdict;
   * "a granted edit is neither reverted nor an ownership violation" sits beside
     the same edit with nothing granted, which is reverted or escalates, and
     beside the same stage re-entered on a later attempt, which inherits nothing;
@@ -87,6 +92,10 @@ import story_parser
 from agent_runner import AgentResult
 from conftest import StageRef, workflow_stage
 import conftest
+from test_coordinator_runs_the_suite import (
+    runs_after_the_last_verdict,
+    runs_before_each_verification,
+)
 
 REPO_ROOT = Path(story_coordinator.__file__).resolve().parents[1]
 COORDINATOR_SOURCE = Path(story_coordinator.__file__).read_text(encoding="utf-8")
@@ -114,8 +123,9 @@ ORDINARY_FILE = "src/app.py"
 #: the earliest among the resolved stages" needs categories routing to more
 #: than one stage, and "the correction pass is untouched" needs the two passes
 #: declared side by side on one verifier. The clean-clone declaration is here
-#: because the repair pass routes only after that check, which is an ordering
-#: this module asserts. The correction pass names the last writing stage and
+#: because the repair pass routes only from a verification whose run before
+#: it passed, which this module asserts. The correction pass names the last
+#: writing stage and
 #: a budget of one, so the two budgets can be shown to be spent separately.
 WORKFLOW = conftest.build_workflow(
     workflow_stage(
@@ -139,8 +149,7 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": StageRef(0)},
+        clean_clone={"result": conftest.CLEAN_CLONE_RESULT},
         correction_pass={"result": CORRECTION_ARTIFACT, "budget": 1,
                          "stage": StageRef(2)},
         repair_pass={"result": REPAIR_ARTIFACT, "budget": 2},
@@ -417,6 +426,48 @@ def clean_clone_events(run_dir: Path) -> list[str]:
             if event in (CLEAN_CLONE_PASSED, CLEAN_CLONE_FAILED)]
 
 
+def verifier_starts(run_dir: Path) -> list[int]:
+    """Where in the history each verification began."""
+    return [index for index, entry in enumerate(history_of(run_dir))
+            if entry["event"] == "stage-started"
+            and entry.get("stage") == VERIFYING]
+
+
+#: The announcement every fresh-clone run of the suite opens with.
+SUITE_RUN_STARTED = "suite-rerun-started"
+
+
+def suite_events_after_the_first_verifier_turn(run_dir: Path) -> list[str]:
+    """The suite-run announcements and clean-clone outcomes appended after the
+    first verification began: the run or reuse a returning verification is
+    given, and nothing else, since nothing runs the suite after a verdict. Read
+    from the verifier's start rather than its verdict event, because a verdict
+    the coordinator refuses as malformed stops the run before that event is
+    written."""
+    starts = verifier_starts(run_dir)
+    assert starts, "the run began no verification to read after"
+    return [event for event in events_of(run_dir)[starts[0] + 1:]
+            if event in (SUITE_RUN_STARTED, CLEAN_CLONE_PASSED,
+                         CLEAN_CLONE_FAILED)]
+
+
+#: What the repair statement says where the routing verification was given a
+#: passing clean-clone check — that the check was that verification's, made
+#: before it, and passed, and that the verification the pass returns to is
+#: given one of its own — and what it says where the workflow declares none.
+#: Phrases of the statement the coordinator composes for the entered stage,
+#: which is a text handed to an agent, so what it states is the subject.
+CHECK_GIVEN = "clean-clone check that verification was given"
+CHECK_BEFORE = "run once in a fresh clone before it"
+CHECK_OF_ITS_OWN = "given a clean-clone check of its own on the repaired tree"
+NO_CHECK = "No clean-clone check ran"
+
+#: The words the coordinator's held-back event carries, where a passing
+#: verdict names repairable findings and the run its verification was given
+#: did not pass. Matched as a fragment of the message the program composes.
+HELD_BACK = "are not routed to a repair pass"
+
+
 # --------------------------------------------------------------------------
 # The writing stage's edits on a pass, each with the record for it
 # --------------------------------------------------------------------------
@@ -636,9 +687,9 @@ def test_the_run_records_the_pass_in_its_own_event_stream(repaired_run):
 def test_the_record_the_coordinator_wrote_is_in_the_run_directory(repaired_run):
     """The numbered record: the pass, the attempt, the entry stage, each
     finding with the stage its category resolved to, both pass counts at the
-    moment it was written, whether a clean-clone check ran on the routing
-    verdict — it did, under this fixture — and the statement that flag
-    selects."""
+    moment it was written, whether the routing verification was given a
+    passing clean-clone run — it was, under this fixture — and the statement
+    that flag selects."""
     _, _, run_dir = repaired_run
     record = record_of(run_dir)
 
@@ -687,9 +738,11 @@ def test_every_stage_the_pass_runs_forward_through_is_told_of_it(repaired_run):
 def test_the_statement_says_what_the_pass_is_and_is_not():
     """What a stage most needs to know, read off the coordinator's own
     statement: that no retry was spent, that only the named files are its to
-    change, that it is not a licence to revisit the work, and — where a
-    clean-clone check ran on the routing verdict, which the flag says — that
-    it passed and runs again. Since story-193 the opening is conditional on
+    change, that it is not a licence to revisit the work, and — where the
+    routing verification was given a passing clean-clone check, which the
+    flag says — that the check was made once, in a fresh clone, before that
+    verification, that it passed, and that the verification the pass returns
+    to is given one of its own. Since story-193 the opening is conditional on
     that flag, so the statement for a workflow declaring no check names no
     check as passed; what the two openings share is asserted of both."""
     checked = story_coordinator.repair_pass_statement(
@@ -702,11 +755,11 @@ def test_the_statement_says_what_the_pass_is_and_is_not():
         assert "no retry budget was spent" in statement
         assert "not a licence to revisit the work" in statement
         assert "nothing else" in statement
-    assert "clean-clone check on that verdict passed" in checked
-    assert "runs the clean-clone check again" in checked
-    assert "clean-clone check on that verdict passed" not in unchecked
-    assert "runs the clean-clone check again" not in unchecked
-    assert "No clean-clone check ran" in unchecked
+    for said in (CHECK_GIVEN, CHECK_BEFORE, "passed too", CHECK_OF_ITS_OWN):
+        assert said in checked, said
+        assert said not in unchecked, said
+    assert NO_CHECK in unchecked
+    assert NO_CHECK not in checked
 
 
 # --------------------------------------------------------------------------
@@ -810,76 +863,111 @@ def test_a_retry_routed_to_the_same_stage_does_carry_guidance(retry_run):
 
 
 # --------------------------------------------------------------------------
-# The clean-clone check runs before the pass, and again after it
+# The run before each verification: a pass routes from a passing one, and the
+# verification it returns to is given one of its own
 # --------------------------------------------------------------------------
 
 
 def test_the_pass_routes_only_after_the_clean_clone_check_has_passed(
     repaired_run,
 ):
-    """Ordering off the event stream: the check on the routing verdict passed
-    first, then the pass routed, then the check on the repaired tree passed
-    again. Two passing verdicts, two checks."""
+    """Ordering off the event stream: the run made before the routing
+    verification passed before that verification began, the pass routed on
+    its verdict, and the verification the pass returned to was given a run
+    or a reuse of its own, which passed, before it began. The run completes
+    on a tree whose final verification was given a passing run of it."""
     _, _, run_dir = repaired_run
     events = events_of(run_dir)
-    assert read_state(run_dir)["verification_iterations"] == 2
+    starts = verifier_starts(run_dir)
+    state = read_state(run_dir)
+    assert state["verification_iterations"] == 2
+    assert len(starts) == 2
+    assert runs_before_each_verification(history_of(run_dir))[0] == 1
     assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED, CLEAN_CLONE_PASSED]
     first_check = events.index(CLEAN_CLONE_PASSED)
     second_check = events.index(CLEAN_CLONE_PASSED, first_check + 1)
-    assert first_check < events.index(ROUTED) < second_check
+    assert first_check < starts[0] < events.index(ROUTED)
+    assert events.index(ROUTED) < second_check < starts[1]
     assert events.index(ROUTED) < events.index("story-completed")
+    assert record_of(run_dir)[story_coordinator.CLEAN_CLONE_CHECKED] is True
+    final = state["verification_run"]
+    assert final["verification"] == state["verification_iterations"]
+    assert final["passed"] is True
 
 
 def test_a_run_that_takes_no_pass_runs_the_check_once(unrepaired_run):
-    """The control for "twice": one passing verdict, one check, where it
-    always was — after the verdict and before the run completes."""
+    """The control for "twice": one verification, one run, made before it —
+    before the verifier's turn began — and nothing after its verdict."""
     _, _, run_dir = unrepaired_run
     events = events_of(run_dir)
+    history = history_of(run_dir)
     assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED]
-    assert events.index("verification-passed") < events.index(CLEAN_CLONE_PASSED)
-    assert events.index(CLEAN_CLONE_PASSED) < events.index("story-completed")
+    assert runs_before_each_verification(history) == [1]
+    assert runs_after_the_last_verdict(history) == 0
+    (start,) = verifier_starts(run_dir)
+    assert events.index(CLEAN_CLONE_PASSED) < start
+    assert start < events.index("verification-passed")
+    assert events.index("verification-passed") < events.index("story-completed")
     assert ROUTED not in events
 
 
-#: A suite that fails wherever it runs, so the clean-clone check on the
-#: routing verdict fails and the retry route above the repair block is what
-#: the run takes.
+#: A suite that fails wherever it runs, so the run made before the routing
+#: verification is red, and the verdict that verification writes passes
+#: regardless.
 SUITE_ALWAYS_RED = "sh -c 'exit 1'"
 
 
-def test_a_verdict_whose_clean_clone_check_fails_takes_the_retry_route_instead(
+def test_a_passing_verdict_given_a_red_run_routes_no_repair_and_the_run_is_refused(
     target_root, harness_root,
 ):
-    """The other half of the ordering: a verdict carrying a repairable finding
-    whose check fails never reaches the repair block. It routes as any
-    clean-clone failure does — a retry, spent — and no pass record is written
-    for it. Enough verdicts are supplied for the check to fail on every one
-    until the ceiling is reached."""
+    """The other half of the ordering: a verification given a red run whose
+    verifier passes the verdict with a repairable finding routes no repair
+    pass. The coordinator says the findings are held back, takes no retry of
+    its own on the red run, writes no pass record, and the run falls through
+    to its end, where the outstanding failure refuses it, naming the red
+    run's retained record — so a run never completes on a tree whose final
+    verification was given a red run. One verdict is supplied because no
+    second verification is reached."""
     configure(target_root, test_command=SUITE_ALWAYS_RED)
-    code, _, run_dir = drive(
-        target_root, harness_root,
-        [repairing(BEHAVIOUR_FINDING), *[PASS] * (MAX_RETRIES + 2)])
+    code, runner, run_dir = drive(
+        target_root, harness_root, [repairing(BEHAVIOUR_FINDING)])
     events = events_of(run_dir)
+    history = history_of(run_dir)
+    state = read_state(run_dir)
 
     assert code == 2
-    assert CLEAN_CLONE_FAILED in events
+    assert runner.calls == STAGE_NAMES
+    assert runs_before_each_verification(history) == [1]
+    assert runs_after_the_last_verdict(history) == 0
+    (start,) = verifier_starts(run_dir)
+    assert events.index(CLEAN_CLONE_FAILED) < start
     assert CLEAN_CLONE_PASSED not in events
+    assert "retry_decision" not in events_of_kind(run_dir, CLEAN_CLONE_FAILED)[0]
+    held = [index for index, entry in enumerate(history)
+            if HELD_BACK in entry["message"]]
+    assert len(held) == 1
+    assert held[0] > events.index("verification-passed")
     assert ROUTED not in events
     assert not record_path(run_dir).exists()
-    failure = events_of_kind(run_dir, CLEAN_CLONE_FAILED)[0]
-    assert failure["retry_decision"] == "retry"
-    assert failure["retry_stage"] == VERIFIER_STAGE["clean_clone"]["retry_stage"]
-    state = read_state(run_dir)
-    assert state["retry_count"] >= 1
     assert state["repair_pass_count"] == 0
+    assert state["retry_count"] == 0
+    assert state["status"] == "escalated"
+    assert "story-completed" not in events
+    red = story_coordinator.retained_suite_result_file(
+        VERIFIER_STAGE["clean_clone"]["result"], VERIFYING, 1, 1)
+    assert state["unshadowed_suite_failure"]["result_path"] == red
+    assert red in history[-1]["message"]
 
 
 def test_the_same_verdict_under_a_green_suite_does_route(repaired_run):
-    """The control: the identical verdict with the check passing is the one
-    that routed above, so the absence is the failed check's doing."""
+    """The control: the identical verdict with the run passing is the one
+    that routed above, with no held-back event, so the absences are the red
+    run's doing."""
     _, _, run_dir = repaired_run
     assert ROUTED in events_of(run_dir)
     assert record_path(run_dir).is_file()
+    assert [entry for entry in history_of(run_dir)
+            if HELD_BACK in entry["message"]] == []
 
 
 # --------------------------------------------------------------------------
@@ -1053,10 +1141,11 @@ def grants_per_invocation(run_dir: Path, stage: str, kind: str) -> list[list[str
 
 def test_the_correction_pass_is_still_bounded_to_the_words_and_its_own_stage():
     """The correction pass's statement and declaration are as they were: it
-    still says never behaviour, still names the clean-clone check as running
-    after it, and its declaration still carries its own stage. The repair
-    statement says the opposite about ordering where a check ran, which is
-    the difference; where none ran it says so rather than claiming a check."""
+    still says never behaviour, names the clean-clone check run before the
+    verification it returns to, and its declaration still carries its own
+    stage. The repair statement says the check the routing verification was
+    given passed, where one was given, which the correction statement never
+    says; where none ran it says so rather than claiming a check."""
     correction = story_coordinator.correction_pass_statement(CORRECTION_ENTRY)
     repair = story_coordinator.repair_pass_statement(
         WRITING, clean_clone_checked=True)
@@ -1065,8 +1154,10 @@ def test_the_correction_pass_is_still_bounded_to_the_words_and_its_own_stage():
     assert "never behaviour" in correction
     assert "never behaviour" not in repair
     assert "never behaviour" not in unchecked
-    assert "clean-clone check on that verdict passed" in repair
-    assert "clean-clone check on that verdict passed" not in unchecked
+    assert "before the verification this pass returns to" in correction
+    assert CHECK_GIVEN in repair
+    assert CHECK_GIVEN not in correction
+    assert CHECK_GIVEN not in unchecked
     assert CORRECTION["stage"] == CORRECTION_ENTRY
 
 
@@ -1256,22 +1347,32 @@ def test_that_escalation_spends_no_retry_budget_and_archives_nothing(
     assert not record_path(run_dir).exists()
 
 
-def test_the_escalation_comes_before_any_clean_clone_check(
+def test_the_escalation_follows_the_one_run_before_the_verdict_and_none_after(
     unknown_category_run,
 ):
-    """The category is validated above the clean-clone check since story-193,
-    so a malformed verdict stops before the expensive part: no clean-clone
-    event of any kind precedes the escalation, and the check never ran."""
+    """Nothing runs the suite after a verdict, so a malformed verdict stops
+    after the one run its verification was given, made before the verifier's
+    turn, and before anything a pass would spend: no suite run and no
+    clean-clone event follows the verifier's turn, and the escalation does."""
     _, _, run_dir = unknown_category_run
     events = events_of(run_dir)
-    assert clean_clone_events(run_dir) == []
-    assert "escalated" in events
+    assert runs_before_each_verification(history_of(run_dir)) == [1]
+    assert clean_clone_events(run_dir) == [CLEAN_CLONE_PASSED]
+    assert suite_events_after_the_first_verifier_turn(run_dir) == []
+    (start,) = verifier_starts(run_dir)
+    assert events.index(CLEAN_CLONE_PASSED) < start < events.index("escalated")
 
 
 def test_a_finding_naming_a_declared_category_routes_instead(repaired_run):
+    """The control for the escalation and for the absence after its verdict:
+    the well-formed verdict routes, and the reading that found nothing after
+    the malformed verdict's turn finds the returning verification's
+    clean-clone outcome."""
     code, _, run_dir = repaired_run
     assert code == 0
     assert "escalated" not in events_of(run_dir)
+    assert CLEAN_CLONE_PASSED in suite_events_after_the_first_verifier_turn(
+        run_dir)
 
 
 def test_one_undeclared_category_among_declared_ones_still_escalates(
@@ -1728,7 +1829,7 @@ def test_an_entry_missing_any_required_field_is_refused(missing):
 
 def test_the_schema_description_says_when_the_field_is_read():
     """The other place the verifier is told what the field is for: read only
-    on a passing verdict, after the clean-clone check, presence as the
+    on a passing verdict, the clean-clone check named, presence as the
     signal, and a category checked with retry_target's strictness."""
     description = VERDICT_SCHEMA["properties"][REPAIRABLE]["description"]
     assert "passing verdict" in description
@@ -1883,8 +1984,9 @@ def bounding_section(prompt: str) -> str:
 def test_each_shipped_verifier_prompt_bounds_what_may_go_in_the_field(prompt):
     """What a verifier has to know before it records one: judged correct, too
     small to fail the run, one stage in the file it names, not to the words
-    alone, the category spelled as the table declares it, routed after the
-    clean-clone check, and not a licence to revisit the work."""
+    alone, the category spelled as the table declares it, routed only from a
+    verification whose clean-clone check passed, and not a licence to revisit
+    the work."""
     section = bounding_section(prompt)
     assert "too small to fail the run" in section
     assert "one stage" in section
@@ -1893,6 +1995,7 @@ def test_each_shipped_verifier_prompt_bounds_what_may_go_in_the_field(prompt):
     assert "category" in section
     assert "spelled exactly as" in section
     assert "clean-clone check" in section
+    assert "only from a verification whose clean-clone check passed" in section
     assert "not a licence to revisit the work" in section
     assert "escalates" in section
 

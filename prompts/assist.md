@@ -34,11 +34,13 @@ Workflow state (state.json) tells you what is true now. The event history
 (events.log) tells you how the run got there. Stage artifacts
 (verification-result.json, test-results.json, retry-guidance.json) tell
 you what each stage saw and decided, and the coordinator's own records
-(clean-clone-result.json, revert-check-result.json, suite-run-result.json)
-tell you what it computed between them — a suite run's verdict is an exit
-code in one of those, not a claim in a stage's artifact, and each names the
-file holding that run's whole output. Ground every explanation in those
-artifacts and cite the files you used.
+(clean-clone-result.json, revert-check-result.json) tell you what it
+computed between them — a suite run's verdict is an exit code in one of
+those, not a claim in a stage's artifact, and each names the file holding
+that run's whole output. The clean-clone record is the one whole-suite run a
+pass makes, in a fresh clone before the verifier's turn; a run an older
+harness made may also hold suite-run-result.json, its working-tree run.
+Ground every explanation in those artifacts and cite the files you used.
 
 A run may settle a design question its approved plan left open, where an
 existing source answers it, and nobody approves that choice before it is

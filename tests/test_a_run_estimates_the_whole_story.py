@@ -11,8 +11,9 @@ suite any longer, and a line that said so would describe a wait that is not
 there.
 
 story-233 corrects what the total counts and which stories it is taken
-over. A step inside a stage — the suite run a stage declares, its revert
-check, its census, and in records made before that story the inspection
+over. A step inside a stage — its revert check, its census, in records an
+older harness made the working-tree suite run a stage declared until
+story-286, and in records made before story-233 the inspection
 inside a verifier record — was recorded once in its own record and again in
 its stage's, so adding every record counted those minutes twice. A story's
 total now adds a record only where its time lies within no stage record of
@@ -48,7 +49,11 @@ This module holds that behaviour in the halves it actually has:
     rather than configuration, the duration log's declaration, which no
     longer claims a single reader and still declares the wait the records
     written while runs took turns carry, and the operations the total reads
-    as no stage, held to the operations the system times outside a stage;
+    as no stage, held to the operations the system times outside a stage
+    and the one an older harness's records carry;
+  * history an older harness wrote under the working-tree suite run's
+    operation and kinds, still valid against the history schemas, still
+    read as a check's, and still counting its story toward the line;
   * what may read the figures, which is the one announcement and nothing
     else.
 
@@ -146,11 +151,14 @@ def no_estimates_held_over():
 # Seeding: the records this module hands the derivation
 # ==========================================================================
 
-#: A check whose record lies on top of the stages — the clean-clone check runs
-#: after the verdict that completes the last one — and a check whose record
-#: lies inside the stage that declares it. Both are the coordinator's own
-#: names for its checks: an operation it does not name is read as a stage's,
-#: so a name this module made up would be a stage the workflow does not have.
+#: A check whose record lies on top of the stages — the fresh-clone run is
+#: made before the verifier's start line, while no stage's clock is running —
+#: and a check whose record lies inside the stage that declared it: the
+#: working-tree suite run, which an older harness made inside its stage and
+#: whose records a repository's history still holds, though no run writes
+#: one now. Both are the coordinator's own names for its checks: an operation
+#: it does not name is read as a stage's, so a name this module made up would
+#: be a stage the workflow does not have.
 ON_TOP = story_coordinator.CLEAN_CLONE_OPERATION
 INSIDE = story_coordinator.SUITE_RUN_OPERATION
 INSPECTION = story_coordinator.INSPECTION_OPERATION
@@ -219,7 +227,8 @@ def inside(record: dict, seconds: float, operation: str = INSIDE, *,
            before_end: float = 0.0) -> dict:
     """A record of `operation` lasting `seconds` and ending `before_end`
     seconds before `record` ends, so its time lies within `record`'s — the
-    shape a suite run a stage declares leaves beside that stage's record. A
+    shape the working-tree suite run an older harness made left beside its
+    stage's record. A
     stage record carrying a suite wait spans its duration and that wait."""
     assert seconds + before_end <= (record["duration_seconds"]
                                     + record.get(SUITE_WAIT, 0.0)), \
@@ -324,7 +333,8 @@ NESTED_SECONDS = 1100.0
 
 
 def test_a_record_lying_within_a_stage_record_adds_nothing_to_the_total():
-    """The suite run a stage declares is part of that stage's time, so its
+    """A suite run recorded inside a stage, as an older harness recorded the
+    working-tree run a stage declared, is part of that stage's time, so its
     own record adds nothing: the stage's record already holds those minutes.
 
     The control is the same record moved out of the stage — ending after the
@@ -821,7 +831,8 @@ def test_the_line_is_composed_from_the_two_medians_and_the_share():
 
 def test_the_line_counts_a_step_inside_a_stage_once():
     """The same stories with a long suite run recorded inside each one's
-    first stage say the same line: those minutes are already in the stage's
+    first stage, as an older harness recorded the working-tree run, say the
+    same line: those minutes are already in the stage's
     record. The control is the same steps recorded after each story's
     judging stage instead, where nothing holds their time, which moves both
     figures — so the line above is the rule at work rather than steps the
@@ -1122,6 +1133,124 @@ def test_a_resumed_run_says_no_such_line(target_root, harness_root, no_model):
 
 
 # ==========================================================================
+# History an older harness wrote under the working-tree suite run
+# ==========================================================================
+#
+# Until story-286 a stage could declare a suite run in the working tree, and
+# its completion carried the suite-run operation and the suite-run-completed
+# kind, announced under suite-rerun-started. No run writes any of them now,
+# and a repository's committed history still holds them, so each is built
+# here as this module's own fixture input, in the shape that history has.
+
+#: The kinds an older harness's working-tree run was announced and completed
+#: under. This module's own input, not a vocabulary any run here produces.
+OLDER_ANNOUNCEMENT = "suite-rerun-started"
+OLDER_COMPLETION = "suite-run-completed"
+
+#: The record an older harness's working-tree run named. Made up here, since
+#: nothing compares it with any declaration.
+OLDER_RECORD = "an-older-harnesss-suite-record.json"
+
+
+def an_older_harnesss_suite_run(seconds: float = NESTED_SECONDS) -> list[dict]:
+    """The announcement and the completion an older harness's working-tree
+    suite run wrote into a run's own history."""
+    common = {"stage": FIRST_STAGE, "artifacts": [OLDER_RECORD]}
+    return [
+        {"sequence": 1, "timestamp": stamp(0), cross.EVENT: OLDER_ANNOUNCEMENT,
+         "message": "re-running the suite the stage declares", **common},
+        {"sequence": 2, "timestamp": stamp(1), cross.EVENT: OLDER_COMPLETION,
+         "message": "the suite run the stage declares passed", **common,
+         "operation": INSIDE, "duration_seconds": seconds},
+    ]
+
+
+def test_an_older_harnesss_suite_run_entries_and_record_still_validate():
+    """The entries validate against the run's own history schema, and the
+    completion still projects into the duration log, as a record of the
+    suite-run operation that validates against that log's declaration.
+
+    The control is the same completion under a kind neither schema names,
+    which the run's schema refuses and the duration log takes nothing from —
+    so the silence above is the kinds still being declared."""
+    entries = an_older_harnesss_suite_run()
+    run_schema = schema_validator.load_schema("execution-history")
+    assert schema_validator.validate(entries, run_schema) == []
+
+    completion = entries[-1]
+    declaration = cross.DECLARATIONS[DURATION_LOG]
+    record = story_coordinator.history_record(
+        completion, [], STORY_ID, declaration)
+    assert record is not None
+    assert record["operation"] == INSIDE
+    assert schema_validator.validate(record, declaration) == []
+
+    unnamed = {**completion, cross.EVENT: "a-kind-this-module-made-up"}
+    assert schema_validator.validate([unnamed], run_schema)
+    assert story_coordinator.history_record(
+        unnamed, [], STORY_ID, declaration) is None
+
+
+def test_a_story_recorded_with_a_working_tree_suite_run_still_counts_in_its_group():
+    """A story whose first stage holds the working-tree run's record is read
+    as a story of the loaded workflow: counted straight through, its total
+    its stages' alone, because the suite-run operation is read as a check's.
+
+    The control is the same record under an operation the coordinator does
+    not name, which is read as a stage the workflow does not have, and the
+    story drops out of both groups — so what keeps the story counted is the
+    operation being read as no stage."""
+    assert INSIDE in story_coordinator.NON_STAGE_OPERATIONS
+    story = a_story("story-201", [1200.0], index=0)
+    nested = inside(of(story, FIRST_STAGE), NESTED_SECONDS, before_end=60.0)
+    totals = totals_of(story + [nested], {"story-201"})
+    assert totals.straight_through == [1200.0 + JUDGED]
+    assert totals.sent_back == []
+
+    assert ANOTHER_WORKFLOWS_STAGE not in story_coordinator.NON_STAGE_OPERATIONS
+    as_a_stage = {**nested, "operation": ANOTHER_WORKFLOWS_STAGE}
+    dropped = totals_of(story + [as_a_stage], {"story-201"})
+    assert dropped.straight_through == [] and dropped.sent_back == []
+
+
+def with_older_suite_runs(durations: list[dict],
+                          operation: str = INSIDE) -> list[dict]:
+    """`durations`, with a working-tree suite run recorded inside the first
+    stage of every counted story, as an older harness recorded it."""
+    added = []
+    for story in sorted(COUNTED):
+        first_pass = next(record for record in durations
+                          if record["story_id"] == story
+                          and record["operation"] == FIRST_STAGE)
+        added.append(inside(first_pass, first_pass["duration_seconds"] - 60.0,
+                            operation, before_end=30.0))
+    return durations + added
+
+
+def test_a_run_over_history_holding_working_tree_suite_runs_says_the_line_it_said(
+        target_root, harness_root, no_model):
+    """A fresh run over the seeded history with an older harness's
+    working-tree suite run inside every counted story's first stage says the
+    line the same history says without them — the stories counted as they
+    were, and each minute once.
+
+    The control is the same records under an operation the coordinator does
+    not name, read by the same derivation, which counts none of those
+    stories and says nothing — so the line the run says is the suite-run
+    operation being read as a check's."""
+    durations = with_older_suite_runs(seeded_durations())
+    seed(target_root, durations, seeded_executions())
+    code, runner, run_dir = run(target_root, harness_root)
+    assert code == 0 and runner.calls == STAGE_NAMES
+    assert no_model.calls == 0
+    assert lines_of_the_kind(run_dir) == [SEEDED_LINE]
+
+    renamed = with_older_suite_runs(seeded_durations(), ANOTHER_WORKFLOWS_STAGE)
+    assert story_coordinator.whole_story_estimate(
+        reading_over(renamed, seeded_executions()), STAGE_NAMES) != SEEDED_LINE
+
+
+# ==========================================================================
 # Where the line is declared, and what is a constant
 # ==========================================================================
 
@@ -1344,13 +1473,28 @@ def test_the_operations_read_as_no_stage_are_the_ones_timed_outside_a_stage():
     it would make every story that ran the check look like another
     workflow's, and the line would quietly stop counting newer stories while
     the per-stage estimates carried on. So the list is held to the
-    operations the system times outside a stage, read off the source.
+    operations the system times outside a stage, read off the source — and
+    to one more, which the system no longer times: the suite-run operation,
+    whose records an older harness wrote for the working-tree suite run and
+    which a repository's history still holds, so the stories they belong to
+    stay counted.
 
-    The control is a copy of the coordinator's source with a check timed
-    under an operation the list does not hold, which the same scan reports.
+    The controls are copies of the coordinator's source: one with a check
+    timed under an operation the list does not hold, which the same scan
+    reports, and one timing the suite-run operation again, which the same
+    scan finds — so its absence from what is timed is the source, not a
+    scan that cannot see it.
     """
     listed = story_coordinator.NON_STAGE_OPERATIONS
-    assert timed_outside_a_stage(COORDINATOR_SOURCE, INSPECTION_SOURCE) == listed
+    timed = timed_outside_a_stage(COORDINATOR_SOURCE, INSPECTION_SOURCE)
+    assert timed <= listed
+    assert listed - timed == {story_coordinator.SUITE_RUN_OPERATION}
+
+    timed_again = ('\n\ndef _planted_suite_run(run_dir, seconds):\n'
+                   '    append_event(run_dir, "ran", kind="note",\n'
+                   '                 **_timing(SUITE_RUN_OPERATION, seconds))\n')
+    assert listed - timed_outside_a_stage(
+        COORDINATOR_SOURCE + timed_again, INSPECTION_SOURCE) == set()
 
     planted_operation = "a-check-this-module-planted"
     assert planted_operation not in listed

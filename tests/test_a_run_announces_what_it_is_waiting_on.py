@@ -30,7 +30,10 @@ This module is the standing home of that convention, and it holds five things:
     run directory and therefore says nothing whatever the queue holds;
   * the suite-rerun announcements, which story-140 rewrote to render through
     that composer and which must therefore produce, character for character,
-    the lines they produced before it.
+    the lines they produced before it — every one but the fresh-clone run's,
+    which story-286 made the one whole-suite run of a pass: it opens with the
+    words the coordinator declares for it, in place of the re-run phrase,
+    and no other caller hands the announcer an opening of its own.
 
 Nothing here reaches a model and nothing here reaches a tracker. The runs are
 driven against the two fixtures that already exist for these subjects —
@@ -417,6 +420,68 @@ def test_every_clause_a_call_site_overrides_renders_what_it_rendered_before(
         story_coordinator._suite_rerun_started(
             run_dir, A_STAGE, AN_ARTIFACT, A_PHRASE, cost=cost)
         assert messages_in(run_dir) == [as_it_rendered_before(A_PHRASE, cost)]
+
+
+def test_an_opening_stands_in_for_the_rerun_phrase_and_is_followed_by_the_cost(
+        tmp_path):
+    """The fresh-clone run's announcement: the opening the coordinator
+    declares for it, in place of "re-running the suite" and the phrase, and
+    after it only the cost clause — under the same kind, stage and artifact.
+    The control is the same call with no opening, which renders the line it
+    rendered before."""
+    opening = story_coordinator.FRESH_CLONE_OPENING
+    cost = default_cost(COORDINATOR_SOURCE)
+    lines = {}
+    for label, given in (("opened", opening), ("unopened", None)):
+        run_dir = tmp_path / label
+        run_dir.mkdir()
+        story_coordinator._suite_rerun_started(
+            run_dir, A_STAGE, AN_ARTIFACT, A_PHRASE, opening=given)
+        [lines[label]] = messages_in(run_dir)
+        entry = history_in(run_dir)[-1]
+        assert (entry["event"], entry["stage"], entry["artifacts"]) == (
+            SUITE_RERUN_KIND, A_STAGE, [AN_ARTIFACT])
+
+    assert lines["opened"] == f"{opening}; {cost}"
+    assert A_PHRASE not in lines["opened"]
+    assert lines["unopened"] == as_it_rendered_before(A_PHRASE, cost)
+
+
+def openings_handed(source: str) -> dict[str, list[str]]:
+    """Each function in `source` that hands the suite-rerun announcer an
+    opening of its own, with the openings it hands, unparsed."""
+    found: dict[str, list[str]] = {}
+    for function in ast.walk(ast.parse(source)):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for node in ast.walk(function):
+            if not (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "_suite_rerun_started"):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "opening":
+                    found.setdefault(function.name, []).append(
+                        ast.unparse(keyword.value))
+    return found
+
+
+def test_only_the_fresh_clone_run_hands_the_announcer_an_opening():
+    """So every other suite-rerun announcement — the revert check's, its
+    nomination selector's and the suite census's — renders through the
+    re-run phrase and the clause the two tests above hold, as it did. The
+    fresh-clone run hands the opening the coordinator declares for it. The
+    control is a planted caller handing one of its own, which the same scan
+    reports."""
+    assert openings_handed(COORDINATOR_SOURCE) == {
+        "clean_clone_check": ["FRESH_CLONE_OPENING"]}
+
+    planted = ('\n\ndef _planted_check(run_dir):\n'
+               '    _suite_rerun_started(run_dir, "a-stage", "a.json", "",\n'
+               '                         opening="checking the suite")\n')
+    assert openings_handed(COORDINATOR_SOURCE + planted) == {
+        "clean_clone_check": ["FRESH_CLONE_OPENING"],
+        "_planted_check": ["'checking the suite'"]}
 
 
 # ==========================================================================

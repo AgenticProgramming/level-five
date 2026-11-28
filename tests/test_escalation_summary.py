@@ -46,6 +46,7 @@ Nothing here invokes a model: every run goes through a fake agent runner and
 every clone source is a local filesystem path.
 """
 import dataclasses
+import fnmatch
 import json
 import re
 import subprocess
@@ -90,8 +91,7 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": conftest.StageRef(0)},
+        clean_clone={"result": conftest.CLEAN_CLONE_RESULT},
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
@@ -1100,6 +1100,11 @@ def test_escalation_reason_returns_the_string_it_returned_before(
 ESCALATION_RUN_DIRECTORY = {
     *(artifact for stage in WORKFLOW["stages"]
       for artifact in (*stage.get("outputs", ()), *stage.get("schemas", {}))),
+    # The canonical clean-clone record, named off its declaration: since
+    # story-286 the run is made before every verification, so a run that
+    # escalates at a verdict has written it too.
+    *(stage["clean_clone"]["result"] for stage in WORKFLOW["stages"]
+      if "clean_clone" in stage),
     "escalation-summary.md", "events.log", "execution-history.json",
     "retry-history.json", "state.json",
 }
@@ -1131,6 +1136,22 @@ OUTPUT_BASELINE = story_coordinator.OUTPUT_BASELINE
 #: rather than the story this module is about.
 TURN_REFERENCE = story_coordinator.turn_reference_file("").partition(".")[0]
 
+#: The pair each verification's fresh-clone run is retained under, beside the
+#: canonical record, keyed by the attempt and the verification. Named by shape
+#: through the coordinator's own functions, wildcarded, for the reason the
+#: turn reference is: how many there are is a property of how many
+#: verifications the run made, and story-286 introduced them rather than the
+#: story this module is about.
+RETAINED_CLEAN_CLONE = story_coordinator.retained_suite_result_file(
+    conftest.CLEAN_CLONE_RESULT, conftest.VERIFYING_STAGE, "*", "*")
+RETAINED_CLEAN_CLONE_OUTPUT = story_coordinator.suite_output_file(
+    RETAINED_CLEAN_CLONE)
+
+
+def retained_clean_clone(name: str) -> bool:
+    return (fnmatch.fnmatch(name, RETAINED_CLEAN_CLONE)
+            or fnmatch.fnmatch(name, RETAINED_CLEAN_CLONE_OUTPUT))
+
 
 def test_an_escalation_writes_no_new_file_to_the_run_directory(
     exhausted_escalation,
@@ -1150,8 +1171,12 @@ def test_an_escalation_writes_no_new_file_to_the_run_directory(
                and not path.name.startswith(RENDERED_PROMPT)
                and not path.name.startswith(TREE_SIGNATURE)
                and not path.name.startswith(TURN_REFERENCE)
+               and not retained_clean_clone(path.name)
                and path.name != OUTPUT_BASELINE}
 
+    # The exclusion sees the retained pairs this run wrote, so it is not
+    # excluding by a pattern that matches nothing.
+    assert any(retained_clean_clone(path.name) for path in run_dir.iterdir())
     assert present <= ESCALATION_RUN_DIRECTORY, present - ESCALATION_RUN_DIRECTORY
     assert "escalation-summary.md" in present
     assert "state.json" in present

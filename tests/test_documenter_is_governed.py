@@ -759,15 +759,14 @@ def test_a_module_edit_the_suite_is_red_without_is_routed_not_kept(target):
     turns the suite red — so the check finds it necessary. Since story-175 a
     confined stage's necessary edit outside its confinement is another
     stage's work: it is undone anyway, recorded as permitted *and* routed,
-    and the tree the run carries on with lacks it. The documenter declares no
-    suite run, so what turns red on the missing work is the clean-clone check
-    after the verifier, which reroutes the retry; the verdicts here are what
-    lets that route run to the ceiling rather than run out of answers."""
+    and the tree the run carries on with lacks it. What turns red on the
+    missing work is the fresh-clone run the coordinator makes before the
+    verifier's turn, and that red run is handed to the verifier to judge. The
+    verifier here passes the story over it, so the run is stopped at its end
+    by the outstanding failure rather than completed."""
     append_to_story(target, story_grant(NEW_TEST))
 
-    # One verdict per attempt the ceiling allows: the first and every retry.
-    code, runner, run_dir = drive(target, [PASS] * (1 + RULES["max_retries"]),
-                                  [forced_module_edit])
+    code, runner, run_dir = drive(target, [PASS], [forced_module_edit])
 
     record = read_json(run_dir / ARTIFACT)
     assert record["ran"] is True
@@ -792,10 +791,20 @@ def test_a_module_edit_the_suite_is_red_without_is_routed_not_kept(target):
     assert documenter_events(run_dir, REVERTED_EVENT) == []
     (granted, *_) = documenter_events(run_dir, STORY_GRANT_EVENT)
     assert NEW_TEST in granted["message"]
-    # The missing work reaches the verifier through the clean-clone check
-    # rather than standing in the tree, so the run does not complete.
-    assert events_of_kind(run_dir, "clean-clone-failed")
+    # The missing work reaches the verifier through the fresh-clone run made
+    # before its turn: the red run is recorded ahead of the verifier's start
+    # line, and the verifier is handed its record, naming the whole output.
+    history = history_of(run_dir)
+    kinds = [(entry["event"], entry.get("stage")) for entry in history]
+    failed = kinds.index(("clean-clone-failed", VERIFYING))
+    assert failed < kinds.index(("stage-started", VERIFYING))
+    outstanding = read_json(run_dir / "state.json")["unshadowed_suite_failure"]
+    assert outstanding["stage"] == VERIFYING
+    assert outstanding["output_path"] in runner.prompts[VERIFYING][0]
+    # And the failure still standing stops the run rather than completing it.
     assert code != 0, runner.calls
+    assert outstanding["result_path"] in story_coordinator.escalation_reason(
+        run_dir)
     assert not (run_dir / "completion-report.md").exists()
 
 

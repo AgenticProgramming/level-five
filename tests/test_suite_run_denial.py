@@ -75,7 +75,9 @@ guard is asked what it would decide, which is a question about a decision
 rather than about a run.
 """
 import ast
+import inspect
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -87,6 +89,7 @@ from conftest import HARNESS_ROOT, load_mutant
 
 import agent_runner
 import command_words
+import context_assembler
 import harness_source
 import launching
 import story_coordinator
@@ -219,8 +222,13 @@ def reason(command: str, *arguments: str) -> str:
 
 
 #: What the suite family's reason says, and the mutation family's does not.
-#: Read here as the three things the criterion asks the reason to name.
-REDIRECTS_TO = ("coordinator", "after your turn ends", "suite-run record")
+#: Read here as the things the reason names: who computes the answer — the
+#: coordinator, once per pass, in a fresh clone before the judging stage's
+#: turn, that stage named as the coordinator names it — and where the stage
+#: reads it, the record of that run injected into its prompt.
+REDIRECTS_TO = ("coordinator", "once per pass", "fresh clone",
+                f"before the {story_coordinator.VERIFYING_STAGE}'s turn",
+                "record of that run", "into your prompt")
 
 
 def is_the_suite_reason(text: str) -> bool:
@@ -341,9 +349,10 @@ def test_a_word_following_a_flag_is_read_as_that_flags_value():
 
 def test_the_denial_names_where_the_answer_comes_from():
     """AC8: the reason redirects rather than only refusing. It names the
-    coordinator's post-turn run of the same command as where the answer is
-    computed and the injected suite-run record as where the stage reads it, and
-    it quotes the component it is refusing so the stage knows which one.
+    coordinator's run of the same command, once per pass in a fresh clone
+    before the verifier's turn, as where the answer is computed, and the record
+    of that run injected into the prompt as where the stage reads it, and it
+    quotes the component it is refusing so the stage knows which one.
 
     The control is the mutation family's reason for a command denied by the
     older rule, which names none of those and offers Edit instead — so the
@@ -1053,3 +1062,87 @@ def test_the_measurement_reports_a_paragraph_that_did_not_shorten():
     # region the comparison narrowed to is one that can still report a
     # paragraph put back rather than one that has stopped seeing the edit.
     assert not len(the_layer(restored)) < len(the_layer(baseline))
+
+
+# ---------------------------------------------------------------------------
+# The denial is true of every stage a shipped workflow bars from the suite
+#
+# Every barred stage is handed the same denial, and not every barred stage's
+# prompt need render the fresh-clone record: so the denial may say the record
+# is in the stage's prompt only as a condition, or only where every barred
+# stage's prompt does render it. The shipped workflows and their prompts are
+# the subject here — which stages a shipped workflow bars, and what each of
+# their prompts renders — so they are read as shipped.
+# ---------------------------------------------------------------------------
+
+
+#: The context field the coordinator renders the latest fresh-clone record
+#: under, held to being one the assembler is handed, so a renamed field
+#: reddens this premise rather than leaving every template reading as one
+#: that renders nothing.
+RECORD_FIELD = "clean_clone_result"
+assert RECORD_FIELD in inspect.signature(
+    context_assembler.build_context).parameters, RECORD_FIELD
+
+#: How a sentence makes what a prompt holds a condition rather than a claim.
+CONDITIONS = ("Where ", "If ", "When ")
+
+
+def claims_about_the_prompt(text: str) -> list[str]:
+    """Each sentence of `text` that says what the stage's prompt holds without
+    making it a condition: one naming the stage's prompt that does not open
+    with one of `CONDITIONS`."""
+    return [sentence for sentence in re.split(r"(?<=[.!?])\s+", text)
+            if "your prompt" in sentence and not sentence.startswith(CONDITIONS)]
+
+
+def renders_the_record(template: str) -> bool:
+    return "{{" + RECORD_FIELD + "}}" in template
+
+
+def barred_stages() -> list[tuple[str, dict]]:
+    """Every stage a shipped workflow bars from the suite, with its workflow."""
+    return [(name, stage) for name in SHIPPED_DEFINITIONS
+            for stage in shipped(name)["stages"] if stage.get(RESTRICTION)]
+
+
+def untrue_of(denial: str, templates: dict[str, str]) -> list[str]:
+    """The stages, of `templates` mapping each to its prompt, the denial says
+    something untrue to: it claims a record is in the stage's prompt, and the
+    stage's prompt renders none."""
+    claims = claims_about_the_prompt(denial)
+    return sorted(stage for stage, template in templates.items()
+                  if claims and not renders_the_record(template))
+
+
+def test_the_denial_names_a_record_only_where_the_barred_stages_prompt_renders_one():
+    """The denial each barred stage of each shipped workflow would receive —
+    the guard's own reason for a recorded suite command — against the prompt
+    that stage is rendered from: no barred stage is told its prompt holds a
+    record its prompt does not render."""
+    barred = barred_stages()
+    assert barred, "no shipped workflow bars a stage from the suite"
+    denial = reason(RECORDED_INVOCATIONS["pipe-into-tail"], RECORDED_TEST_COMMAND)
+    assert is_the_suite_reason(denial)
+    templates = {
+        f"{name}: {stage['name']}": context_assembler.load_template(
+            HARNESS_ROOT, stage["prompt"])
+        for name, stage in barred}
+    assert untrue_of(denial, templates) == []
+
+
+def test_the_same_reading_reports_a_denial_that_says_so_of_every_prompt():
+    """The control for the absence above: the same denial carrying one more
+    sentence saying, unconditionally, that the record is in the stage's prompt
+    is reported for a prompt rendering no record, and not for one rendering
+    it."""
+    denial = reason(RECORDED_INVOCATIONS["pipe-into-tail"], RECORDED_TEST_COMMAND)
+    planted = (f"{denial} The coordinator injects its latest record of that "
+               f"run into your prompt as the clean-clone record.")
+    templates = {"renders none": "No record here.\n",
+                 "renders one": "The record:\n{{" + RECORD_FIELD + "}}\n"}
+
+    assert claims_about_the_prompt(denial) == []
+    assert len(claims_about_the_prompt(planted)) == 1
+    assert untrue_of(planted, templates) == ["renders none"]
+    assert untrue_of(denial, templates) == []

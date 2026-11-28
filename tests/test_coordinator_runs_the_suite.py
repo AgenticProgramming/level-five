@@ -1,67 +1,63 @@
-"""The coordinator runs the suite a stage declares, and the stage authors it.
+"""The coordinator runs the whole suite once per pass, in a fresh clone, before
+the verifier judges.
 
 A stage that authors validation used to run the target's whole suite inside its
-own turn. This story moves that run to the coordinator: the stage declares
-`suite_run`, ends its turn, and the coordinator runs the configured
-`test_command` as a subprocess and reads its exit status.
+own turn; story-073 moved that run to the coordinator, after the stage's turn,
+in the target's own working tree, and the clean-clone check ran the suite again
+in a fresh clone after a passing verdict. story-286 makes the two one: the
+configured `test_command`, unnarrowed, in a fresh clone holding the working tree
+committed, before the verifier's turn on every new verification. Nothing runs
+it in the working tree, and nothing runs it after a verdict.
 
-Zero advances the workflow. Non-zero used to bring the declaring stage back in
-place on its own self-route budget, and since story-137 it advances too: the
-failure is recorded in state, a line naming it is appended to the event stream,
-and the run carries on to the next stage, so the failure reaches the verifier —
-the agent that already reads the workflow's retry_routing table — instead of
-being attributed by a coordinator that cannot tell which stage broke the tree.
+A red run is not routed by the coordinator. It is recorded as the outstanding
+failure and handed to the verifier with its record; the verifier's verdict
+routes by the category it reports, and a run that ends with the failure still
+outstanding is refused at the end of its workflow.
 
 Every case below is driven through `story_coordinator.run_story` with a fake
 agent runner, against a target repository built under `tmp_path`. What is
 asserted is what a real run wrote: the records in the run directory, the event
-stream, `state.json`, the prompts the coordinator rendered and the exit code.
-Nothing here calls the check function on its own, because the subject is a
-*routing decision* and calling the check alone would leave the decision under
-test unexercised. Nothing here invokes a model.
+stream, `state.json`, the prompts the coordinator rendered, the exit code — and
+a log the target's own suite appends to every time it runs, naming the
+directory it ran in, which is how "exactly one run per verification, none in
+the working tree" is counted rather than inferred. Nothing here invokes a
+model.
 
 The workflow those runs execute is built by `tests/conftest.py`'s builder and
 materialized into a harness root this module owns. The mechanism is the
 subject; the stage list, the budgets and the artifact names are inputs to it,
-and deriving them from what this repository deploys would make a deployment
-fact into something this module enforces. Every name is still derived rather
-than written — from the fixture's definition rather than from the shipped one.
-The two places the shipped artifacts *are* the subject — what
-`prompts/story-verifier.md` and `prompts/story-tester.md` say, and what the schemas
-declare — read what this repository ships, deliberately.
+and every name is derived from the fixture's definition rather than from the
+shipped one. The places the shipped artifacts *are* the subject — what the
+shipped prompts say, and what the schemas declare — read what this repository
+ships, deliberately.
 
 The target's suite is a script this module writes into the target: it prints
 far more than the retained tail can hold, announces a count in a framework's
-own words, and exits zero exactly when a sentinel file under the governed
-prefix has been repaired. That is what lets one command drive a red suite, a
-green one, a revert check that finds the edits were needed, and an output long
-enough for the tail to lose its own beginning.
+own words, records where it ran, and exits zero exactly when a sentinel file
+under the governed prefix has been repaired.
 
 Every absence asserted here carries a demonstration that it can fail:
 
   * "the record carries no count of tests" sits beside the same scan over a
-    record with a count planted in it, and beside the counts the suite
-    announced being present in the output the record passes on as text;
-  * "a red suite records no self-route" — no self-route artifact, no
-    self-routed event, `self_route_count` unmoved — sits beside a run through
-    the same fixture whose declaring stage withholds a required output, which
-    self-routes on the budget that stage declares, so the absence is a fact
-    about the red suite rather than about a stage that could never self-route;
-  * "a workflow declaring no suite run writes no record and records no
-    outstanding failure" sits beside the identical run under the declaring
-    workflow, which does both;
+    record with a count planted in it;
+  * "a red run records no self-route and spends no retry" sits beside a run
+    through the same fixture whose authoring stage withholds a required
+    output, which self-routes on the budget that stage declares, and beside
+    the state the same run ends with, where the verifier's own retry has
+    spent one;
+  * "no suite run in the working tree" is read off the suite's own log, beside
+    the same reading over a log carrying the working tree, which reports it;
+  * "a workflow declaring no clean-clone check runs no suite" sits beside the
+    identical run under the declaring workflow, which runs one;
   * "the early marker is absent from the retained tail" is what makes the
-    file's copy of it evidence, and both halves are asserted of each of the
-    three coordinator suite runs;
-  * "the stage was told nothing of a suite run on its first invocation" sits
-    beside its second invocation, which carries the record;
+    file's copy of it evidence;
+  * "no handed-on line in a green run" sits beside the red run that writes one;
   * "no orchestration module derives a count of tests" sits beside the same
     scan over that source with a count derivation planted in it.
-
-`.harness/docs/ARCHITECTURE.md` is not asserted on: this story's plan assigns
-it to the documenter, the stage that runs after this one.
 """
+import inspect
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -90,7 +86,7 @@ STORY_ID = "story-001"
 # The target's suite
 # --------------------------------------------------------------------------
 
-#: The prefix the declaring stage is restricted from creating under, and the
+#: The prefix the authoring stage is restricted from creating under, and the
 #: file beneath it the suite's verdict depends on. Repairing that file is what
 #: a stage does here instead of authoring tests, so a red suite and a green one
 #: differ by something a stage did rather than by a flag this module set.
@@ -110,18 +106,21 @@ ANNOUNCED_PASSED = 42
 ANNOUNCED_FAILED = 7
 SUMMARY_LINE = f"{ANNOUNCED_PASSED} passed, {ANNOUNCED_FAILED} failed in 3.21s"
 
-CHECK_SCRIPT = f'''\
+CHECK_SCRIPT = '''\
 """The target's whole suite, as far as this module's runs are concerned."""
+import os
 import pathlib
 import sys
 
-print("{EARLY_MARKER}")
+with open({log!r}, "a", encoding="utf-8") as log:
+    log.write(os.getcwd() + "\\n")
+print("{early}")
 for index in range(400):
     print(f"line {{index}}: " + "verbose output that a tail cannot all hold")
-print("{SUMMARY_LINE}")
-state = pathlib.Path("{SENTINEL}").read_text(encoding="utf-8").strip()
+print("{summary}")
+state = pathlib.Path("{sentinel}").read_text(encoding="utf-8").strip()
 print("LATE-MARKER the run is about to exit")
-sys.exit(0 if state == "{REPAIRED}" else 1)
+sys.exit(0 if state == "{repaired}" else 1)
 '''
 
 #: The configured command, spelled as an interpreter invocation rather than a
@@ -139,67 +138,66 @@ TAIL = story_coordinator.CLEAN_CLONE_OUTPUT_TAIL
 # The workflow these runs execute
 # --------------------------------------------------------------------------
 
-#: The artifact the fixture's declaration names. Deliberately not the name this
-#: repository deploys: the record reaching the run directory under this name is
-#: what says the coordinator reads the name off the declaration rather than
-#: carrying one of its own.
+#: The artifact the fixture's clean-clone declaration names. Deliberately not
+#: the name this repository deploys: the record reaching the run directory
+#: under this name is what says the coordinator reads the name off the
+#: declaration rather than carrying one of its own.
 SUITE_ARTIFACT = "suite-probe-result.json"
 
 #: The declaration the revert check reads its baseline from, named here once so
-#: the all-three-runs fixture below and the assertions over it agree.
+#: the every-run fixture below and the assertions over it agree.
 REVERT_ARTIFACT = "revert-probe-result.json"
 
 BUDGET = 2
 
 
-def declaring_stage(**extra) -> dict:
-    """The stage that authors validation and declares the suite run.
+def authoring_stage(**extra) -> dict:
+    """The stage that authors validation, before the one that judges it.
 
-    It declares a self-route budget above one, which since story-137 is what
-    makes "no self-route was taken for the red suite" worth asserting: this
-    stage *can* self-route, and a run below shows it doing so for a required
-    output it did not write, so the absence beside a red suite is a fact about
-    the routing rather than about a stage with nowhere to go.
+    It declares a self-route budget above one, which is what makes "no
+    self-route was taken for the red run" worth asserting: this stage *can*
+    self-route, and a run below shows it doing so for a required output it did
+    not write.
     """
     return workflow_stage(
         outputs=(conftest.TEST_RESULTS, conftest.TESTER_CHANGED_FILES),
         changed_files=conftest.TESTER_CHANGED_FILES,
         max_self_routes=BUDGET,
-        suite_run={"result": SUITE_ARTIFACT},
         schemas={conftest.TEST_RESULTS: "test-results",
                  conftest.TESTER_CHANGED_FILES: "changed-files"},
         **extra)
 
 
-def verifying_stage() -> dict:
+def verifying_stage(**extra) -> dict:
+    """The judging stage, declaring the fresh-clone run before its turn."""
     return workflow_stage(
         name=conftest.VERIFYING_STAGE,
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": StageRef(0)},
+        clean_clone={"result": SUITE_ARTIFACT},
         retry_routing={"the-work": {
             "stage": StageRef(0),
-            "when": "the behaviour the story asked for is missing"}})
+            "when": "the behaviour the story asked for is missing"}},
+        **extra)
 
 
 WORKFLOW = conftest.build_workflow(
-    declaring_stage(), verifying_stage(),
-    name="suite-run-workflow")
+    authoring_stage(), verifying_stage(),
+    name="fresh-clone-workflow")
 
-#: The same workflow with the revert check declared too, so one run makes all
-#: three of the coordinator's whole-suite runs and each one's full output can
-#: be looked for.
-ALL_THREE = conftest.build_workflow(
-    declaring_stage(may_not_create=(GOVERNED_PREFIX,),
+#: The same workflow with the revert check declared too, so one run makes both
+#: of the coordinator's whole-suite runs and each one's full output can be
+#: looked for.
+ALL_RUNS = conftest.build_workflow(
+    authoring_stage(may_not_create=(GOVERNED_PREFIX,),
                     revert_check={"result": REVERT_ARTIFACT,
                                   "baseline": "stage-baseline"}),
     verifying_stage(),
-    name="all-three-suite-runs-workflow")
+    name="every-suite-run-workflow")
 
 STAGE_NAMES = [stage["name"] for stage in WORKFLOW["stages"]]
-DECLARING, VERIFYING = STAGE_NAMES
+AUTHORING, VERIFYING = STAGE_NAMES
 
 RETRY_CATEGORY = next(iter(
     WORKFLOW["stages"][1]["on_failure"]["retry_routing"]))
@@ -228,11 +226,32 @@ GUIDANCE = {
 # --------------------------------------------------------------------------
 
 
+def suite_log_of(target_root: Path) -> Path:
+    """Where the target's suite records each directory it ran in.
+
+    Outside the target, so neither a clone nor the working tree carries it and
+    every run of the suite, wherever it was made, appends to the one file.
+    """
+    target_root = Path(target_root)
+    return target_root.parent / f"{target_root.name}.suite-runs.log"
+
+
+def suite_runs_of(target_root: Path) -> list[Path]:
+    """Every directory the target's suite ran in, in the order it ran."""
+    log = suite_log_of(target_root)
+    if not log.is_file():
+        return []
+    return [Path(line) for line in log.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+
+
 def build_suite_target(root: Path, *, workflow: str = WORKFLOW["name"],
                        test_command: str = TEST_COMMAND) -> Path:
     """A target repository whose configured suite is the script above."""
     build_target(root, workflow=workflow, test_command=test_command)
-    write(root / "check.py", CHECK_SCRIPT)
+    write(root / "check.py", CHECK_SCRIPT.format(
+        log=str(suite_log_of(root)), early=EARLY_MARKER,
+        summary=SUMMARY_LINE, sentinel=SENTINEL, repaired=REPAIRED))
     write(root / SENTINEL, "the state the stage found\n")
     conftest.commit_setup(root, "the suite this target runs")
     return root
@@ -248,19 +267,21 @@ def make_target(tmp_path: Path):
 
 @pytest.fixture
 def target_root(make_target) -> Path:
-    return make_target("suite-run-target")
+    return make_target("fresh-clone-target")
 
 
-#: The context field the coordinator injects the coordinator's suite-run record
-#: under. `conftest.BUILT_PROMPT_FIELDS` predates it, and the fixture says a
-#: module needing a field it does not list passes its own template — which is
-#: what this does, rather than widening the shared list and changing what every
-#: other module's built prompts render.
-SUITE_FIELD = "suite_run_result"
+#: The context field the coordinator injects the latest fresh-clone record
+#: under. The fixture's built prompts render it, so no module has to compose a
+#: template of its own to read it.
+SUITE_FIELD = "clean_clone_result"
 
-PROMPTS = {name: (conftest.built_stage_prompt(name)
-                  + f"{SUITE_FIELD}:\n{{{{{SUITE_FIELD}}}}}\n")
-           for name in STAGE_NAMES}
+# The premise every prompt assertion below rests on: the field is one the
+# assembler is handed and one the built prompts render.
+assert SUITE_FIELD in conftest.BUILT_PROMPT_FIELDS, SUITE_FIELD
+assert SUITE_FIELD in inspect.signature(
+    context_assembler.build_context).parameters, SUITE_FIELD
+
+PROMPTS = {name: conftest.built_stage_prompt(name) for name in STAGE_NAMES}
 
 
 def materialize(workflow: dict, root: Path, prompts: dict | None = None) -> Path:
@@ -272,27 +293,24 @@ def materialize(workflow: dict, root: Path, prompts: dict | None = None) -> Path
 def harness_root(tmp_path: Path) -> Path:
     """A harness root carrying the built definition, so every case below drives
     a real coordinator loading a real file."""
-    return materialize(WORKFLOW, tmp_path / "suite-run-harness")
+    return materialize(WORKFLOW, tmp_path / "fresh-clone-harness")
 
 
 BROKEN = "broken"     #: the stage leaves the sentinel as it found it
 REPAIR = "repair"     #: the stage repairs it, so the suite exits zero
 
 
-def plan_touching_nothing_after(declaring: list[str]) -> dict:
-    """`declaring`'s plan, with the judging stage told to touch nothing.
+def plan_touching_nothing_after(authoring: list[str]) -> dict:
+    """`authoring`'s plan, with the judging stage told to touch nothing.
 
-    The runner's default action is REPAIR, which was harmless while a red suite
-    brought the declaring stage back before any other stage ran: the judging
-    stage was never reached over a failing suite. Since story-137 it is, and a
-    default that repairs would have the stage that *judges* the failure quietly
-    fix it — so every run below that carries a failure forward says what the
-    judging stage does with the sentinel rather than letting the default say
-    it. One more invocation than the declaring stage's plan allows for, so the
-    default is never reached on either stage.
+    The runner's default action is REPAIR, and a judging stage that repaired
+    the sentinel would change what the next run is given — so every run below
+    says what the judging stage does with the sentinel rather than letting the
+    default say it. One more invocation than the authoring stage's plan allows
+    for, so the default is never reached on either stage.
     """
-    return {DECLARING: list(declaring),
-            VERIFYING: [BROKEN] * (len(declaring) + 1)}
+    return {AUTHORING: list(authoring),
+            VERIFYING: [BROKEN] * (len(authoring) + 1)}
 
 
 def _nth(sequence: list, index: int, default):
@@ -316,7 +334,7 @@ class Runner:
         # The tree the run works in, which since story-117 is a worktree of its
         # own rather than the tree the run was invoked from. The sentinel the
         # target's suite reads has to be repaired there, because that is the
-        # tree the coordinator runs the suite against.
+        # tree the coordinator commits into the clone it runs the suite in.
         self.tree = conftest.run_root_for(target_root)
         self.run_dir = run_dir_of(target_root)
         self.plan = plan or {}
@@ -383,7 +401,7 @@ class WithholdingRunner(Runner):
 
     `withhold` maps an invocation number of a stage to the artifact that
     invocation does not write, which is the mechanical failure the coordinator
-    *does* route back in place. It exists so the absence a red suite leaves can
+    *does* route back in place. It exists so the absence a red run leaves can
     be shown beside a self-route the same stage of the same workflow takes.
     """
 
@@ -404,11 +422,9 @@ class SnapshotRunner(Runner):
     of every invocation.
 
     The coordinator saves the state before each stage iteration, so the file an
-    invocation opens on holds what the iteration before it decided. That is
-    where the cost of the carry-forward is observable *at the moment it
-    happens*, rather than only in whatever the run ended with — which matters
-    here, because the verdict the carry-forward advances into goes on to route
-    a retry of its own.
+    invocation opens on holds what the iteration before it decided — which is
+    where the cost of handing a red run on is observable at the moment it
+    happens, rather than only in whatever the run ended with.
     """
 
     def __init__(self, *args, **kwargs):
@@ -471,38 +487,175 @@ def rendered_prompt(run_dir: Path, stage: str, attempt: int = 1,
         stage, attempt, try_number)).read_text(encoding="utf-8")
 
 
+def retained_of(attempt: int, verification: int,
+                artifact: str = SUITE_ARTIFACT) -> str:
+    """The retained record of the run one verification was given, named by the
+    coordinator's own function."""
+    return story_coordinator.retained_suite_result_file(
+        artifact, VERIFYING, attempt, verification)
+
+
+def retained_output_of(run_dir: Path, attempt: int, verification: int,
+                       artifact: str = SUITE_ARTIFACT) -> Path:
+    return Path(run_dir) / story_coordinator.suite_output_file(
+        retained_of(attempt, verification, artifact))
+
+
 @pytest.fixture
 def green_run(target_root, harness_root):
-    """The central passing run: the declaring stage repairs the sentinel, so
-    the suite the coordinator runs after its turn exits zero."""
+    """The central passing run: the authoring stage repairs the sentinel, so
+    the suite the coordinator runs before the verifier's turn exits zero."""
     return drive(target_root, harness_root)
 
 
 @pytest.fixture
-def carried_forward_run(target_root, harness_root):
-    """The central failing run: the declaring stage's first invocation leaves
-    the suite red, the run carries the failure forward to the verifier, the
-    verifier fails the verdict and names the category the table routes back to
-    the declaring stage, and the invocation that retry brings repairs it.
-
-    Two coordinator suite runs of the declaring stage, in two attempts rather
-    than in two tries of one — which is what a carried-forward failure makes
-    the shape of a red-then-green story.
-    """
+def handed_on_run(target_root, harness_root):
+    """The central failing run: the authoring stage's first invocation leaves
+    the suite red, the red run is handed to the verifier, the verifier fails
+    the verdict and names the category the table routes back to the authoring
+    stage, and the invocation that retry brings repairs it — so the run makes
+    two verifications, each given a run of its own."""
     return drive(target_root, harness_root,
                  plan_touching_nothing_after([BROKEN, REPAIR]),
                  verdicts=[FAILED, PASS])
 
 
 # --------------------------------------------------------------------------
-# The declared suite run happens, and is recorded
+# The run is made once per verification, before it, and nowhere else
 # --------------------------------------------------------------------------
 
+#: The event kinds the order below is read from: each stage's start and end,
+#: each verdict, and each fresh-clone run's announcement and outcome.
+ORDER_KINDS = ("stage-started", "stage-completed", "verification-passed",
+               "verification-failed", "suite-rerun-started",
+               "clean-clone-passed", "clean-clone-failed")
 
-def test_the_declared_suite_run_executes_the_configured_command(green_run):
-    """After the stage's turn ends, not inside it: the record is in the run
-    directory under the name the declaration gave, and it ran the target's
-    configured command with the target repository as its working directory."""
+
+def order_of(run_dir: Path) -> list[tuple[str, str]]:
+    return [(entry["event"], entry.get("stage"))
+            for entry in history_of(run_dir) if entry["event"] in ORDER_KINDS]
+
+
+def runs_before_each_verification(history: list[dict]) -> list[int]:
+    """How many whole-suite runs were announced before each verifier start,
+    counted since the verifier start before it.
+
+    A list with one entry per verification, so a verification given none and
+    one given two are told apart — a run made after one verdict is counted
+    against the next verification, where it would make that one two — and a
+    run announced after the last verdict is reported by
+    `runs_after_the_last_verdict` rather than lost.
+    """
+    counts: list[int] = []
+    since = 0
+    for entry in history:
+        if entry["event"] == "suite-rerun-started":
+            since += 1
+        elif entry["event"] == "stage-started" and entry.get("stage") == VERIFYING:
+            counts.append(since)
+            since = 0
+    return counts
+
+
+def runs_after_the_last_verdict(history: list[dict]) -> int:
+    verdicts = [index for index, entry in enumerate(history)
+                if entry["event"] in ("verification-passed",
+                                      "verification-failed")]
+    assert verdicts, "the run reached no verdict to read after"
+    return sum(1 for entry in history[verdicts[-1] + 1:]
+               if entry["event"] == "suite-rerun-started")
+
+
+def runs_in(directories: list[Path], *trees: Path) -> list[Path]:
+    """Every suite run made in one of `trees`, resolved so a symlinked
+    temporary directory and its real path are one place."""
+    named = {Path(tree).resolve() for tree in trees}
+    return [each for each in directories if each.resolve() in named]
+
+
+def test_a_passing_pass_makes_one_run_after_the_other_stages_and_before_the_verdict(
+    green_run,
+):
+    """The ordering criterion over a single pass, read off events.log: the
+    authoring stage starts and ends, the fresh-clone run is announced and
+    passes, and only then does the verifier start and give its verdict."""
+    code, _, run_dir = green_run
+    assert code == 0
+    assert order_of(run_dir) == [
+        ("stage-started", AUTHORING), ("stage-completed", AUTHORING),
+        ("suite-rerun-started", VERIFYING), ("clean-clone-passed", VERIFYING),
+        ("stage-started", VERIFYING), ("verification-passed", VERIFYING),
+    ]
+
+
+def test_every_verification_of_a_retried_run_is_given_exactly_one_run(
+    handed_on_run, target_root,
+):
+    """Two verifications, two runs, each before its verification and none after
+    the last verdict — and the suite's own log agrees: it ran twice, never in
+    the working tree the stages edit nor in the tree the run was invoked from."""
+    code, runner, run_dir = handed_on_run
+    history = history_of(run_dir)
+    verifications = runner.calls.count(VERIFYING)
+
+    assert code == 0
+    assert verifications == 2
+    assert order_of(run_dir) == [
+        ("stage-started", AUTHORING), ("stage-completed", AUTHORING),
+        ("suite-rerun-started", VERIFYING), ("clean-clone-failed", VERIFYING),
+        ("stage-started", VERIFYING), ("verification-failed", VERIFYING),
+        ("stage-started", AUTHORING), ("stage-completed", AUTHORING),
+        ("suite-rerun-started", VERIFYING), ("clean-clone-passed", VERIFYING),
+        ("stage-started", VERIFYING), ("verification-passed", VERIFYING),
+    ]
+    assert runs_before_each_verification(history) == [1] * verifications
+    assert runs_after_the_last_verdict(history) == 0
+    ran = suite_runs_of(target_root)
+    assert len(ran) == verifications
+    assert runs_in(ran, conftest.run_root_for(target_root), target_root) == []
+
+
+def test_the_same_reading_reports_a_run_made_in_the_working_tree(
+    green_run, target_root,
+):
+    """Control for the absence above: the suite run once more by hand, in the
+    working tree, is a run the same reading finds — so an empty answer is a
+    fact about where the coordinator ran it."""
+    tree = conftest.run_root_for(target_root)
+    subprocess.run(command_words.split(TEST_COMMAND), cwd=tree,
+                   capture_output=True, check=False)
+    assert len(runs_in(suite_runs_of(target_root), tree)) == 1
+
+
+def test_the_same_counts_report_a_verification_given_two_runs_or_a_run_after_it():
+    """Control for the counts above: a constructed history carrying two runs
+    before a verification and one after its verdict is read as exactly that."""
+    history = [
+        {"event": "stage-completed", "stage": AUTHORING},
+        {"event": "suite-rerun-started", "stage": VERIFYING},
+        {"event": "suite-rerun-started", "stage": VERIFYING},
+        {"event": "stage-started", "stage": VERIFYING},
+        {"event": "verification-passed", "stage": VERIFYING},
+        {"event": "suite-rerun-started", "stage": VERIFYING},
+    ]
+    assert runs_before_each_verification(history) == [2]
+    assert runs_after_the_last_verdict(history) == 1
+
+
+def test_a_passing_run_advances_with_one_invocation_of_each_stage(green_run):
+    """The cost of the passing case: each stage is invoked once, the run
+    completes, and nothing is run again in place."""
+    code, runner, run_dir = green_run
+    assert code == 0
+    assert runner.calls == STAGE_NAMES
+    assert runner.calls.count(AUTHORING) == 1
+    assert state_of(run_dir)["status"] == "completed"
+    assert not self_route_records(run_dir)
+
+
+def test_the_run_executes_the_configured_command_unnarrowed(green_run):
+    """The record is in the run directory under the name the declaration gave,
+    and it ran the target's configured command as configured."""
     # The probe name appears nowhere in the coordinator, so a record found under
     # it in the run directory got there from the workflow's declaration.
     assert SUITE_ARTIFACT not in COORDINATOR_SOURCE
@@ -513,47 +666,32 @@ def test_the_declared_suite_run_executes_the_configured_command(green_run):
     assert record["ran"] is True
     assert record["command"] == TEST_COMMAND
     assert record["runner"] == command_words.split(TEST_COMMAND)[0]
+    assert record["scope"] == []
     assert record["exit_code"] == 0
-    # The command reads a file by a path relative to the target repository, so
-    # a run that produced this output ran there.
     assert SUMMARY_LINE in record["output_tail"]
 
 
-def test_a_passing_suite_advances_with_one_invocation_of_the_declaring_stage(
+def test_the_run_is_announced_as_running_the_suite_before_the_verifier_starts(
     green_run,
 ):
-    """The cost of the passing case: the stage is invoked once and the workflow
-    moves on with no further invocation of it."""
-    code, runner, run_dir = green_run
-    assert code == 0
-    assert runner.calls == STAGE_NAMES
-    assert runner.calls.count(DECLARING) == 1
-    assert state_of(run_dir)["status"] == "completed"
-    assert not self_route_records(run_dir)
-
-
-def test_the_check_announces_itself_before_the_run_it_is_about_to_make(
-    green_run,
-):
-    """A suite run takes as long as a suite takes, so the console cannot sit
-    silent for it. Read off the event stream, which is where the coordinator
-    records the announcement, and the whole stream still validates."""
+    """One announcement, under the verifier and the declared artifact, opening
+    with the words the coordinator declares for it, and the whole stream still
+    validates."""
     _, _, run_dir = green_run
     announcements = [e for e in history_of(run_dir)
-                     if e["event"] == "suite-rerun-started"
-                     and e["stage"] == DECLARING]
-    assert len(announcements) == 1
+                     if e["event"] == "suite-rerun-started"]
+    assert [e["stage"] for e in announcements] == [VERIFYING]
     assert announcements[0]["artifacts"] == [SUITE_ARTIFACT]
+    assert announcements[0]["message"].startswith(
+        story_coordinator.FRESH_CLONE_OPENING)
     assert schema_validator.validate(
         history_of(run_dir),
         schema_validator.load_schema("execution-history")) == []
 
 
-def test_the_record_validates_against_the_schema_the_manifest_registers(
-    green_run,
-):
+def test_the_record_validates_against_the_clean_clone_schema(green_run):
     _, _, run_dir = green_run
-    schema = schema_validator.load_schema("suite-run-result")
+    schema = schema_validator.load_schema("clean-clone-result")
 
     assert schema_validator.unsupported_keywords(schema) == []
     assert schema_validator.validate(record_of(run_dir), schema) == []
@@ -562,8 +700,9 @@ def test_the_record_validates_against_the_schema_the_manifest_registers(
 def test_a_record_missing_a_required_field_is_reported_by_that_schema(green_run):
     """Control: the validation above must be able to fail."""
     _, _, run_dir = green_run
-    schema = schema_validator.load_schema("suite-run-result")
+    schema = schema_validator.load_schema("clean-clone-result")
     record = record_of(run_dir)
+    assert schema["required"], "the schema requires nothing to strip"
     for field in schema["required"]:
         stripped = {k: v for k, v in record.items() if k != field}
         assert schema_validator.validate(stripped, schema), field
@@ -571,10 +710,10 @@ def test_a_record_missing_a_required_field_is_reported_by_that_schema(green_run)
 
 def test_that_schema_appears_in_no_stages_schemas_map():
     """The coordinator writes this record, not an agent, so no stage is asked
-    to satisfy it — as with clean-clone-result and revert-check-result."""
+    to satisfy it — as with revert-check-result."""
     shipped = conftest.shipped_workflow()
     for stage in shipped["stages"]:
-        assert "suite-run-result" not in stage.get("schemas", {}).values()
+        assert "clean-clone-result" not in stage.get("schemas", {}).values()
     assert SUITE_ARTIFACT not in json.dumps(shipped)
 
 
@@ -586,7 +725,7 @@ def test_that_schema_appears_in_no_stages_schemas_map():
 #: Every field name the record may carry, off the schema this repository ships
 #: rather than written here.
 RECORD_FIELDS = set(
-    schema_validator.load_schema("suite-run-result")["properties"])
+    schema_validator.load_schema("clean-clone-result")["properties"])
 
 #: What a count of tests would be called if one had been derived. The names the
 #: narrowed test-results schema removed, plus the shapes a framework's summary
@@ -621,9 +760,6 @@ def test_the_record_carries_an_exit_code_and_no_count_of_tests(green_run):
 
 
 def test_the_announced_counts_survive_only_as_the_text_of_the_output(green_run):
-    """The other half: the numbers are not lost, they are simply not fields.
-    The output the record passes on carries the framework's own line
-    verbatim."""
     _, _, run_dir = green_run
     record = record_of(run_dir)
     assert SUMMARY_LINE in record["output_tail"]
@@ -632,9 +768,7 @@ def test_the_announced_counts_survive_only_as_the_text_of_the_output(green_run):
 
 
 def test_the_same_scan_reports_a_record_that_does_carry_a_count(green_run):
-    """Control for the absence above: with a count planted in it, the same scan
-    reports it — so a green result is a fact about the record rather than about
-    where this test is looking."""
+    """Control for the absence above."""
     _, _, run_dir = green_run
     planted = {**record_of(run_dir), "tests_passed": ANNOUNCED_PASSED}
     assert counts_in(planted) == sorted(
@@ -642,81 +776,139 @@ def test_the_same_scan_reports_a_record_that_does_carry_a_count(green_run):
 
 
 # --------------------------------------------------------------------------
-# A red suite is carried forward to the stage after the declaring one
+# A red run is handed to the verifier
 # --------------------------------------------------------------------------
 
 
-def test_a_red_suite_advances_to_the_next_stage(carried_forward_run):
-    """The invocation after the failure is the *next* stage rather than the
-    declaring one run again, so the failure reaches the stage that judges it.
+def handed_on_lines(run_dir: Path) -> list[dict]:
+    """Every event recording a red fresh-clone run, read by its kind.
 
-    What brings the declaring stage back afterwards is the ordinary retry the
-    verifier's failed verdict routes, which is a different mechanism spending
-    different budget, and the run then reaches the end green.
+    A list rather than an assertion, so the same reading can be made of a run
+    whose suite never failed, which is the control.
     """
-    code, runner, run_dir = carried_forward_run
+    return [entry for entry in history_of(run_dir)
+            if entry["event"] == "clean-clone-failed"]
+
+
+def test_a_red_run_is_handed_to_the_verifier_whose_verdict_routes_the_retry(
+    handed_on_run,
+):
+    """The verifier's turn is taken over the red run, and what comes next is
+    the stage its verdict's category routes to — the authoring stage, by the
+    fixture's table — after which the run reaches its end green."""
+    code, runner, run_dir = handed_on_run
 
     assert code == 0
-    assert runner.calls == [DECLARING, VERIFYING, DECLARING, VERIFYING]
+    assert runner.calls == [AUTHORING, VERIFYING, AUTHORING, VERIFYING]
     assert state_of(run_dir)["status"] == "completed"
     assert record_of(run_dir)["exit_code"] == 0
 
 
-def test_the_red_suite_records_no_self_route_of_any_kind(carried_forward_run):
-    """The absence the story is about, in the three places a self-route is
-    visible: the record artifact, the event, and the counter on the state.
+def test_the_verifier_is_given_the_red_runs_record(handed_on_run):
+    """What the hand-off is *for*, read off the prompts the coordinator
+    rendered: the verifier's first turn carries the red run's record and the
+    path to the whole of its output; the authoring stage's first turn, before
+    any run, carries none."""
+    _, runner, run_dir = handed_on_run
+    first_verification = runner.prompts[VERIFYING][0]
 
-    The counter is read off the state the *verifying* stage opened on rather
-    than off the state the run ended with, because the count is live: it is
-    zeroed when a stage completes and a run that had spent it would read as
-    zero at the end either way.
-    """
-    _, _, run_dir = carried_forward_run
+    assert '"exit_code": 1' in first_verification
+    assert str(retained_output_of(run_dir, 1, 1)) in first_verification
+    assert '"exit_code"' not in runner.prompts[AUTHORING][0]
+    assert '"exit_code": 1' in rendered_prompt(run_dir, VERIFYING, 1)
+
+
+def test_the_red_runs_event_says_it_is_handed_to_the_verifier(handed_on_run):
+    """Without this line a reader of events.log meets a verifier turn and has
+    no way to tell it from one over a passing suite. It names the retained
+    record and output, which exist and hold that red run; it records no retry
+    decision; and it carries the run's duration under the clean-clone
+    operation, so the duration log records red runs as it records green
+    ones."""
+    _, _, run_dir = handed_on_run
+    (line,) = handed_on_lines(run_dir)
+    failed_result = retained_of(1, 1)
+    failed_output = retained_output_of(run_dir, 1, 1)
+
+    assert line["stage"] == VERIFYING
+    assert VERIFYING in line["message"]
+    assert failed_result in line["message"]
+    assert str(failed_output) in line["message"]
+    assert "retry_decision" not in line
+    assert "retry_stage" not in line
+    assert line["operation"] == story_coordinator.CLEAN_CLONE_OPERATION
+    assert isinstance(line["duration_seconds"], (int, float))
+    assert read_json(run_dir / failed_result)["exit_code"] == 1
+    assert failed_output.is_file()
+    assert schema_validator.validate(
+        history_of(run_dir),
+        schema_validator.load_schema("execution-history")) == []
+
+
+def test_a_passing_runs_event_carries_its_duration_the_same_way(green_run):
+    """The other half of the duration log's reading: a green run's event
+    carries its duration under the same operation."""
+    _, _, run_dir = green_run
+    (passed,) = [entry for entry in history_of(run_dir)
+                 if entry["event"] == "clean-clone-passed"]
+    assert passed["operation"] == story_coordinator.CLEAN_CLONE_OPERATION
+    assert isinstance(passed["duration_seconds"], (int, float))
+
+
+def test_a_run_whose_suite_never_failed_carries_no_such_line(green_run):
+    """Control for the reading above: the same scan over a run that passed
+    finds nothing, so the line is written where a red run was met."""
+    _, _, run_dir = green_run
+    assert handed_on_lines(run_dir) == []
+    assert record_of(run_dir)["exit_code"] == 0
+
+
+def test_the_red_run_records_no_self_route_of_any_kind(handed_on_run):
+    """No self-route artifact, no self-routed event, no counter moved, no
+    try-numbered prompt: a red suite says nothing about which stage broke the
+    tree, so no stage is run again in place for it."""
+    _, _, run_dir = handed_on_run
 
     assert self_route_records(run_dir) == []
     assert [e for e in history_of(run_dir) if e["event"] == "self-routed"] == []
     assert state_of(run_dir)["self_route_count"] == 0
-    assert not (run_dir / story_coordinator.prompt_file(DECLARING, 1, 1)).exists()
+    assert not (run_dir / story_coordinator.prompt_file(VERIFYING, 1, 1)).exists()
+    assert not (run_dir / story_coordinator.prompt_file(AUTHORING, 1, 1)).exists()
 
 
 def test_the_same_stage_does_self_route_when_it_withholds_an_output(
     make_target, harness_root,
 ):
-    """The control for the absence above.
-
-    The same stage of the same workflow, whose declared budget is therefore the
-    same budget, meeting a cause that *is* routed back in place: a required
-    output it did not write. It re-runs, writes a self-route record, appends a
-    self-routed event and moves the counter — so the emptiness beside the red
-    suite is a fact about which failures route back rather than about a stage
-    that could not have self-routed whatever happened to it.
-    """
+    """The control for the absence above: the same stage of the same workflow,
+    meeting a cause that *is* routed back in place — a required output it did
+    not write — re-runs, writes a self-route record and appends a self-routed
+    event."""
     target_root = make_target("withholds-an-output")
-    runner = WithholdingRunner(target_root, {DECLARING: [REPAIR]},
+    runner = WithholdingRunner(target_root, {AUTHORING: [REPAIR]},
                                withhold={1: conftest.TEST_RESULTS})
     code = story_coordinator.run_story(
         STORY_ID, harness_root, target_root, runner)
     run_dir = run_dir_of(target_root)
 
     assert code == 0
-    assert runner.calls == [DECLARING, DECLARING, VERIFYING]
+    assert runner.calls == [AUTHORING, AUTHORING, VERIFYING]
     assert [record["failure"] for _, record in self_route_records(run_dir)] == [
         story_coordinator.MISSING_REQUIRED_ARTIFACTS]
     assert [e["stage"] for e in history_of(run_dir)
-            if e["event"] == "self-routed"] == [DECLARING]
-    assert (run_dir / story_coordinator.prompt_file(DECLARING, 1, 1)).is_file()
+            if e["event"] == "self-routed"] == [AUTHORING]
+    assert (run_dir / story_coordinator.prompt_file(AUTHORING, 1, 1)).is_file()
 
 
-def test_the_carry_forward_spends_no_retry_at_the_moment_it_happens(
+def test_the_coordinator_takes_no_retry_of_its_own_on_a_red_run(
     target_root, harness_root,
 ):
-    """Nothing a retry spends is spent by the advance itself.
+    """Nothing a retry spends is spent by the hand-off itself.
 
-    Observed at the verifying stage's first invocation — the iteration the
-    carry-forward advanced into — rather than at the end of the run, because
-    the verdict that verification returns does route a retry and would spend
-    all three afterwards. Its control is the state that same run ends with,
-    where the retry the *verifier* asked for has moved every one of them.
+    Observed at the verifier's first invocation — the turn the red run was
+    handed to — rather than at the end of the run, because the verdict that
+    verification returns does route a retry. Its control is the state that
+    same run ends with, where the retry the *verifier* asked for has spent
+    one, archived the attempt and written its history.
     """
     runner = SnapshotRunner(target_root,
                             plan_touching_nothing_after([BROKEN, REPAIR]),
@@ -727,7 +919,9 @@ def test_the_carry_forward_spends_no_retry_at_the_moment_it_happens(
     at_the_verifier = runner.snapshots[1]
 
     assert code == 0
+    assert runner.calls[1] == VERIFYING
     assert at_the_verifier["retry_count"] == 0
+    assert at_the_verifier["unshadowed_suite_failure"]["exit_code"] == 1
     assert runner.attempts_dir_at[1] is False
     assert runner.retry_history_at[1] is False
 
@@ -737,78 +931,21 @@ def test_the_carry_forward_spends_no_retry_at_the_moment_it_happens(
     assert (run_dir / "retry-history.json").is_file()
 
 
-# --------------------------------------------------------------------------
-# The advance is recorded where a reader of events.log meets it
-# --------------------------------------------------------------------------
-
-
-def carry_forward_lines(run_dir: Path) -> list[dict]:
-    """Every event whose message says a suite failure was carried forward.
-
-    Read by what the message says rather than by an event kind, because the
-    kind it is appended under is a shared one — a list rather than an
-    assertion, so the same reading can be made of a run whose suite never
-    failed, which is the control.
-    """
-    return [entry for entry in history_of(run_dir)
-            if "carrying the failure forward" in entry["message"]]
-
-
-def test_the_events_log_says_the_red_suite_was_carried_forward(
-    carried_forward_run,
+def test_a_later_passing_run_clears_the_outstanding_failure_with_a_note(
+    handed_on_run,
 ):
-    """Without this line a reader of events.log meets an advance and has no way
-    to tell it from an advance over a passing suite. So the line names the
-    declaring stage, the exit code, and the pair the failing run's evidence was
-    retained under — and both paths it names are files that exist and hold that
-    failing run.
-    """
-    _, _, run_dir = carried_forward_run
-    (line,) = carry_forward_lines(run_dir)
-    failed_result = story_coordinator.retained_suite_result_file(
-        SUITE_ARTIFACT, DECLARING, 1, 0)
-    failed_output = str(run_dir / story_coordinator.suite_output_file(
-        failed_result))
-
-    assert line["stage"] == DECLARING
-    assert DECLARING in line["message"]
-    assert "exited 1" in line["message"]
-    assert failed_result in line["message"]
-    assert failed_output in line["message"]
-    assert read_json(run_dir / failed_result)["exit_code"] == 1
-    assert Path(failed_output).is_file()
-    assert schema_validator.validate(
-        history_of(run_dir),
-        schema_validator.load_schema("execution-history")) == []
-
-
-def test_a_run_whose_suite_never_failed_carries_no_such_line(green_run):
-    """The control for the reading above: the same scan over a run that made
-    the same declared suite run and passed it finds nothing, so the line is
-    written where a failure was met rather than at every advance."""
-    _, _, run_dir = green_run
-    assert carry_forward_lines(run_dir) == []
-    assert record_of(run_dir)["exit_code"] == 0
-
-
-def test_the_verifier_is_handed_the_failing_suite_record(carried_forward_run):
-    """What the carry-forward is *for*, read off the prompt the coordinator
-    rendered: the stage the run advanced into was given the record of the run
-    that failed, and the path to the whole of its output.
-
-    The declaring stage's own first prompt is the control beside it — it
-    carries no suite record at all, because no suite had run when it was
-    written.
-    """
-    _, runner, run_dir = carried_forward_run
-    first_verification = runner.prompts[VERIFYING][0]
-
-    assert '"exit_code": 1' in first_verification
-    assert str(run_dir / story_coordinator.suite_output_file(
-        SUITE_ARTIFACT)) in first_verification
-    assert '"exit_code"' not in runner.prompts[DECLARING][0]
-    # And the same thing is on disk under that invocation's prompt filename.
-    assert '"exit_code": 1' in rendered_prompt(run_dir, VERIFYING, 1)
+    """The red run of the first verification is superseded by the green one the
+    second verification is given: the state carries no outstanding failure and
+    events.log says which failure was cleared, naming its retained record."""
+    _, _, run_dir = handed_on_run
+    line = story_coordinator.suite_failure_shadowed_by_clean_clone_note({
+        "stage": VERIFYING, "exit_code": 1, "result_path": retained_of(1, 1),
+        "output_path": str(retained_output_of(run_dir, 1, 1))})
+    cleared = [entry for entry in history_of(run_dir)
+               if entry["event"] == "note" and entry["message"] == line]
+    assert state_of(run_dir)["unshadowed_suite_failure"] == {}
+    assert len(cleared) == 1
+    assert cleared[0]["stage"] == VERIFYING
 
 
 # --------------------------------------------------------------------------
@@ -818,21 +955,15 @@ def test_the_verifier_is_handed_the_failing_suite_record(carried_forward_run):
 
 #: More invocations than any run of this fixture can take. The plan is made
 #: longer than the run so that the run ending is the ceiling being reached
-#: rather than the plan running out and the default repairing the suite; the
-#: assertions below hold the run to being shorter than this, which is what says
-#: the plan never ran out.
+#: rather than the plan running out and the default repairing the suite.
 MORE_THAN_ANY_RUN_TAKES = 10
 
 
 @pytest.fixture
 def never_repaired_run(target_root, harness_root):
-    """Every invocation leaves the suite red and every verdict fails it.
-
-    The failure is carried forward each time, so what ends this run is the
-    retry ceiling the verifier's own recommendations spend — the declaring
-    stage's self-route budget is never touched, a red suite no longer being
-    among the causes it is spent on.
-    """
+    """Every invocation leaves the suite red and every verdict fails it, so
+    what ends this run is the retry ceiling the verifier's own
+    recommendations spend."""
     return drive(target_root, harness_root,
                  plan_touching_nothing_after(
                      [BROKEN] * MORE_THAN_ANY_RUN_TAKES),
@@ -840,7 +971,7 @@ def never_repaired_run(target_root, harness_root):
 
 
 def test_a_suite_that_stays_red_stops_the_run_at_the_retry_ceiling(
-    never_repaired_run,
+    never_repaired_run, target_root,
 ):
     code, runner, run_dir = never_repaired_run
     reason = story_coordinator.escalation_reason(run_dir)
@@ -848,41 +979,68 @@ def test_a_suite_that_stays_red_stops_the_run_at_the_retry_ceiling(
     assert code == 2
     assert state_of(run_dir)["status"] == "escalated"
     assert "retries are exhausted" in reason
-    # Every red suite advanced rather than re-running the stage: the declaring
-    # stage and the judging one were invoked the same number of times.
-    assert runner.calls.count(DECLARING) == runner.calls.count(VERIFYING)
-    assert 1 < runner.calls.count(DECLARING) < MORE_THAN_ANY_RUN_TAKES
+    assert runner.calls.count(AUTHORING) == runner.calls.count(VERIFYING)
+    assert 1 < runner.calls.count(AUTHORING) < MORE_THAN_ANY_RUN_TAKES
     assert state_of(run_dir)["retry_count"] == runner.calls.count(VERIFYING) - 1
+    # One run per verification, every one of them red and handed on.
+    assert len(suite_runs_of(target_root)) == runner.calls.count(VERIFYING)
+    assert len(handed_on_lines(run_dir)) == runner.calls.count(VERIFYING)
 
 
-def test_that_run_took_no_self_route_for_any_of_its_red_suites(
+def test_that_run_took_no_self_route_for_any_of_its_red_runs(
     never_repaired_run,
 ):
-    """The absence over a whole run rather than over one advance, with the
-    carry-forward lines beside it: one per red suite the run met, so the empty
-    self-route list is a run that recorded its failures somewhere rather than a
-    run that met none."""
+    """The absence over a whole run rather than over one hand-off, with the
+    handed-on lines beside it: one per red run the run met, so the empty
+    self-route list is a run that recorded its failures somewhere rather than
+    a run that met none."""
     _, runner, run_dir = never_repaired_run
 
     assert self_route_records(run_dir) == []
     assert [e for e in history_of(run_dir) if e["event"] == "self-routed"] == []
-    assert len(carry_forward_lines(run_dir)) == runner.calls.count(DECLARING)
+    assert len(handed_on_lines(run_dir)) == runner.calls.count(VERIFYING) > 1
 
 
 def test_the_failure_still_standing_is_the_last_one_and_state_names_it(
     never_repaired_run,
 ):
-    """What a reader of state.json is left with: the most recent failure, whose
-    retained record and output are both files that exist and describe a run
-    that exited non-zero."""
+    """What a reader of state.json is left with: the most recent red run,
+    whose retained record and output are both files that exist and describe a
+    run that exited non-zero — and every earlier red run's pair is still where
+    its own line said it was."""
     _, runner, run_dir = never_repaired_run
     outstanding = state_of(run_dir)["unshadowed_suite_failure"]
+    verifications = runner.calls.count(VERIFYING)
 
-    assert outstanding["stage"] == DECLARING
-    assert outstanding["attempt"] == runner.calls.count(DECLARING)
+    assert outstanding["stage"] == VERIFYING
+    assert outstanding["attempt"] == verifications
     assert outstanding["exit_code"] == 1
+    assert outstanding["result_path"] == retained_of(verifications,
+                                                     verifications)
     assert read_json(run_dir / outstanding["result_path"])["exit_code"] == 1
     assert Path(outstanding["output_path"]).is_file()
+    for each in range(1, verifications + 1):
+        assert read_json(run_dir / retained_of(each, each))["exit_code"] == 1
+        assert retained_output_of(run_dir, each, each).is_file()
+
+
+def test_a_passing_verdict_over_a_red_run_is_refused_at_the_end(
+    make_target, harness_root,
+):
+    """The end-of-run refusal stays: a verifier that passes the story over a
+    red run leaves the failure outstanding, and the run is stopped naming the
+    red run's record and output rather than completed."""
+    target_root = make_target("passed-over-red")
+    code, runner, run_dir = drive(target_root, harness_root,
+                                  plan_touching_nothing_after([BROKEN]))
+    reason = story_coordinator.escalation_reason(run_dir)
+
+    assert code == 2
+    assert runner.calls == STAGE_NAMES
+    assert state_of(run_dir)["status"] == "escalated"
+    assert retained_of(1, 1) in reason
+    assert str(retained_output_of(run_dir, 1, 1)) in reason
+    assert "story-completed" not in events_of(run_dir)
 
 
 # --------------------------------------------------------------------------
@@ -890,11 +1048,11 @@ def test_the_failure_still_standing_is_the_last_one_and_state_names_it(
 # --------------------------------------------------------------------------
 
 
-def test_a_command_that_cannot_be_started_escalates_naming_the_reason(
+def test_a_command_that_cannot_be_started_stops_before_the_verifier(
     make_target, harness_root,
 ):
-    """Not a pass and not a self-route: a check that could not run decides
-    nothing, exactly as the clean-clone check's own could-not-run path."""
+    """Not a pass and not a hand-off: a run that could not be made decides
+    nothing, and the verifier's turn is never taken over it."""
     target_root = make_target("unrunnable", test_command=UNRUNNABLE_COMMAND)
     code, runner, run_dir = drive(target_root, harness_root)
 
@@ -905,75 +1063,72 @@ def test_a_command_that_cannot_be_started_escalates_naming_the_reason(
     assert record["reason"]
     assert record["reason"] in story_coordinator.escalation_reason(run_dir)
     assert state_of(run_dir)["status"] == "escalated"
+    assert state_of(run_dir)["unrun_check"]["check"] == (
+        story_coordinator.UNRUN_CLEAN_CLONE)
     assert not self_route_records(run_dir)
-    assert runner.calls == [DECLARING]
+    assert runner.calls == [AUTHORING]
 
 
 def test_the_same_run_with_a_runnable_command_does_not_escalate(green_run):
     """The control beside it: the two runs differ in whether the configured
     command exists and in nothing else."""
-    code, _, run_dir = green_run
+    code, runner, run_dir = green_run
     assert code == 0
     assert record_of(run_dir)["ran"] is True
+    assert runner.calls == STAGE_NAMES
 
 
 # --------------------------------------------------------------------------
-# A workflow that declares nothing is the workflow it was
+# A workflow that declares no clean-clone check runs no suite
 # --------------------------------------------------------------------------
 
 
 def without_the_declaration(tmp_path: Path,
-                            name: str = "no-suite-run") -> tuple[Path, dict]:
-    """The same workflow with the suite-run declaration removed, which is this
-    branch disabled: the key is the switch."""
+                            name: str = "no-clean-clone") -> tuple[Path, dict]:
+    """The same workflow with the clean-clone declaration removed, which is
+    this mechanism disabled: the key is the switch."""
     workflow = json.loads(json.dumps(WORKFLOW))
     for stage in workflow["stages"]:
-        stage.pop("suite_run", None)
+        stage.pop("clean_clone", None)
     workflow["name"] = name
     root = materialize(workflow, tmp_path / name)
     return root, workflow
 
 
-def test_a_workflow_declaring_no_suite_run_runs_the_stage_as_it_did_before(
+def test_a_workflow_declaring_no_clean_clone_check_runs_no_suite(
     make_target, tmp_path,
 ):
-    """The compatibility property, driven as a run: the declaring stage leaves
-    the suite red and the run completes anyway, because no suite was run, no
-    record was written, no failure was recorded as outstanding and no line was
-    written saying one had been carried forward."""
+    """The authoring stage leaves the suite red and the run completes anyway,
+    because no suite was run, no record was written and no failure was
+    recorded as outstanding."""
     harness, workflow = without_the_declaration(tmp_path)
     target_root = make_target("undeclared", workflow=workflow["name"])
     code, runner, run_dir = drive(target_root, harness,
-                                  {STAGE_NAMES[0]: [BROKEN]},
+                                  plan_touching_nothing_after([BROKEN]),
                                   workflow=workflow)
 
     assert code == 0
     assert runner.calls == STAGE_NAMES
     assert state_of(run_dir)["status"] == "completed"
     assert not (run_dir / SUITE_ARTIFACT).exists()
-    assert not (run_dir / story_coordinator.suite_output_file(
-        SUITE_ARTIFACT)).exists()
-    assert not self_route_records(run_dir)
     assert not state_of(run_dir)["unshadowed_suite_failure"]
-    assert carry_forward_lines(run_dir) == []
-    assert [e for e in history_of(run_dir)
-            if e["event"] == "suite-rerun-started"
-            and e["stage"] == STAGE_NAMES[0]] == []
+    assert suite_runs_of(target_root) == []
+    assert "suite-rerun-started" not in events_of(run_dir)
 
 
-def test_the_identical_run_under_the_declaring_workflow_records_a_failure(
+def test_the_identical_run_under_the_declaring_workflow_runs_the_suite(
     make_target, harness_root,
 ):
     """The control beside it. Same fake runner, same plan, same target — and
-    the declaration is the only difference — so the silence above is a fact
-    about the missing key rather than about a suite that passed anyway."""
+    the declaration is the only difference."""
     target_root = make_target("declared-control")
-    _, _, run_dir = drive(target_root, harness_root, {DECLARING: [BROKEN]})
+    _, _, run_dir = drive(target_root, harness_root,
+                          plan_touching_nothing_after([BROKEN]))
 
     assert (run_dir / SUITE_ARTIFACT).is_file()
-    assert carry_forward_lines(run_dir)
-    assert [e["stage"] for e in history_of(run_dir)
-            if e["event"] == "suite-rerun-started"] != []
+    assert handed_on_lines(run_dir)
+    assert len(suite_runs_of(target_root)) == 1
+    assert "suite-rerun-started" in events_of(run_dir)
 
 
 # --------------------------------------------------------------------------
@@ -982,51 +1137,62 @@ def test_the_identical_run_under_the_declaring_workflow_records_a_failure(
 
 
 @pytest.fixture
-def all_three_run(make_target, tmp_path):
-    """One run making all three of the coordinator's whole-suite runs: the
-    revert check on the declaring stage's governed edits, the suite run it
-    declares, and the clean-clone check after the verdict."""
-    target_root = make_target("all-three", workflow=ALL_THREE["name"])
-    harness = materialize(ALL_THREE, tmp_path / "all-three-harness")
-    return drive(target_root, harness, workflow=ALL_THREE)
+def every_run(make_target, tmp_path):
+    """One run making both of the coordinator's whole-suite runs: the revert
+    check on the authoring stage's governed edits, and the fresh-clone run
+    before the verifier's turn."""
+    target_root = make_target("every-run", workflow=ALL_RUNS["name"])
+    harness = materialize(ALL_RUNS, tmp_path / "every-run-harness")
+    return drive(target_root, harness, workflow=ALL_RUNS)
 
 
-#: The three records, named off the declarations that write them rather than
+#: The records, named off the declarations that write them rather than
 #: written here.
-THREE_ARTIFACTS = [
-    story_coordinator.suite_run_declaration(ALL_THREE["stages"])["result"],
-    next(s["revert_check"]["result"] for s in ALL_THREE["stages"]
+CLEAN_CLONE_ARTIFACT = story_coordinator.clean_clone_artifact(ALL_RUNS["stages"])
+EVERY_RUN_ARTIFACTS = [
+    next(s["revert_check"]["result"] for s in ALL_RUNS["stages"]
          if "revert_check" in s),
-    next(s["clean_clone"]["result"] for s in ALL_THREE["stages"]
-         if "clean_clone" in s),
+    CLEAN_CLONE_ARTIFACT,
 ]
 
 
-@pytest.mark.parametrize("artifact", THREE_ARTIFACTS)
+def output_file_named_by(run_dir: Path, artifact: str) -> Path:
+    """The output file the record under `artifact` should name.
+
+    The revert check names the file beside its own record. The fresh-clone
+    run's canonical record names the output beside its retained record, the
+    pair no later run writes over, so both copies of the record cite what
+    survives.
+    """
+    named = retained_of(1, 1, artifact) if artifact == CLEAN_CLONE_ARTIFACT \
+        else artifact
+    return run_dir / story_coordinator.suite_output_file(named)
+
+
+@pytest.mark.parametrize("artifact", EVERY_RUN_ARTIFACTS)
 def test_each_coordinator_suite_run_names_the_file_holding_its_whole_output(
-    all_three_run, artifact,
+    every_run, artifact,
 ):
     """The path is in the record, the file is where the record says, and the
-    filename is the one the shared helper derives from the artifact name — so
-    no call site spells an output filename."""
-    _, _, run_dir = all_three_run
+    filename is the one the shared helper derives — so no call site spells an
+    output filename."""
+    _, _, run_dir = every_run
     record = record_of(run_dir, artifact)
     written = Path(record["output_path"])
 
     assert written.is_file()
-    assert written == run_dir / story_coordinator.suite_output_file(artifact)
+    assert written == output_file_named_by(run_dir, artifact)
     assert written.parent == run_dir
 
 
-@pytest.mark.parametrize("artifact", THREE_ARTIFACTS)
+@pytest.mark.parametrize("artifact", EVERY_RUN_ARTIFACTS)
 def test_content_the_tail_lost_is_in_the_file_that_run_names(
-    all_three_run, artifact,
+    every_run, artifact,
 ):
-    """The whole point of the file. The suite prints far more than the retained
-    tail can hold, so its first line is *absent* from the tail — which is the
-    demonstration that the presence of that line in the file is evidence rather
-    than a coincidence — and the tail is the end of what the file holds."""
-    _, _, run_dir = all_three_run
+    """The suite prints far more than the retained tail can hold, so its first
+    line is *absent* from the tail — which is what makes its presence in the
+    file evidence — and the tail is the end of what the file holds."""
+    _, _, run_dir = every_run
     record = record_of(run_dir, artifact)
     output = Path(record["output_path"]).read_text(encoding="utf-8")
 
@@ -1036,22 +1202,28 @@ def test_content_the_tail_lost_is_in_the_file_that_run_names(
     assert output.endswith(record["output_tail"])
 
 
-def test_the_revert_check_still_decides_what_it_decided_before(all_three_run):
-    """The two existing checks keep their present behaviour apart from gaining
-    the file: the revert check still ran the suite with the governed edits
-    reverted and still permitted them, because that run failed."""
-    _, _, run_dir = all_three_run
-    record = record_of(run_dir, THREE_ARTIFACTS[1])
+def test_the_retained_record_is_the_canonical_records_copy(every_run):
+    """The fresh-clone run is kept twice: the canonical record a publication
+    reads, and the retained one keyed by the verification. They are one
+    record."""
+    _, _, run_dir = every_run
+    assert record_of(run_dir, retained_of(1, 1, CLEAN_CLONE_ARTIFACT)) == (
+        record_of(run_dir, CLEAN_CLONE_ARTIFACT))
+
+
+def test_the_revert_check_still_decides_what_it_decided_before(every_run):
+    """The revert check keeps its behaviour: it ran the suite with the governed
+    edits reverted and permitted them, because that run failed."""
+    _, _, run_dir = every_run
+    record = record_of(run_dir, EVERY_RUN_ARTIFACTS[0])
     assert record["permitted"] is True
     assert record["paths"] == [SENTINEL]
     assert record["exit_code"] != 0
 
 
-def test_the_clean_clone_check_still_passed_over_the_committed_story(
-    all_three_run,
-):
-    _, _, run_dir = all_three_run
-    record = record_of(run_dir, THREE_ARTIFACTS[2])
+def test_the_fresh_clone_run_passed_over_the_committed_story(every_run):
+    _, _, run_dir = every_run
+    record = record_of(run_dir, CLEAN_CLONE_ARTIFACT)
     assert record["ran"] is True
     assert record["exit_code"] == 0
     assert "clean-clone-passed" in events_of(run_dir)
@@ -1072,12 +1244,6 @@ REMOVED_FIELDS = ("status", "tests_run", "tests_passed", "tests_failed",
 
 
 def test_the_test_results_schema_asks_only_what_the_author_knows():
-    """The record asks for no count of tests: every field the narrowing
-    removed is absent from what the schema declares. The declared fields are
-    read rather than typed here, so any field set the schema declares is
-    accepted — an optional field added later moves nothing — and what is
-    held is that what the record requires is among what it declares and that
-    none of the removed counts came back."""
     declared = set(TEST_RESULTS_SCHEMA["properties"])
     assert set(TEST_RESULTS_SCHEMA["required"]) <= declared
     for field in REMOVED_FIELDS:
@@ -1106,10 +1272,6 @@ def instance_of_the_required_fields(schema: dict) -> dict:
 
 
 def test_that_schema_accepts_what_the_author_writes_and_refuses_silence():
-    """The control for the narrowing: what the schema requires is genuinely
-    required, so the schema is not simply permitting everything now. The
-    accepted record is built from the schema's own required list, so the
-    control holds for whatever fields it requires."""
     schema = schema_validator.load_schema("test-results")
     assert schema_validator.validate(
         instance_of_the_required_fields(schema), schema) == []
@@ -1117,11 +1279,11 @@ def test_that_schema_accepts_what_the_author_writes_and_refuses_silence():
 
 
 def test_the_schema_says_why_the_counts_are_not_replaced():
-    """The reasoning is recorded where a reader of the artifact meets it: what
-    is lost, why it cannot be asked of a target, and what replaces the
-    verdict."""
+    """The reasoning is recorded where the agent writing the artifact meets
+    it: what is lost, why it cannot be asked of a target, and that the
+    verdict now comes from the coordinator's own run."""
     description = TEST_RESULTS_SCHEMA["description"]
-    for phrase in ("test framework", "exit code", "suite-run-result.json"):
+    for phrase in ("test framework", "exit code", "fresh clone"):
         assert phrase in description, phrase
     for field in REMOVED_FIELDS:
         assert field in description, field
@@ -1131,8 +1293,8 @@ def suite_declarations_in(stages: list[dict]) -> dict[str, str]:
     """Every coordinator suite run a workflow declares, as key to artifact.
 
     A stage key whose value names a result artifact is a check the coordinator
-    runs and records; that shape is what the three share, so the collection is
-    read off a definition rather than written out here.
+    runs and records; that shape is what they share, so the collection is read
+    off a definition rather than written out here.
     """
     return {key: value["result"] for stage in stages
             for key, value in stage.items()
@@ -1140,8 +1302,9 @@ def suite_declarations_in(stages: list[dict]) -> dict[str, str]:
 
 
 #: Which checks make a coordinator suite run: taken off the fixture that
-#: declares all three, because that is the mechanism, not the deployment.
-SUITE_DECLARATION_KEYS = sorted(suite_declarations_in(ALL_THREE["stages"]))
+#: declares every one of them, because that is the mechanism, not the
+#: deployment.
+SUITE_DECLARATION_KEYS = sorted(suite_declarations_in(ALL_RUNS["stages"]))
 
 SHIPPED_SCHEMA_NAMES = schema_validator.shipped_schemas(REPO_ROOT)
 
@@ -1149,16 +1312,11 @@ SHIPPED_SCHEMA_NAMES = schema_validator.shipped_schemas(REPO_ROOT)
 def describing_schema(stage: dict, artifact: str) -> str:
     """The name of the schema describing an artifact a stage declares.
 
-    A schema names a *kind* of record and an artifact names one instance of
-    that kind, and the two coincide until two stages have to write the kind
-    into one run directory. Then the second is written with its stage's name in
-    front of the kind — `tester-changed-files.json` beside `changed-files`,
-    which is the convention this repository already ships and declares in the
-    stage's own `schemas` map — so a stem the manifest does not carry is
-    resolved by removing that prefix. The stage's name comes off the definition
-    and nothing is written here. A name that resolves to no shipped schema is
-    returned as it is, so the caller's assertion against the manifest reddens
-    rather than this quietly inventing an answer.
+    A stem the manifest does not carry is resolved by removing the stage's
+    name from its front — `tester-changed-files.json` beside `changed-files`,
+    the convention this repository ships. A name that resolves to no shipped
+    schema is returned as it is, so the caller's assertion against the
+    manifest reddens rather than this quietly inventing an answer.
     """
     stem = Path(artifact).stem
     prefix = f"{stage['name']}-"
@@ -1169,16 +1327,7 @@ def describing_schema(stage: dict, artifact: str) -> str:
 
 def shipped_schemas_for(key: str) -> list[str]:
     """The distinct schemas describing the records the shipped stages declare
-    under one check.
-
-    More than one stage can declare the same check — the confinement this
-    repository puts on the stage that writes the validation brings a second
-    revert check with it — so the stages are collected rather than reduced to
-    whichever came last, which is what reading one artifact per key would do.
-    Two stages declaring the same kind resolve to one schema; two resolving to
-    different ones leave the collection longer than the keys, which the premise
-    below reports.
-    """
+    under one check."""
     return list(dict.fromkeys(
         describing_schema(stage, stage[key]["result"])
         for stage in conftest.shipped_workflow()["stages"]
@@ -1187,17 +1336,13 @@ def shipped_schemas_for(key: str) -> list[str]:
 
 
 #: The schemas describing those records in this repository's own deployment.
-#: The keys come from the fixture; the artifact names come from what this
-#: repository ships, because a shipped schema is the subject here.
 COORDINATOR_RECORD_SCHEMAS = [
     stem for key in SUITE_DECLARATION_KEYS for stem in shipped_schemas_for(key)
 ]
 
-# The premise the parametrization below rests on: a derivation collecting
-# nothing would empty its cases. It is held to one distinct shipped schema per
-# declaration key rather than to being non-empty alone, because a reader
-# downstream pairs the two collections positionally and a key resolving to two
-# schemas would pair them wrongly rather than fail.
+# The premise the parametrization below rests on: one distinct shipped schema
+# per declaration key, so a derivation collecting nothing, or a key resolving
+# to two schemas, reddens here rather than emptying or mispairing the cases.
 assert COORDINATOR_RECORD_SCHEMAS, "no coordinator suite record was collected"
 assert len(set(COORDINATOR_RECORD_SCHEMAS)) == len(
     COORDINATOR_RECORD_SCHEMAS) == len(SUITE_DECLARATION_KEYS), (
@@ -1208,8 +1353,6 @@ assert set(COORDINATOR_RECORD_SCHEMAS) <= set(SHIPPED_SCHEMA_NAMES), (
 
 @pytest.mark.parametrize("stem", COORDINATOR_RECORD_SCHEMAS)
 def test_every_coordinator_suite_record_declares_the_output_path(stem):
-    """The field the three records gained, in the schemas that describe them,
-    with the tail kept beside it so each artifact is readable alone."""
     schema = schema_validator.load_schema(stem)
     assert "output_path" in schema["properties"]
     assert "output_tail" in schema["properties"]
@@ -1226,7 +1369,8 @@ def test_every_coordinator_suite_record_declares_the_output_path(stem):
 
 VERIFIER_PROMPT = (REPO_ROOT / "prompts" / "story-verifier.md").read_text(
     encoding="utf-8")
-TESTER_PROMPT = (REPO_ROOT / "prompts" / "story-tester.md").read_text(encoding="utf-8")
+TESTER_PROMPT = (REPO_ROOT / "prompts" / "story-tester.md").read_text(
+    encoding="utf-8")
 
 PLACEHOLDER = f"{{{{{SUITE_FIELD}}}}}"
 
@@ -1236,10 +1380,14 @@ def test_the_shipped_verifier_prompt_injects_the_coordinators_record():
 
 
 def test_the_verifier_is_told_to_take_the_whole_suite_verdict_from_it():
-    """The passage that used to point at the authoring stage's artifact now
-    points at the coordinator's record and names where more detail lives."""
-    passage = VERIFIER_PROMPT[VERIFIER_PROMPT.index("The whole suite"):]
-    passage = passage[:passage.index("\n\n")]
+    """The paragraph that tells the verifier where the whole-suite verdict
+    comes from points at the coordinator's record: its exit code, and the file
+    its output_path names for more than the tail."""
+    paragraphs = [paragraph for paragraph in VERIFIER_PROMPT.split("\n\n")
+                  if "whole-suite verdict" in paragraph
+                  and "modules the story touched" in paragraph]
+    assert len(paragraphs) == 1, paragraphs
+    (passage,) = paragraphs
     assert "coordinator" in passage
     assert "exit code" in passage
     assert "output_path" in passage
@@ -1260,8 +1408,7 @@ def test_the_record_reaches_a_rendered_shipped_verifier_prompt(
     assert code == 0
     assert PLACEHOLDER not in prompt
     assert '"exit_code": 0' in prompt
-    assert str(run_dir / story_coordinator.suite_output_file(
-        SUITE_ARTIFACT)) in prompt
+    assert str(retained_output_of(run_dir, 1, 1)) in prompt
 
 
 def test_a_context_built_without_the_record_renders_nothing_there():
@@ -1274,10 +1421,11 @@ def test_a_context_built_without_the_record_renders_nothing_there():
 
 
 def test_the_shipped_tester_prompt_says_what_the_stage_does_instead():
-    """The absence is not silence: the stage is told it authors and records,
-    that the coordinator runs the suite afterwards, and what a red suite does
-    to it."""
-    for phrase in ("executes no test command", "coordinator", PLACEHOLDER):
+    """The stage is told it authors and records, that the coordinator runs the
+    suite in a fresh clone before the verifier's turn, and it is handed the
+    latest record of that run."""
+    for phrase in ("executes no test command", "coordinator", "fresh clone",
+                   PLACEHOLDER):
         assert phrase in TESTER_PROMPT, phrase
 
 
@@ -1295,12 +1443,7 @@ assert any(path.name == "story_coordinator.py"
 
 
 def counts_derived_in(source: str) -> list[str]:
-    """Every place a module names a count of tests.
-
-    The scan is over the names a derived count would have to be called: the
-    fields the narrowed schema removed. A module that stores the output and
-    passes it on as text names none of them.
-    """
+    """Every place a module names a count of tests."""
     return sorted(field for field in
                   ("tests_run", "tests_passed", "tests_failed", "tests_written")
                   if field in source)

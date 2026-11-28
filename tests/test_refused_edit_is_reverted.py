@@ -77,26 +77,27 @@ SUITE_ARTIFACT = "suite-probe-result.json"
 
 
 def writing_stage(**extra) -> dict:
-    """The stage that makes the edits, with whatever restriction the case wants.
-
-    The suite run is declared on it too, so one run makes both the check's
-    suite run and the stage's own — which is what lets an assertion say *which
-    tree* the recorded suite result describes.
-    """
+    """The stage that makes the edits, with whatever restriction the case wants."""
     return conftest.workflow_stage(
         outputs=(conftest.CHANGED_FILES, conftest.IMPLEMENTATION_SUMMARY),
         changed_files=conftest.CHANGED_FILES,
-        suite_run={"result": SUITE_ARTIFACT},
         schemas={conftest.CHANGED_FILES: "changed-files"},
         **extra)
 
 
 def verifying_stage() -> dict:
+    """The judging stage, declaring the fresh-clone run before its turn.
+
+    Declared so one run makes both the revert check's suite run and the
+    fresh-clone run, the next whole-suite run after the check — which is what
+    lets an assertion say *which tree* the recorded suite result describes.
+    """
     return conftest.workflow_stage(
         name=conftest.VERIFYING_STAGE,
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
+        clean_clone={"result": SUITE_ARTIFACT},
         retry_routing={"the-work": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}})
@@ -184,8 +185,8 @@ def test_greet_again():
 
 #: A test that fails wherever it is run. Appended to the existing file it is a
 #: modification the ownership check lets through, and reverting it leaves the
-#: suite green — so the check refuses it, and whether the *stage's* recorded
-#: suite run is red or green says which tree that run saw.
+#: suite green — so the check refuses it, and whether the fresh-clone run
+#: before the verifier's turn is red or green says which tree that run saw.
 TEST_APP_PLUS_FAILURE = TEST_APP_AT_HEAD + '''
 
 def test_this_one_never_passes():
@@ -595,8 +596,17 @@ def test_the_two_callers_are_the_only_ones_and_neither_repeats_the_rule():
 
 
 # --------------------------------------------------------------------------
-# The recorded suite run describes the reverted tree
+# The next suite run, the fresh-clone run, describes the reverted tree
 # --------------------------------------------------------------------------
+
+
+def suite_runs_announced(target_root: Path) -> list[tuple[str, list[str]]]:
+    """Each whole-suite run the coordinator announced, in order, as the stage
+    it named and the record it was for."""
+    history = json.loads((run_dir_of(target_root) / "execution-history.json"
+                          ).read_text(encoding="utf-8"))
+    return [(entry.get("stage"), entry.get("artifacts"))
+            for entry in history if entry["event"] == "suite-rerun-started"]
 
 
 def test_a_suite_run_recorded_after_the_check_reports_on_the_reverted_tree(
@@ -606,8 +616,9 @@ def test_a_suite_run_recorded_after_the_check_reports_on_the_reverted_tree(
 
     The stage leaves a test that never passes. Reverting it leaves the suite
     green, so the check refuses it and the coordinator undoes it — and the
-    stage's own suite run, which happens after the check, then runs on a tree
-    the failing test is no longer in and exits zero.
+    next whole-suite run after the check, the fresh-clone run before the
+    verifier's turn, then runs on a tree the failing test is no longer in and
+    exits zero.
     """
     code, _ = run(target, harness_root, a_failing_test)
 
@@ -615,6 +626,9 @@ def test_a_suite_run_recorded_after_the_check_reports_on_the_reverted_tree(
     assert record_of(target)["permitted"] is False
     assert record_of(target)["reverted"]["restored"] == [
         f"{GOVERNED_PREFIX}test_app.py"]
+    # The revert check's run, then the fresh-clone run, and no other between.
+    assert suite_runs_announced(target) == [
+        (WRITING, [REVERT_ARTIFACT]), (VERIFYING, [SUITE_ARTIFACT])]
 
     suite = record_of(target, SUITE_ARTIFACT)
     assert suite["ran"] is True
@@ -626,7 +640,7 @@ def test_the_same_edit_left_in_place_makes_that_suite_run_red(target,
     """The control for the ordering above.
 
     The identical edit, with the story granting the path so no check decides
-    it and nothing is undone. The stage's suite run then sees the failing test
+    it and nothing is undone. The fresh-clone run then sees the failing test
     and exits non-zero — so the green above is the revert having happened
     first, rather than a suite that cannot fail.
     """
@@ -639,6 +653,7 @@ def test_the_same_edit_left_in_place_makes_that_suite_run_red(target,
     run(target, harness_root, a_failing_test)
 
     assert not (run_dir_of(target) / REVERT_ARTIFACT).exists()
+    assert suite_runs_announced(target) == [(VERIFYING, [SUITE_ARTIFACT])]
     assert record_of(target, SUITE_ARTIFACT)["exit_code"] != 0
 
 

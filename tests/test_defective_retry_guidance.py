@@ -55,10 +55,11 @@ assertion fails when the behaviour is violated:
     the same run escalates on the mismatch — so the untouched routing is a
     statement about the guidance in force rather than about a check that
     stopped looking;
-  * "the clean-clone reroute leaves no guidance in force" is read off
-    `state.json` at the entry to the stage that followed it, and sits beside
-    the verification-failure reroute observed the same way, which does record
-    the entries;
+  * "a red fresh-clone run writes no retry entry of its own" sits beside the
+    verdict-routed retries of the same run, which do write one each, and the
+    guidance a verdict wrote is read off `state.json` still in force at every
+    verification a red run was handed to, beside the first verification's
+    entry, where none was;
   * "no unmet entry, so nothing under-delivered" sits beside the same run with
     one entry marked unmet, which routes as an ordinary retry;
   * "the rendered prompt leaves no placeholder unresolved" sits beside the
@@ -263,10 +264,6 @@ class Fixture:
     @property
     def clean_clone_result(self) -> str:
         return self.verifier["clean_clone"]["result"]
-
-    @property
-    def clean_clone_stage(self) -> str:
-        return self.verifier["clean_clone"]["retry_stage"]
 
     def unknown_category(self) -> str:
         return "not-a-" + "-or-".join(self.categories)
@@ -670,62 +667,88 @@ def test_the_recorded_entries_are_reconstructable_from_the_state_file_alone(
     assert conftest.guidance_in_force(run_dir_of(target)) == GUIDANCE.entries
 
 
-#: A verification failure, a passing verdict whose clean-clone check fails,
-#: and a failed verdict answering nothing. Guidance is in force across the
-#: first reroute and must not survive the second: the clean-clone reroute
-#: follows a passing verdict, which writes no guidance at all. Written once
-#: because two tests read two different halves of the same run.
-def clean_clone_reroute(fixture) -> list:
-    return [under_delivery(fixture), PASS, verdict(fixture)]
+#: A configured suite that fails wherever it runs, so every verification of a
+#: run under it is given a red fresh-clone run before its turn.
+FAILING_SUITE = "sh -c 'exit 1'"
 
 
-def test_a_reroute_that_wrote_no_guidance_clears_what_was_in_force(fixture):
-    """Read off `state.json` on both sides of the clean-clone reroute.
+def red_runs(target: Path) -> list[dict]:
+    """Every event recording a red fresh-clone run, read by its kind."""
+    return [entry for entry in history_of(target)
+            if entry["event"] == kind("clean-clone-failed")]
 
-    The before is what makes the after worth anything: the same reader, at the
-    same kind of point in the same run, reports the entries at the stage the
-    *verification* reroute sent execution to and reports nothing at the stage
-    the *clean-clone* reroute sent it to. An emptiness observed with no
-    populated reading beside it would pass equally if the reader had stopped
-    looking.
+
+def test_a_red_run_handed_to_the_verifier_leaves_the_guidance_in_force(fixture):
+    """Since story-286 a red fresh-clone run is not a reroute of its own: it is
+    handed to the verifier, and the only retries are the ones a verdict
+    routes. So the guidance a verdict wrote stays in force across the red run
+    the next verification is given, read off `state.json` at the entry of each
+    stage, and the retry history holds one entry per verdict-routed retry and
+    none for any red run.
+
+    Every verification is given a red run, so the red run stands between each
+    verdict and the next verifier turn. The first verifier turn, before any
+    verdict, is the reading where nothing is in force, so the readings after
+    it are a statement about what the red run left rather than about a reader
+    that reports the entries whatever happened.
     """
-    target, runner, code = run(fixture, "clean-clone-clears",
-                               clean_clone_reroute(fixture),
-                               test_command="sh -c 'exit 1'")
+    target, runner, code = run(
+        fixture, "red-run-keeps-guidance",
+        [under_delivery(fixture)] * (fixture.ceiling + 1),
+        test_command=FAILING_SUITE)
+    verifications = runner.calls.count(fixture.verifier_name)
 
     assert code == 2
-    # The clean-clone check really did run, really did fail, and really did
-    # reroute to the stage its own declaration names.
-    assert (run_dir_of(target) / fixture.clean_clone_result).is_file()
+    # A red run really was made and handed on before every verification.
+    assert verifications == fixture.ceiling + 1
+    assert len(red_runs(target)) == verifications
+    assert json.loads((run_dir_of(target) / fixture.clean_clone_result).read_text(
+        encoding="utf-8"))["exit_code"] != 0
+
+    assert in_force_at(runner, fixture.verifier_name, 1) == []
+    for nth in range(2, verifications + 1):
+        assert in_force_at(runner, fixture.verifier_name, nth) == \
+            GUIDANCE.entries, nth
+        assert in_force_at(runner, fixture.destination, nth) == \
+            GUIDANCE.entries, nth
+    assert conftest.guidance_in_force(run_dir_of(target)) == GUIDANCE.entries
+
+    # One entry per retry a verdict routed, each to the verdict's destination;
+    # none for a red run, which routes nothing of its own.
+    assert state_of(target)["retry_count"] == fixture.ceiling
     assert [entry["retry_stage"] for entry in routed_retries(target)] == \
-        [fixture.destination, fixture.clean_clone_stage]
-
-    assert in_force_at(runner, fixture.destination, 2) == GUIDANCE.entries
-    assert in_force_at(runner, fixture.clean_clone_stage, 2) == []
-    assert in_force_at(runner, fixture.verifier_name, 3) == []
-    assert conftest.guidance_in_force(run_dir_of(target)) == []
+        [fixture.destination] * fixture.ceiling
+    assert [record["retry_stage"] for record in retry_records_of(target)] == \
+        [fixture.destination] * fixture.ceiling
+    assert all("retry_decision" not in entry for entry in red_runs(target))
 
 
-def test_the_verification_after_that_reroute_is_not_subjected_to_the_check(
+def test_the_verification_a_red_run_is_handed_to_is_held_to_the_guidance(
     fixture,
 ):
-    """The check is not applied where no guidance was in force.
+    """The check applies where guidance is in force, a red run
+    notwithstanding, and not where none is.
 
-    The third verdict is the shape that escalates on mismatch — failed,
-    recommending a routable retry, carrying no `guidance_outcomes` at all. It
-    is read as an ordinary failed verdict instead and reaches the ceiling,
-    which is a different escalation with a different recorded reason.
+    Both verdicts are the shape that escalates on mismatch — failed,
+    recommending a routable retry, carrying no `guidance_outcomes` at all —
+    and each verification is given a red run. The first has no guidance in
+    force, so it is read as an ordinary failed verdict and spends a retry. The
+    second judges the attempt that retry routed with guidance, so the red run
+    handed to it does not exempt it: it escalates naming the mismatch, as
+    `test_the_same_verdict_on_a_guided_attempt_does_escalate_on_the_mismatch`
+    does over a suite that passes.
     """
-    target, _, code = run(fixture, "not-checked",
-                          clean_clone_reroute(fixture),
-                          test_command="sh -c 'exit 1'")
+    target, runner, code = run(fixture, "red-run-checked",
+                               [verdict(fixture), verdict(fixture)],
+                               test_command=FAILING_SUITE)
 
     assert code == 2
-    reason = escalation_of(target)["retry_reason"]
-    assert MISMATCH_PHRASE not in reason
-    assert str(fixture.ceiling) in reason
-    assert MISMATCH_PHRASE not in json.dumps(history_of(target))
-    assert state_of(target)["retry_count"] == fixture.ceiling
+    assert runner.calls.count(fixture.verifier_name) == 2
+    assert len(red_runs(target)) == 2
+    assert [entry["retry_stage"] for entry in routed_retries(target)] == \
+        [fixture.destination]
+    assert state_of(target)["retry_count"] == 1
+    assert MISMATCH_PHRASE in escalation_of(target)["retry_reason"]
 
 
 def test_the_same_verdict_on_a_guided_attempt_does_escalate_on_the_mismatch(

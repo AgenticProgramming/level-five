@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "clean-clone-result",
-  "description": "The coordinator's record of the clean-clone check: the configured test command run a second time in a fresh clone of the repository with the story committed into it, on the verifier's passing verdict — the verifier being the workflow's last stage, so the tree the check clones already holds every stage's edits. Coordinator-written rather than stage-written, so it appears in no stage's schemas map and no agent is asked to satisfy it; the artifact exists so a reader can tell the check ran rather than inferring it from a pass. Optional fields are expressed by absence rather than by null, as execution-history does: a check that refused to run has no exit code to report.",
+  "description": "The coordinator's record of the clean-clone check: the configured test command run once in a fresh clone of the repository with the story committed into it, before the verifier's turn on every new verification — the one whole-suite run a pass makes, so the verifier judges a tree whose suite has run and nothing after its verdict runs the suite again. The verifier being the workflow's last stage, the tree the check clones already holds every stage's edits. A tree whose fingerprint matches an earlier passing run of the same story, under the same command and runner, reuses that run's record, saying so in reused_from; a failing run is never reused. Coordinator-written rather than stage-written, so it appears in no stage's schemas map and no agent is asked to satisfy it; the artifact exists so a reader can tell the check ran rather than inferring it from a pass. Optional fields are expressed by absence rather than by null, as execution-history does: a check that refused to run has no exit code to report.",
   "type": "object",
   "required": ["ran", "command", "runner", "scope"],
   "properties": {
@@ -28,7 +28,7 @@
     },
     "exit_code": {
       "type": "integer",
-      "description": "The suite's exit status in the clone. Zero lets the run go on to completion, or to a repair pass the passing verdict asks for; non-zero reroutes to the retry stage the clean-clone declaration names. Absent when ran is false."
+      "description": "The suite's exit status in the clone. Zero lets a passing verdict go on to completion, or to a repair pass it asks for; non-zero is recorded as the run's outstanding failure and handed to the verifier, which reports it as a failed verdict routed by the category of the defect — the coordinator routes nothing on it. Absent when ran is false."
     },
     "output_tail": {
       "type": "string",
@@ -44,11 +44,15 @@
     },
     "tree": {
       "type": "string",
-      "description": "git's tree hash of the commit the suite ran against in the clone — the story's working tree, committed into the clone for the check. Absent when ran is false, and where git could not say. Only this check's record carries it: the revert check and the declared suite run build their clones the same way and record no tree."
+      "description": "git's tree hash of the commit the suite ran against in the clone — the story's working tree, committed into the clone for the check. Absent when ran is false, and where git could not say. Only this check's record carries it: the revert check builds its clone the same way and records no tree."
     },
     "fingerprint": {
       "type": "string",
       "description": "The tree above with the harness's record directories left out: git's tree hash of it with the history, run and log directories the target's configuration names (or their defaults) removed, each only where it lies strictly beneath the target root — a directory configured at the root or outside it leaves nothing out. The harness writes those directories after its suite has run and no test reads them, so a completed run whose pushed tip has the same fingerprint pushed exactly the files this run tested, and only then is the pass published through suite_pass_command. Absent when ran is false, and where it could not be computed — which publishes nothing."
+    },
+    "reused_from": {
+      "type": "string",
+      "description": "Where this record was reused from: the retained record, in the run directory, of the earlier passing run of this story that tested a tree with this tree's fingerprint under the same command and runner. Present only where the suite was not run for this verification; every other field is that earlier run's, so output_path names its output. Absent on the record of a run that was made."
     },
     "runner_version": {
       "type": "string",

@@ -594,8 +594,7 @@ def repair_readers(run_dir: Path, state) -> list:
         story_coordinator._repair_pass_findings(run_dir, stages, state,
                                                 WRITING, 1),
         story_coordinator.judge_rejections(run_dir, VERIFYING, stages, state,
-                                           1, REJECTING, (SLUG,),
-                                           recording=False),
+                                           1, REJECTING, (SLUG,)),
     ]
 
 

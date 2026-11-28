@@ -1,20 +1,22 @@
-"""A red declared suite run reaches the verifier rather than re-entering the stage.
+"""A red fresh-clone run is handed to the verifier rather than routed by the coordinator.
 
-When the coordinator's declared suite run came back non-zero it re-entered the
-stage that had just run. That attribution is a guess the coordinator is not able
-to make: a red suite says the tree is broken and says nothing about which stage
-broke it. For the stage that authors validation it is backwards by construction,
-because that stage may only change files under the test location and is the one
-stage forbidden to fix the usual cause.
+The coordinator runs the whole suite once per pass, in a fresh clone holding
+the story committed, after every other stage of the pass has taken its turn
+and before the verifier's. When that run comes back non-zero the coordinator
+does not guess which stage broke the tree: a red suite says the tree is broken
+and says nothing about who broke it. For the stage that authors validation a
+guess would be backwards by construction, because that stage may only change
+files under the test location and is the one stage forbidden to fix the usual
+cause.
 
-So the failure is recorded exactly as it was recorded before and the run
-*advances*. It reaches the verifier — which already reads the workflow's
-retry_routing table and already writes back a category the coordinator routes on
-— and the verdict decides where the work goes. The coordinator gained no
-classification and no new category; the judgement moved to the agent that was
-always making judgements of this kind. A verifier that passes the work anyway is
-still stopped, by the refusal that will not let a run complete carrying a suite
-failure nothing superseded.
+So the failure is recorded as the outstanding failure and the verifier's turn
+is taken over it, with the run's record in its context. The verifier already
+reads the workflow's retry_routing table and already writes back a category the
+coordinator routes on, and its verdict decides where the work goes. The
+coordinator gained no classification and no new category; the judgement sits
+with the agent that was always making judgements of this kind. A verifier that
+passes the work anyway is still stopped, by the refusal that will not let a run
+complete carrying a suite failure nothing superseded.
 
 Every case is driven through `story_coordinator.run_story` with a fake agent
 runner, against a target repository built under `tmp_path`, so what is asserted
@@ -26,11 +28,11 @@ The workflow is built by `tests/conftest.py`'s builder rather than read out of
 `workflows/`: the routing is the subject and the stage list, the budgets and the
 artifact names are inputs to it, so reading the shipped definition here would
 turn a deployment fact into something this module enforces. It declares three
-stages deliberately — the advance is to the *next* stage in workflow order, and
-a two-stage definition could not tell that apart from an advance to the judge.
-It declares no clean-clone check, which is what leaves the end-of-run refusal
-reachable: a passing verdict over a standing failure has to arrive there rather
-than being turned back by a check that runs the same red suite again.
+stages deliberately — the run is made after *every* stage before the judge, so
+a stage between the authoring one and the judge is what tells a run made after
+the pass apart from one made after the stage that authored the tests. The judge
+declares the clean-clone check under a name this repository does not deploy, so
+a record found under it got there from the declaration.
 
 Every absence asserted here carries a demonstration that it can fail:
 
@@ -39,15 +41,16 @@ Every absence asserted here carries a demonstration that it can fail:
     withholding a required output, which self-routes on the budget that stage
     declares, so the emptiness is about which failures route back rather than
     about a stage that had nowhere to go;
-  * "no line saying a failure was carried forward" is read off a run whose suite
+  * "no line saying a red run was handed on" is read off a run whose suite
     passed, and sits beside the run that met a red one, which writes it;
+  * "a stage before the first verification is told no record" sits beside the
+    same stages' prompts on the retry, which carry the red record;
+  * "no run after the verdict" sits beside the one run the same reading finds
+    before it;
   * "the suite-failed cause is gone from the coordinator's call sites, from
     its declared causes and from the shipped schema" sits beside the causes
     that remain, which the same readings find, and beside a source with a call
     site naming it planted in.
-
-`.harness/docs/ARCHITECTURE.md` is not asserted on: this story's plan assigns it
-to the documenter, the stage that runs after this one.
 """
 import ast
 import json
@@ -72,6 +75,8 @@ from test_coordinator_runs_the_suite import (
     SENTINEL,
     SUITE_FIELD,
     build_suite_target,
+    handed_on_lines,
+    order_of,
 )
 from test_self_routing_retry import write, write_json
 
@@ -79,10 +84,11 @@ COORDINATOR_SOURCE = Path(story_coordinator.__file__).read_text(encoding="utf-8"
 
 STORY_ID = "story-001"
 
-#: The record the coordinator writes for the suite run this workflow declares.
-#: Deliberately not a name this repository deploys, so a record found under it
-#: got there from the definition rather than from a name in the harness.
-SUITE_ARTIFACT = "carried-forward-suite-result.json"
+#: The record the coordinator writes for the fresh-clone run this workflow
+#: declares. Deliberately not a name this repository deploys, so a record found
+#: under it got there from the definition rather than from a name in the
+#: harness.
+SUITE_ARTIFACT = "handed-on-suite-result.json"
 DOCUMENT = "the-document.md"
 
 #: Above one, so that "no self-route was taken for the red suite" is a fact
@@ -99,14 +105,13 @@ UNDEFINED_CATEGORY = "a-category-this-workflow-never-defined"
 
 
 def build_workflow() -> dict:
-    """Three stages: one that authors validation and declares the suite run,
-    one between it and the judge, and the judge."""
+    """Three stages: one that authors validation, one between it and the
+    judge, and the judge, which declares the fresh-clone run before its turn."""
     return conftest.build_workflow(
         conftest.workflow_stage(
             outputs=(conftest.TEST_RESULTS, conftest.TESTER_CHANGED_FILES),
             changed_files=conftest.TESTER_CHANGED_FILES,
             max_self_routes=BUDGET,
-            suite_run={"result": SUITE_ARTIFACT},
             schemas={conftest.TEST_RESULTS: "test-results",
                      conftest.TESTER_CHANGED_FILES: "changed-files"}),
         conftest.workflow_stage(outputs=(DOCUMENT,)),
@@ -115,18 +120,26 @@ def build_workflow() -> dict:
             outputs=(conftest.VERIFICATION_RESULT,),
             schemas={conftest.VERIFICATION_RESULT: "verification-result",
                      conftest.RETRY_GUIDANCE: "retry-guidance"},
+            clean_clone={"result": SUITE_ARTIFACT},
             retry_routing={DEFINED_CATEGORY: {
                 "stage": StageRef(0),
                 "when": "the behaviour the story asked for is missing"}}),
-        name="red-suite-carry-forward-workflow")
+        name="red-suite-handed-on-workflow")
 
 
 WORKFLOW = build_workflow()
-DECLARING, BETWEEN, JUDGING = [s["name"] for s in WORKFLOW["stages"]]
+AUTHORING, BETWEEN, JUDGING = [s["name"] for s in WORKFLOW["stages"]]
 
-PROMPTS = {name: (conftest.built_stage_prompt(name)
-                  + f"{SUITE_FIELD}:\n{{{{{SUITE_FIELD}}}}}\n")
-           for name in (DECLARING, BETWEEN, JUDGING)}
+#: The first stage's name under the name tests/test_a_resumed_stage_is_told_
+#: why_it_is_running_again.py imports it by.
+DECLARING = AUTHORING
+
+# The premise the prompt assertions rest on: the built prompts render the field
+# the coordinator injects the latest fresh-clone record under.
+assert SUITE_FIELD in conftest.BUILT_PROMPT_FIELDS, SUITE_FIELD
+
+PROMPTS = {name: conftest.built_stage_prompt(name)
+           for name in (AUTHORING, BETWEEN, JUDGING)}
 
 PASSES = {"status": "passed", "blocking_issues": [], "unverified": [],
           "retry_recommended": False}
@@ -169,14 +182,14 @@ class Runner:
 
     Its plan says, per stage and per invocation, whether that invocation
     repairs the sentinel the target's suite reads; `withhold` names an artifact
-    one invocation of the declaring stage does not write, which is the control
-    for the self-route absence. Every artifact comes off the stage's
-    declaration in the *loaded* workflow rather than off a list written here.
+    one invocation of a stage does not write, which is the control for the
+    self-route absence. Every artifact comes off the stage's declaration in the
+    *loaded* workflow rather than off a list written here.
 
     Every stage is planned rather than defaulted, deliberately. A default that
-    repaired the sentinel would have the stages the failure is carried forward
-    *to* quietly fix it, which is precisely the thing this module is watching
-    the coordinator not do.
+    repaired the sentinel would have the stages the failure is handed *to*
+    quietly fix it, which is precisely the thing this module is watching the
+    coordinator not arrange.
     """
 
     def __init__(self, target_root: Path, plan: dict, verdicts: list,
@@ -241,7 +254,7 @@ def run_dir_of(target_root: Path) -> Path:
 @pytest.fixture
 def harness_root(tmp_path: Path) -> Path:
     return conftest.materialize_workflow(
-        WORKFLOW, tmp_path / "carry-forward-harness", prompts=PROMPTS)
+        WORKFLOW, tmp_path / "handed-on-harness", prompts=PROMPTS)
 
 
 @pytest.fixture
@@ -254,7 +267,7 @@ def make_target(tmp_path: Path):
 
 @pytest.fixture
 def target_root(make_target) -> Path:
-    return make_target("carry-forward-target")
+    return make_target("handed-on-target")
 
 
 def drive(target_root: Path, harness: Path, plan: dict, verdicts: list,
@@ -283,60 +296,72 @@ def self_route_records(run_dir: Path) -> list[dict]:
             for path in sorted(Path(run_dir).glob("self-route-*.json"))]
 
 
-def carry_forward_lines(run_dir: Path) -> list[dict]:
-    """Every event whose message says a suite failure was carried forward.
-
-    Read by what the message says rather than by an event kind, because the
-    kind it is appended under is a shared one. A list rather than an assertion,
-    so the same reading can be made of a run whose suite never failed.
-    """
-    return [entry for entry in history_of(run_dir)
-            if "carrying the failure forward" in entry["message"]]
-
-
-def retained_pair(run_dir: Path, attempt: int = 1, try_number: int = 0):
+def retained_pair(run_dir: Path, attempt: int = 1, verification: int = 1):
+    """The retained record and output of the fresh-clone run one verification
+    was given, named by the coordinator's own helpers."""
     result = story_coordinator.retained_suite_result_file(
-        SUITE_ARTIFACT, DECLARING, attempt, try_number)
+        SUITE_ARTIFACT, JUDGING, attempt, verification)
     return result, str(Path(run_dir) / story_coordinator.suite_output_file(
         result))
 
 
 @pytest.fixture
 def red_run(target_root, harness_root):
-    """The central run: the declaring stage leaves the suite red, and the
-    verdict over the failure passes anyway — so nothing supersedes it and the
-    run reaches the refusal at the end.
+    """The central run: no stage repairs what the suite reads, so the run
+    before the verifier's turn is red, and the verdict over it passes anyway —
+    so nothing supersedes the failure and the run reaches the refusal at the
+    end.
 
     Passing rather than failing, because what this fixture is for is the
-    *advance*: a failed verdict would route a retry and the run's shape would
-    then be about the retry rather than about how the failure travelled.
+    *hand-off*: a failed verdict would route a retry and the run's shape would
+    then be about the retry rather than about where the failure went.
     """
     return drive(target_root, harness_root,
-                 {DECLARING: [BROKEN], BETWEEN: [BROKEN], JUDGING: [BROKEN]},
+                 {AUTHORING: [BROKEN], BETWEEN: [BROKEN], JUDGING: [BROKEN]},
                  [PASSES])
 
 
 @pytest.fixture
 def green_run(target_root, harness_root):
-    """The control run beside it: the same three stages, and the declaring
+    """The control run beside it: the same three stages, and the authoring
     stage repairs the suite, so no failure is ever recorded."""
     return drive(target_root, harness_root,
-                 {DECLARING: [REPAIR], BETWEEN: [BROKEN], JUDGING: [BROKEN]},
+                 {AUTHORING: [REPAIR], BETWEEN: [BROKEN], JUDGING: [BROKEN]},
                  [PASSES])
 
 
+@pytest.fixture
+def retried_run(target_root, harness_root):
+    """A red run handed to the verifier, whose failed verdict names the
+    category the table routes back to the authoring stage; the retry repairs
+    the suite, so the second verification is given a green run."""
+    return drive(
+        target_root, harness_root,
+        {AUTHORING: [BROKEN, REPAIR], BETWEEN: [BROKEN, BROKEN],
+         JUDGING: [BROKEN, BROKEN]},
+        [fails(DEFINED_CATEGORY), PASSES])
+
+
 # --------------------------------------------------------------------------
-# The advance
+# The hand-off
 # --------------------------------------------------------------------------
 
 
-def test_a_red_declared_suite_run_advances_to_the_stage_after_the_declaring_one(
+def test_a_red_run_is_made_after_every_other_stage_and_handed_to_the_verifier(
     red_run,
 ):
-    """The next stage in workflow order, and no stage skipped: the run reaches
-    the stage between the declaring one and the judge, and then the judge."""
-    _, runner, _ = red_run
-    assert runner.calls == [DECLARING, BETWEEN, JUDGING]
+    """Every stage before the judge takes its turn, the one run is announced
+    and comes back red, and the verifier's turn is taken next — no stage is
+    run again and none skipped. The stage between the authoring one and the
+    judge ran before the suite did."""
+    _, runner, run_dir = red_run
+    assert runner.calls == [AUTHORING, BETWEEN, JUDGING]
+    assert order_of(run_dir) == [
+        ("stage-started", AUTHORING), ("stage-completed", AUTHORING),
+        ("stage-started", BETWEEN), ("stage-completed", BETWEEN),
+        ("suite-rerun-started", JUDGING), ("clean-clone-failed", JUDGING),
+        ("stage-started", JUDGING), ("verification-passed", JUDGING),
+    ]
 
 
 def test_that_run_records_no_self_route_for_the_red_suite(red_run):
@@ -344,16 +369,17 @@ def test_that_run_records_no_self_route_for_the_red_suite(red_run):
     artifact, the event, the counter, and the try-suffixed prompt a re-entered
     stage is handed.
 
-    The counter is read off the state the stage after the declaring one opened
-    on, because the count is live — it is zeroed when a stage completes, so a
-    run that had spent it would read as zero at the end either way.
+    The counter is read off the state the verifier opened on, because the
+    count is live — it is zeroed when a stage completes, so a run that had
+    spent it would read as zero at the end either way.
     """
     _, runner, run_dir = red_run
 
     assert self_route_records(run_dir) == []
     assert [e for e in history_of(run_dir) if e["event"] == "self-routed"] == []
-    assert runner.states[1]["self_route_count"] == 0
-    assert not (run_dir / story_coordinator.prompt_file(DECLARING, 1, 1)).exists()
+    assert runner.states[2]["self_route_count"] == 0
+    for stage in (AUTHORING, BETWEEN, JUDGING):
+        assert not (run_dir / story_coordinator.prompt_file(stage, 1, 1)).exists()
 
 
 def test_the_same_stage_does_self_route_when_it_withholds_a_required_output(
@@ -371,38 +397,38 @@ def test_the_same_stage_does_self_route_when_it_withholds_a_required_output(
     target_root = make_target("withholds-an-output")
     code, runner, run_dir = drive(
         target_root, harness_root,
-        {DECLARING: [REPAIR, REPAIR], BETWEEN: [BROKEN], JUDGING: [BROKEN]},
+        {AUTHORING: [REPAIR, REPAIR], BETWEEN: [BROKEN], JUDGING: [BROKEN]},
         [PASSES],
-        withhold={(DECLARING, 1): conftest.TEST_RESULTS})
+        withhold={(AUTHORING, 1): conftest.TEST_RESULTS})
 
     assert code == 0
-    assert runner.calls == [DECLARING, DECLARING, BETWEEN, JUDGING]
+    assert runner.calls == [AUTHORING, AUTHORING, BETWEEN, JUDGING]
     assert [record["failure"] for record in self_route_records(run_dir)] == [
         story_coordinator.MISSING_REQUIRED_ARTIFACTS]
     assert [e["stage"] for e in history_of(run_dir)
-            if e["event"] == "self-routed"] == [DECLARING]
-    assert (run_dir / story_coordinator.prompt_file(DECLARING, 1, 1)).is_file()
+            if e["event"] == "self-routed"] == [AUTHORING]
+    assert (run_dir / story_coordinator.prompt_file(AUTHORING, 1, 1)).is_file()
 
 
-def test_the_outstanding_failure_written_to_state_is_the_record_it_always_was(
-    red_run,
-):
-    """Field for field: the stage, the attempt, the try, the recorded scope, the
-    exit code, and the retained result and output paths. This story changed
-    where a standing failure goes and nothing about what is recorded, so the
-    whole record is compared rather than sampled — and both paths it names are
-    files that exist and hold the run that failed.
+def test_the_outstanding_failure_is_recorded_before_the_verifiers_turn(red_run):
+    """Field for field: the judging stage, the attempt, the verification the
+    run was made for, the recorded scope, the exit code, and the retained
+    result and output paths — both of them files that exist and hold the run
+    that failed.
 
-    Read off the state the *next* stage opened on, so it is the record as the
-    advance left it rather than whatever the end of the run held.
+    Read off the state the verifier opened on, so it is the record as the
+    hand-off left it rather than whatever the end of the run held. The state
+    the stage between opened on is the control: no run had been made yet, so
+    nothing is outstanding there.
     """
     _, runner, run_dir = red_run
     result, output = retained_pair(run_dir)
 
-    assert runner.states[1]["unshadowed_suite_failure"] == {
-        "stage": DECLARING,
+    assert runner.states[1]["unshadowed_suite_failure"] == {}
+    assert runner.states[2]["unshadowed_suite_failure"] == {
+        "stage": JUDGING,
         "attempt": 1,
-        "try": 0,
+        "try": 1,
         "scope": [],
         "exit_code": 1,
         "result_path": result,
@@ -412,20 +438,21 @@ def test_the_outstanding_failure_written_to_state_is_the_record_it_always_was(
     assert Path(output).is_file()
 
 
-def test_the_events_log_names_the_red_suite_and_the_carry_forward(red_run):
-    """Without this line a reader of events.log meets an advance and cannot
-    tell it from an advance over a passing suite. So the line names the
-    declaring stage, the exit code and the retained pair, and the whole stream
-    still validates against the schema it is written under."""
+def test_the_events_log_says_the_red_run_is_handed_to_the_verifier(red_run):
+    """Without this line a reader of events.log meets a verifier turn and
+    cannot tell it from one over a passing suite. So the line names the judging
+    stage, the exit code and the retained pair, records no retry decision, and
+    the whole stream still validates against the schema it is written under."""
     _, _, run_dir = red_run
-    (line,) = carry_forward_lines(run_dir)
+    (line,) = handed_on_lines(run_dir)
     result, output = retained_pair(run_dir)
 
-    assert line["stage"] == DECLARING
-    assert DECLARING in line["message"]
-    assert "exited 1" in line["message"]
+    assert line["stage"] == JUDGING
+    assert f"exit code {read_json(run_dir / result)['exit_code']}" in (
+        line["message"])
     assert result in line["message"]
     assert output in line["message"]
+    assert not {"retry_decision", "retry_stage", "retry_reason"} & set(line)
     assert schema_validator.validate(
         history_of(run_dir),
         schema_validator.load_schema("execution-history")) == []
@@ -435,7 +462,7 @@ def test_a_run_whose_suite_passed_records_neither_the_failure_nor_the_line(
     green_run,
 ):
     """The control for both readings above: the same workflow, the same three
-    stages and the same declared suite run, differing in whether the declaring
+    stages and the same declared run, differing in whether the authoring
     stage repaired what the suite reads. No failure in state, no line in the
     log, and the run completes."""
     code, _, run_dir = green_run
@@ -443,39 +470,72 @@ def test_a_run_whose_suite_passed_records_neither_the_failure_nor_the_line(
     assert code == 0
     assert state_of(run_dir)["status"] == "completed"
     assert state_of(run_dir)["unshadowed_suite_failure"] == {}
-    assert carry_forward_lines(run_dir) == []
+    assert handed_on_lines(run_dir) == []
     assert read_json(run_dir / SUITE_ARTIFACT)["exit_code"] == 0
 
 
 # --------------------------------------------------------------------------
-# What the verifier is given, and what it decides
+# What the stages are given, and what the verifier decides
 # --------------------------------------------------------------------------
 
 
 def test_the_verifier_is_invoked_with_the_failing_suite_record_in_its_context(
     red_run,
 ):
-    """The point of carrying the failure forward: the stage that judges the run
-    is handed the coordinator's record of the run that failed, and the path to
-    the whole of its output.
+    """The point of handing the failure on: the stage that judges the run is
+    handed the coordinator's record of the run that failed, and the path to
+    the whole of its output, which is the retained output that record names.
 
-    The declaring stage's own prompt is the control beside it — written before
-    any suite had run, it carries no exit code at all.
+    The stages before it are the control — written before any suite had run,
+    their prompts carry no exit code at all.
     """
     _, runner, run_dir = red_run
     judged = runner.prompts[JUDGING][0]
+    _, output = retained_pair(run_dir)
 
     assert '"exit_code": 1' in judged
-    assert str(run_dir / story_coordinator.suite_output_file(
-        SUITE_ARTIFACT)) in judged
-    assert '"exit_code"' not in runner.prompts[DECLARING][0]
+    assert output in judged
+    assert '"exit_code"' not in runner.prompts[AUTHORING][0]
+    assert '"exit_code"' not in runner.prompts[BETWEEN][0]
     # And the same thing is on disk under that invocation's prompt filename.
     assert '"exit_code": 1' in (run_dir / story_coordinator.prompt_file(
         JUDGING, 1)).read_text(encoding="utf-8")
 
 
+def test_every_stage_of_a_retry_is_told_the_record_of_the_verification_that_routed_it(
+    retried_run,
+):
+    """The record the stages are told is the latest fresh-clone run's, read
+    off the judging stage's declaration — the name it is written under is this
+    module's own, so no name in the harness put it there — and every stage
+    told the suite's result is told the same one: the authoring stage and the
+    stage between, on the retry, are told the red run of the verification
+    that routed them, by its exit code and its retained output; the second
+    verification is told its own green run and not the red one.
+
+    Their first-attempt prompts are the control: before the first
+    verification no run had been made, and they carry none.
+    """
+    code, runner, run_dir = retried_run
+    _, red_output = retained_pair(run_dir, 1, 1)
+    _, green_output = retained_pair(run_dir, 2, 2)
+
+    assert SUITE_ARTIFACT not in COORDINATOR_SOURCE
+    assert code == 0
+    assert runner.calls == [AUTHORING, BETWEEN, JUDGING] * 2
+    for stage in (AUTHORING, BETWEEN):
+        first, retried = runner.prompts[stage]
+        assert '"exit_code"' not in first, stage
+        assert '"exit_code": 1' in retried, stage
+        assert red_output in retried, stage
+    second_verification = runner.prompts[JUDGING][1]
+    assert '"exit_code": 0' in second_verification
+    assert green_output in second_verification
+    assert red_output not in second_verification
+
+
 def test_a_failed_verdict_over_a_red_suite_routes_through_the_tables_lookup(
-    target_root, harness_root,
+    retried_run,
 ):
     """The judgement the coordinator does not make, made where it belongs: the
     verifier fails the work, names a category the table defines, and the retry
@@ -485,15 +545,12 @@ def test_a_failed_verdict_over_a_red_suite_routes_through_the_tables_lookup(
     Nothing about that route is new, which is the property: the destination is
     read off the workflow rather than out of anything this story added.
     """
-    code, runner, run_dir = drive(
-        target_root, harness_root,
-        {DECLARING: [BROKEN, REPAIR], BETWEEN: [BROKEN], JUDGING: [BROKEN]},
-        [fails(DEFINED_CATEGORY), PASSES])
+    code, runner, run_dir = retried_run
     routed = [e for e in history_of(run_dir)
               if e["event"] == "verification-failed"]
 
     assert code == 0
-    assert runner.calls == [DECLARING, BETWEEN, JUDGING] * 2
+    assert runner.calls == [AUTHORING, BETWEEN, JUDGING] * 2
     assert [e["retry_category"] for e in routed] == [DEFINED_CATEGORY]
     assert [e["retry_stage"] for e in routed] == [
         WORKFLOW["stages"][2]["on_failure"]["retry_routing"][
@@ -501,7 +558,8 @@ def test_a_failed_verdict_over_a_red_suite_routes_through_the_tables_lookup(
     assert state_of(run_dir)["retry_count"] == 1
     assert (run_dir / "attempts" / "attempt-1").is_dir()
     assert (run_dir / "retry-history.json").is_file()
-    # And the rerun's green suite superseded the failure, so the run completed.
+    # And the second verification's green run superseded the failure, so the
+    # run completed.
     assert state_of(run_dir)["unshadowed_suite_failure"] == {}
     assert state_of(run_dir)["status"] == "completed"
 
@@ -515,7 +573,7 @@ def test_a_failed_verdict_naming_a_category_the_workflow_lacks_still_escalates(
     and no retry is spent on it."""
     code, _, run_dir = drive(
         target_root, harness_root,
-        {DECLARING: [BROKEN], BETWEEN: [BROKEN], JUDGING: [BROKEN]},
+        {AUTHORING: [BROKEN], BETWEEN: [BROKEN], JUDGING: [BROKEN]},
         [fails(UNDEFINED_CATEGORY)])
     reason = story_coordinator.escalation_reason(run_dir)
 
@@ -541,7 +599,7 @@ def test_a_passing_verdict_over_a_standing_failure_escalates_at_the_end(red_run)
     assert code == 2
     assert state_of(run_dir)["status"] == "escalated"
     assert runner.prompts[JUDGING]  # the verdict really was reached
-    assert DECLARING in reason
+    assert JUDGING in reason
     assert "exited 1" in reason
     assert result in reason
     assert output in reason
@@ -549,16 +607,37 @@ def test_a_passing_verdict_over_a_standing_failure_escalates_at_the_end(red_run)
     assert "story-completed" not in [e["event"] for e in history_of(run_dir)]
 
 
+def runs_after_the_verdict(history: list[dict]) -> int:
+    """How many whole-suite runs were announced after the last verdict."""
+    verdicts = [index for index, entry in enumerate(history)
+                if entry["event"] in ("verification-passed",
+                                      "verification-failed")]
+    assert verdicts, "the run reached no verdict to read after"
+    return sum(1 for entry in history[verdicts[-1] + 1:]
+               if entry["event"] == "suite-rerun-started")
+
+
 def test_the_refusal_costs_no_further_suite_run(red_run):
     """It is decided off the state rather than by asking the suite again: the
-    run announced exactly one run of the declared artifact, which is the one the
-    declaring stage's turn was judged by."""
+    run announced exactly one run of the declared artifact, the one the
+    verification was given, and none after the verdict."""
     _, _, run_dir = red_run
-    announced = [e for e in history_of(run_dir)
+    history = history_of(run_dir)
+    announced = [e for e in history
                  if e["event"] == "suite-rerun-started"
                  and e.get("artifacts") == [SUITE_ARTIFACT]]
     assert len(announced) == 1
-    assert announced[0]["stage"] == DECLARING
+    assert announced[0]["stage"] == JUDGING
+    assert runs_after_the_verdict(history) == 0
+
+
+def test_the_same_reading_reports_a_run_announced_after_the_verdict(red_run):
+    """The control for the absence above: the same history with one more run
+    announced after the verdict is read as exactly that."""
+    _, _, run_dir = red_run
+    history = history_of(run_dir)
+    (announced,) = [e for e in history if e["event"] == "suite-rerun-started"]
+    assert runs_after_the_verdict(history + [announced]) == 1
 
 
 # --------------------------------------------------------------------------
@@ -647,7 +726,7 @@ def test_the_shipped_schema_no_longer_permits_that_failure_value():
     assert set(enum) == set(story_coordinator.SELF_ROUTE_FAILURES)
     assert REMOVED_VALUE not in json.dumps(schema)
 
-    record = {"stage": DECLARING, "attempt": 1, "try": 1,
+    record = {"stage": AUTHORING, "attempt": 1, "try": 1,
               "failure": surviving, "reason": "it failed",
               "statement": "run again"}
     assert schema_validator.validate(record, schema) == []

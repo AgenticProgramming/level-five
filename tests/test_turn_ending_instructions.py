@@ -32,10 +32,11 @@ planning and the writing:
 
   * the story asks that the implementer's rendering name "the stage that
     writes test-results.json" as one of the whole-suite runs. Since story-066
-    that stage runs no suite at all: the coordinator runs the configured
-    command as a subprocess once the stage's turn has ended. The rendering
-    names it that way, so that is what is asserted — the run was moved from
-    the stage to the coordinator, not narrowed. The rendering no longer states
+    that stage runs no suite at all, and since story-286 the whole-suite run
+    that follows it is the clean-clone check, made once by the coordinator in
+    a fresh clone before the verifier's turn. The rendering names it that way,
+    so that is what is asserted — the run was moved from the stage to the
+    coordinator, not narrowed. The rendering no longer states
     how many whole-suite runs follow the implementer, and what stands where
     that count was checked is the list itself: every declaration the workflow
     puts after the implementer has to be named in the passage, derived from
@@ -61,6 +62,8 @@ Nothing here asserts that a stage *followed* either instruction. There is no
 deterministic check for that, and this module does not build one that looks
 like one.
 """
+import json
+
 import pytest
 
 import conftest
@@ -294,9 +297,10 @@ THE_DIRECTIVE_TAIL = "before completing"
 
 #: The whole-suite runs the rendering has to name, by the words it names each
 #: of them with — one entry per run that follows the implementer, which for the
-#: revert check means one entry per stage declaring it. Two of them are
-#: coordinator subprocesses rather than a stage's own command since story-066,
-#: and the rendering says so. No count is written beside this list and none is
+#: revert check means one entry per stage declaring it, and one for the
+#: clean-clone check the coordinator makes before the verifier's turn. Every one
+#: of them is a coordinator subprocess rather than a stage's own command, and
+#: the rendering says so. No count is written beside this list and none is
 #: asserted from it: what the passage is held to is the workflow's
 #: declarations, below.
 #:
@@ -310,36 +314,41 @@ THE_CHECKS = (
     "revert check",
     "the tester's revert check",
     "revert check and the documenter's",
-    "the stage that authors the validation",
     "clean-clone check",
 )
+
+#: The key a stage declares the clean-clone check under, read off the
+#: coordinator's table of the checks a resume re-runs rather than spelled here.
+CLEAN_CLONE_KEY = story_coordinator.UNRUN_CHECKS[
+    story_coordinator.UNRUN_CLEAN_CLONE][0]
+REVERT_CHECK_KEY = story_coordinator.UNRUN_CHECKS[
+    story_coordinator.UNRUN_REVERT_CHECK][0]
 
 #: The workflow declarations that put a whole-suite run after the implementer.
 #: Each one the workflow declares from the implementer's stage onward has to be
 #: named in the passage, and which words name it is decided by the two entries
 #: below — a list in prose beside the declarations it is a list of is the pair
 #: that goes stale, so here the pairing is checked rather than described.
-WHOLE_SUITE_DECLARATIONS = ("revert_check", "suite_run", "clean_clone")
+WHOLE_SUITE_DECLARATIONS = (REVERT_CHECK_KEY, CLEAN_CLONE_KEY)
 
 #: Of those, the one a stage declares about its own writing: a revert check
 #: runs on the edits of the stage that declares it, only when that stage makes
 #: one. So the passage has to name it once per declaring stage and say whose
 #: edits each run reverts — the reader's own as "your edits", another stage's
-#: by that stage's name — while `suite_run` and `clean_clone` put the whole
-#: tree, the implementer's work in it, to the suite wherever they are declared
-#: and are named once each by the words they carry below. Since story-106 a
-#: second stage declares a revert check and since story-044 a third, which is
-#: what makes the distinction load-bearing rather than academic: naming the
-#: revert check once would leave the other declaring stages' runs unnamed.
-DECLARED_ABOUT_THE_DECLARING_STAGE = ("revert_check",)
+#: by that stage's name — while `clean_clone` puts the whole tree, the
+#: implementer's work in it, to the suite wherever it is declared and is named
+#: once by the words it carries below. Since story-106 a second stage declares a
+#: revert check and since story-044 a third, which is what makes the
+#: distinction load-bearing rather than academic: naming the revert check once
+#: would leave the other declaring stages' runs unnamed.
+DECLARED_ABOUT_THE_DECLARING_STAGE = (REVERT_CHECK_KEY,)
 
 #: The words the passage names a declaration by when it is not one stage's own
 #: — one per declaration key, looked for whichever stage carries it. A key
 #: added to `WHOLE_SUITE_DECLARATIONS` and not here fails loudly as a missing
 #: key rather than quietly as a declaration nothing looks for.
 NAMED_BY_DECLARATION = {
-    "suite_run": "the stage that authors the validation",
-    "clean_clone": "clean-clone check",
+    CLEAN_CLONE_KEY: "clean-clone check",
 }
 
 #: How the passage names the reader's own revert check: the edits it reverts
@@ -596,16 +605,39 @@ def test_the_whole_suite_still_runs_after_the_stage_that_authors_validation(
 ):
     """The narrowing did not remove a whole-suite run; it moved one.
 
-    The stage that authors the validation is followed by a coordinator
-    subprocess that runs the configured command over all of it and records the
-    result, declared on that stage in the workflow. What the stage itself is
-    told to do with a suite is `tests/test_coordinator_runs_the_suite.py`'s
-    subject and is not restated here.
+    The stage that authors the validation — the one the workflow confines to
+    the tests directory — is followed by a coordinator subprocess that runs the
+    configured command over all of it, in a fresh clone, and records the
+    result: since story-286 that is the clean-clone check, declared on a later
+    stage and made before that stage's turn. The run reached it after the
+    authoring stage ended its turn and wrote the record the declaration names.
+    What the stage itself is told to do with a suite is
+    `tests/test_coordinator_runs_the_suite.py`'s subject and is not restated
+    here.
     """
-    declaring = [stage for stage in renderings.workflow["stages"]
-                 if "suite_run" in stage]
-    assert declaring, "no stage declares a suite run"
+    stages = renderings.workflow["stages"]
+    order = [stage["name"] for stage in stages]
+    tests_dir = conftest.repository_config()["tests_dir"]
+    authoring = [restriction.stage for restriction
+                 in story_coordinator.stage_restrictions(stages)
+                 if restriction.sense == story_coordinator.CONFINEMENT
+                 and tests_dir in restriction.paths]
+    declaring = [stage for stage in stages if CLEAN_CLONE_KEY in stage]
+    assert authoring, f"no stage is confined to {tests_dir}"
+    assert declaring, "no stage declares the clean-clone check"
+
+    history = json.loads((renderings.run_dir / "execution-history.json")
+                         .read_text(encoding="utf-8"))
     for stage in declaring:
-        assert stage["suite_run"]["result"], stage["name"]
-        assert (renderings.run_dir / stage["suite_run"]["result"]).is_file(), \
-            stage["name"]
+        record = renderings.run_dir / stage[CLEAN_CLONE_KEY]["result"]
+        assert json.loads(record.read_text(encoding="utf-8"))["ran"] is True
+        ran = [entry["sequence"] for entry in history
+               if entry["event"] == "clean-clone-passed"
+               and entry.get("stage") == stage["name"]]
+        assert ran, stage["name"]
+        for author in authoring:
+            assert order.index(author) < order.index(stage["name"])
+            (ended,) = [entry["sequence"] for entry in history
+                        if entry["event"] == "stage-completed"
+                        and entry.get("stage") == author]
+            assert ended < ran[0], (author, stage["name"])

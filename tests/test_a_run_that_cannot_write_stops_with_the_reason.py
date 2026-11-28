@@ -154,8 +154,7 @@ WORKFLOW = conftest.build_workflow(
         outputs=(conftest.VERIFICATION_RESULT,),
         schemas={conftest.VERIFICATION_RESULT: "verification-result",
                  conftest.RETRY_GUIDANCE: "retry-guidance"},
-        clean_clone={"result": conftest.CLEAN_CLONE_RESULT,
-                     "retry_stage": conftest.StageRef(0)},
+        clean_clone={"result": conftest.CLEAN_CLONE_RESULT},
         retry_routing={"implementation-defect": {
             "stage": conftest.StageRef(0),
             "when": "the behaviour the story asked for is missing"}}),
@@ -381,7 +380,8 @@ POINTS = {
     "a file restored in the tree, by a check after a stage": Point(
         lambda target: disk_faults.on(tree_of(target) / GOVERNED, COPY),
         "copy", {"governed_edit": True}),
-    "the clean-clone check's record, after the judging stage": Point(
+    # The check before the judging stage's turn.
+    "the clean-clone check's record, before the judging stage": Point(
         lambda target: disk_faults.on(_in_run(target, CLEAN_CLONE_RECORD)),
         "write"),
     # The bookkeeping between them.
@@ -428,8 +428,9 @@ def test_a_write_that_fails_stops_the_run_recorded_and_with_the_reason(
     The points between them reach every kind of write the criterion names —
     a record written whole, a text artifact, an append to a log, a copy and a
     move into the run directory, a directory made and a file restored in the
-    tree — while a stage's turn is being set up, in a check after a stage,
-    in the bookkeeping between stages and in a resume's own. A coordinator
+    tree — while a stage's turn is being set up, in a check after a stage
+    and in the one before the judging stage's turn, in the bookkeeping
+    between stages and in a resume's own. A coordinator
     that guarded only some of them, or only the suite's output, fails here.
 
     The control for "nothing raised" is the case below, where an error of
@@ -786,14 +787,16 @@ def test_a_completion_whose_record_cannot_be_written_ends_escalated_and_resumes(
     again re-enters that stage and completes.
 
     The state the completion writes is the first write of the state after
-    the clean-clone check's record, which is the last check before the
-    completion."""
+    the judging stage's verdict, which is the last stage's output before the
+    completion: since story-286 the clean-clone check's record is written
+    before the judging stage's turn, so the first state write after it is the
+    one before that turn, not the completion's."""
     run_dir = run_dir_of(target_root)
     state_path = story_coordinator._state_path(run_dir)
     picks = {
         "its report": disk_faults.on(run_dir / "completion-report.md"),
         "its state": disk_faults.after(
-            disk_faults.on(run_dir / CLEAN_CLONE_RECORD),
+            disk_faults.on(run_dir / conftest.VERIFICATION_RESULT),
             disk_faults.on(state_path)),
     }
     disk = Disk(picks[which])

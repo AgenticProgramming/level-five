@@ -10,6 +10,16 @@ stop left them runs that check, and the ones after it, against the work as it
 stands, without invoking the stage's agent and without opening a new entry of
 the run. Anything else re-enters the stage as before.
 
+The fresh-clone run is the one check made before a stage's turn rather than
+after it: since story-286 the whole suite runs once, in a fresh clone, before
+the verifier's turn on each new verification. A stop because it could not run
+comes before the verifier's agent is invoked, and its re-run runs the check
+again and then takes the verifier's turn, invoking no stage before it. A stop
+the earlier harness recorded — at the working-tree suite run a stage once
+declared, or at a fresh-clone check made after a recorded verdict — resumes
+too: the first re-enters the stage it stopped at, the second runs the check
+and takes a fresh verifier turn.
+
 Every run here is real: a target repository built under tmp_path, a harness
 root materialized from a workflow this module builds with `tests/conftest.py`'s
 builders, and a recording fake runner standing in for every stage's agent, so
@@ -22,22 +32,22 @@ then providing the command, or closing the seam: no story, code or harness
 changes.
 
 The workflow declares every check a stop can record. Its first stage declares
-the revert check, the suite census and a suite run, and may not create files
-under a governed directory; the judging stage declares an inspection and the
+the revert check and the suite census, and may not create files under a
+governed directory; the judging stage declares an inspection and the
 clean-clone check. The pre-stage inspection is replaced by a recorder that
 writes nothing, so whether a resume inspected is read off the recorder rather
 than inferred, and the accounting of a verdict's findings is wrapped by one
 that counts each call before making it.
 
-A re-run keeps what a run that never stopped would keep (story-255). A
-replayed verdict's rejections of a decision a repair pass carried are worked
-out again without being recorded again, so where the repair allowance is
-spent the accounting written once the check passes gives the rejected finding
-the grounds a first-time run gives it; that case runs story-219's
-decided-repair fixture, whose inspection routes a finding, with the real
-inspection restored for it. And the stage the re-run's first iteration
-re-runs in place keeps its self-route counts, so a self-route it takes is
-numbered after those before the stop and spends what was left of its budget.
+A re-run keeps what a run that never stopped would keep (story-255). A re-run
+of the fresh-clone check before the verification a repair pass returns to
+takes that verification's turn once, so a rejection of a decision the pass
+carried is recorded once and the accounting gives the rejected finding the
+grounds a first-time run gives it; that case runs story-219's decided-repair
+fixture, whose inspection routes a finding, with the real inspection restored
+for it. And the stage the re-run's first iteration re-runs in place keeps its
+self-route counts, so a self-route it takes is numbered after those before the
+stop and spends what was left of its budget.
 
 Each absence asserted here carries a control beside it:
 
@@ -61,14 +71,20 @@ Each absence asserted here carries a control beside it:
     whose recorded check had nothing to decide, sits beside a mutant with the
     removals that answer for such a check taken out, under which that agent
     opens on the record;
-  * "no record" after a re-run that stopped for another reason sits beside a
-    mutant whose `_escalate` keeps the record, which saves it;
-  * "no rejection, decision record or roll-back written a second time" by a
-    re-run whose replayed verdict rejected a decision is equality of counts
-    with a control run whose check ran the first time, where each count is
-    one; and the accounting the re-run writes, equal to that control's, sits
-    beside a mutant that replays the verdict with no rejections, whose
-    accounting differs from it;
+  * "no record" after a re-run that stopped for another reason, and on the
+    state the verifier's agent opens on, sits beside a mutant that keeps the
+    record once the check has answered and whose `_escalate` keeps it, under
+    which that agent opens on the record and the stop saves it;
+  * "no rejection, decision record or roll-back written by the stop" before
+    the verification a repair pass returns to is the zero counts beside the
+    re-run's and a first-time control's, where each count is one; and the
+    accounting the re-run writes, equal to that control's, sits beside a
+    mutant that judges the verdict on disk instead of taking the verifier's
+    turn, whose accounting differs from it;
+  * a stop the earlier harness recorded at a working-tree suite run, not
+    refused, sits beside the same state file with its record taken off,
+    which the guard refuses; and a resume invoking no stage before the
+    verifier sits beside the stopped run's recorder, which saw it;
   * "no self-route evidence overwritten" by a re-run that re-runs its stage
     in place is the bytes of the evidence the stop left, read again after the
     resume wrote evidence of its own, beside a first-time run that takes the
@@ -77,6 +93,7 @@ Each absence asserted here carries a control beside it:
 Nothing here invokes a model: every stage goes through the fake runner, and
 the real agent runner is replaced by one that fails the test if it is reached.
 """
+import dataclasses
 import json
 import subprocess
 from dataclasses import dataclass
@@ -113,7 +130,6 @@ GOVERNED_AT_HEAD = "def test_app():\n    assert True\n"
 GOVERNED_EDIT = "def test_app():\n    assert True  # the stage's own edit\n"
 APP = "src/app.py"
 
-SUITE_ARTIFACT = "suite-probe-result.json"
 REVERT_ARTIFACT = "revert-probe-result.json"
 CENSUS_ARTIFACT = "census-probe-result.json"
 FINDINGS_ARTIFACT = "inspection-probe-findings.json"
@@ -136,7 +152,6 @@ def writing_stage(*, governed: str = GOVERNED, records_its_changes: bool = True,
         declarations["suite_census"] = {"result": CENSUS_ARTIFACT,
                                         "baseline": "stage-baseline",
                                         "paths": [GOVERNED]}
-        declarations["suite_run"] = {"result": SUITE_ARTIFACT}
     return conftest.workflow_stage(
         outputs=(conftest.CHANGED_FILES, conftest.IMPLEMENTATION_SUMMARY),
         may_not_create=(governed,),
@@ -150,8 +165,7 @@ def judging_stage(*, clean_clone: bool = True,
                   correction_pass: bool = False) -> dict:
     declarations = {}
     if clean_clone:
-        declarations["clean_clone"] = {"result": conftest.CLEAN_CLONE_RESULT,
-                                       "retry_stage": conftest.StageRef(0)}
+        declarations["clean_clone"] = {"result": conftest.CLEAN_CLONE_RESULT}
     if correction_pass:
         declarations["correction_pass"] = {"result": CORRECTION_ARTIFACT,
                                            "budget": 1,
@@ -208,8 +222,8 @@ COST = 0.25
 #: in any repository the run reads. Each target names its own copy of each in
 #: its configuration, outside the target, so providing one is a fix to the
 #: environment alone. The verification runner is what the revert check and the
-#: clean-clone check substitute for the suite command's first word; the suite
-#: command is what the declared suite run runs as written.
+#: clean-clone check substitute for the suite command's first word, so the
+#: suite command itself is configured but never started here.
 RUNNER, SUITE, CENSUS = "verification-runner", "suite", "census"
 MACHINE = {
     RUNNER: "exit 0",
@@ -377,7 +391,8 @@ class Runner:
     edits the file under the governed directory too. The judging stage answers
     with the verdicts it was given in order, the last repeated, and writes the
     retry guidance with a failing one — or with every verdict, when asked, so a
-    check failing after a passing verdict has guidance the stage's turn wrote.
+    check that could not run after a passing verdict has guidance the stage's
+    turn wrote.
     """
 
     def __init__(self, subject: Subject, verdicts=(PASS,), *,
@@ -503,7 +518,11 @@ class Stop:
     and the verdict for the schema check, whose first entry after it is the
     verdict's. `edits_governed` has the first stage edit the governed file, so
     the revert check runs — and, ahead of a later check, has already undone
-    those edits by the time the later one stops.
+    those edits by the time the later one stops. `before_the_turn` says the
+    check runs ahead of its stage's turn rather than after it (the fresh-clone
+    run, made before the verifier's turn), so the stop comes before that
+    stage's agent is invoked, and a re-run takes the turn once the check has
+    run.
     """
 
     check: str
@@ -511,6 +530,7 @@ class Stop:
     withheld: str | None
     artifact: str
     edits_governed: bool
+    before_the_turn: bool = False
 
 
 STOPS = [
@@ -520,20 +540,37 @@ STOPS = [
          REVERT_ARTIFACT, True),
     Stop(story_coordinator.UNRUN_SUITE_CENSUS, WRITING, CENSUS,
          CENSUS_ARTIFACT, True),
-    Stop(story_coordinator.UNRUN_SUITE_RUN, WRITING, SUITE,
-         SUITE_ARTIFACT, True),
     Stop(story_coordinator.UNRUN_CLEAN_CLONE, VERIFYING, RUNNER,
-         conftest.CLEAN_CLONE_RESULT, False),
+         conftest.CLEAN_CLONE_RESULT, False, before_the_turn=True),
 ]
 STOP_IDS = [stop.check for stop in STOPS]
 CLEAN_CLONE_STOP = next(stop for stop in STOPS
                         if stop.check == story_coordinator.UNRUN_CLEAN_CLONE)
 REVERT_STOP = next(stop for stop in STOPS
                    if stop.check == story_coordinator.UNRUN_REVERT_CHECK)
-SUITE_RUN_STOP = next(stop for stop in STOPS
-                      if stop.check == story_coordinator.UNRUN_SUITE_RUN)
+CENSUS_STOP = next(stop for stop in STOPS
+                   if stop.check == story_coordinator.UNRUN_SUITE_CENSUS)
 SCHEMA_STOP = next(stop for stop in STOPS
                    if stop.check == story_coordinator.UNRUN_OUTPUT_SCHEMA)
+
+# Every check a stop can record is one this module stops at, so a check the
+# coordinator adds to its list without a stop here reddens at import rather
+# than going unexercised.
+assert sorted(STOP_IDS) == sorted(story_coordinator.UNRUN_CHECKS), STOP_IDS
+
+
+def turns_before_the_stop(stop: Stop) -> list[str]:
+    """The stages whose agents the stopped run invoked: every stage up to the
+    one the check belongs to, and that one too unless the check runs before
+    its turn."""
+    through = STAGE_NAMES.index(stop.stage) + (0 if stop.before_the_turn else 1)
+    return STAGE_NAMES[:through]
+
+
+def turns_after_the_rerun(stop: Stop) -> list[str]:
+    """The stages a re-run of `stop`'s check invokes: those after the stage it
+    belongs to, and that stage itself where the check runs before its turn."""
+    return STAGE_NAMES[len(turns_before_the_stop(stop)):]
 
 
 def break_the_environment(subject: Subject, stop: Stop, seam: Seam) -> None:
@@ -624,10 +661,13 @@ def first_entry_of(stop: Stop, entries: list[dict]) -> int:
 def test_a_stop_because_a_check_could_not_run_records_the_check_and_its_stage(
     stop, make, seam,
 ):
-    """Each of the five checks, stopped because it could not run, leaves the
-    check and the stage it follows on the saved state — and which of that
-    stage's conditional artifacts the stage's turn wrote, which for the
-    judging stage that wrote its guidance is the guidance.
+    """Each check a stop can record, stopped because it could not run, leaves
+    the check and the stage it belongs to on the saved state — and which of
+    that stage's conditional artifacts the stage's turn wrote, which for the
+    judging stage that wrote its guidance is the guidance. The fresh-clone
+    run is made before the verifier's turn, so its stop comes before that
+    agent is invoked: the stages invoked are the ones before it, and no turn
+    of the verifier wrote anything.
 
     The control is the same run on a machine where the check could run: it
     completes and its state carries no record, so the record is the stop's
@@ -639,11 +679,11 @@ def test_a_stop_because_a_check_could_not_run_records_the_check_and_its_stage(
     assert recorded(subject, story_coordinator.UNRUN_STAGE) == stop.stage
     assert subject.state()["current_stage"] == stop.stage
     written = recorded(subject, story_coordinator.UNRUN_CONDITIONAL_WRITTEN)
-    if stop.stage == VERIFYING:
+    if stop.stage == VERIFYING and not stop.before_the_turn:
         assert written == [conftest.RETRY_GUIDANCE]
     else:
         assert written == []
-    assert runner.calls[-1] == stop.stage
+    assert runner.calls == turns_before_the_stop(stop)
 
     ran, _, code = control(make, stop, seam, guidance_on_pass=True)
     assert code == 0                                                 # control
@@ -651,8 +691,10 @@ def test_a_stop_because_a_check_could_not_run_records_the_check_and_its_stage(
 
 
 def test_a_check_that_ran_and_failed_records_nothing(make, seam):
-    """The clean-clone check runs and fails on every attempt, so the run stops
-    at the retry ceiling — a check that ran and failed, which writes no record.
+    """The fresh-clone run before the verifier's turn runs and fails, the red
+    run is handed to the verifier, whose verdict passes over it, and the run
+    is refused at the end of its workflow with the failure outstanding — a
+    check that ran and failed, which writes no record.
 
     The control is the same check stopped because it could not run, which
     does record itself.
@@ -663,7 +705,9 @@ def test_a_check_that_ran_and_failed_records_nothing(make, seam):
 
     assert drive(subject, runner) == 2
     assert subject.state()["status"] == "escalated"
-    assert subject.retry_records(), "the check was meant to fail and retry"
+    assert runner.calls == STAGE_NAMES
+    assert subject.state()["unshadowed_suite_failure"], \
+        "the check was meant to run and fail"
     assert record_of(subject) == {}
 
     could_not, _ = stopped(make, CLEAN_CLONE_STOP, seam, name="could-not")
@@ -673,7 +717,8 @@ def test_a_check_that_ran_and_failed_records_nothing(make, seam):
 
 def test_a_stop_of_another_kind_records_nothing(make, seam):
     """A failing verdict that recommends no retry stops the run at the judging
-    stage before any check after it is reached, and records nothing.
+    stage, after the fresh-clone run before its turn has passed, and records
+    nothing.
 
     The control is a stop at the same stage because its output schema check
     could not run, which records itself.
@@ -700,28 +745,32 @@ def test_resuming_after_a_fix_to_the_environment_alone_runs_the_check_without_th
     stop, make, seam, inspections,
 ):
     """Resumed with no `--stage`, nothing but the machine changed, each stop
-    runs its check again and the run completes, with no agent invoked for the
-    stage whose work the check was checking — and, for the judging stage, no
-    inspection made. Only the stages after it are invoked. The record is gone
-    once the check has answered.
+    runs its check again and the run completes, with no agent invoked for a
+    stage whose turn was taken before the stop — and, for a judging stage
+    whose turn was taken, no inspection made. Only the stages after that turn
+    are invoked: for the fresh-clone run, made before the verifier's turn,
+    that is the verifier's turn, with the inspection that precedes it. The
+    record is gone once the check has answered.
 
-    The controls: the stopped run's recorder did see the stage, so its absence
-    from the resume's calls is the resume's doing; and a resume past the first
-    stage does make the judging stage's inspection, so the recorder that sees
-    none after a judging-stage stop is one that can see one.
+    The controls: the stopped run's recorder did see every stage whose turn
+    the resume leaves out, so their absence from the resume's calls is the
+    resume's doing; and a resume reaching the judging stage's turn does make
+    its inspection, so the recorder that sees none after a stop following
+    that turn is one that can see one.
     """
     subject, stopped_runner = stopped(make, stop, seam)
-    assert stop.stage in stopped_runner.calls                        # control
+    assert stopped_runner.calls == turns_before_the_stop(stop)       # control
     inspected = list(inspections.made_for(subject))
     fix_the_environment(subject, stop, seam)
 
     resumed = runner_for(subject, stop)
     assert drive(subject, resumed) == 0
 
-    assert stop.stage not in resumed.calls
-    assert resumed.calls == STAGE_NAMES[STAGE_NAMES.index(stop.stage) + 1:]
+    assert [stage for stage in turns_before_the_stop(stop)
+            if stage in resumed.calls] == []
+    assert resumed.calls == turns_after_the_rerun(stop)
     made_on_resume = inspections.made_for(subject)[len(inspected):]
-    if stop.stage == VERIFYING:
+    if VERIFYING in turns_before_the_stop(stop):
         assert made_on_resume == []
     else:
         assert made_on_resume == [1]                                 # control
@@ -786,60 +835,53 @@ def test_the_revert_checks_copies_of_the_edits_it_undid_are_left_as_they_were(
     make, seam,
 ):
     """The revert check undid the first stage's governed edit and kept the
-    stage's own version of it; then the suite run declared after it could not
-    run. Resumed, the suite run runs again and the revert check is not asked
-    again, so the copy it kept still holds the stage's edit, its record is
-    byte for byte what the stop left, and the tree still holds the restored
-    file.
+    stage's own version of it; then the suite census declared after it could
+    not be taken. Resumed, the census is taken again and the revert check is
+    not asked again, so the copy it kept still holds the stage's edit, its
+    record is byte for byte what the stop left, and the tree still holds the
+    restored file.
 
     The control is the stop itself: the copy holds the stage's edit and the
     tree the restored text, so asking the revert check again — which would
     find the file already restored and keep that instead — would change what
     is asserted unchanged.
     """
-    subject, _ = stopped(make, SUITE_RUN_STOP, seam)
+    subject, _ = stopped(make, CENSUS_STOP, seam)
     kept = subject.run_dir / DISCARDED / GOVERNED_FILE
     record = (subject.run_dir / REVERT_ARTIFACT).read_text(encoding="utf-8")
     assert kept.read_text(encoding="utf-8") == GOVERNED_EDIT         # control
     assert (subject.tree / GOVERNED_FILE).read_text(
         encoding="utf-8") == GOVERNED_AT_HEAD
-    fix_the_environment(subject, SUITE_RUN_STOP, seam)
+    fix_the_environment(subject, CENSUS_STOP, seam)
 
-    assert drive(subject, runner_for(subject, SUITE_RUN_STOP)) == 0
+    assert drive(subject, runner_for(subject, CENSUS_STOP)) == 0
 
     assert kept.read_text(encoding="utf-8") == GOVERNED_EDIT
     assert (subject.run_dir / REVERT_ARTIFACT).read_text(
         encoding="utf-8") == record
 
 
-@pytest.mark.parametrize("stop, verdicts, resumed_verdicts, body, guidance_on_pass", [
-    (SCHEMA_STOP, [FAILED, PASS], [PASS], None, False),
-    (CLEAN_CLONE_STOP, [PASS], [PASS], FAILS_ONCE, True),
-], ids=["a failing verdict", "a failing clean-clone check"])
 def test_a_check_run_again_that_fails_routes_the_retry_that_run_would_with_the_guidance_the_turn_wrote(
-    stop, verdicts, resumed_verdicts, body, guidance_on_pass, make, seam,
+    make, seam,
 ):
-    """Run again on the resume, the check runs and fails — the schema check
-    passes a verdict that failed, or the clean-clone check fails once. The run
-    routes the retry the control routes: the same retry record, carrying the
-    guidance the judging stage's turn wrote before the stop, the same guidance
-    in force when the first stage is entered again, the same stages invoked
-    after it, and the same end.
+    """Run again on the resume, the schema check runs and passes a verdict
+    that failed. The run routes the retry the control routes: the same retry
+    record, carrying the guidance the judging stage's turn wrote before the
+    stop, the same guidance in force when the first stage is entered again,
+    the same stages invoked after it, and the same end.
 
     The guidance is the stop's record of what the turn wrote rather than a
     snapshot the resume takes, which could only find that nothing was written
     since — so the guidance the retry carries is asserted present, not only
     equal.
     """
-    subject, _ = stopped(make, stop, seam, verdicts=verdicts,
-                         guidance_on_pass=guidance_on_pass)
-    fix_the_environment(subject, stop, seam, body)
-    resumed = runner_for(subject, stop, resumed_verdicts,
-                         guidance_on_pass=guidance_on_pass)
+    stop, verdicts = SCHEMA_STOP, [FAILED, PASS]
+    subject, _ = stopped(make, stop, seam, verdicts=verdicts)
+    fix_the_environment(subject, stop, seam)
+    resumed = runner_for(subject, stop, [PASS])
     assert drive(subject, resumed) == 0
 
-    ran, theirs, code = control(make, stop, seam, verdicts=verdicts, body=body,
-                                guidance_on_pass=guidance_on_pass)
+    ran, theirs, code = control(make, stop, seam, verdicts=verdicts)
     assert code == 0
 
     records = subject.retry_records()
@@ -853,6 +895,45 @@ def test_a_check_run_again_that_fails_routes_the_retry_that_run_would_with_the_g
     assert subject.state()["retry_count"] == ran.state()["retry_count"]
 
 
+def test_a_fresh_clone_run_made_again_that_fails_is_handed_to_the_verifier_whose_verdict_routes_the_retry(
+    make, seam,
+):
+    """The fresh-clone run could not run before the verifier's first turn.
+    Resumed once the verification runner is provided, the run is made and
+    fails, and the red run is handed to the verifier: the re-run takes the
+    verifier's turn on a state carrying the failure as outstanding and no
+    retry spent, and what comes next is the stage that verifier's failing
+    verdict routes to. The retry record, the stages invoked after the stop and
+    the end are the control's — the same run on a machine whose fresh-clone
+    run failed the first time.
+
+    The retry the verifier's verdict routes is the control for the retry the
+    coordinator does not route on the red run: the count that is zero on the
+    state the verifier opens on is one at the end.
+    """
+    stop, verdicts = CLEAN_CLONE_STOP, [FAILED, PASS]
+    subject, stopped_runner = stopped(make, stop, seam, verdicts=verdicts)
+    fix_the_environment(subject, stop, seam, FAILS_ONCE)
+    resumed = runner_for(subject, stop, verdicts)
+    assert drive(subject, resumed) == 0
+
+    ran, theirs, code = control(make, stop, seam, verdicts=verdicts,
+                                body=FAILS_ONCE)
+    assert code == 0
+
+    opened_on = resumed.states[0]
+    assert resumed.calls[0] == VERIFYING
+    assert opened_on["unshadowed_suite_failure"]["exit_code"] != 0
+    assert opened_on["retry_count"] == 0
+    assert resumed.calls == theirs.calls[len(stopped_runner.calls):]
+    assert resumed.calls[1] == WRITING
+    records = subject.retry_records()
+    assert records == ran.retry_records()
+    assert len(records) == 1 and records[0]["guidance"] == GUIDANCE
+    assert subject.state()["status"] == ran.state()["status"] == "completed"
+    assert subject.state()["retry_count"] == ran.state()["retry_count"] == 1
+
+
 @pytest.mark.parametrize("stop", STOPS, ids=STOP_IDS)
 def test_a_check_that_still_cannot_run_stops_again_without_invoking_an_agent(
     stop, make, seam, inspections,
@@ -861,14 +942,17 @@ def test_a_check_that_still_cannot_run_stops_again_without_invoking_an_agent(
     stops again at the same check after the same stage, with the record written
     again — and that resume invoked no agent and made no inspection.
 
-    The controls are the stopped run's own recorders: the runner saw the stage,
-    and where the stage is the judging one the inspection recorder saw the
-    inspection made before it.
+    The controls are the stopped run's own recorders: the runner saw every
+    turn taken before the stop, and where that includes the judging stage's
+    the inspection recorder saw the inspection made before it. The
+    fresh-clone run comes before the verifier's turn and its inspection, so
+    its stop leaves the inspection recorder empty, as the resume does.
     """
     subject, stopped_runner = stopped(make, stop, seam)
     inspected = len(inspections.made_for(subject))
-    assert stop.stage in stopped_runner.calls                        # control
-    assert inspected == (1 if stop.stage == VERIFYING else 0)        # control
+    assert stopped_runner.calls == turns_before_the_stop(stop)       # control
+    assert inspected == (1 if VERIFYING in turns_before_the_stop(stop)
+                         else 0)                                     # control
 
     resumed = runner_for(subject, stop)
     assert drive(subject, resumed) == 2
@@ -882,29 +966,31 @@ def test_a_check_that_still_cannot_run_stops_again_without_invoking_an_agent(
     assert recorded(subject, story_coordinator.UNRUN_STAGE) == stop.stage
 
 
-@pytest.mark.parametrize("stop", [SUITE_RUN_STOP, CLEAN_CLONE_STOP],
-                         ids=[SUITE_RUN_STOP.check, CLEAN_CLONE_STOP.check])
+@pytest.mark.parametrize("stop", [CENSUS_STOP, CLEAN_CLONE_STOP],
+                         ids=[CENSUS_STOP.check, CLEAN_CLONE_STOP.check])
 def test_a_run_stopped_twice_at_the_same_check_runs_it_again_once_the_environment_is_fixed(
     stop, make, seam,
 ):
     """The path a developer is most likely to take: resume before the machine
     is fixed, so the run stops a second time at the same check, then fix it
     and resume again with the story, the branch and the harness as they were.
-    That resume runs the check again without the stage's agent — only the
-    stages after it are invoked — archives no attempt, opens no entry, leaves
-    the retry count and the entry index where the stops left them, says it
-    re-runs rather than re-enters, and completes carrying no record.
+    That resume runs the check again without any turn taken before the stop —
+    only the stages after it are invoked, which after the fresh-clone run
+    begins with the verifier's turn the check comes before — archives no
+    attempt, opens no entry, leaves the retry count and the entry index where
+    the stops left them, says it re-runs rather than re-enters, and completes
+    carrying no record.
 
-    The controls: the first stop's own recorder saw the stage, so its absence
-    from the last resume's calls is that resume's doing; and the same run,
-    stopped twice and resumed after the fix naming its stage — a re-entry —
-    has its agent invoked, its attempt archived into the entry it closed and
-    its entry index moved, read by the same paths that find nothing for the
-    re-run.
+    The controls: the first stop's own recorder saw every turn taken before
+    it, so their absence from the last resume's calls is that resume's doing;
+    and the same run, stopped twice and resumed after the fix naming its
+    stage — a re-entry — has that stage's agent invoked, its attempt archived
+    into the entry it closed and its entry index moved, read by the same paths
+    that find nothing for the re-run.
     """
     def stopped_twice(name: str) -> Subject:
         subject, first = stopped(make, stop, seam, name=name)
-        assert stop.stage in first.calls                             # control
+        assert first.calls == turns_before_the_stop(stop)            # control
         again = runner_for(subject, stop)
         assert drive(subject, again) == 2
         assert again.calls == []
@@ -918,7 +1004,7 @@ def test_a_run_stopped_twice_at_the_same_check_runs_it_again_once_the_environmen
     resumed = runner_for(subject, stop)
     assert drive(subject, resumed) == 0
 
-    assert resumed.calls == STAGE_NAMES[STAGE_NAMES.index(stop.stage) + 1:]
+    assert resumed.calls == turns_after_the_rerun(stop)
     after = subject.state()
     for field in ("retry_count", "resume_count"):
         assert after[field] == before[field], field
@@ -939,14 +1025,15 @@ def test_a_run_stopped_twice_at_the_same_check_runs_it_again_once_the_environmen
 
 
 def test_the_rerun_continues_the_entry_it_stopped_in(make, seam):
-    """The re-run is the same attempt of the same entry. When the suite run
-    after the first stage is run again and the judging stage is entered, the
+    """The re-run is the same attempt of the same entry. When the census after
+    the first stage is taken again and the judging stage is entered, the
     state it opens on carries the retry count, verification count, entry index
-    and spending allowance the stop left; after a clean-clone re-run the run
-    ends on them. No attempt is archived and no entry is opened. The first
-    stage's completion is recorded once, with no duration and no operation —
-    no observation of the stage's time — and the resume writes no start line
-    for it.
+    and spending allowance the stop left; so does the state the verifier's
+    turn opens on after a re-run of the fresh-clone check before it, and the
+    run ends on the retry count and entry index the stop left. No attempt is
+    archived and no entry is opened. The first stage's completion is recorded
+    once, with no duration and no operation — no observation of the stage's
+    time — and the resume writes no start line for it.
 
     The controls: the stopped run's own start line for the stage, which the
     same reading finds before the stop; the same run whose check ran the first
@@ -954,11 +1041,11 @@ def test_the_rerun_continues_the_entry_it_stopped_in(make, seam):
     operation; and the same clean-clone stop resumed naming its stage, a
     re-entry, whose archived attempt and opened entry the same two paths find.
     """
-    subject, _ = stopped(make, SUITE_RUN_STOP, seam)
+    subject, _ = stopped(make, CENSUS_STOP, seam)
     at_the_stop = subject.state()
     stop_length = len(subject.history())
-    fix_the_environment(subject, SUITE_RUN_STOP, seam)
-    resumed = runner_for(subject, SUITE_RUN_STOP)
+    fix_the_environment(subject, CENSUS_STOP, seam)
+    resumed = runner_for(subject, CENSUS_STOP)
     assert drive(subject, resumed) == 0
 
     opened_on = resumed.states[0]
@@ -980,7 +1067,7 @@ def test_the_rerun_continues_the_entry_it_stopped_in(make, seam):
     assert "duration_seconds" not in completion
     assert "operation" not in completion
 
-    ran, _, _ = control(make, SUITE_RUN_STOP, seam)
+    ran, _, _ = control(make, CENSUS_STOP, seam)
     timed = next(e for e in ran.history()
                  if e["event"] == STAGE_COMPLETED and e.get("stage") == WRITING)
     assert "duration_seconds" in timed and timed["operation"] == WRITING  # control
@@ -988,10 +1075,14 @@ def test_the_rerun_continues_the_entry_it_stopped_in(make, seam):
     judged, _ = stopped(make, CLEAN_CLONE_STOP, seam, name="judged")
     before = judged.state()
     fix_the_environment(judged, CLEAN_CLONE_STOP, seam)
-    assert drive(judged, runner_for(judged, CLEAN_CLONE_STOP)) == 0
-    after = judged.state()
+    judging = runner_for(judged, CLEAN_CLONE_STOP)
+    assert drive(judged, judging) == 0
+    assert judging.calls == [VERIFYING]
     for field in ("retry_count", "verification_iterations", "resume_count",
                   "entry_cost_usd"):
+        assert judging.states[0][field] == before[field], field
+    after = judged.state()
+    for field in ("retry_count", "resume_count"):
         assert after[field] == before[field], field
     assert not story_coordinator.attempt_dir(judged.run_dir, 1).exists()
     assert not story_coordinator.entry_dir(judged.run_dir, 1).exists()
@@ -1003,6 +1094,189 @@ def test_the_rerun_continues_the_entry_it_stopped_in(make, seam):
     assert story_coordinator.entry_dir(reentered.run_dir, 1).is_dir()  # control
     assert story_coordinator.attempt_dir(
         story_coordinator.entry_dir(reentered.run_dir, 1), 1).is_dir()
+
+
+# --------------------------------------------------------------------------
+# A target configuring no test command leaves the record a resume re-runs
+# --------------------------------------------------------------------------
+
+
+def without_a_test_command(subject: Subject) -> None:
+    """The subject's configuration with its test command taken out,
+    committed where the run reads it."""
+    config = subject.root / ".harness" / "config.yaml"
+    kept = [line for line in config.read_text(encoding="utf-8").splitlines()
+            if not line.startswith("test_command:")]
+    write(config, "\n".join(kept) + "\n")
+    conftest.commit_setup(subject.root, "a target configuring no test command")
+    assert not harness_config.load_config(subject.root).get("test_command")
+
+
+def with_the_test_command(subject: Subject) -> None:
+    """The test command configured again, committed, as a developer fixes the
+    setting the stop named."""
+    config = subject.root / ".harness" / "config.yaml"
+    write(config, config.read_text(encoding="utf-8")
+          + f"test_command: {conftest.shell_program(subject.machine / SUITE)} --all\n")
+    conftest.commit_setup(subject.root, "configure the test command")
+
+
+def test_a_target_configuring_no_test_command_stops_before_the_verifier_leaving_the_record_a_resume_re_runs(
+    make,
+):
+    """A target whose configuration names no test command reaches the
+    fresh-clone run before the verifier's turn and is stopped there as a check
+    that could not run: the reason names the missing setting, the verifier is
+    never invoked, and the state records the clean-clone check on the
+    verifier. Once the setting is configured, a resume with no `--stage`
+    re-runs from that record — the check runs, then the verifier's turn is
+    taken, and the run completes with no stage before it invoked again.
+
+    The control for the verifier never being invoked is the resume, whose
+    recorder sees it.
+    """
+    subject = make("no-test-command")
+    without_a_test_command(subject)
+    stopped_runner = runner_for(subject, CLEAN_CLONE_STOP)
+    assert drive(subject, stopped_runner) == 2
+
+    _, missing = story_coordinator.configured_test_command({})
+    assert missing
+    assert missing in story_coordinator.escalation_reason(subject.run_dir)
+    assert stopped_runner.calls == turns_before_the_stop(CLEAN_CLONE_STOP)
+    assert recorded(subject, story_coordinator.UNRUN_CHECK) \
+        == story_coordinator.UNRUN_CLEAN_CLONE
+    assert recorded(subject, story_coordinator.UNRUN_STAGE) \
+        == story_coordinator.VERIFYING_STAGE
+
+    with_the_test_command(subject)
+    resumed = runner_for(subject, CLEAN_CLONE_STOP)
+    assert drive(subject, resumed) == 0
+    assert resumed.calls == turns_after_the_rerun(CLEAN_CLONE_STOP)  # control
+    assert subject.state()["resume_count"] == 0
+    assert record_of(subject) == {}
+
+
+# --------------------------------------------------------------------------
+# A stop the earlier ordering recorded resumes without refusal or error
+# --------------------------------------------------------------------------
+
+
+#: The fields of the state file a harness before story-286 never wrote.
+WRITTEN_SINCE = ("verification_run", "passing_runs", "routed_category",
+                 "routed_stage")
+assert set(WRITTEN_SINCE) <= {
+    field.name for field in dataclasses.fields(story_coordinator.RunState)}
+
+#: What the earlier harness recorded for a stop at the suite run a stage
+#: declared in the working tree: the operation's own name, which the history
+#: still reads and the checks a resume re-runs no longer carry.
+RETIRED_CHECK = story_coordinator.SUITE_RUN_OPERATION
+assert RETIRED_CHECK not in story_coordinator.UNRUN_CHECKS
+
+
+def as_the_earlier_harness_wrote_it(state: dict, **fields) -> None:
+    """`state` without the fields the earlier harness never wrote, with
+    `fields` set to what it recorded instead."""
+    for name in WRITTEN_SINCE:
+        state.pop(name, None)
+    state.update(fields)
+
+
+def test_a_stop_the_earlier_harness_recorded_at_a_working_tree_suite_run_re_enters_the_stage_it_stopped_at(
+    make, seam,
+):
+    """A state file the earlier harness wrote when the suite run declared on
+    the first stage could not run: the record names that run's check and the
+    first stage, and the fields written since are absent. Resumed with no
+    `--stage` and nothing else changed, it is neither refused nor an error:
+    it re-enters the stage it stopped at — its agent invoked, the attempt
+    archived, an entry opened — the resumed line saying the harness no longer
+    runs that check, and completes carrying no record.
+
+    The control is the same state file with the record taken off, which the
+    nothing-has-changed guard refuses, invoking nothing: the record is what
+    keeps the resume from the guard.
+    """
+    def stopped_at_the_retired_check(name: str) -> Subject:
+        subject, _ = stopped(make, CENSUS_STOP, seam, name=name)
+        fix_the_environment(subject, CENSUS_STOP, seam)
+        subject.rewrite_state(lambda state: as_the_earlier_harness_wrote_it(
+            state, unrun_check={
+                story_coordinator.UNRUN_CHECK: RETIRED_CHECK,
+                story_coordinator.UNRUN_STAGE: WRITING,
+                story_coordinator.UNRUN_CONDITIONAL_WRITTEN: []}))
+        return subject
+
+    subject = stopped_at_the_retired_check("retired")
+    decided = decision_of(subject)
+    assert decided.rerun is False
+    words = story_coordinator.unrun_check_words(RETIRED_CHECK)
+    assert f"the harness no longer runs {words}" in decided.note
+
+    resumed = runner_for(subject, CENSUS_STOP)
+    assert drive(subject, resumed) == 0
+    assert resumed.calls == STAGE_NAMES
+    assert archived_into_the_entry(subject).is_dir()
+    assert subject.state()["resume_count"] == 1
+    assert subject.state()["status"] == "completed"
+    assert record_of(subject) == {}
+    line = resumed_lines(subject)[-1]
+    assert f"re-entering {WRITING}" in line
+    assert f"the harness no longer runs {words}" in line
+
+    refused = stopped_at_the_retired_check("refused")
+    refused.rewrite_state(lambda state: state.pop("unrun_check"))
+    guarded = runner_for(refused, CENSUS_STOP)
+    assert drive(refused, guarded) == 1                              # control
+    assert guarded.calls == []
+
+
+def test_a_stop_the_earlier_harness_recorded_at_a_fresh_clone_check_after_a_verdict_runs_the_check_then_takes_a_verifier_turn(
+    make, seam,
+):
+    """A state file the earlier harness wrote when the fresh-clone check after
+    a passing verdict could not run: the verifier's turn taken, its verdict
+    archived and counted, the record naming the clean-clone check on the
+    verifier, and the fields written since absent. Resumed with no `--stage`
+    and nothing else changed, it is neither refused nor an error: it re-runs,
+    making the fresh-clone run and then taking a fresh verifier turn — the
+    order events.log records after the resumed line — with no stage before it
+    invoked, no attempt archived and no entry opened, and the new verdict
+    counted as a verification of its own.
+
+    The control for no earlier stage invoked is the stopped run's recorder,
+    which saw it.
+    """
+    subject, stopped_runner = stopped(make, CLEAN_CLONE_STOP, seam)
+    assert WRITING in stopped_runner.calls                           # control
+    verdict = conftest.answering_guidance(PASS, subject.run_dir)
+    write_json(subject.run_dir / conftest.VERIFICATION_RESULT, verdict)
+    write_json(subject.run_dir / "verification" / "iteration-1.json", verdict)
+    subject.rewrite_state(lambda state: as_the_earlier_harness_wrote_it(
+        state, verification_iterations=1))
+    at_the_stop = len(subject.history())
+    fix_the_environment(subject, CLEAN_CLONE_STOP, seam)
+
+    resumed = runner_for(subject, CLEAN_CLONE_STOP)
+    assert drive(subject, resumed) == 0
+    assert resumed.calls == [VERIFYING]
+    order = [(entry["event"], entry.get("stage"))
+             for entry in subject.history()[at_the_stop:]
+             if entry["event"] in (RESUMED, STAGE_STARTED, "suite-rerun-started",
+                                   "clean-clone-passed", "verification-passed")]
+    assert order == [
+        (RESUMED, VERIFYING),
+        ("suite-rerun-started", VERIFYING), ("clean-clone-passed", VERIFYING),
+        (STAGE_STARTED, VERIFYING), ("verification-passed", VERIFYING),
+    ]
+    assert not story_coordinator.attempt_dir(subject.run_dir, 1).exists()
+    assert not story_coordinator.entry_dir(subject.run_dir, 1).exists()
+    state = subject.state()
+    assert state["status"] == "completed"
+    assert state["verification_iterations"] == 2
+    assert state["resume_count"] == 0
+    assert record_of(subject) == {}
 
 
 # --------------------------------------------------------------------------
@@ -1180,7 +1454,8 @@ def test_the_exemption_is_the_record_and_a_state_file_without_one_resumes_as_bef
     """Nothing the guard can see has changed — only the machine. A run
     carrying the record is not refused, though its Reason is rewritten to a
     sentence another stop writes, so the exemption is not read off the reason:
-    it runs the check again and completes, invoking no agent.
+    it runs the check again and completes, invoking only the verifier whose
+    turn the check comes before.
 
     The control is the same stop with the record taken off its state file and
     its reason left as the stop wrote it — a state file written before the
@@ -1194,7 +1469,7 @@ def test_the_exemption_is_the_record_and_a_state_file_without_one_resumes_as_bef
     fix_the_environment(exempt, CLEAN_CLONE_STOP, seam)
     rerun = runner_for(exempt, CLEAN_CLONE_STOP)
     assert drive(exempt, rerun) == 0
-    assert rerun.calls == []
+    assert rerun.calls == turns_after_the_rerun(CLEAN_CLONE_STOP)
 
     old, _ = stopped(make, CLEAN_CLONE_STOP, seam, name="old")
     old.rewrite_state(lambda state: state.pop("unrun_check"))
@@ -1244,7 +1519,7 @@ def test_restoring_the_guards_refusal_refuses_the_resume_after_an_environment_on
 
     rerun = runner_for(subject, CLEAN_CLONE_STOP)
     assert drive(subject, rerun) == 0                                # control
-    assert rerun.calls == []
+    assert rerun.calls == turns_after_the_rerun(CLEAN_CLONE_STOP)
 
 
 # --------------------------------------------------------------------------
@@ -1363,10 +1638,11 @@ def crash_during_the_rerun(subject: Subject, seam: Seam, monkeypatch,
 def test_a_crash_during_the_rerun_resumes_as_a_rerun_until_the_check_has_answered(
     make, seam, monkeypatch,
 ):
-    """The process ends while the clean-clone check is being run again. The
-    saved state is running and still carries the record, so the next resume
-    runs the check again, invoking no agent, archiving nothing and opening no
-    entry, and the run completes.
+    """The process ends while the clean-clone check is being run again, before
+    the verifier's turn it comes before. The saved state is running and still
+    carries the record, so the next resume runs the check again, invoking no
+    agent before the verifier's, archiving nothing and opening no entry, and
+    the run completes.
 
     The process ends instead just after the check, run again, has answered —
     in the coordinator's report that it passed. The saved state carries no
@@ -1385,7 +1661,7 @@ def test_a_crash_during_the_rerun_resumes_as_a_rerun_until_the_check_has_answere
 
     again = runner_for(early, CLEAN_CLONE_STOP)
     assert drive(early, again) == 0
-    assert again.calls == []
+    assert again.calls == turns_after_the_rerun(CLEAN_CLONE_STOP)
     assert not story_coordinator.attempt_dir(early.run_dir, 1).exists()
     assert not story_coordinator.entry_dir(early.run_dir, 1).exists()
     assert early.state()["resume_count"] == 0
@@ -1421,7 +1697,7 @@ def nothing_to_decide(**first_stage) -> dict:
 #: under the directory the stage is governed in, so no edit is put to the
 #: check, and the stage declares nothing after it; under the second, the stage
 #: declares no record of its changes, so the check is never reached, and the
-#: census and the suite run after it are still declared.
+#: census after it is still declared.
 NOTHING_TO_DECIDE = {
     "its edit no longer governed": nothing_to_decide(
         governed="elsewhere/", later_checks=False),
@@ -1433,8 +1709,7 @@ def checks_after_the_revert_check(workflow: dict) -> list[str]:
     """What the first stage declares after its revert check, by the artifact
     each check's own history entry names."""
     first = workflow["stages"][0]
-    return [first[key]["result"] for key in ("suite_census", "suite_run")
-            if key in first]
+    return [first[key]["result"] for key in ("suite_census",) if key in first]
 
 
 #: The removals a re-run makes where its recorded check gives no answer of its
@@ -1522,9 +1797,8 @@ UNDECLARED = "a-category-the-routing-table-does-not-declare"
 
 #: A passing verdict carrying a correctable finding in that category. Under
 #: the definition every run here starts under, which declares no correction
-#: pass, no such finding is asked about, so the verdict goes on to the
-#: clean-clone check; under one declaring a correction pass it is a malformed
-#: verdict, which stops the run before that check.
+#: pass, no such finding is asked about; under one declaring a correction
+#: pass it is a malformed verdict, which stops the run.
 PASS_WITH_A_CORRECTION = {**PASS, "correctable_findings": [{
     "path": APP, "location": f"{APP} - its only line",
     "finding": "the line prints the attempt and says nothing else",
@@ -1544,24 +1818,33 @@ WITH_A_CORRECTION_PASS = conftest.build_workflow(
 ESCALATION_KEEPS_THE_RECORD = (
     "    if not keeps_unrun_check:\n        state.unrun_check = {}\n", "")
 
+#: The removal a re-run of the fresh-clone check makes once the check has
+#: answered, taken out: with it gone, the run goes on past the check — the
+#: verifier's turn is taken — with the record still on the state.
+ANSWERED_KEEPS_THE_RECORD = (
+    "                rerun = clear_unrun_check(run_dir, state)\n"
+    "                skip_to, rerun_conditional = None, None\n",
+    "                rerun, skip_to, rerun_conditional = None, None, None\n")
+
 
 def test_a_rerun_that_stops_for_another_reason_saves_no_record(
     make, seam, harness, tmp_path,
 ):
-    """A stop whose clean-clone check could not run after a passing verdict,
-    resumed after the machine is fixed under a definition that now declares a
-    correction pass. The resume re-runs, invoking no agent, and the verdict it
-    reads again for that check is now malformed: it carries a finding in a
-    category the routing table does not declare, which stops the run before
-    the clean-clone check is reached. That stop is not the check failing to run
-    again, so the state it saves carries no record, and the next resume, with
-    nothing else changed, is put to the nothing-has-changed guard and refused,
-    rather than being taken for a re-run past the check that actually stopped
-    it.
+    """A stop because the fresh-clone run before the verifier's turn could not
+    run, resumed after the machine is fixed under a definition that now
+    declares a correction pass. The resume re-runs: the check runs and
+    answers, and the verifier's turn is then taken on a state carrying no
+    record. Its verdict is malformed under that definition — it carries a
+    finding in a category the routing table does not declare — which stops
+    the run. That stop is not the check failing to run again, so the state it
+    saves carries no record, and the next resume, with nothing else changed,
+    is put to the nothing-has-changed guard and refused, rather than being
+    taken for a re-run past the check that actually stopped it.
 
-    The control is a coordinator whose `_escalate` no longer removes the
-    record: the same stop, made under it, saves the record of the clean-clone
-    check it never reached.
+    The control is a coordinator that keeps the record once the check has
+    answered and whose `_escalate` no longer removes it: resuming the same
+    stop under it, the verifier's agent opens on the record, and the stop its
+    verdict makes saves the record of a check that ran.
     """
     routes = WITH_A_CORRECTION_PASS["stages"][1]["on_failure"]["retry_routing"]
     assert UNDECLARED not in routes
@@ -1569,35 +1852,39 @@ def test_a_rerun_that_stops_for_another_reason_saves_no_record(
                          harness.parent / "harness-with-a-correction-pass")
 
     def stopped_for_another_reason(name: str, module=story_coordinator):
-        subject, _ = stopped(make, CLEAN_CLONE_STOP, seam, name=name,
-                             verdicts=[PASS_WITH_A_CORRECTION])
+        subject, _ = stopped(make, CLEAN_CLONE_STOP, seam, name=name)
         assert recorded(subject, story_coordinator.UNRUN_CHECK) \
             == CLEAN_CLONE_STOP.check
         fix_the_environment(subject, CLEAN_CLONE_STOP, seam)
-        resumed = runner_for(subject, CLEAN_CLONE_STOP)
+        resumed = runner_for(subject, CLEAN_CLONE_STOP,
+                             [PASS_WITH_A_CORRECTION])
         assert drive(subject, resumed, harness=loaded, module=module) == 2
-        assert resumed.calls == []
+        assert resumed.calls == turns_after_the_rerun(CLEAN_CLONE_STOP)
         assert subject.state()["status"] == "escalated"
         assert UNDECLARED in story_coordinator.escalation_reason(subject.run_dir)
-        return subject
+        return subject, resumed
 
-    subject = stopped_for_another_reason("rerun")
+    subject, resumed = stopped_for_another_reason("rerun")
+    assert resumed.states[0]["unrun_check"] == {}
     assert record_of(subject) == {}
     refused = runner_for(subject, CLEAN_CLONE_STOP)
     assert drive(subject, refused, harness=loaded) == 1
     assert refused.calls == []
     assert subject.state()["status"] == "escalated"
 
-    kept = conftest.load_mutant(COORDINATOR_PATH, [ESCALATION_KEEPS_THE_RECORD],
-                                name="coordinator_whose_escalation_keeps_it",
-                                tmp_path=tmp_path)
-    stale = stopped_for_another_reason("stale", module=kept)
+    kept = conftest.load_mutant(
+        COORDINATOR_PATH,
+        [ANSWERED_KEEPS_THE_RECORD, ESCALATION_KEEPS_THE_RECORD],
+        name="coordinator_keeping_an_answered_record", tmp_path=tmp_path)
+    stale, stale_runner = stopped_for_another_reason("stale", module=kept)
+    assert stale_runner.states[0]["unrun_check"][
+        story_coordinator.UNRUN_CHECK] == CLEAN_CLONE_STOP.check     # control
     assert recorded(stale, story_coordinator.UNRUN_CHECK) \
         == CLEAN_CLONE_STOP.check                                    # control
 
 
 # --------------------------------------------------------------------------
-# A replayed verdict's rejections reach the accounting a re-run writes
+# A re-run before a pass's verification takes that verification once
 # --------------------------------------------------------------------------
 
 
@@ -1615,8 +1902,7 @@ def materialize_decided(root: Path) -> Path:
     workflow = decided.deciding_workflow(REPAIR_ALLOWANCE)
     for stage in workflow["stages"]:
         if stage.get("inspection"):
-            stage["clean_clone"] = {"result": conftest.CLEAN_CLONE_RESULT,
-                                    "retry_stage": workflow["stages"][0]["name"]}
+            stage["clean_clone"] = {"result": conftest.CLEAN_CLONE_RESULT}
     built = inspected.materialize(workflow, root, rules=decided.RULES)
     for stage in workflow["stages"]:
         (built / "prompts" / stage["prompt"]).write_text(
@@ -1713,99 +1999,99 @@ def rejections_written(run) -> tuple[int, int, int]:
     )
 
 
-#: The coordinator before story-255 on the replay: a replayed verdict's
-#: rejections are not worked out at all, so the accounting the re-run writes
-#: where the allowance is met is given none. `load_mutant` fails if the anchor
-#: has moved.
-REPLAY_WITHOUT_REJECTIONS = (
-    "            rejected = judge_rejections(\n"
-    "                run_dir, name, stages, state, attempt, verdict, routed_named,\n"
-    "                recording=not replaying,\n"
-    "            )\n",
-    "            rejected = {} if replaying else judge_rejections(\n"
-    "                run_dir, name, stages, state, attempt, verdict, routed_named,\n"
-    "            )\n",
+#: The re-run of the fresh-clone check made to replay the verdict on disk, as
+#: the coordinator did before story-286 when the check came after a verdict:
+#: once the check has answered the re-run is kept, so the verifier's turn is
+#: not taken and the verdict already in the run directory — the one that
+#: routed the pass — is judged again in place of the one the verification the
+#: pass returned to gives. `load_mutant` fails if the anchor has moved.
+REPLAYING_THE_VERDICT_ON_DISK = (
+    "                rerun = clear_unrun_check(run_dir, state)\n"
+    "                skip_to, rerun_conditional = None, None\n",
+    "                clear_unrun_check(run_dir, state)\n"
+    "                skip_to = None\n",
 )
 
 
-def test_a_rerun_of_the_clean_clone_check_gives_the_accounting_the_rejections_a_first_time_run_gives_it(
+def test_a_rerun_of_the_fresh_clone_check_takes_the_verification_once_and_gives_the_accounting_a_first_time_run_gives_it(
     tmp_path, monkeypatch, unrunnable,
 ):
     """The first verdict repairs the routed finding under a decision resting
     on the story's own code, and the pass spends the repair allowance. The
-    verdict it returns to rejects that decision — rolled back before the
-    clean-clone check — and repairs the finding again under a corrected
-    decision, which the spent allowance abandons. The clean-clone check on
-    that verdict could not run, so the run stops recording it; resumed once
-    the machine is fixed, with nothing else changed, the check runs again on
-    the replayed verdict and passes, and the accounting is amended where the
-    allowance is met.
+    fresh-clone run before the verification the pass returns to could not
+    run, so the run stops before that verification's turn, recording the
+    check. Resumed once the machine is fixed, with nothing else changed, the
+    check runs again and passes and the verifier's turn is then taken: its
+    verdict rejects the decision the pass carried, which is rolled back, and
+    repairs the finding again under a corrected decision.
 
-    That accounting is the one a run whose check ran the first time writes:
-    the finding is left abandoned with its decision still standing rejected,
-    because the corrected change was never made. And the re-run wrote no
-    rejection event, no rejection record and
-    no roll-back of its own: each count after the re-run is the count at the
-    stop, and both equal the control's, which is one of each — so the reading
-    finds the one the first pass through the verdict wrote.
+    The accounting the re-run writes is the one a run whose check ran the
+    first time writes, and the rejection is written once: the stop wrote no
+    rejection event, no rejection record and no roll-back, since the verdict
+    that makes them had not been given, and after the re-run each count is
+    the control's, which is one of each.
 
-    The equality bites: a mutant that replays the verdict with no rejections
-    — the coordinator before this story — resumes the same stop to an
-    accounting that is not the control's, its finding no longer left on the
-    rejection.
+    The equality bites: a mutant that, once the check has answered, judges
+    the verdict already on disk instead of taking the verifier's turn — the
+    replay the harness made when the check came after the verdict — resumes
+    the same stop to an accounting that is not the control's.
     """
     monkeypatch.setattr(story_inspection, "inspect_before_stage",
                         REAL_INSPECTION)
-    verdicts = [own_code.standing_verdict(), REJECTING_AT_THE_SPENT_ALLOWANCE]
-    # The clean-clone check on the verdict the pass returns to: the second
-    # the run asks for, the first being the one on the verdict that routed it.
+    first = own_code.standing_verdict()
+    # The verdict the pass returns to, and the one the verification after its
+    # roll-back gives: the same repair under the corrected decision, rejecting
+    # nothing further.
+    returning = [REJECTING_AT_THE_SPENT_ALLOWANCE,
+                 inspected.repairing(own_code.deciding(fixed.CORRECTED))]
+    # The fresh-clone run before the verification the pass returns to: the
+    # second the run asks for, the first being the one before the verdict
+    # that routed the pass.
     returning_check = 2
 
     def stopped_at_the_check(name: str) -> tuple[DecidedRun, inspected.Run]:
         run = DecidedRun(tmp_path, name)
         unrunnable.on[run.run_dir.resolve()] = returning_check
-        stop = run.drive(verdicts, repairs=[own_code.ON_A_STORY_LINE])
+        stop = run.drive([first], repairs=[own_code.ON_A_STORY_LINE])
         assert stop.code == 2, stop.messages
         assert stop.state["unrun_check"][story_coordinator.UNRUN_CHECK] \
             == CLEAN_CLONE_STOP.check
         assert stop.state["repair_pass_count"] == REPAIR_ALLOWANCE
+        assert stop.state["verification_iterations"] == 1
         assert unrunnable.calls_for(run) == returning_check
         return run, stop
 
     subject, stop = stopped_at_the_check("rerun")
     at_the_stop = rejections_written(stop)
-    rerun = subject.drive([])
+    rerun = subject.drive(returning)
     assert rerun.code == 0, rerun.messages
     assert rerun.state["status"] == "completed"
-    assert rerun.runner.calls == []
+    assert rerun.runner.calls[0] == inspected.JUDGING
     assert rerun.state["resume_count"] == 0
-    assert unrunnable.calls_for(subject) == returning_check + 1
 
     control = DecidedRun(tmp_path, "first-time")
-    ran = control.drive(verdicts, repairs=[own_code.ON_A_STORY_LINE])
+    ran = control.drive([first, *returning],
+                        repairs=[own_code.ON_A_STORY_LINE])
     assert ran.code == 0, ran.messages
     assert ran.state["status"] == "completed"
-    assert unrunnable.calls_for(control) == returning_check
+    assert rerun.runner.calls == ran.runner.calls[len(stop.runner.calls):]
+    assert unrunnable.calls_for(subject) == unrunnable.calls_for(control) + 1
 
+    assert at_the_stop == (0, 0, 0)
     assert rejections_written(ran) == (1, 1, 1)                      # control
-    assert rejections_written(rerun) == at_the_stop == rejections_written(ran)
+    assert rejections_written(rerun) == rejections_written(ran)
 
     theirs = decided.declined_entry(inspected.accounting(ran), decided.SLUG)
-    assert theirs["abandoned"] is True
-    assert theirs["decision_rejected"] is True
     assert decided.declined_entry(inspected.accounting(rerun),
                                   decided.SLUG) == theirs
     assert inspected.accounting(rerun) == inspected.accounting(ran)
 
-    replayed_without = conftest.load_mutant(
-        COORDINATOR_PATH, [REPLAY_WITHOUT_REJECTIONS],
-        name="coordinator_replaying_no_rejections", tmp_path=tmp_path)
-    mutant, _ = stopped_at_the_check("replayed-without")
-    without = mutant.drive([], module=replayed_without)
-    assert without.code == 0, without.messages
-    mine = decided.declined_entry(inspected.accounting(without), decided.SLUG)
-    assert mine != theirs                                            # control
-    assert mine["decision_rejected"] is False
+    replaying = conftest.load_mutant(
+        COORDINATOR_PATH, [REPLAYING_THE_VERDICT_ON_DISK],
+        name="coordinator_replaying_the_verdict_on_disk", tmp_path=tmp_path)
+    mutant, _ = stopped_at_the_check("replaying")
+    replayed = mutant.drive(returning, module=replaying)
+    assert inspected.accounting(replayed) != inspected.accounting(ran)  # control
 
 
 # --------------------------------------------------------------------------

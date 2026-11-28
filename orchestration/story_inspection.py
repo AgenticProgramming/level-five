@@ -3571,9 +3571,9 @@ NOT_STARTED = "not_started"
 OWN_ACTED_ON = "own_acted_on"
 
 #: The ground a finding is left on when a check of the attempt asked for its
-#: fix and the run never started the pass or the retry carrying it — a failed
-#: clean-clone check, an escalation, the run ceiling stopping the run before
-#: the stage, or a stop before the routing.
+#: fix and the run never started the pass or the retry carrying it — a
+#: clean-clone check that could not run, an escalation, the run ceiling
+#: stopping the run before the stage, or a stop before the routing.
 NOT_STARTED_GROUND = "the fix a check asked for was never started"
 
 #: The ground every routed finding of an attempt is left on when the filing at

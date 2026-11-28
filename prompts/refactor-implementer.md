@@ -104,19 +104,18 @@ story's plan names, the modules whose subject is the code you changed, and
 the modules whose call sites you repointed:
 {{test_command}}
 
-Not the whole suite. It runs after you, on the whole of it, as coordinator
-subprocesses rather than an agent's own command: once in the target's own
-working tree as you left it, and once in a fresh clone with the story
-committed. At this repository's size the whole suite takes over ten minutes,
+Not the whole suite. It runs after you, on the whole of it, as a coordinator
+subprocess rather than an agent's own command: once, in a fresh clone with the
+story committed, before the verifier's turn. At this repository's size the whole suite takes over ten minutes,
 and a stage that starts a ten-minute command late in its turn can end the turn
 still waiting for it, having produced nothing. Run what tells you your change
 is sound and leave the rest to the checks that own it.
 
-A suite you leave red is not handed back to you. The coordinator records the
-outstanding failure, the run advances to the stages after this one on a broken
-tree, and this turn is not repeated on this attempt to repair it. The verifier
-judges the tree it finds, and a suite still red there is a failed verdict with a
-recommended retry, routed by the retry routing this workflow declares — which
+A suite you leave red is not handed back to you. The stages after this one
+run on a broken tree, and this turn is not repeated on this attempt to repair
+it. The coordinator records the red run as the outstanding failure and hands
+it to the verifier, which judges the tree it finds, and a suite red there is a
+failed verdict with a recommended retry, routed by the retry routing this workflow declares — which
 costs the run an archived attempt and an entry in its retry history. So the
 targeted run you make before your turn ends is the cheapest place a failure can
 be found.
@@ -149,8 +148,12 @@ Most recent verifier finding:
 Retry guidance:
 {{retry_guidance}}
 
-Clean-clone result — the suite run in a fresh clone with the story
-committed into it. When it failed, this is what the retry must resolve:
+Clean-clone result — the coordinator's record of the latest whole-suite
+run, made once in a fresh clone with the story committed before the verifier's
+turn. It is evidence for the verifier's findings rather than a route of its
+own: a failing run reaches you through the verifier's verdict and the retry
+guidance above, and where it failed, read the file its output_path names for
+what failed:
 {{clean_clone_result}}
 
 Resume record:
@@ -173,8 +176,9 @@ the suite must pass unchanged. No retry was spent and the verdict still stands:
 Repair pass — present only when you are running because a passing
 verification recorded findings it judges correct, too small to fail the run,
 and fixable by one stage in the file each names. The coordinator wrote it, not
-an agent; its statement says whether the suite was also run in a fresh clone
-on that verdict, and says it passed there only where it was run. Each finding
+an agent; its statement says whether the verification that routed it was
+also given a run of the suite in a fresh clone, and says it passed there only
+where it was run. Each finding
 names the stage its category resolved to; make the correction each of your
 findings names, in the file it names, and nothing else — those files are yours
 to change for this pass, and an edit to any other governed file is undone
