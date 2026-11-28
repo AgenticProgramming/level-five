@@ -270,23 +270,27 @@ class RunState:
     #: file written before it existed, which renders no route.
     routed_category: str = ""
     routed_stage: str = ""
-    #: The check after a stage that could not run, when that is why the run
-    #: stopped: which check it was, the stage whose work it was checking, and
-    #: which of that stage's conditional artifacts the stage's turn wrote —
-    #: the one answer the pre-turn snapshot gave, which exists only in memory
-    #: and is made of file times a fresh checkout rewrites. Written onto the
-    #: state at the stop, in the save `_escalate` makes, by
-    #: `record_unrun_check`. A resume of a run carrying it re-runs that check
-    #: and the ones after it without invoking the stage's agent, where the
-    #: story and the branch are exactly as the stop left it, and is not put to
-    #: the nothing-has-changed guard; otherwise it re-enters the stage and the
-    #: record is removed. On a re-run it is removed, with a save, as soon as
-    #: the check it names answers — including where that check finds nothing
-    #: to decide — and in every other way the re-run's first iteration can end
-    #: without it answering: before the loop enters another stage or re-runs
-    #: this one, when the loop ends, and in any stop but that check failing to
-    #: run again, which writes it afresh. A check that ran and failed writes
-    #: none.
+    #: The check that could not run, when that is why the run stopped: which
+    #: check it was, the stage it belongs to, and which of that stage's
+    #: conditional artifacts the stage's turn wrote — the one answer the
+    #: pre-turn snapshot gave, which exists only in memory and is made of file
+    #: times a fresh checkout rewrites. Written onto the state at the stop, in
+    #: the save `_escalate` makes, by `record_unrun_check`. A resume of a run
+    #: carrying it, where the story and the branch are exactly as the stop left
+    #: it, re-runs that check and is not put to the nothing-has-changed guard;
+    #: otherwise it re-enters the stage and the record is removed. A check run
+    #: after its stage's turn is re-run with the ones after it, without
+    #: invoking the stage's agent. The clean-clone check runs before the
+    #: verifier's turn, so the verifier has done nothing at that stop, and its
+    #: re-run takes the verifier's turn once the check has answered, invoking
+    #: the verifier's agent and no earlier stage's; a re-entry of the verifier
+    #: runs it before that turn. On a re-run it is removed, with a save, as
+    #: soon as the check it names answers — including where that check finds
+    #: nothing to decide — and in every other way the re-run's first iteration
+    #: can end without it answering: before the loop enters another stage or
+    #: re-runs this one, when the loop ends, and in any stop but that check
+    #: failing to run again, which writes it afresh. A check that ran and
+    #: failed writes none.
     #: Defaulted, so a state file written before it existed loads as carrying
     #: none and resumes exactly as it always did.
     unrun_check: dict = field(default_factory=dict)
@@ -6166,6 +6170,35 @@ def reused_fresh_clone_note(reused_from: str) -> str:
     )
 
 
+def kept_fresh_clone_set_aside_note(
+    kept: dict, fingerprint: str | None
+) -> str:
+    """What the events log says where a verifier entered in place sets aside
+    the fresh-clone run its verification was given.
+
+    That run stands only for the tree whose fingerprint it recorded. Where the
+    tree as it now stands has another, or either fingerprint cannot be read,
+    the run is set aside and the verification is given the check as a new
+    verification is. The line says which of those it was and names the kept
+    run's retained record, so a reader can find the run set aside. Composed
+    here and appended in `run_story` with the generic `note` kind, for the
+    reason the reuse line is.
+    """
+    if not fingerprint:
+        why = "the fingerprint of the tree as it now stands could not be read"
+    elif not kept.get("fingerprint"):
+        why = "that run recorded no fingerprint of the tree it tested"
+    else:
+        why = "the tree has changed since that run tested it"
+    return (
+        f"the fresh-clone run this verification was given is set aside, "
+        f"because {why}, so it does not stand for the tree the verifier is "
+        f"about to judge; the verification is given the check as a new "
+        f"verification is. The run set aside has its record at "
+        f"{kept.get('result_path')}"
+    )
+
+
 def clean_clone_check(
     run_dir: Path,
     target_root: Path,
@@ -6322,6 +6355,36 @@ def configured_test_command(config: dict | None) -> tuple[str, str]:
     )
 
 
+def tree_fingerprint(target_root: Path, config: dict | None) -> str | None:
+    """The fingerprint the fresh-clone run would record for the tree as it now
+    stands, or None where it cannot be read.
+
+    The tree is committed in a scratch clone exactly as the run would commit
+    it, and named by `suite_pass.fingerprint` there — the one name a tested
+    tree has — so what a reuse compares and what an in-place verifier entry
+    compares its kept run against are the same reading. The clone, the tree
+    or the fingerprint failing to be read answers None, and the scratch
+    directory is removed whatever happens.
+    """
+    scratch = Path(tempfile.mkdtemp(prefix="l5-clean-clone-probe-"))
+    try:
+        clone = scratch / "clone"
+        _build_clone(target_root, clone)
+        tree = suite_pass.tree_of(clone, "HEAD")
+        return (
+            suite_pass.fingerprint(clone, tree, target_root=target_root,
+                                   config=config)
+            if tree else None
+        ) or None
+    except (RuntimeError, OSError, ValueError):
+        # A probe that cannot be built is a fingerprint that cannot be read:
+        # the caller treats the tree as untested, and the run's own clone
+        # reports whatever failed.
+        return None
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def _reused_run(
     target_root: Path, config: dict, test_command: str, reusable: Iterable[dict]
 ) -> CleanCloneResult | None:
@@ -6339,22 +6402,7 @@ def _reused_run(
     argv = command_words.split(test_command)
     runner = config.get("verification_runner") or argv[0]
     command = command_words.join([runner, *argv[1:]])
-    scratch = Path(tempfile.mkdtemp(prefix="l5-clean-clone-probe-"))
-    try:
-        clone = scratch / "clone"
-        _build_clone(target_root, clone)
-        tree = suite_pass.tree_of(clone, "HEAD")
-        fingerprint = (
-            suite_pass.fingerprint(clone, tree, target_root=target_root,
-                                   config=config)
-            if tree else None
-        )
-    except (RuntimeError, OSError, ValueError):
-        # A probe that cannot be built is a fingerprint that cannot be read:
-        # the suite runs, and the run's own clone reports whatever failed.
-        fingerprint = None
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+    fingerprint = tree_fingerprint(target_root, config)
     if not fingerprint:
         return None
     for run in reversed(candidates):
@@ -9473,6 +9521,67 @@ def retained_suite_result_file(
     """
     stem = artifact[: -len(".json")] if artifact.endswith(".json") else artifact
     return f"{stem}-{stage_name}-attempt-{attempt}-try-{try_number}.json"
+
+
+def unclaimed_retained_suite_result_file(
+    run_dir: Path,
+    artifact: str,
+    stage_name: str,
+    attempt: int,
+    verification: int,
+    claimed: Iterable[str] = (),
+) -> str:
+    """The name a fresh-clone run is retained under: the one
+    `retained_suite_result_file` gives for its verification, unless that name
+    is held, and then the same name with a further count after the
+    verification — still found by the glob that discovers every retained pair.
+
+    A verification's run is usually the first made for its number, and takes
+    the name the number alone gives. A later run is made for a number a run
+    the state still records was made for where no verdict was counted in
+    between: an in-place verifier entry whose kept run is set aside; a resume
+    that re-runs the check after the run that replaced a set-aside one could
+    not run, the set-aside run still recorded; and a verifier reached again,
+    by --stage, after a pause in its turn. There the further count is what
+    keeps the recorded run's record and output, a red run's among them, from
+    being written over, and no two recorded runs name one file.
+
+    A name is held where `claimed` — the result and output paths of every run
+    the state records, run-relative or absolute — names its record or its
+    output, or where the run directory holds a record at that name of a check
+    that ran, which a recorded run may have stopped naming without the
+    evidence ceasing to be a run's. A record of a check that could not run
+    tested nothing and is the record the re-run of that check replaces, so it
+    holds nothing, and a re-run at a verification no recorded run holds keeps
+    the name its number gives. A record that cannot be read holds its name.
+    """
+    taken = {run_dir / name for name in claimed if isinstance(name, str) and name}
+
+    def recorded_a_run(name: str) -> bool:
+        record = run_dir / name
+        if not record.is_file():
+            return False
+        try:
+            loaded = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            return True
+        return not (isinstance(loaded, dict) and loaded.get("ran") is False)
+
+    def held(name: str) -> bool:
+        return (
+            run_dir / name in taken
+            or run_dir / suite_output_file(name) in taken
+            or recorded_a_run(name)
+        )
+
+    name = retained_suite_result_file(artifact, stage_name, attempt, verification)
+    count = 1
+    while held(name):
+        count += 1
+        name = retained_suite_result_file(
+            artifact, stage_name, attempt, f"{verification}-{count}"
+        )
+    return name
 
 
 def prompt_file(stage_name: str, attempt: int, try_number: int | str = 0) -> str:
@@ -13626,16 +13735,26 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     could-not-run form. Where that stop could commit what the run left: the
     stage's work is kept, resuming runs the check again without the stage's
     agent and is not refused for nothing having changed, and committing,
-    changing the story or naming a stage re-enters the stage instead; it ends
-    with the split every summary ends with, naming its own kind of stop
+    changing the story or naming a stage re-enters the stage instead. The
+    clean-clone check runs before the verifier's turn rather than after a
+    stage, so where the record names it the form says instead that the run
+    stopped before that turn, that the verifier has done nothing and nothing
+    was judged, that the earlier stages' work is kept, that the resume runs
+    the check again and then takes the verifier's turn, invoking its agent and
+    no earlier stage's, and that a re-entry of the verifier runs the check
+    before its turn, while every other check's form says what this paragraph
+    first describes. It ends with the split every summary ends with, naming
+    its own kind of stop
     between that split's two sentences as one more that resumes with nothing
     changed; and where this stop committed nothing, it says first that the
     resume compares the branch against the last escalation commit the run
     made, and that a run none of whose stops has committed re-enters the
     stage. Where that stop could not commit, it says so in place of the
     nothing-to-commit sentence, says the resume re-enters the stage rather
-    than running the check again, and ends with the split naming its own kind
-    of stop through `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED`. In every
+    than running the check again — for the clean-clone check, a re-entry of
+    the verifier that runs the check before its turn — and ends with the split
+    naming its own kind of stop through
+    `COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED`. In every
     could-not-run form, that the retry count, the spending allowance and the
     entry's spend stay where they are is said only of a resume that runs the
     check again; a resume that re-enters the stage restores both.
@@ -13679,10 +13798,12 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
     # branches on the reason's text. The total comes from the record and the
     # entry index rather than from retry_count, which this story made
     # entry-scoped.
-    # A stop because a check after a stage could not run is the one whose
-    # resume may leave the allowance where it is, so it says so in its own
-    # form, chosen from the record and never from the reason's text; every
-    # other escalation's paragraph here is exactly what it was.
+    # A stop because a check could not run — one after a stage's turn, or the
+    # clean-clone check before the verifier's, whose re-run then takes that
+    # turn — is the one whose resume may leave the allowance where it is, so
+    # it says so in its own form, chosen from the record and never from the
+    # reason's text; every other escalation's paragraph here is exactly what
+    # it was.
     unrun = state.unrun_check
     # Only a resume that runs the check again continues this entry; a resume
     # that re-enters the stage — which is what this stop's resume does where
@@ -13753,17 +13874,44 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
         # one whose resume runs the check again: the guard never refuses it
         # for nothing having changed, so the split must not leave it under the
         # sentence saying every other escalation is refused.
-        if state.stop_could_not_commit:
-            blocks.append(
+        # The clean-clone check runs before the verifier's turn rather than
+        # after a stage, so its stop is told as what it is, in both forms
+        # below: the verifier has done nothing and nothing was judged, the
+        # earlier stages' work is what is kept, and the resume runs the check
+        # and then takes the verifier's turn — or, re-entering, runs the check
+        # before that turn. Every other check this record names runs after its
+        # stage's turn, and is told as it always was.
+        before_turn = unrun.get(UNRUN_CHECK) == UNRUN_CLEAN_CLONE
+        if before_turn:
+            what_stopped = (
+                f"The run stopped before the {stage_name} stage's turn, after "
+                f"the stages before it had taken theirs, because {words}, "
+                f"which comes before that turn, could not run. The "
+                f"{stage_name} stage has done nothing yet, so nothing was "
+                f"judged. The work of the stages before it is kept"
+            )
+        else:
+            what_stopped = (
                 f"The {stage_name} stage finished its work and nothing about "
                 f"that work was judged: the run stopped because {words} could "
-                f"not run. That work is kept, uncommitted. "
+                f"not run. That work is kept"
+            )
+        if state.stop_could_not_commit:
+            re_entry = (
+                f"re-enters the {stage_name} stage, restoring the allowance, "
+                f"and that re-entry runs {words} before the {stage_name} "
+                f"stage's turn"
+                if before_turn
+                else f"re-enters the {stage_name} stage, which takes its turn "
+                f"again and restores the allowance, rather than running "
+                f"{words} again"
+            )
+            blocks.append(
+                f"{what_stopped}, uncommitted. "
                 f"{UNRUN_STOP_COULD_NOT_COMMIT} Fix what the Reason "
                 f"section names first, and commit on branch {state.branch} "
                 f"what the resumed run should start from. Then "
-                f"`{resume_command(state.story_id)}` re-enters the "
-                f"{stage_name} stage, which takes its turn again and restores "
-                f"the allowance, rather than running {words} again; "
+                f"`{resume_command(state.story_id)}` {re_entry}; "
                 f"`--stage <stage>` enters somewhere else. "
                 + _which_stops_resume_unchanged(
                     COULD_NOT_COMMIT_STOP_RESUMES_UNCHANGED
@@ -13779,17 +13927,29 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
         committed_nothing = (
             "" if state.escalation_commit else UNRUN_STOP_COMMITTED_NOTHING + " "
         )
+        if before_turn:
+            resumes = (
+                f"runs {words} again on the work as it stands and then takes "
+                f"the {stage_name} stage's turn, invoking its agent and no "
+                f"earlier stage's"
+            )
+            re_entry = (
+                f"restoring the allowance; a re-entry of the {stage_name} "
+                f"stage runs {words} before its turn"
+            )
+        else:
+            resumes = (
+                f"runs {words} again, and the checks after it, on the work as "
+                f"it stands, without invoking the {stage_name} stage's agent"
+            )
+            re_entry = "which takes its turn again and restores the allowance"
         blocks.append(
-            f"The {stage_name} stage finished its work and nothing about that "
-            f"work was judged: the run stopped because {words} could not run. "
-            f"That work is kept and will not be redone. Fix what the Reason "
-            f"section names first. Then `{resume_command(state.story_id)}` runs "
-            f"{words} again, and the checks after it, on the work as it stands, "
-            f"without invoking the {stage_name} stage's agent, and this resume "
-            f"is not refused for nothing having changed. Committing on branch "
-            f"{state.branch}, changing the story artifact, or naming a stage "
-            f"with `--stage <stage>` re-enters the stage instead, which takes "
-            f"its turn again and restores the allowance. "
+            f"{what_stopped} and will not be redone. Fix what the Reason "
+            f"section names first. Then `{resume_command(state.story_id)}` "
+            f"{resumes}, and this resume is not refused for nothing having "
+            f"changed. Committing on branch {state.branch}, changing the story "
+            f"artifact, or naming a stage with `--stage <stage>` re-enters the "
+            f"stage instead, {re_entry}. "
             + committed_nothing
             + _which_stops_resume_unchanged(UNRUN_STOP_RESUMES_UNCHANGED)
         )
@@ -13830,13 +13990,14 @@ def _recommended_investigation_section(run_dir: Path, state: RunState) -> str:
 
 #: The sentence the could-not-run form of the Recommended Investigation section
 #: puts between the two sentences `_which_stops_resume_unchanged` returns, so
-#: that a stop because a check after its stage could not run is named among the
-#: stops that resume with nothing changed and is not covered by the sentence
-#: saying every other escalation is refused.
+#: that a stop because a check the harness runs could not run — one after its
+#: stage's turn, or the clean-clone check before the verifier's — is named among
+#: the stops that resume with nothing changed and is not covered by the
+#: sentence saying every other escalation is refused.
 UNRUN_STOP_RESUMES_UNCHANGED = (
-    "So does a run stopped, as this one was, because a check after its stage "
-    "could not run, since its resume runs that check again rather than the "
-    "stage."
+    "So does a run stopped, as this one was, because a check the harness runs "
+    "could not run, since its resume runs that check again rather than "
+    "re-entering the stage."
 )
 
 #: The sentence the summary of a stop recorded as `stopped_on_failed_write`
@@ -14033,7 +14194,9 @@ UNRUN_CONDITIONAL_WRITTEN = "conditional_written"
 def record_unrun_check(
     state: RunState, check: str, stage_name: str, written: list[str]
 ) -> None:
-    """Record on the state that `check` could not run after `stage_name`.
+    """Record on the state that `check` could not run for `stage_name`: after
+    that stage's turn, or, for the clean-clone check, before the verifier's
+    turn, which the check's re-run then takes.
 
     Called at the stop, immediately before `_escalate`, so the save that
     function makes carries it. `written` is which of the stage's conditional
@@ -14438,12 +14601,43 @@ def decide_unrun_check_resume(
         )
     else:
         reason = branch_moved_since_escalation(state, target_root, config)
+    if reason and check == UNRUN_CLEAN_CLONE:
+        # A clean-clone stop came before the verifier's turn, so no turn of
+        # that verification was taken to take again. Its re-entry runs the
+        # check before the verifier's turn unless the workflow no longer
+        # declares it, which is decided here whatever reason sent the run to
+        # re-enter, so a --stage beside a workflow that dropped the check is
+        # told the check does not run.
+        if declares_unrun_check(stages, stage_name, check):
+            note = (
+                f"; re-entering {stage_name} with its allowance restored, and "
+                f"that re-entry runs {words} before {stage_name}'s turn, "
+                f"because {reason}"
+            )
+        else:
+            note = (
+                f"; re-entering {stage_name} with its allowance restored, "
+                f"rather than re-running {words}, because {reason}"
+            )
+        return UnrunCheckResume(False, note + _entered_note(entry), entry)
     if reason:
         return UnrunCheckResume(
             False,
             f"; re-entering {stage_name}, whose turn is taken again with its "
             f"allowance restored, rather than re-running {words}, because "
             f"{reason}" + _entered_note(entry),
+            entry,
+        )
+    # The clean-clone check runs before the verifier's turn, so its re-run
+    # takes that turn once the check has answered, and the note says so
+    # rather than that the stage's agent is not invoked.
+    if check == UNRUN_CLEAN_CLONE:
+        return UnrunCheckResume(
+            True,
+            f"; re-running {words} on the work as it stands and then taking "
+            f"{stage_name}'s turn, because that check could not run before "
+            f"the turn and the story and the branch are exactly as the run "
+            f"left them",
             entry,
         )
     return UnrunCheckResume(
@@ -14498,8 +14692,10 @@ def unchanged_since_escalation(
     rather than here, so this function's text and its three comparisons stay as
     they are. So is a run carrying the record of a check that could not run,
     decided there from the record and never from the escalation's reason: its
-    resume runs that check again rather than the stage, so nothing needs to
-    have changed for it to be useful.
+    resume runs that check again rather than re-entering the stage — a check
+    after its stage's turn without that stage's agent, and the clean-clone
+    check before the verifier's turn, which its re-run then takes — so nothing
+    needs to have changed for it to be useful.
 
     The branch comparison is `branch_moved_since_escalation`, the one the
     decision to re-run a check also makes: the tip must be the very commit the
@@ -15275,8 +15471,10 @@ def _escalate(
     reader: a resume can then tell whether the harness itself has changed
     since.
 
-    A stop because a check after a stage could not run writes its record on
-    the state just before calling this, and says so with `keeps_unrun_check`.
+    A stop because a check could not run — one after a stage's turn, or the
+    clean-clone check before the verifier's, whose re-run takes that turn —
+    writes its record on the state just before calling this, and says so with
+    `keeps_unrun_check`.
     Every other stop removes any such record before the state is saved: on a
     re-run whose recorded check has not yet answered, a stop of another kind
     is not that check failing to run again, and the record it would otherwise
@@ -18681,17 +18879,20 @@ def run_story(
     # collision to collide with and no escalation for the guard to establish
     # sameness against.
     #
-    # Nor does a run that stopped because a check after a stage could not run,
-    # where the record of that stop is honoured: the decision below re-runs
-    # that check, and the ones after it, on the stage's work as it stands,
-    # without the stage's turn. Such a re-run continues the run in place, as a
-    # paused one does — it archives no attempt and opens no entry, so neither
-    # collision refusal protects anything it writes — and it is never refused
-    # for nothing having changed. It is taken only where no --stage was given,
-    # the story artifact is the one the run read, the branch is exactly as the
-    # stop left it and the workflow still declares the recorded check on that
-    # stage; otherwise the run is re-entered as any resume is, and the note the
-    # resumed line carries says why.
+    # Nor does a run that stopped because a check could not run, where the
+    # record of that stop is honoured: the decision below re-runs that check
+    # on the work as it stands. A check after a stage's turn is re-run with
+    # the ones after it, without that turn; the clean-clone check runs before
+    # the verifier's turn, so its re-run then takes that turn, invoking the
+    # verifier's agent and no earlier stage's. Such a re-run continues the run
+    # in place, as a paused one does — it archives no attempt and opens no
+    # entry, so neither collision refusal protects anything it writes — and it
+    # is never refused for nothing having changed. It is taken only where no
+    # --stage was given, the story artifact is the one the run read, the
+    # branch is exactly as the stop left it and the workflow still declares
+    # the recorded check on that stage; otherwise the run is re-entered as any
+    # resume is — a re-entry of the verifier running the clean-clone check
+    # before its turn — and the note the resumed line carries says why.
     resume_attempt: int | None = None
     resume_entry: int | None = None
     unrun_resume = decide_unrun_check_resume(
@@ -19566,10 +19767,30 @@ def run_story(
         # its verdict runs the suite again. It sits above the verifier's
         # pre-stage inspection and its start line, so its announcement comes
         # first and its time is on top of the stages. A verifier re-running
-        # its own turn in place keeps the run its verification was given. A
-        # re-run of this check, after a stop where it could not run, is a new
-        # verification: the check runs again and then the verifier's turn is
-        # taken, the stop's record cleared once the check has answered.
+        # its own turn in place — a self-route, the wait in one process, or a
+        # later l5-run continuing a pause — keeps the run its verification was
+        # given only where the tree still is the tree that run tested: its
+        # fingerprint, taken as a reuse takes it, is readable and equal to the
+        # one the run recorded, so no suite runs. Otherwise the kept run is set
+        # aside, with a note naming its retained record, and the verification
+        # is given the check as a new verification is — a reuse or a run,
+        # replacing the kept run. A re-run of this check, after a stop where
+        # it could not run, is a new verification: the check runs again and
+        # then the verifier's turn is taken, the stop's record cleared once the
+        # check has answered.
+        #
+        # Every run is retained under the name its verification number gives,
+        # unless a run the state records — the run this verification was
+        # given, a passing run a later verification may reuse, or the
+        # outstanding failure — already holds it, or the run directory holds a
+        # record there of a check that ran. Then it takes a further count
+        # after the number. That is the in-place set-aside, the resume's
+        # re-run of the check after a set-aside's replacement could not run,
+        # and a verifier reached again by --stage after a pause in its turn:
+        # each makes a second run for a number no verdict was counted past, and
+        # the further count keeps the first run's pair, a red run's included,
+        # as it was. A record of a check that could not run holds nothing, so
+        # a plain re-run of that check keeps its number's name.
         #
         # A tree whose fingerprint matches an earlier passing run of this
         # story, under the same command and runner, reuses that run's record
@@ -19582,13 +19803,41 @@ def run_story(
         clone_artifact = (
             clone_declaration.get("result") if name == VERIFYING_STAGE else None
         )
+        keeps_run = False
+        if (
+            clone_artifact and rerun is None
+            and entering_in_place and state.verification_run
+        ):
+            current = tree_fingerprint(target_root, config)
+            keeps_run = bool(current) and (
+                current == state.verification_run.get("fingerprint")
+            )
+            if not keeps_run:
+                append_event(
+                    run_dir,
+                    kept_fresh_clone_set_aside_note(
+                        state.verification_run, current
+                    ),
+                    kind="note",
+                    stage=name,
+                )
         if clone_artifact and (
             skip_to == UNRUN_CLEAN_CLONE if rerun is not None
-            else not (entering_in_place and state.verification_run)
+            else not keeps_run
         ):
             verification = state.verification_iterations + 1
-            retained = retained_suite_result_file(
-                clone_artifact, name, attempt, verification
+            recorded_runs = [
+                state.verification_run,
+                *state.passing_runs,
+                state.unshadowed_suite_failure,
+            ]
+            retained = unclaimed_retained_suite_result_file(
+                run_dir, clone_artifact, name, attempt, verification,
+                claimed=[
+                    path
+                    for run in recorded_runs if isinstance(run, dict)
+                    for path in (run.get("result_path"), run.get("output_path"))
+                ],
             )
             clean = clean_clone_check(
                 run_dir, target_root, config, clone_artifact,
@@ -19739,11 +19988,15 @@ def run_story(
         # where the stage's own work begins. The stage is still the run's
         # recorded current stage while it runs: that was saved above.
         #
-        # A re-run's first iteration takes none of the stage's turn: the turn
-        # was taken before the stop, so there is no inspection call — the
-        # attempt's findings are on record — no start line, no clock, no run
-        # ceiling comparison, no prompt and no runner call. The stage's
-        # completion, when it comes, then carries no duration.
+        # A re-run's first iteration of a check after a stage's turn takes
+        # none of that turn: the turn was taken before the stop, so there is
+        # no inspection call — the attempt's findings are on record — no start
+        # line, no clock, no run ceiling comparison, no prompt and no runner
+        # call. The stage's completion, when it comes, then carries no
+        # duration. The clean-clone check runs before the verifier's turn, so
+        # its re-run has nothing of that turn behind it: the check, above,
+        # clears the re-run once it answers, and the verifier's turn — its
+        # inspection included — is then taken as on any new verification.
         inspection_findings = None
         declaration = stage.get("inspection") or {}
         declared_inspection = declaration.get("result")

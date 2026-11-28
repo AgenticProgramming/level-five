@@ -25,8 +25,18 @@ state at all and opens on a state carrying no route.
 The second half is story-286's criterion about a verifier continued in
 place: a verifier paused by a capacity stop, whether the wait is taken in
 the same process or the run is continued by a later one, is given the
-fresh-clone run its verification was given — no run and no reuse is made
-before the continued turn, and its prompt carries that run's record.
+fresh-clone run its verification was given where the tree is still the one
+that run tested — no run and no reuse is made before the continued turn, and
+its prompt carries that run's record. Where a change was committed on the
+story branch during the pause, the kept run no longer stands for the tree:
+it is set aside with a note naming its retained record, a run of the tree as
+it now stands is made before the continued turn, and the set-aside run's
+record and output stay where they were, byte for byte. A fingerprint that
+cannot be read sets the kept run aside the same way, for that reason, and the
+suite runs. And where the run that replaces a set-aside one cannot run, so
+the run stops, the resume that re-runs the check keeps its run under a name
+of its own: the set-aside run's pair keeps its bytes, and no two passing runs
+name one file.
 
 Every absence asserted here sits beside a reading where the same input
 produced the opposite:
@@ -44,7 +54,18 @@ produced the opposite:
     re-entry keeps the route, whose entered stage opens on it;
   * "no run and no reuse before the continued verifier turn" sits beside the
     run and its pass line before the turn the pause stopped, read the same
-    way.
+    way;
+  * "no set-aside note where the tree is unchanged" sits beside the same
+    pause over a tree changed during it, where the same reading finds the
+    note;
+  * "the continued turn's prompt does not carry the set-aside run's record"
+    sits beside the stopped turn's prompt, which the same reading finds
+    carrying it;
+  * "the set-aside run's pair is not written over by the resume's re-run,
+    and no file is named twice" sits beside the same run under a coordinator
+    naming the re-run by the verification number alone, where the same
+    readings find the pair written over and a file named by two passing
+    runs.
 
 The runs are driven through `story_coordinator.run_story` against the could-
 not-run module's subject and harness — a target whose checks' commands live
@@ -64,6 +85,7 @@ from pathlib import Path
 import pytest
 
 import conftest
+import harness_config
 import story_coordinator
 from agent_runner import AgentResult
 
@@ -205,10 +227,10 @@ def bounded(subject: rerun.Subject) -> rerun.Subject:
 
 
 def run(subject: rerun.Subject, runner: Continuing, *,
-        harness: Path | None = None) -> int:
+        harness: Path | None = None, module=story_coordinator) -> int:
     """One `run_story`, as one l5-run would make it: waits taken at once, on
     the clock the capacity stops were set against."""
-    return rerun.drive(subject, runner, harness=harness,
+    return rerun.drive(subject, runner, harness=harness, module=module,
                        sleep=lambda _seconds: None, clock=capacity.fixed_clock)
 
 
@@ -554,6 +576,32 @@ def kept_record(subject: rerun.Subject) -> str:
 #: one these runs stop.
 VERIFIERS_TURN = 1
 
+#: How every note saying the run a verification was given is set aside
+#: opens, read off the coordinator's own composition of one rather than
+#: typed here.
+SET_ASIDE = story_coordinator.kept_fresh_clone_set_aside_note(
+    {}, None).partition(", because")[0]
+
+
+def set_aside_notes(history: list[dict]) -> list[int]:
+    """Where in the history a note under the verifier says the run its
+    verification was given is set aside."""
+    return [at for at, entry in enumerate(history)
+            if entry["event"] == NOTE and entry.get("stage") == VERIFYING
+            and entry["message"].startswith(SET_ASIDE)]
+
+
+def verifier_starts(history: list[dict]) -> list[int]:
+    return [at for at, entry in enumerate(history)
+            if entry["event"] == rerun.STAGE_STARTED
+            and entry.get("stage") == VERIFYING]
+
+
+def output_of(subject: rerun.Subject, run: dict) -> Path:
+    """The retained output of a run the state names."""
+    path = Path(run["output_path"])
+    return path if path.is_absolute() else subject.run_dir / path
+
 
 @pytest.mark.parametrize("continued_by", ["the same process", "a later process"])
 def test_a_verifier_continued_after_a_pause_is_given_the_run_its_verification_was_given(
@@ -567,7 +615,9 @@ def test_a_verifier_continued_after_a_pause_is_given_the_run_its_verification_wa
     run its verification was given.
 
     The control is the stopped turn itself, read the same way: one run was
-    announced before it."""
+    announced before it. No note says the kept run is set aside, an absence
+    whose control is the same pause over a tree changed during it, below,
+    where the same reading finds the note."""
     subject = bounded(make(f"verifier-paused-{continued_by.replace(' ', '-')}"))
     if continued_by == "the same process":
         runner = Continuing(subject, [PASS],
@@ -597,6 +647,390 @@ def test_a_verifier_continued_after_a_pause_is_given_the_run_its_verification_wa
     assert sum(entry["event"] == SUITE_RUN_STARTED
                and entry.get("stage") == VERIFYING for entry in history) == 1
     assert subject.state()["verification_run"]["verification"] == 1
+    assert set_aside_notes(history) == []
     record = kept_record(subject)
     for prompt in prompts:
         assert record.strip() in rendered(prompt, SUITE_RECORD)
+
+
+# --------------------------------------------------------------------------
+# A verifier continued over a tree changed during its pause is given a run of
+# that tree
+# --------------------------------------------------------------------------
+
+
+#: What the developer commits on the story branch while the run is paused: a
+#: change to the tracked file the writing stage wrote, so the tree the
+#: continued verifier judges is not the one the run before the pause tested.
+HAND_FIX = "print('a fix the developer committed while the run was paused')\n"
+
+
+@dataclasses.dataclass
+class KeptRun:
+    """The run the verification was given, as the state named it during the
+    pause, and the bytes its retained record and output held then."""
+    run: dict
+    record: bytes
+    output: bytes
+
+
+def the_kept_run(subject: rerun.Subject) -> KeptRun:
+    """The run the state names as the one the verification was given, with
+    the bytes of its retained record and output as they are now."""
+    kept = dict(subject.state()["verification_run"])
+    return KeptRun(kept, (subject.run_dir / kept["result_path"]).read_bytes(),
+                   output_of(subject, kept).read_bytes())
+
+
+def commit_a_change_on_the_branch(subject: rerun.Subject) -> KeptRun:
+    """Read the run the verification was given and its retained pair, then
+    commit a change to a tracked file on the story branch of the run's tree."""
+    before = the_kept_run(subject)
+    rerun.write(subject.tree / rerun.APP, HAND_FIX)
+    conftest.commit_setup(subject.tree, "a fix committed while the run was paused")
+    return before
+
+
+def committing_during_the_wait(subject: rerun.Subject,
+                               made: list[KeptRun]):
+    """A sleep for the in-place wait that commits the change once, on the
+    wait's first piece, so the change lands between the stopped turn and its
+    restart in the same process."""
+    def sleep(_seconds):
+        if not made:
+            made.append(commit_a_change_on_the_branch(subject))
+    return sleep
+
+
+@pytest.mark.parametrize("continued_by", ["the same process", "a later process"])
+def test_a_verifier_continued_over_a_tree_changed_during_its_pause_is_given_a_run_of_that_tree(
+    make, continued_by,
+):
+    """The verifier's turn stopped for capacity and a change committed on the
+    story branch during the pause — during the wait in the same process, or
+    between the process that paused and a later run continuing it. The run
+    the verification was given tested the tree before the change, so it is
+    set aside: a note after the pause and before the continued turn says so,
+    for the reason that the tree changed, naming that run's retained record.
+    One fresh-clone run is announced before the stopped turn and one before
+    the continued turn — a run and not a reuse, since the changed tree
+    matches no earlier pass. The state names the new run, under a retained
+    record other than the earlier run's, and the continued turn's prompt
+    carries the new run's record and not the earlier one's. The earlier run's
+    retained record and output are still at their paths, holding the bytes
+    they held before the change.
+
+    The controls: the stopped turn's prompt carries the earlier run's record,
+    which the same reading finds absent from the continued turn's; and the
+    same pause over an unchanged tree, above, writes no note the reading here
+    finds."""
+    subject = bounded(make(
+        f"verifier-paused-changed-{continued_by.replace(' ', '-')}"))
+    made: list[KeptRun] = []
+    if continued_by == "the same process":
+        runner = Continuing(subject, [PASS],
+                            stops={VERIFIERS_TURN: waits_in_place()})
+        assert rerun.drive(subject, runner,
+                           sleep=committing_during_the_wait(subject, made),
+                           clock=capacity.fixed_clock) == 0
+        prompts = runner.prompts_of(VERIFYING)
+    else:
+        stopped = Continuing(subject, [PASS],
+                             stops={VERIFIERS_TURN: ends_the_process()})
+        run(subject, stopped)
+        assert subject.state()["status"] == "paused"
+        made.append(commit_a_change_on_the_branch(subject))
+        continued = Continuing(subject, [PASS])
+        assert run(subject, continued) == 0
+        assert continued.calls == [VERIFYING]
+        prompts = stopped.prompts_of(VERIFYING) + continued.prompts_of(VERIFYING)
+    assert made, "no change was committed during the pause"
+    [before] = made
+    assert before.run["fingerprint"], "the run before the pause read no fingerprint"
+
+    history = subject.history()
+    starts = verifier_starts(history)
+    [pause] = [at for at, entry in enumerate(history) if entry["event"] == PAUSED]
+    assert len(prompts) == 2
+    assert len(starts) == 2 and starts[0] < pause < starts[1]
+    assert answers_before_each_verifier_turn(history) == [
+        [SUITE_RUN_STARTED], [SUITE_RUN_STARTED]]
+
+    [noted] = set_aside_notes(history)
+    assert pause < noted < starts[1]
+    # Any fingerprint other than the kept run's: the note says the tree
+    # changed, rather than that a fingerprint could not be read.
+    assert history[noted]["message"] == \
+        story_coordinator.kept_fresh_clone_set_aside_note(
+            before.run, f"not {before.run['fingerprint']}")
+    assert before.run["result_path"] in history[noted]["message"]
+
+    now = subject.state()["verification_run"]
+    assert now["result_path"] != before.run["result_path"]
+    assert now["fingerprint"] and now["fingerprint"] != before.run["fingerprint"]
+    given = (subject.run_dir / now["result_path"]).read_text(encoding="utf-8")
+    earlier = before.record.decode("utf-8")
+    assert earlier.strip() in rendered(prompts[0], SUITE_RECORD)    # control
+    assert given.strip() in rendered(prompts[1], SUITE_RECORD)
+    assert earlier.strip() not in rendered(prompts[1], SUITE_RECORD)
+
+    assert (subject.run_dir / before.run["result_path"]).read_bytes() == \
+        before.record
+    assert output_of(subject, before.run).read_bytes() == before.output
+
+
+# --------------------------------------------------------------------------
+# A verifier continued where the tree's fingerprint cannot be read is given a
+# run of the tree
+# --------------------------------------------------------------------------
+
+
+class Fingerprints:
+    """The coordinator's reading of the tree's fingerprint, answering that it
+    cannot be read once `unreadable` is set, and counting the readings it
+    answered so."""
+
+    def __init__(self):
+        self.unreadable = False
+        self.unread = 0
+
+
+@pytest.fixture
+def fingerprints(monkeypatch) -> Fingerprints:
+    """`story_coordinator.tree_fingerprint` — the reading an in-place entry
+    compares its kept run with, and a reuse compares earlier passes with —
+    answering as it does until `unreadable` is set, and as a tree whose
+    fingerprint cannot be read after."""
+    answered = Fingerprints()
+    read = story_coordinator.tree_fingerprint
+
+    def reading(target_root, config):
+        if answered.unreadable:
+            answered.unread += 1
+            return None
+        return read(target_root, config)
+
+    monkeypatch.setattr(story_coordinator, "tree_fingerprint", reading)
+    return answered
+
+
+@pytest.mark.parametrize("continued_by", ["the same process", "a later process"])
+def test_a_verifier_continued_where_the_trees_fingerprint_cannot_be_read_is_given_a_run_of_the_tree(
+    make, fingerprints, continued_by,
+):
+    """The verifier's turn stopped for capacity, and from the pause on the
+    tree's fingerprint cannot be read — during the wait in the same process,
+    or for the later run continuing it. Nothing on the branch changed, but the
+    run the verification was given cannot be shown to stand for the tree, so
+    it is set aside: a note after the pause and before the continued turn
+    says so, for the reason that the fingerprint of the tree as it now stands
+    could not be read, naming that run's retained record. A fresh-clone run
+    is announced before the continued turn — a run and not a reuse, since a
+    fingerprint that cannot be read matches no earlier pass. The continued
+    turn's prompt carries the new run's record, kept under a name other than
+    the set-aside run's, whose record and output hold the bytes they held at
+    the pause.
+
+    The control for the note is the unchanged-tree pause above, whose
+    fingerprint is read: the same reading of its history finds no such
+    note."""
+    subject = bounded(make(
+        f"verifier-paused-unreadable-{continued_by.replace(' ', '-')}"))
+    kept: list[KeptRun] = []
+
+    def unreadable_from_here():
+        kept.append(the_kept_run(subject))
+        fingerprints.unreadable = True
+
+    if continued_by == "the same process":
+        def sleep(_seconds):
+            if not kept:
+                unreadable_from_here()
+        runner = Continuing(subject, [PASS],
+                            stops={VERIFIERS_TURN: waits_in_place()})
+        assert rerun.drive(subject, runner, sleep=sleep,
+                           clock=capacity.fixed_clock) == 0
+        prompts = runner.prompts_of(VERIFYING)
+    else:
+        stopped = Continuing(subject, [PASS],
+                             stops={VERIFIERS_TURN: ends_the_process()})
+        run(subject, stopped)
+        assert subject.state()["status"] == "paused"
+        unreadable_from_here()
+        continued = Continuing(subject, [PASS])
+        assert run(subject, continued) == 0
+        assert continued.calls == [VERIFYING]
+        prompts = stopped.prompts_of(VERIFYING) + continued.prompts_of(VERIFYING)
+    assert kept, "the pause was never reached"
+    [before] = kept
+    assert fingerprints.unread, "nothing read the tree's fingerprint after the pause"
+
+    history = subject.history()
+    starts = verifier_starts(history)
+    [pause] = [at for at, entry in enumerate(history) if entry["event"] == PAUSED]
+    assert len(prompts) == 2
+    assert len(starts) == 2 and starts[0] < pause < starts[1]
+    assert answers_before_each_verifier_turn(history) == [
+        [SUITE_RUN_STARTED], [SUITE_RUN_STARTED]]
+
+    [noted] = set_aside_notes(history)
+    assert pause < noted < starts[1]
+    assert history[noted]["message"] == \
+        story_coordinator.kept_fresh_clone_set_aside_note(before.run, None)
+
+    now = subject.state()["verification_run"]
+    assert now["result_path"] != before.run["result_path"]
+    given = (subject.run_dir / now["result_path"]).read_text(encoding="utf-8")
+    assert given.strip() in rendered(prompts[1], SUITE_RECORD)
+    assert (subject.run_dir / before.run["result_path"]).read_bytes() == \
+        before.record
+    assert output_of(subject, before.run).read_bytes() == before.output
+
+
+# --------------------------------------------------------------------------
+# A resume's re-run of the check after a set-aside's replacement could not run
+# keeps the set-aside run's pair
+# --------------------------------------------------------------------------
+
+
+#: A verification runner that says in its output which of its runs this is,
+#: so no two runs' retained outputs hold the same bytes and one written over
+#: another is told apart by its bytes alone.
+COUNTING = ('n=$(cat "$0.count" 2>/dev/null || echo 0)\n'
+            'n=$((n + 1))\n'
+            'echo "$n" > "$0.count"\n'
+            'echo "the verification runner, run $n"\n'
+            'exit 0')
+
+#: The coordinator naming a resume's re-run of the fresh-clone check by the
+#: verification number alone, as every path but the in-place set-aside named
+#: it before a name a recorded run holds was taken: the naming under which the
+#: re-run writes over the set-aside run's pair.
+RE_RUN_TAKES_THE_NUMBERS_NAME = (
+    "            retained = unclaimed_retained_suite_result_file(\n",
+    "            retained = retained_suite_result_file(\n"
+    "                clone_artifact, name, attempt, verification,\n"
+    "            ) if rerun is not None else unclaimed_retained_suite_result_file(\n")
+
+
+def tracking_its_history(subject: rerun.Subject) -> rerun.Subject:
+    """The subject with its history directory tracked, as this repository's
+    is, committed before the run starts.
+
+    The could-not-run module's targets ignore it, so a stop that changed
+    nothing tracked commits nothing, and its resume, finding no commit to
+    compare the branch against, re-enters the stage. Tracked, the history the
+    run writes is work a stop commits, so a resume with the branch as the
+    stop left it re-runs the check."""
+    ignore = subject.root / ".gitignore"
+    history = harness_config.history_dir(
+        subject.root, harness_config.load_config(subject.root)
+    ).relative_to(subject.root).as_posix()
+    lines = ignore.read_text(encoding="utf-8").splitlines()
+    tracked = [line for line in lines if line.rstrip("/") != history]
+    assert len(tracked) == len(lines) - 1, "the target did not ignore its history"
+    rerun.write(ignore, "".join(f"{line}\n" for line in tracked))
+    conftest.commit_setup(subject.root, "the history directory tracked")
+    return subject
+
+
+@dataclasses.dataclass
+class SetAsideThenReRun:
+    """A run whose kept run was set aside, whose replacement could not run,
+    and which a resume then ran again: the set-aside run with the bytes of its
+    pair as they were at the pause, the state the stop left, and the resume's
+    runner."""
+    subject: rerun.Subject
+    set_aside: KeptRun
+    at_the_stop: dict
+    resumed: Continuing
+
+
+def set_aside_then_re_run(make, name: str,
+                          module=story_coordinator) -> SetAsideThenReRun:
+    """The verifier's turn stops for capacity and the process ends; a change
+    is committed on the story branch; the verification runner is withdrawn,
+    so the continuation sets the kept run aside and its replacement cannot
+    run, and the run stops; the runner is provided again, and the run is
+    resumed with the story and the branch as the stop left them."""
+    subject = tracking_its_history(bounded(make(name)))
+    subject.provide(rerun.RUNNER, COUNTING)
+    stopped = Continuing(subject, [PASS],
+                         stops={VERIFIERS_TURN: ends_the_process()})
+    run(subject, stopped, module=module)
+    assert subject.state()["status"] == "paused"
+    before = commit_a_change_on_the_branch(subject)
+
+    subject.withdraw(rerun.RUNNER)
+    continued = Continuing(subject, [PASS])
+    assert run(subject, continued, module=module) == 2
+    assert continued.calls == []
+    at_the_stop = subject.state()
+
+    subject.provide(rerun.RUNNER, COUNTING)
+    resumed = Continuing(subject, [PASS])
+    assert run(subject, resumed, module=module) == 0
+    return SetAsideThenReRun(subject, before, at_the_stop, resumed)
+
+
+def named_twice(subject: rerun.Subject, runs: list[dict]) -> list[str]:
+    """Every file more than one of `runs` names as its record or its output."""
+    named = [*(str(subject.run_dir / run["result_path"]) for run in runs),
+             *(str(output_of(subject, run)) for run in runs)]
+    return sorted({path for path in named if named.count(path) > 1})
+
+
+def test_a_resume_re_running_the_check_after_a_set_asides_replacement_could_not_run_keeps_the_set_aside_pair(
+    make, tmp_path,
+):
+    """A change committed during a pause of the verifier's turn sets the kept
+    run aside on the continuation, whose replacement run cannot run, so the
+    run stops recorded at the fresh-clone check with the set-aside run still
+    the one the state names. The resume, the runner provided again, is the
+    re-run of that check, not a re-entry: its line says it runs the check and
+    then takes the verifier's turn, and the verifier's is the only turn taken.
+    The re-run's run is kept under a name other than the set-aside run's,
+    whose retained record and output hold the bytes they held at the pause,
+    before the continuation and the resume, and no file is named by two of
+    the passing runs the state records.
+
+    The control is the same run under a coordinator naming the re-run by the
+    verification number alone: the same readings find the set-aside run's
+    record and output written over and one file named by two passing runs."""
+    made = set_aside_then_re_run(make, "set-aside-then-re-run")
+    subject, before = made.subject, made.set_aside
+
+    assert made.at_the_stop["unrun_check"][story_coordinator.UNRUN_CHECK] == \
+        story_coordinator.UNRUN_CLEAN_CLONE
+    assert made.at_the_stop["verification_run"]["result_path"] == \
+        before.run["result_path"]
+    assert len(set_aside_notes(subject.history())) == 1
+
+    words = story_coordinator.unrun_check_words(story_coordinator.UNRUN_CLEAN_CLONE)
+    line = rerun.resumed_lines(subject)[-1]
+    assert (f"re-running {words} on the work as it stands and then taking "
+            f"{VERIFYING}'s turn") in line
+    assert made.resumed.calls == [VERIFYING]
+    assert subject.state()["unrun_check"] == {}
+
+    now = subject.state()["verification_run"]
+    assert now["passed"] is True
+    assert now["result_path"] != before.run["result_path"]
+    assert output_of(subject, now) != output_of(subject, before.run)
+    assert (subject.run_dir / before.run["result_path"]).read_bytes() == \
+        before.record
+    assert output_of(subject, before.run).read_bytes() == before.output
+    passing = subject.state()["passing_runs"]
+    assert {before.run["result_path"], now["result_path"]} <= {
+        entry["result_path"] for entry in passing}
+    assert named_twice(subject, passing) == []
+
+    numbered = set_aside_then_re_run(
+        make, "set-aside-then-re-run-by-number",
+        mutant(RE_RUN_TAKES_THE_NUMBERS_NAME, tmp_path, "named_by_number"))
+    subject, before = numbered.subject, numbered.set_aside
+    assert numbered.resumed.calls == [VERIFYING]
+    assert (subject.run_dir / before.run["result_path"]).read_bytes() != \
+        before.record                                                # control
+    assert output_of(subject, before.run).read_bytes() != before.output  # control
+    assert named_twice(subject, subject.state()["passing_runs"]) != []   # control

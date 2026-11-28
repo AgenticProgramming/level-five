@@ -1468,13 +1468,27 @@ REPAIR_KEEPS_THE_GUIDANCE = (
 
 #: The roll-back's ending of the run its verification was given, taken out:
 #: with it gone, the verifier re-running its turn in place after a roll-back
-#: keeps the run of the tree before it.
+#: enters still holding the run of the tree before it, which the in-place
+#: entry's fingerprint comparison then sets aside unless that is taken out
+#: too.
 ROLL_BACK_KEEPS_THE_RUN = (
     "                state.verification_run = {}\n"
     "                save_state(run_dir, state)\n"
     "            routed_slugs: tuple = ()\n",
     "                pass\n"
     "            routed_slugs: tuple = ()\n")
+
+#: The in-place entry's comparison of the tree's fingerprint with the kept
+#: run's, taken out: with it gone, a verifier re-running its turn in place
+#: keeps the run its verification was given whatever tree it now judges. The
+#: roll-back's ending of that run and this comparison each keep the re-run
+#: after a roll-back from judging by the run of the tree before it, so the
+#: control takes out both.
+IN_PLACE_KEEPS_THE_RUN = (
+    "            keeps_run = bool(current) and (\n"
+    "                current == state.verification_run.get(\"fingerprint\")\n"
+    "            )\n",
+    "            keeps_run = True\n")
 
 
 def rerun_after_a_roll_back(tmp_path: Path, monkeypatch, name: str,
@@ -1519,9 +1533,13 @@ def test_a_verifier_re_running_in_place_after_a_roll_back_is_given_a_run_of_the_
     is not the run of the tree before the roll-back, whose retained record is
     left as that run wrote it.
 
-    The control is the same run under a coordinator whose roll-back keeps the
-    run its verification was given: nothing is made between the roll-back and
-    the re-run, which is given the run of the tree before the roll-back."""
+    The control is the same run under a coordinator with both of the
+    safeguards that keep the re-run off the stale run taken out: the
+    roll-back's ending of the run its verification was given, and the in-place
+    entry's comparison of the tree's fingerprint with that run's, so the entry
+    keeps its run whatever the tree's fingerprint. Under it nothing is made
+    between the roll-back and the re-run, which is given the run of the tree
+    before the roll-back."""
     run, seen = rerun_after_a_roll_back(
         tmp_path / "ends", monkeypatch, "re-run-after-a-roll-back",
         [REPAIR_KEEPS_THE_GUIDANCE])
@@ -1556,7 +1574,8 @@ def test_a_verifier_re_running_in_place_after_a_roll_back_is_given_a_run_of_the_
 
     kept_run, kept_seen = rerun_after_a_roll_back(
         tmp_path / "keeps", monkeypatch, "re-run-keeping-the-run",
-        [REPAIR_KEEPS_THE_GUIDANCE, ROLL_BACK_KEEPS_THE_RUN])
+        [REPAIR_KEEPS_THE_GUIDANCE, ROLL_BACK_KEEPS_THE_RUN,
+         IN_PLACE_KEEPS_THE_RUN])
     (rolled,) = events(kept_run, ROLLED_BACK)
     re_run_start = [entry for entry in events(kept_run, "stage-started")
                     if entry["stage"] == JUDGING][-1]

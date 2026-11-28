@@ -81,6 +81,15 @@ Each absence asserted here carries a control beside it:
     accounting the re-run writes, equal to that control's, sits beside a
     mutant that judges the verdict on disk instead of taking the verifier's
     turn, whose accounting differs from it;
+  * the resumed line of a re-run of the fresh-clone check, which says
+    nothing of the verifier's agent not being invoked, sits beside the
+    resumed line of a re-run of the suite census, a check after its stage's
+    turn, which says that stage's agent is not invoked;
+  * a re-entry after a stop at the fresh-clone check whose line does not say
+    the re-entry leaves the check un-run, and whose verifier turn follows a
+    fresh-clone run, sits beside the re-entry under a workflow no longer
+    declaring the check, whose line says so and whose turn follows none — and
+    that re-entry's absences sit beside the others' in the same way;
   * a stop the earlier harness recorded at a working-tree suite run, not
     refused, sits beside the same state file with its record taken off,
     which the guard refuses; and a resume invoking no stage before the
@@ -252,6 +261,7 @@ def kind(name: str) -> str:
 RESUMED = kind("resumed")
 STAGE_STARTED = kind("stage-started")
 STAGE_COMPLETED = kind("stage-completed")
+SUITE_STARTED = kind("suite-rerun-started")
 
 
 # --------------------------------------------------------------------------
@@ -1344,6 +1354,30 @@ REENTRIES = {
 }
 
 
+def fresh_clone_runs_before_the_reentered_turn(subject: Subject) -> list[dict]:
+    """The fresh-clone runs announced under the judging stage between the
+    latest resumed line and the next start line of the judging stage — the
+    turn the re-entry takes.
+
+    Both ends of that window are asserted present, so an empty list is a
+    window that was read and held no announcement, never a window that was
+    not found.
+    """
+    history = subject.history()
+    resumes = [index for index, entry in enumerate(history)
+               if entry["event"] == RESUMED]
+    assert resumes, "the run wrote no resumed line"
+    after = resumes[-1] + 1
+    starts = [index for index, entry in enumerate(history[after:], after)
+              if entry["event"] == STAGE_STARTED
+              and entry.get("stage") == VERIFYING]
+    assert starts, f"{VERIFYING} took no turn after the resume"
+    return [entry for entry in history[after:starts[0]]
+            if entry["event"] == SUITE_STARTED
+            and entry.get("stage") == VERIFYING
+            and CLEAN_CLONE_STOP.artifact in entry.get("artifacts", [])]
+
+
 @pytest.mark.parametrize("change", list(REENTRIES))
 def test_a_resume_whose_story_or_branch_changed_or_that_names_a_stage_reenters(
     change, make, seam, harness,
@@ -1359,8 +1393,20 @@ def test_a_resume_whose_story_or_branch_changed_or_that_names_a_stage_reenters(
     afterwards — it is gone before the agent is invoked. The resumed line says
     it re-enters and names what sent it there.
 
-    The control is the re-run, asserted above, which invokes no agent, archives
-    nothing and opens no entry.
+    The stop came before the verifier's turn, so the resumed line is also held
+    to what the re-entry then does, read off events.log. Where the loaded
+    workflow still declares the check, the line says the re-entry runs the
+    check before the verifier's turn and not that it does not re-run it, and
+    exactly one fresh-clone run is announced between the resumed line and the
+    re-entered verifier's start. Where the workflow no longer declares it, the
+    line says the re-entry does not re-run the check and not that it runs it,
+    and no fresh-clone run is announced in that window.
+
+    The control for every absence of that pair is the other group: the same
+    reading of the line and of the same window finds, in the other group's
+    cases, the phrase or the announcement this one finds absent. The control
+    for the re-entry as a whole is the re-run, asserted above, which invokes
+    no agent, archives nothing and opens no entry.
     """
     subject, _ = stopped(make, CLEAN_CLONE_STOP, seam)
     fix_the_environment(subject, CLEAN_CLONE_STOP, seam)
@@ -1393,24 +1439,49 @@ def test_a_resume_whose_story_or_branch_changed_or_that_names_a_stage_reenters(
     elif change_it is not stop_declaring_the_check:
         assert subject.state()["branch"] in line
 
+    runs_the_check = f"and that re-entry runs {words} before {VERIFYING}'s turn"
+    does_not_rerun = f"rather than re-running {words}"
+    announced = fresh_clone_runs_before_the_reentered_turn(subject)
+    if change_it is stop_declaring_the_check:
+        assert does_not_rerun in line            # control for the other group
+        assert f"runs {words} before" not in line
+        assert announced == []
+    else:
+        assert runs_the_check in line            # control for the check undeclared
+        assert does_not_rerun not in line
+        assert len(announced) == 1
+
 
 # --------------------------------------------------------------------------
 # What the resume says
 # --------------------------------------------------------------------------
 
 
+#: How a re-run's resumed line says the stage's agent is not invoked: true of
+#: a check run after its stage's turn, and false of the fresh-clone run, which
+#: comes before the verifier's turn and whose re-run takes that turn.
+NOT_INVOKED = "without invoking"
+
+
 def test_the_resumed_line_says_which_resume_it_is_and_a_run_without_the_record_says_what_it_always_said(
     make, seam,
 ):
-    """A re-run's line names the check it runs again and the stage whose work
-    it checks, says it does not re-enter that stage, and gives as its reason
-    that the story and the branch are as the run left them; a re-entry's line,
-    asserted with each re-entry, says it re-enters and names what sent it
-    there. A run carrying no record resumes with exactly the line a resume
-    wrote before: the stage and the workflow and nothing after them.
+    """A re-run's line names the check it runs again, says it does not
+    re-enter the stage, and gives as its reason that the story and the branch
+    are as the run left them; a re-entry's line, asserted with each re-entry,
+    says it re-enters and names what sent it there. A run carrying no record
+    resumes with exactly the line a resume wrote before: the stage and the
+    workflow and nothing after them.
 
-    The two lines are each other's control: the same base, one with the note
-    and one without.
+    The fresh-clone run comes before the verifier's turn, so its re-run's line
+    says the check runs again and the verifier's turn is then taken, and has
+    no phrase saying the verifier's agent is not invoked. That absence is read
+    beside a re-run of the suite census, a check after the writing stage's
+    turn, whose line does say its stage's agent is not invoked and names that
+    stage's work — so the phrase looked for is one a resumed line carries.
+
+    The re-run's line and the plain resume's are each other's control: the
+    same base, one with the note and one without.
     """
     subject, _ = stopped(make, CLEAN_CLONE_STOP, seam)
     fix_the_environment(subject, CLEAN_CLONE_STOP, seam)
@@ -1419,9 +1490,21 @@ def test_the_resumed_line_says_which_resume_it_is_and_a_run_without_the_record_s
     [rerun] = resumed_lines(subject)
     assert rerun.startswith(base) and rerun != base
     assert story_coordinator.unrun_check_words(CLEAN_CLONE_STOP.check) in rerun
-    assert f"{VERIFYING}'s work" in rerun
+    assert f"then taking {VERIFYING}'s turn" in rerun
+    assert NOT_INVOKED not in rerun
+    assert f"{VERIFYING}'s work" not in rerun
     assert f"re-entering {VERIFYING}" not in rerun
     assert "as the run left them" in rerun
+
+    after, _ = stopped(make, CENSUS_STOP, seam, name="after-a-turn")
+    fix_the_environment(after, CENSUS_STOP, seam)
+    assert drive(after, runner_for(after, CENSUS_STOP)) == 0
+    [census] = resumed_lines(after)
+    assert story_coordinator.unrun_check_words(CENSUS_STOP.check) in census
+    assert NOT_INVOKED in census                                     # control
+    assert f"{CENSUS_STOP.stage}'s work" in census                   # control
+    assert f"then taking {CENSUS_STOP.stage}'s turn" not in census
+    assert "as the run left them" in census
 
     plain = make("plain")
     assert drive(plain, runner_for(plain, CLEAN_CLONE_STOP, [DECLINED])) == 2

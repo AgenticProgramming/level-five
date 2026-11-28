@@ -31,7 +31,11 @@ with the violation constructed against the same subject and the same check:
     with a stage the verifier named recorded on it, whose paragraph names it;
   * "an issue naming no guidance entry is rendered with none" sits beside the
     same attempt's issue that names one, whose block renders it, and the
-    summary without the field anywhere sits beside the same summary with it.
+    summary without the field anywhere sits beside the same summary with it;
+  * "a stop at the fresh-clone run is not told the verifier finished its
+    work, takes its turn again or is not invoked" sits beside the same run
+    directory and state recording a check after the writing stage's turn,
+    whose form says each of those.
 
 The four pre-existing sections were checked against the summary the *pre-story*
 coordinator writes for the same run, which meant recovering that coordinator
@@ -462,14 +466,16 @@ def escalated_without_a_commit(tmp_path, harness_root) -> Path:
 
 @pytest.fixture
 def escalated_because_a_check_could_not_run(tmp_path, harness_root) -> Path:
-    """The clean-clone check could not run at all, after a passing verdict.
+    """The fresh-clone run before the verifier's turn could not run at all.
 
     The target configures a `verification_runner` naming an executable this
     machine does not have, outside every repository the run reads, so the
-    check that substitutes it cannot start. Since story-250 that stop records
-    which check could not run and the stage it follows, and its summary's
-    Recommended Investigation takes the form that record chooses — the one
-    shape here whose resume restores no allowance.
+    check that substitutes it cannot start. The check runs before the
+    verifier's turn, so the run stops after the stages before it have taken
+    theirs and before the verifier has done anything. Since story-250 that
+    stop records which check could not run and the stage it belongs to, and
+    its summary's Recommended Investigation takes the form that record
+    chooses — the one shape here whose resume restores no allowance.
     """
     target = build_target(tmp_path / "could-not-run-target")
     not_installed = tmp_path / "not-installed" / "runner"
@@ -1384,25 +1390,66 @@ def test_the_summary_is_unchanged_apart_from_the_paragraph_this_story_added(
 # --------------------------------------------------------------------------
 # story-250: the summary of a stop whose check could not run
 #
-# A stop after a stage has finished, only because a check the harness runs next
-# could not run at all, records which check and which stage. Its resume runs
-# that check again without the stage's agent, in the same entry, so what the
-# developer is told to do — and what they are told the resume will cost — is
-# different from every other stop, and the section says so in a form chosen
-# from that record.
+# A stop only because a check the harness runs could not run at all records
+# which check and which stage. A check after a stage's turn is run again
+# without that stage's agent, in the same entry; the fresh-clone run comes
+# before the verifier's turn, so its stop comes before the verifier has done
+# anything and its resume runs the check and then takes that turn. Either way
+# what the developer is told to do — and what they are told the resume will
+# cost — is different from every other stop, and the section says so in a form
+# chosen from that record.
 # --------------------------------------------------------------------------
+
+
+#: What the could-not-run form says of a stop after its stage's turn and must
+#: never say of a stop at the fresh-clone run, which comes before the
+#: verifier's turn: that the stage finished its work, that a re-entry takes
+#: its turn again, and that the resume does not invoke the stage's agent.
+SAID_ONLY_AFTER_A_TURN = ("finished its work", "takes its turn again",
+                          "without invoking")
+
+#: The checks a stop can record that run after their stage's turn: every one
+#: the coordinator lists but the fresh-clone run.
+AFTER_A_TURN = [check for check in story_coordinator.UNRUN_CHECKS
+                if check != story_coordinator.UNRUN_CLEAN_CLONE]
+
+
+def after_a_turn_record(check: str) -> dict:
+    """A could-not-run record naming `check` on the writing stage, as a stop
+    after that stage's turn writes it."""
+    return {story_coordinator.UNRUN_CHECK: check,
+            story_coordinator.UNRUN_STAGE: WRITING,
+            story_coordinator.UNRUN_CONDITIONAL_WRITTEN: []}
+
+
+def flat_investigation(run_dir: Path, state, reason: str, **changes) -> str:
+    """The Recommended Investigation section composed for the run directory
+    and `state` with `changes` made to it, its line breaks folded away."""
+    return " ".join(investigation_of(story_coordinator, run_dir, state, reason,
+                                     **changes).split())
 
 
 def test_a_stop_whose_check_could_not_run_says_its_work_is_kept_and_how_it_resumes(
     escalated_because_a_check_could_not_run,
 ):
-    """What the could-not-run form states, read off a real stop's summary: the
-    stage's work is kept and only the check that could not run, with the ones
-    after it, runs again without the stage's agent; that resume is not refused
-    for nothing having changed; the Reason is what to fix first; the retry
-    count and the spending allowance stay where they are; and committing,
-    changing the story or naming a stage re-enters the stage instead. It still
-    names the resume command and `--stage`.
+    """What the could-not-run form states of a stop at the fresh-clone run,
+    read off a real stop's summary: the run stopped before the verifier's
+    turn, which has done nothing, so nothing was judged; the stages before it
+    keep their work; the resume runs the check again and then takes the
+    verifier's turn; that resume is not refused for nothing having changed;
+    the Reason is what to fix first; the retry count and the spending
+    allowance stay where they are; and committing, changing the story or
+    naming a stage re-enters the stage instead, a re-entry of the verifier
+    running the check before its turn. It still names the resume command,
+    `--stage` and the branch. Composed for the same stop where it could not
+    commit, the form says the resume re-enters the verifier, restoring the
+    allowance, and runs the check before its turn.
+
+    Neither form says the verifier finished its work, that its turn is taken
+    again or that its agent is not invoked. Those absences are read beside the
+    form the same run directory and state get with the record naming the
+    revert check on the writing stage, a check after that stage's turn, which
+    carries each phrase — so each is one this reading finds where it is said.
 
     The check it names is the one the stop recorded, named in the words the
     coordinator names that check by, so the section is about this stop rather
@@ -1414,19 +1461,94 @@ def test_a_stop_whose_check_could_not_run_says_its_work_is_kept_and_how_it_resum
         section(summary_of(target), "Recommended Investigation").split())
     recorded = state["unrun_check"][story_coordinator.UNRUN_CHECK]
     stage_name = state["unrun_check"][story_coordinator.UNRUN_STAGE]
+    words = story_coordinator.unrun_check_words(recorded)
 
-    assert stage_name == state["current_stage"]
-    assert story_coordinator.unrun_check_words(recorded) in investigation
+    assert recorded == story_coordinator.UNRUN_CLEAN_CLONE
+    assert stage_name == state["current_stage"] == VERIFYING
+    assert words in investigation
+    assert f"stopped before the {stage_name} stage's turn" in investigation
+    assert f"{stage_name} stage has done nothing" in investigation
+    assert "nothing was judged" in investigation
     assert "is kept and will not be redone" in investigation
-    assert f"without invoking the {stage_name} stage's agent" in investigation
+    assert (f"runs {words} again on the work as it stands and then takes the "
+            f"{stage_name} stage's turn") in investigation
     assert "is not refused for nothing having changed" in investigation
     assert "Fix what the Reason section names first" in investigation
     assert ("the retry count and the spending allowance stay where they are"
             in investigation)
     assert "re-enters the stage instead" in investigation
+    assert (f"a re-entry of the {stage_name} stage runs {words} before its "
+            f"turn") in investigation
     assert story_coordinator.resume_command(STORY_ID) in investigation
     assert "--stage" in investigation
     assert state["branch"] in investigation
+
+    run_dir = run_dir_of(target)
+    shown = story_coordinator.RunState(**state)
+    reason = story_coordinator.escalation_reason(run_dir)
+    uncommitted = flat_investigation(run_dir, shown, reason,
+                                     stop_could_not_commit=True)
+    assert uncommitted != investigation
+    assert f"stopped before the {stage_name} stage's turn" in uncommitted
+    assert (f"re-enters the {stage_name} stage, restoring the allowance, and "
+            f"that re-entry runs {words} before the {stage_name} stage's "
+            f"turn") in uncommitted
+
+    after_a_turn = [
+        flat_investigation(run_dir, shown, reason,
+                           unrun_check=after_a_turn_record(
+                               story_coordinator.UNRUN_REVERT_CHECK),
+                           stop_could_not_commit=could_not_commit)
+        for could_not_commit in (False, True)
+    ]
+    for phrase in SAID_ONLY_AFTER_A_TURN:
+        assert any(phrase in form for form in after_a_turn), phrase  # control
+        assert phrase not in investigation, phrase
+        assert phrase not in uncommitted, phrase
+
+
+@pytest.mark.parametrize("check", AFTER_A_TURN)
+def test_a_stop_whose_check_after_its_stages_turn_could_not_run_says_that_stage_finished_and_is_not_invoked(
+    check, escalated_because_a_check_could_not_run,
+):
+    """The form a stop gets where the check that could not run comes after
+    its stage's turn, for each such check the coordinator lists: composed of
+    the fresh-clone stop's run directory and state with the record naming that
+    check on the writing stage. The stage finished its work and nothing about
+    it was judged; the work is kept and will not be redone; the resume runs
+    the check again, and the checks after it, without invoking that stage's
+    agent, and is not refused for nothing having changed; and a re-entry takes
+    the stage's turn again and restores the allowance. Where the stop could
+    not commit, the stage still finished its work, and the resume re-enters
+    it, taking its turn again, rather than running the check again.
+
+    The words are the coordinator's own for the check, so each form is about
+    the check its record names.
+    """
+    target = escalated_because_a_check_could_not_run
+    run_dir = run_dir_of(target)
+    state = story_coordinator.RunState(**state_of(target))
+    reason = story_coordinator.escalation_reason(run_dir)
+    words = story_coordinator.unrun_check_words(check)
+    record = after_a_turn_record(check)
+
+    committed = flat_investigation(run_dir, state, reason, unrun_check=record)
+    assert (f"The {WRITING} stage finished its work and nothing about that "
+            f"work was judged") in committed
+    assert words in committed
+    assert "is kept and will not be redone" in committed
+    assert (f"runs {words} again, and the checks after it, on the work as it "
+            f"stands, without invoking the {WRITING} stage's agent") in committed
+    assert "is not refused for nothing having changed" in committed
+    assert ("re-enters the stage instead, which takes its turn again and "
+            "restores the allowance") in committed
+
+    uncommitted = flat_investigation(run_dir, state, reason, unrun_check=record,
+                                     stop_could_not_commit=True)
+    assert f"The {WRITING} stage finished its work" in uncommitted
+    assert (f"re-enters the {WRITING} stage, which takes its turn again and "
+            f"restores the allowance, rather than running {words} "
+            f"again") in uncommitted
 
 
 def test_the_record_changes_the_recommended_investigation_and_nothing_else(
