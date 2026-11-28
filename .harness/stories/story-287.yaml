@@ -1,0 +1,286 @@
+story:
+  id: story-287
+  title: Every Windows-only test failure left after the fixture fixes is fixed at its cause, each test kept off Windows says truthfully why, and a fake shell-script command is configured through one shared helper
+  description: |
+    The Windows CI job still fails about 290 tests on main. Planning read every failure in the CI logs and traced each one to its cause. Most are in the tests: an expected path written with Windows' backslash, a fixture naming a program only macOS and Linux have, a fake that Windows cannot start, output read in the wrong text encoding. Some are the harness itself misbehaving on Windows: an error that loses the name of the program that could not start, a program inside the repository that is not found when it is started from a fresh copy, scratch copies that are never deleted, the null device taken for a terminal so a menu is shown to nobody, records and events that name files with backslashes, and the reference tracker script reading stray carriage returns into everything it files and searches for.
+
+    The story fixes each one at its cause — in the harness where the harness is wrong, in the test where the test is — and gives each harness fix a test that runs on macOS wherever its logic can be shown there. It makes every test kept off Windows say truthfully why: many skips named a test that checks something else, or only part of it. It adds a marker for a test that needs test machinery only macOS and Linux have, lets a skip name every test that together covers it, and has the check that holds every skip hold both. And it gives each copied test helper one home, with a check that fails on a second copy: the fake-command wrapper, the rule for writing a command into a configuration file, the guard that stops a test starting a real model (which never fired on Windows), and the process-kill helpers.
+
+    It leaves alone the shared shell helpers that are already right, the skips whose named test really checks the same thing on Windows, and what every test asserts on macOS and Linux. A clean Windows run is not expected from this story alone: a run cannot see Windows results, so what the pull request's Windows CI still reports is the evidence for the story after it.
+
+    Planned from the brief filed under 596, which supersedes #593; it also takes in #225, a shared test idiom has one home and a second copy reddens the suite. The evidence is Actions run 46151166479: the eight Windows shares on the tree this story is planned on (9c2c5d5, the same tree as main's own run 46156122960, whose failures match), 254 failed and 38 errors. Planning extracted each failure's traceback by test id and traced it in the code; each cause and the site of its fix is in the technical plan, with line numbers as they stand at 9c2c5d5. The harness defects are fixed by the implementer, the test-side causes, the skips and the consolidations by the tester, and the architecture document by the documenter.
+
+    What the change would break, by the planning questions. A second implementation: the work removes copies rather than adding them. The fake-command wrapper, the YAML command rule, the no-model guard and the kill helpers each had several copies under tests/ and get one home in tests/conftest.py. The harness's relative-path rendering uses one helper promoted from story_inspection's two private ones rather than a fix per site, and each new harness function — resolving a relative program, telling a console from the null device, removing a tree that holds read-only files — is one function used at every site. Searched orchestration/, scripts/, hooks/ and templates/ for the system, and tests/conftest.py and every helper, fixture and stand-in module under tests/ for the machinery that validates it.
+
+    Another path doing the same job: several, each moved in step — both "could not be run" reasons (census and fresh clone; a nomination's reason comes through the fresh clone's), every start of a configured command with a working directory (the fresh-clone suite run, the runner's version question, the census, the bounded run's callers that pass one), every render of a relative path as text, both copies of the reference tracker script (the template and this repository's installed copy, which differs only in board settings), every caller that asks whether stdin is a terminal through can_prompt, and the leftover-files hint printed from two places. Looked in the sweep's places and beyond them in .harness/scripts/github.sh, README.md and .github/workflows/tests.yml.
+
+    Can the validation fail if the change is wrong: each harness fix whose logic can run on macOS gets a test that names Windows to the module and fails without the fix. The fixes only Windows can show — a rooted path's anchor, closing a new log before removing it, a real Windows jq's binary switch, the real null device — are checked by the tests that fail on Windows today, in the Windows CI shares on the pull request. Each form the skip check newly accepts or refuses, each widened separator form, and each idiom the one-home check recognizes is shown by a planted control.
+
+    Absent, unwritable or unreadable values: a scratch tree that still cannot be removed after the read-only retry is ignored as before, and a run's tree that cannot be removed still raises naming it. A program word with no directory part is left to the PATH lookup. A stream with no descriptor keeps its own answer to whether it is a terminal. A plan whose key cannot be recorded is reported with the brief's reference, the plan's path and the system's reason. A jq that refuses the binary switch runs as it does today.
+
+    Written statements made untrue: the architecture document's paragraph on the suite on Windows (its helpers, its markers, its sentence that #596 carries what still fails), its platform-layer section, its account of the Windows stop and its retry rule for a held-open file; the testing standard's bullet on Windows skips; the docstrings of conftest's markers and of the skip check. Looked in the sweep's places and in README.md, whose Windows section stays true.
+
+    The question about the second time through found nothing: the removal helper and the relative-path helper are used on every entry, a resume's included (the resume record a re-entered stage is shown is one of the renders fixed), and nothing this story adds keeps state between entries, attempts or verdicts.
+  workflow: story-workflow
+
+tasks:
+  - Implementer — make every reason for a configured command that could not start name that command, on every system.
+  - Implementer — on Windows, start a configured command whose first word is a relative path from the working directory it is given, through one platform-layer function used wherever the harness starts a configured command with a working directory.
+  - Implementer — stop taking a rooted Windows path with no drive for a directory inside the tree.
+  - Implementer — remove trees that hold git's read-only files through one removal helper that never follows a link.
+  - Implementer — make the vocabulary-read and unwritable-plan messages name their file once with the system's reason, and make the unwritable-plan message say the brief landed.
+  - Implementer — retry a refused replace on Windows only for the error numbers that say another program holds the file.
+  - Implementer — remove a log that a failed append created only after closing it.
+  - Implementer — write every repository- and run-relative path the harness puts into text with forward slashes, through one shared helper.
+  - Implementer — tell the null device from a terminal on Windows, in the platform layer, and use it wherever the harness asks whether it can prompt.
+  - Implementer — have the Windows agent stop wait for an agent it killed.
+  - Implementer — quote , and @ in commands printed for PowerShell, print the leftover-files hint by the same rule, and say on Windows that printed commands run in PowerShell.
+  - Implementer — make the reference tracker script, in both copies, read jq's output without carriage returns on Windows.
+  - Implementer — extend the testing standard's Windows-skip rule and add the rule that a helper the suite shares has one home.
+  - Tester — put the configured-command helper, the YAML command rule, the fake verification runner, the no-model guard, the read-refusal pair and the kill helpers in tests/conftest.py, and remove every copy.
+  - Tester — give skipped_on_windows several counterparts, add posix_test_machinery, and have the skip check hold both by planted controls.
+  - Tester — correct every skip the planning audit found untrue, port the bounded-wait control to Windows, and remove tests/test_pty_drain.py. Its one test, test_a_child_that_never_exits_fails_naming_the_deadline, meets the criterion "it tests the behaviour of a test helper": it drives drain from tests/test_plan_commit.py, and no harness code is checked by it.
+  - Tester — fix each test-side cause at the site the technical plan names.
+  - Tester — write the validation for each harness fix.
+  - Tester — widen the separator scan to the forms the harness rendered paths in.
+  - Tester — add the standing check that each shared test idiom has one home.
+  - Documenter — bring the architecture document in step with what was built.
+
+acceptance_criteria:
+  - Wherever the harness reports that a configured command could not be started, the reason names that command on every system, including where the system's error names no program. The system's own error text is still carried.
+  - On Windows, a configured command whose first word is a relative path with a directory part is started from the working directory the harness gives it, as on macOS and Linux, at every place the harness starts a configured command with a working directory. The command recorded is the command as configured, and on macOS and Linux the words started are unchanged.
+  - A configured interpreter path that is rooted but has no drive is never taken for a directory inside the tree.
+  - Removing a scratch clone or a run's tree removes files git made read-only, on every system, without following a link or junction out of the tree. A removal that still fails behaves as it does today.
+  - A message reporting a file that could not be read or written names the file once, with the system's reason, on every system. The line about a plan whose key could not be recorded says that the brief landed, and under which reference.
+  - On Windows, only a refusal carrying an error number that says another program holds the file is tried again. Any other refusal, one carrying no Windows error number included, is raised at once. macOS and Linux are unchanged.
+  - An append that fails on a log that did not exist leaves no log behind, on every system.
+  - Every repository- or run-relative path the harness writes as text uses forward slashes on every system, through one helper, in a record, an event, a message, a prompt or a git argument. The separator scan reports each form a relative path was rendered in with the system's separator, each form shown by a planted control. The PowerShell form printed for a person is exempt for a stated reason.
+  - On Windows, the null device, or any character device without a console, is not a terminal. With stdin from the null device, l5-plan and l5-run take their no-terminal path on every system. A console and the suite's stand-in terminal are still terminals.
+  - On Windows, an agent killed after its grace has run out is waited for, under a bound, before the stop returns.
+  - A command printed for a person runs as printed in PowerShell on Windows for every word, words holding , or @ included. The hint naming leftover files is printed by the same rule and names each file. Where the harness tells a person to run a printed command, it says on Windows that the command runs in PowerShell.
+  - The reference tracker script reads no carriage return into any value it takes from jq's output on Windows, in the template and in this repository's installed copy. On macOS and Linux its output is byte-for-byte what it was, and a jq that refuses the binary switch runs as before.
+  - The testing standard states the forms a Windows skip may take. A skip may name every test that, together, checks the same thing on Windows. A test that needs test machinery only macOS and Linux have is skipped naming that machinery, where no harness code the test reaches goes unchecked on Windows. A control is kept off Windows exactly where its case is, and is never named as its case's counterpart.
+  - Every test kept off Windows says truthfully why. A skip naming counterparts names tests that, together, check on Windows what the skipped test checks. A test of a platform module's POSIX half uses posix_only naming that module. A test needing POSIX-only test machinery names the machinery. No skip names the test it controls as its counterpart.
+  - The skip check reports a machinery marker whose helper is not a written tests/<module>.py::<name>, is not defined there, or is not reached by the marked test. It reports a machinery marker with no reason, and a multi-counterpart skip any of whose counterparts is missing or is itself kept off Windows. Each is shown by a planted control beside a well-formed use that passes.
+  - tests/test_pty_drain.py is gone, recorded in this story with the criterion it meets, and anything classifying it is gone with it.
+  - The bounded-wait control in tests/test_plan_run_offer.py runs wherever the test it controls runs, Windows included.
+  - The Windows counterpart in tests/test_story_mandate.py asserts, on every system, that the null device is not a terminal.
+  - One helper in tests/conftest.py turns a fake into a configured command. A path is started through the POSIX shell whether or not anything has been written there yet, and text is configured as written. Every module that configured a fake through a copy, or by hand, uses the helper, and no copy remains.
+  - One rule in tests/conftest.py writes a command into a YAML configuration line so that a command quoted by Windows' rules reads back whole, and every test that writes a configured command into YAML uses it.
+  - One no-model guard in tests/conftest.py refuses whatever the harness would start as Claude Code on the running system. On Windows that is the program it resolves, or the suite's stand-in, and it still refuses what it refused before on macOS and Linux. Each module that had a copy uses it, with that module's control kept and firing on every system.
+  - The process-kill helpers have one home that every kill case reads — the liveness probe, the wait, the spawned child's pid, the bounds they share, and the test that orders those bounds. The census's drives of them become one drive.
+  - The testing standard says that a helper the suite shares has one home and that a module takes it from there.
+  - A standing check reports a second copy of each consolidated idiom — the clone spy, the no-model guard, the configured-command helper, the YAML command rule and the kill helpers. It recognizes each idiom by what it does, not by its name alone, and a planted copy of each is shown reported beside the real suite reporting none.
+  - Each test-side cause in the technical plan is fixed at the site named, so that the test runs on Windows and on macOS and Linux still asserts exactly what it asserted before. No assertion is removed, skipped or loosened to get there, and the only skips added or changed are the ones this plan names.
+  - A test that compares a path the harness writes as text compares it in the harness's forward-slash form. One that compares a path the harness prints for a person compares it in the system's native form. One that searches a JSON record for a path searches for it as the record encodes it.
+  - Each harness fix whose logic can run on macOS has a test that names Windows to the module where the logic lives, and that test fails without the fix. Each fix only Windows can show is checked by the test that fails there today.
+
+technical_plan:
+  implementation_steps:
+    - Implementer, step 1, start failures name the command. _take_census (orchestration/story_coordinator.py:8859) and run_clean_clone (:5926) build their reason from the OSError's text alone, which on Windows is "[WinError 2] The system cannot find the file specified" and names no program. Put the command before the error text and keep the error text, which tests/test_clean_clone_check.py asserts; filed_query, item_update and command_transport already do this. A nomination's reasons are run_clean_clone's and inherit the fix.
+    - Implementer, step 2, a relative program is started from its working directory on Windows. CreateProcess resolves a relative program path against the harness's own directory, not the child's cwd, so a runner such as ./toolchain/run-suite.cmd or .venv/Scripts/python.exe fails to start in the clone. Add one platform-layer function that on Windows turns a first word with a directory part into that path beneath the given working directory, with Windows separators, and on macOS and Linux answers argv unchanged. Use it at run_clean_clone's suite run (story_coordinator.py:5909), suite_pass.runner_version (suite_pass.py:245-250), _take_census (story_coordinator.py:8854) and the bounded run's callers that pass a cwd (filed_query.py:305, item_update.py:356, command_transport.py:173), or inside process_tree.start, which every one of them goes through. Record the command as configured. Keep the line `runner = verification_runner or argv[0]` (a mutant anchor in tests/test_clean_clone_check.py) and the names run_clean_clone and _take_census, which tests read.
+    - Implementer, step 3, rooted Windows path. worktrees.interpreter_roots (worktrees.py:142-145) returns a backslash as a root inside the tree for a path such as \Python310\python.exe. Test path.anchor instead; on POSIX the anchor is / exactly when the path is absolute.
+    - Implementer, step 4, read-only files. Git writes its objects read-only and Windows refuses to unlink a read-only file, so _remove_directory (story_coordinator.py:1530-1541) raises and the scratch removals (:6454, :6523, :8171, :8506, :8965, which ignore errors) leave whole clones in %TEMP%. Use one removal helper. On a refusal it clears the read-only attribute of a regular file and tries again, reading it with lstat and never acting through a link or junction, so build-state links are not followed. Scratch callers keep ignoring what still fails, and _remove_directory still raises naming the tree. Python 3.10 has onerror and no onexc. The mutant anchor `shutil.rmtree(scratch, ignore_errors=True)` (tests/test_clean_clone_check.py:1672-1675) follows the new call, as the tester's edit.
+    - Implementer, step 5, a file named once. schema_validator (schema_validator.py:243-244) and own_brief._file_one (own_brief.py:358-366) follow the path with the error, and on Windows str(OSError) repeats the path as a repr with every backslash doubled. Name the path once, followed by error.strerror (or the error where it has none), as failed_write does (story_coordinator.py:1454-1472). own_brief's line also says the brief could not be filed when it was filed and only its key could not be recorded. Catch the recording's failure on its own and say that the brief landed under its reference and its key could not be recorded on the plan.
+    - Implementer, step 6, retry rule. atomic_write.retried (atomic_write.py:105-106) counts a PermissionError carrying no Windows error number as held open and retries it for RETRY_SECONDS. Retry only the held-open numbers; every real refusal of os.replace, os.link and os.unlink carries one.
+    - Implementer, step 7, failed append. atomic_write.append_text (atomic_write.py:213-227) removes the new log inside the try while its descriptor is still open, which Windows refuses; the refusal is swallowed and an empty log is left. Remove it after the descriptor closes, through retried.
+    - Implementer, step 8, forward slashes. Promote one of story_inspection._relative_to_run (story_inspection.py:7208) and _relative (:747) to a shared helper and use it at story_coordinator.py:12791 (the repair version kept at), :19617 (entry N archived under, seen in the Windows log), :16403-16407 (the resume record, which reaches a re-entered stage's prompt), :16625 (the inspection records set aside), :4827-4829 (result_path in state.json, which reaches the verifier's clean-clone record) and story_inspection.py:4832-4836 (the decisions record kept unchanged). The history prune's git pathspecs (story_coordinator.py:2768-2769) use as_posix(). plan_run_offer.py:190-196 is the PowerShell form printed for a person and stays.
+    - Implementer, step 9, null device. The C runtime's isatty answers true for any character device, NUL included, and plan_run_offer.can_prompt (plan_run_offer.py:59-68) trusts it, so l5-plan and l5-run show their menu and then read end of input. Add terminal_input.is_terminal(stream, *, system=None). On Windows a descriptor whose handle is a character device with no console mode is not a terminal; a stream with no descriptor, and a disk file (conftest's stand-in terminal), keep their own answer; on macOS and Linux it is isatty. can_prompt calls it.
+    - Implementer, step 10, agent stop. process_tree.stop_agent's Windows half (process_tree.py:294-303) kills an agent after its grace and returns without waiting. Wait for the killed process under a bound, as the POSIX half does, swallowing a timeout or an OSError.
+    - Implementer, step 11, printed commands. launching._powershell_word (launching.py:345-350) treats , and @ as safe, but PowerShell reads a,b as an array (two arguments) and @x as splatting; quote them. The "remove them with rm" hint (scripts/l5-plan:2509-2512, plan_mandate.py:82) is built with an f-string, its paths unquoted, and PowerShell's rm takes one path. Print it through launching for the running system, naming each path quoted. Where the harness tells a person to run a printed command (plan_approval.offer_sentence at plan_approval.py:451-455, and the go-back sentence at plan_approval.py:1598), ask launching where it runs, so that on Windows it says PowerShell.
+    - Implementer, step 12, tracker script, in both templates/scripts/github.sh and the installed .harness/scripts/github.sh, which differ only in this repository's board settings. Windows' native jq writes CR LF, so every multi-line jq -r list keeps a CR on each item but the last — the search paths (:1197), the path markers (:834), the aliases (:919), the lookup commits (:1533) and the item document (:1314). After the tool checks (:592), define jq to run `command jq -b` where a one-time probe shows jq accepts -b, and plain jq otherwise. On macOS and Linux -b changes no byte; jq 1.7.1 on macOS accepts -b and rejects --binary.
+    - Implementer, step 13, testing standard. Extend the bullet beginning "The suite runs on Windows as well as on macOS and Linux". A skip may name every test that, together, checks the same thing on Windows. A test whose subject needs test machinery only macOS and Linux have (a pseudo-terminal, a process group, a fifo, a file name only their file systems hold) is skipped on Windows naming that machinery, where no harness code it reaches goes unchecked there. A control is kept off Windows exactly where its case is and is never named as its case's counterpart. Add the rule that a helper the suite shares has one home, and that a module takes it from there rather than writing its own.
+    - Tester, step 14, shared helpers in tests/conftest.py, every copy removed. (a) The configured-command helper, named other than configured, which one test uses as a parameter. A path is started through shell_command whether or not anything has been written there yet, and text is configured as written. It replaces tests/test_filed_query.py:709 (imported by test_a_brief_follows_its_story, test_a_filing_reader_answers_when_its_shape_cannot_be_loaded, test_a_planned_story_is_published_onto_its_item, test_a_story_is_found_by_its_brief and test_brief_fetch); tests/test_command_transport.py:325, whose str() workaround at :498-514 goes with it; tests/test_plan_from_a_brief.py:189 (imported by test_a_fetched_brief_names_its_canonical_key_and_label), whose deliberately missing path at :540 is passed as text; and tests/test_a_moved_tracker_command_is_named.py:183 (imported by test_a_completed_run_pushes_its_branch as held_command). (b) The YAML command rule, writing the command as a JSON string, which YAML reads back whole. It replaces tests/test_a_story_is_found_by_its_brief.py:192-204 (imported by test_every_line_names_a_story_by_its_brief_first), tests/test_plan_from_a_brief.py:205 and :230, tests/test_a_brief_follows_its_story.py:813-818, and any other test writing a configured command into YAML. (c) A fake verification runner that prints its arguments and exits 0, started through shell_program, in place of /bin/echo in tests/test_undeclared_config_keys.py and tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py. (d) The no-model guard. It refuses a start whose words begin with what launching.claude_command() answers at call time (none where it raises ClaudeUnavailable), and also a first word ending in claude, as today. It replaces the copies at tests/test_retry_routing.py:278, tests/test_self_routing_retry.py:242, tests/test_documented_claim_support.py:293, tests/test_documenter_before_verification.py:320, tests/test_bookkeeping_self_route_budget.py:221 and tests/test_a_stage_records_every_file_it_touched.py:227, each module keeping its control. (e) refuse_reading and allow_reading beside refuse_listing, as chmod 0o000 on macOS and Linux and an icacls read deny on Windows. (f) The kill helpers (#225). alive, wait_until and spawned_child_pid, the bounds they share and the test that orders those bounds move out of tests/test_command_transport.py, tests/test_filed_query.py and tests/test_a_planned_story_is_published_onto_its_item.py, and every module using them reads them from the one home. spawns_a_child stays per module only where its shape really differs. tests/test_no_test_bounds_the_machine.py's drives of the copies become one drive of the one home, and its SHARED_ROUTES comment says where they live.
+    - Tester, step 15, markers and the skip check (tests/conftest.py and tests/test_a_windows_skip_names_the_test_that_checks_windows.py). skipped_on_windows takes one or more counterparts, says each in its reason, and the check checks every one. posix_test_machinery(helper, why) — helper is a written tests/<module>.py::<name> naming the helper, fixture or constant whose POSIX-only facility the test needs. The check reports a helper not written as a string, not defined in that module, or not reached by the marked test (directly or through a fixture or function it calls), and a missing reason; for the counterpart rule the marker keeps a test off Windows as the other two do. Each new problem gets a planted control beside a well-formed use, and the module docstring and the markers' docstrings say what each form is for.
+    - Tester, step 16, skip corrections, from the planning audit of every marker use. posix_only("process_tree", …) for the kill cases — test_a_completed_run_pushes_its_branch::test_the_kill_reaches_every_process_the_push_started, test_a_planned_story_is_published_onto_its_item::test_the_kill_reaches_the_children_the_command_spawned, test_brief_fetch::test_the_fetchs_kill_reaches_the_children_the_command_spawned, test_command_transport::test_the_kill_reaches_the_process_group_and_not_only_the_command, test_filed_query::test_the_kill_reaches_the_children_the_command_spawned, test_a_timed_out_command_is_stopped_with_everything_it_started::test_on_posix_a_process_whose_group_is_gone_is_killed_alone_and_nothing_raises, and test_a_passing_fresh_clone_is_published_for_the_pushed_tree::test_the_version_questions_kill_reaches_what_the_runner_started (failing on Windows today), writing a test of its caller's timed-out report that runs on Windows where none exists. posix_only("command_words", …) for test_revert_check::test_a_substituted_command_that_cannot_be_run_at_all_falls_through, because Windows' rules split every string. posix_test_machinery naming the spawn helper for each kill case's control — test_a_completed_run_pushes_its_branch::test_that_same_child_survives_a_push_that_is_not_killed, test_a_planned_story_is_published_onto_its_item::test_the_same_child_writes_its_marker_when_its_leader_is_not_killed, test_brief_fetch::test_the_same_child_writes_its_marker_when_its_leader_answers, test_command_transport::test_the_same_child_survives_when_only_the_leader_is_killed, test_filed_query::test_the_same_child_writes_its_marker_when_its_leader_is_not_killed and test_a_passing_fresh_clone_is_published_for_the_pushed_tree::test_the_same_child_outlives_a_runner_that_answers_its_version. posix_test_machinery naming pre_story_harness for test_plan_time_validation's comparisons with story-025's scripts — test_the_no_artifact_path_reads_the_same_as_before_this_story, test_a_valid_session_commits_and_pushes_exactly_as_it_did_before, test_pre_flight_refuses_what_it_refused_before_this_story and test_the_pre_story_script_committed_the_failing_artifact. posix_test_machinery naming the helper that makes the name, for test_clean_clone_check::test_an_untracked_file_whose_name_holds_a_carriage_return_reaches_the_clone.
+    - Tester, step 16 continued. Name every counterpart, the tests the audit found covering the rest, for test_a_plan_is_approved_from_one_menu::test_at_a_terminal_reading_pages_the_plan_and_the_menu_comes_back_when_the_pager_exits and its approve-and-run param; test_an_unapproved_plan_is_approved_when_its_story_is_run::test_a_planning_session_still_open_holds_the_run_off; test_an_unapproved_plan_is_approved_when_its_story_is_run::test_an_interrupt_at_the_question_exits_with_the_interrupted_status_and_changes_nothing, writing its exact counterpart (l5-run interrupted at its first answer at the stand-in terminal); test_branch_base::test_l5_plan_refuses_a_remote_list_git_could_not_read_before_anything_is_created; test_l5_run_asks_when_a_usage_limit_stops_it::test_l5_run_asks_at_its_terminal_and_acts_on_the_answer; test_plan_commit::test_l5_plan_reports_no_plan_pushed_where_its_push_moved_nothing; test_plan_commit::test_the_developers_terminal_is_the_sessions_terminal; and test_planning_declares_how_hard_it_thinks::test_the_streams_of_both_invocations_are_what_they_were. test_story_mandate::test_can_prompt_is_what_decides_whether_a_mandate_is_stamped — its counterpart also asserts on every system that can_prompt(open(os.devnull)) is false. Port test_plan_run_offer::test_a_bounded_wait_reports_an_offer_that_asks_anyway to block the menu on a pipe the test holds open rather than a fifo, and to listen with a reader thread rather than a selector; its skip then goes. Remove tests/test_pty_drain.py as recorded in the tasks, with its classification in tests/test_no_test_bounds_the_machine.py.
+    - Tester, step 17, test-side causes and their sites, each test keeping what it asserts on macOS and Linux. (a) A repository- or run-relative path built with str() or os.sep uses the forward-slash form at tests/test_a_damaged_finding_costs_only_itself.py:793, 875, 981; tests/test_a_damaged_decisions_entry_costs_only_the_finding_it_was_about.py:1337; tests/test_a_record_the_completion_filing_cannot_read_is_said_with_what_it_cost.py:445, 2400 (and :1010 with step 8); tests/test_a_decisions_record_is_never_half_written_and_an_unreadable_one_is_said.py:611 and tests/test_a_pause_after_a_verdict_loses_none_of_its_decisions.py:635, both with step 8; tests/test_each_inspection_record_says_which_inspection_wrote_it.py:654; tests/test_a_completed_story_is_inspected.py:1926, 2018, 2019; tests/test_foreign_work_refusal.py:1084; tests/test_two_runs_merge_without_contending.py:678, 710, 739, 741; tests/test_escalation_resume.py:1797; CONFIG_REL in tests/test_a_moved_tracker_command_is_named.py:105; tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py:318; tests/test_configured_test_location.py:833; tests/test_plan_time_validation.py:665, 1665, 2529; LAUNCHER_REL in tests/test_planner_receives_the_standards.py:1408; and the test's own renders in tests/test_forced_adaptation_declaration.py, tests/test_a_stage_cannot_edit_its_own_story.py and tests/test_a_stage_can_check_its_own_outputs.py. (b) A path the harness prints for a person is native and absolute, so it is compared natively. names() in tests/test_the_status_lists_every_story_in_flight_wherever_its_work_lives.py:338 uses Path(cell).is_absolute(), shared with the waiting-status module and tests/test_a_story_is_found_by_its_brief.py. lines_naming_the_number in tests/test_every_line_names_a_story_by_its_brief_first.py:268 exempts a word holding / or os.sep, and its control gains a native absolute path. The plan's path is compared natively in tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py:479-481 and tests/test_the_approval_is_observed.py:637, and the refused worktree in tests/test_a_run_stands_on_its_branch_first.py is compared as a path. (c) A path searched for in a JSON record is searched for by its JSON encoding at tests/test_coordinator_runs_the_suite.py:816, 1411; tests/test_retained_suite_runs.py:314-317; both failing tests in tests/test_a_red_suite_reaches_the_verifier.py; and tests/test_documenter_is_governed.py.
+    - Tester, step 17 continued. (d) A fake Windows cannot start goes through the shared helpers. Bare .sh commands are at tests/test_a_finding_missing_only_its_workflow_is_filed.py:1031, 1040; tests/test_a_planned_story_is_published_onto_its_item.py:1637, 1641, 1685; and two lines of tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py. a_target_recording_when in tests/test_a_brief_moves_to_planning_when_planning_starts.py:118 is one too; its recorder also records its working directory through the suite's interpreter rather than pwd -P (:124), and writes its paths into shell text with launching.posix_path (:121, :234). The harness scripts started by path at tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py:719, 740, 852 are started through the interpreter. The sh -c commands holding raw native paths in tests/test_documenter_before_verification.py, tests/test_pass_grants_expire_with_the_pass.py and tests/test_clean_clone_check.py:541-548 write the paths with launching.shell_path and are joined by command_words. started_from in tests/test_a_worktree_carries_its_build_state.py:236 starts root / relative, and that module's planning stub resolves a relative first word against its working directory. (e) Text in the locale's encoding or line endings becomes UTF-8 and LF. encoding="utf-8" goes in at tests/test_workflow_proposal.py:1165, tests/test_l5_run_offers_a_list_when_naming_no_story.py:568, tests/test_l5_run_asks_when_a_usage_limit_stops_it.py:255, tests/test_plan_run_offer.py:265-269 and tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py:283-285. Both failing tests of tests/test_context_assembler.py and tests/test_artifact_schemas.py read UTF-8. STUB_GH in tests/test_filed_query.py reads its body file and writes stdout as UTF-8 (:2044, :2256). tests/test_confined_stage_edits.py:179 writes with newline="\n".
+    - Tester, step 17 continued. (f) The git stand-in. on_path in tests/test_branch_base.py:1261-1284 sent every git through Git Bash's sh on Windows, which rewrites words such as main^{commit}. Send only the intercepted subcommand through its own script and start the real git with its words unchanged. This clears the push reports in tests/test_a_completed_run_pushes_its_branch.py, the re-run report in tests/test_branch_base.py and one approval in tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py. (g) The Windows stop's own wait. recorded_waits in tests/test_branch_base.py:1287-1327 classifies each wait by its process — the fetch, the stop's taskkill for that fetch (matched with process_tree.taskkill_command), or anything else. It keeps both existing assertions and adds that the stop's own wait is process_tree.TASKKILL_SECONDS on Windows and absent on macOS and Linux, read from process_tree. (h) tests/test_a_config_key_can_be_written_per_system.py names POSIX to a whole run, which reaches import fcntl on Windows; name it only to per_system_config.resolve_lines. (i) Clock resolution. tests/test_required_output_freshness.py::test_an_identical_rewrite_moves_the_modification_time_and_not_the_size sets the first write's modification time back from the file's own stamp, through conftest.set_modification_time, before the snapshot. The retry fixtures (:418-421, :628-632) do the same through the fake Runner (:321-348).
+    - Tester, step 17 continued. (j) Fakes modelled on POSIX. tests/test_a_run_that_cannot_write_stops_with_the_reason.py's StillWorking (:1158-1196) stands in for process_tree.stop, which only the Windows half calls, and ends the fake when its tree is stopped. tests/test_a_run_whose_agent_cannot_log_in_pauses.py makes the control's environment mutation hold on Windows. (k) Other. tests/test_a_target_declares_the_kinds_its_briefs_are_filed_under.py:1647 asserts a file is not executable only where the system keeps an execute bit. tests/test_clean_clone_check.py expects sh -c 'true' as the running system joins it, and its unreadable-file case uses refuse_reading. tests/test_every_line_names_a_story_by_its_brief_first.py:889-891 runs the printed PowerShell command as typed (run_as_typed), and its test of a worktree whose commit git cannot name unlinks the worktree's hidden .git file before rewriting it. tests/test_an_option_written_after_the_request_takes_effect.py:759 expects planning_harness's l5-plan. tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py:946-948 also asserts that the worktree's HEAD left the base, so that the assertion has something to check.
+    - Tester, step 18, validation for the harness fixes. A start failure whose error names no program gives census and fresh-clone reasons that name the command (step 1). The relative-program function is named to Windows and to POSIX, and each start site's words are observed with Windows named (step 2). A tree whose first unlink is refused is still removed, and a link inside the tree is not followed (step 4). Each message names its file once (step 5). A PermissionError with no Windows error number is added to the "any other failure is raised at once" cases of tests/test_a_file_held_open_is_replaced_after_a_bounded_retry.py (step 6). is_terminal is named to Windows against a stand-in for the handle probe — a console, a character device without console mode, no descriptor, and a disk file — and a windows_only test has a child with stdin from the null device answer that it is not a terminal (step 9). stop_agent is named to Windows against a fake that outlives its grace (step 10). Words holding , or @ are added to the keys a shell would break, and the leftover-files hint is checked for each system named (step 11). The reference script runs under a stand-in jq that writes CR LF unless given -b (step 12).
+    - Tester, step 19, separator scan. Widen path_problems in tests/test_harness_text_is_utf8_with_unix_line_endings.py:193-206 to a relative path interpolated into an f-string, a name bound from relative_to, and a /-join built from one, each with a planted control. Exempt plan_run_offer's PowerShell render with its reason.
+    - Tester, step 20, one-home check. Add tests/test_a_shared_test_idiom_has_one_home.py. For each idiom it recognizes the idiom by what it does, names its one home and reports any other definition. The idioms are the clone spy (a function that rebinds subprocess.run and records git clone, at home as clone_argv in tests/test_clean_clone_check.py), the no-model guard, the configured-command helper, the YAML command rule and the kill helpers. A planted copy of each is shown reported, and the real suite reports none.
+    - Documenter, step 21, .harness/docs/ARCHITECTURE.md. Under "The suite on Windows" — the shared helpers and markers (including the several-counterpart skip) and the no-model guard; its sentence naming #596 as carrying what still fails becomes what this story fixed, and that what the Windows CI reports after it is the next story's evidence. The platform-layer section gains the relative-program function and is_terminal. Also the Windows stop's wait in stop_agent, the retry rule for a held-open file, the reference tracker script's binary jq, the relative-path helper beside "Text is UTF-8 with Unix line endings", and the one-home rule and its check.
+  likely_file_changes:
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: Steps 1, 2, 4 and 8 — the start-failure reasons, the relative program at the clone and census starts, the removal helper, and the relative-path renders.
+    - file: orchestration/story_inspection.py
+      stage: implementer
+      reason: Step 8 — the promoted relative-path helper and the decisions-record site.
+    - file: orchestration/atomic_write.py
+      stage: implementer
+      reason: Steps 6 and 7 — the held-open rule and the failed append's removal after close.
+    - file: orchestration/process_tree.py
+      stage: implementer
+      reason: Step 10, the agent stop's wait after its kill, and step 2 if the relative-program function lives in start.
+    - file: orchestration/launching.py
+      stage: implementer
+      reason: Steps 2 and 11 — possibly the relative-program function, the PowerShell quoting, the leftover-files hint and where a printed command runs.
+    - file: orchestration/terminal_input.py
+      stage: implementer
+      reason: Step 9, is_terminal.
+    - file: orchestration/plan_run_offer.py
+      stage: implementer
+      reason: Step 9, can_prompt calls is_terminal.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: Step 11, the offer and go-back sentences say where a printed command runs.
+    - file: orchestration/plan_mandate.py
+      stage: implementer
+      reason: Step 11, the leftover-files hint.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: Step 11, the leftover-files hint.
+    - file: orchestration/worktrees.py
+      stage: implementer
+      reason: Step 3, interpreter_roots reads the anchor.
+    - file: orchestration/schema_validator.py
+      stage: implementer
+      reason: Step 5, the vocabulary-read message.
+    - file: orchestration/own_brief.py
+      stage: implementer
+      reason: Step 5, the unwritable-plan line.
+    - file: orchestration/suite_pass.py
+      stage: implementer
+      reason: Step 2, the runner's version question starts a relative runner from its directory.
+    - file: orchestration/filed_query.py
+      stage: implementer
+      reason: Step 2, if the relative-program function is applied at the call sites.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: Step 2, if the relative-program function is applied at the call sites.
+    - file: orchestration/command_transport.py
+      stage: implementer
+      reason: Step 2, if the relative-program function is applied at the call sites.
+    - file: templates/scripts/github.sh
+      stage: implementer
+      reason: Step 12, jq in binary mode where it accepts the switch.
+    - file: .harness/scripts/github.sh
+      stage: implementer
+      reason: Step 12, the same change in this repository's installed copy.
+    - file: .harness/standards/testing.md
+      stage: implementer
+      reason: Step 13, the Windows-skip forms and the one-home rule.
+    - file: tests/conftest.py
+      stage: tester
+      reason: Steps 14 and 15 — the shared helpers and the markers.
+    - file: tests/test_a_windows_skip_names_the_test_that_checks_windows.py
+      stage: tester
+      reason: Step 15, the skip check holds the new forms with planted controls.
+    - file: tests/test_harness_text_is_utf8_with_unix_line_endings.py
+      stage: tester
+      reason: Step 19, the widened separator scan.
+    - file: tests/test_a_shared_test_idiom_has_one_home.py
+      stage: tester
+      reason: Step 20, the new one-home check.
+    - file: tests/test_pty_drain.py
+      stage: tester
+      reason: Step 16, removed as a test of a test helper.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: Steps 14 and 16 — the kill helpers' one drive and the removed module's classification.
+    - file: tests/test_branch_base.py
+      stage: tester
+      reason: Step 17, the git stand-in and the recorded waits.
+    - file: tests/test_plan_run_offer.py
+      stage: tester
+      reason: Steps 16 and 17 — the ported control and the encoding.
+    - file: tests/test_filed_query.py
+      stage: tester
+      reason: Steps 14, 16 and 17 — its copies removed, its kill skips corrected, its stub gh made UTF-8.
+    - file: tests/test_command_transport.py
+      stage: tester
+      reason: Steps 14 and 16 — its copies removed and its kill skips corrected.
+    - file: tests/test_plan_from_a_brief.py
+      stage: tester
+      reason: Step 14, its wrapper and YAML rule replaced by conftest's.
+    - file: tests/test_a_moved_tracker_command_is_named.py
+      stage: tester
+      reason: Steps 14 and 17 — its wrapper replaced and its config path in forward slashes.
+    - file: tests/test_a_story_is_found_by_its_brief.py
+      stage: tester
+      reason: Step 14, its YAML rule replaced by conftest's.
+    - file: tests/test_a_planned_story_is_published_onto_its_item.py
+      stage: tester
+      reason: Steps 14, 16 and 17 — its kill helpers moved, its skips corrected, its bare commands configured through the helper.
+    - file: tests/test_a_file_held_open_is_replaced_after_a_bounded_retry.py
+      stage: tester
+      reason: Step 18, a refusal with no Windows error number is raised at once.
+    - file: tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py
+      stage: tester
+      reason: Steps 16 and 18 — the posix_only re-mark and the agent stop's wait named to Windows.
+    - file: tests/test_clean_clone_check.py
+      stage: tester
+      reason: Steps 16 and 17 and the mutant anchor that follows the new removal call.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: Step 21.
+
+scope:
+  modify:
+    - orchestration/story_coordinator.py
+    - orchestration/story_inspection.py
+    - orchestration/atomic_write.py
+    - orchestration/process_tree.py
+    - orchestration/launching.py
+    - orchestration/terminal_input.py
+    - orchestration/plan_run_offer.py
+    - orchestration/plan_approval.py
+    - orchestration/plan_mandate.py
+    - orchestration/worktrees.py
+    - orchestration/schema_validator.py
+    - orchestration/own_brief.py
+    - orchestration/suite_pass.py
+    - orchestration/filed_query.py
+    - orchestration/item_update.py
+    - orchestration/command_transport.py
+    - scripts/l5-plan
+    - templates/scripts/github.sh
+    - .harness/scripts/github.sh
+    - .harness/standards/testing.md
+    - .harness/docs/ARCHITECTURE.md
+    - tests/
+  do_not_modify:
+    - .harness/docs/model-accounts.md (a design written before it is built, every section marked planned; nothing this story builds is described there, so every section must stay as written)
+    - README.md (its Windows section stays true after this story — configured bash scripts still need Git Bash's bash, printed commands are still written for PowerShell, jq is still required on PATH — and nothing here changes what a person installs or types)
+    - templates/config.yaml (its per-system configuration example and comments stay true, and nothing here changes what a target declares)
+    - .github/workflows/tests.yml (the Windows shares this story is judged by run from it unchanged, and the open pull request #608 changes how they are split)
+    - shell_command, shell_program, posix_shell and shell_argv in tests/conftest.py (right as they are, the shell named by a space-free path and a .cmd launcher where the harness starts one word; the new helpers build on them)
+    - The skips the planning audit found honest, whose named test drives the same harness code on Windows and asserts the same property (they already say truthfully why, so each keeps naming what it names)
+
+verification_requirements:
+  - Each harness fix meets its criterion, confirmed from the diff and from the test the plan gives it. Where only Windows can show a fix, the change matches the cause, and the test that fails on Windows today is unchanged in what it asserts.
+  - Each test-side cause is fixed at its site, and every edit to an existing test keeps what the test asserts on macOS and Linux; each edit is read for an assertion removed, skipped or loosened.
+  - Every skip under tests/ uses a form the testing standard allows and states truthfully what checks the skipped test on Windows, matching the audit's verdicts. The removal of tests/test_pty_drain.py is recorded with its criterion.
+  - Each check's planted controls redden on the planted defect, and the real suite passes each check.
+  - No copy of a consolidated helper remains outside its home.
+  - The architecture document and the testing standard describe what was built.
+  - The whole suite passes on macOS in the fresh clone. Windows results are seen on the pull request's Windows CI shares, not by the run.
+
+constraints:
+  - A test is adapted to run on Windows and never weakened. It keeps asserting on macOS and Linux what it asserts today, no assertion is removed, skipped or loosened, and the only skips added or changed are the ones this plan names.
+  - Every operating-system difference a harness fix decides is decided in the platform layer that operating_system.LAYER names, and each new function takes the system it acts for.
+  - On macOS and Linux each harness fix leaves what the harness starts, writes and prints unchanged, except where the change is the fix itself — a reason naming its command, a message naming its file once, the leftover-files hint quoting its paths.
+  - process_tree's bounded run and the Windows stop's job wait stay as story-285 made them. Only stop_agent's Windows half gains a wait after its kill.
+  - A test reads a declared value from where it is declared, such as process_tree.TASKKILL_SECONDS, and never from a typed copy.
+  - A test makes a file look old only through set_modification_time, and never sleeps until a clock ticks.
+  - A command in a test is joined, quoted and split by the harness's rules, never by shlex directly.
+  - The line `runner = verification_runner or argv[0]` and the names run_clean_clone and _take_census are kept, because tests read them.
+  - The installed tracker script keeps this repository's board settings, and the jq change is the same in both copies.
+
+gaps_left:
+  - A write a stage makes to a blocked path is caught only from the stage's own changed-files record. The coordinator's own listings of what changed subtract the blocked prefixes, so a blocked write left out of the record goes unnoticed on every system, and so does one recorded with Windows backslashes. (A different part of the system, the run's blocked-path check rather than the Windows test failures this story fixes; carried by the brief filed during planning under key f79632168603ae6ec167d036bc5c9c0481dd4ff37b6cfabc90e0e26017dfe6e3, "A stage's write to a blocked path stops the run whatever the stage's own record names".)
+  - The four tests in tests/test_plan_time_validation.py that compare today's scripts with story-025's may break the testing standard's rule that a comparison with an older revision is held to the story that made it, never to the current file; this story only gives them an honest Windows marker. (A different part of the system, those tests' premise rather than Windows; carried by the brief filed during planning under key 0299dda2995a95519a4b83ce07676b8ecfd6578d65ca5f4a7ff0b41cbb8f02d1, "A change to what l5-plan prints needs no edit to the tests comparing it with story-025's".)
+  - Whatever the Windows CI shares still report after this story's fixes. (It cannot be done under the story's workflow, because a run cannot see Windows results; no brief is filed now, because its evidence is the pull request's Windows CI, which exists only once the run's branch is pushed.)
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-28 11:08:04
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 596
+brief_label: #596
