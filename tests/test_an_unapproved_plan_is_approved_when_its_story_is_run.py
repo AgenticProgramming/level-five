@@ -40,7 +40,11 @@ Every absence asserted here sits beside a case in the same fixture where the
 same reading reports a presence: "changed nothing" beside an approval that
 changes the same snapshot, "left no conferring record" beside the approval
 that writes one at the same path, "refused before asking" beside the same
-fixture with nothing wrong, where the question is asked.
+fixture with nothing wrong, where the question is asked, "started no refresh
+of a declared base" beside the same plan's approval with the base undeclared,
+where the refresh's fetch is started, and "a push that could not be read back
+does not say it could not push" beside a push the remote refused, where that
+is said.
 """
 from __future__ import annotations
 
@@ -90,14 +94,24 @@ from test_plan_commit import (
     committed_paths,
     conferring_paths,
     drain,
+    interrupt_at_the_question,
     kept_worktree,
     kept_worktree_in,
     make_planning,
+    refuse_updates_of,
     remote_refs,
     run_plan,
     start_on_a_pty,
     wait_for_the_pty_to_say,
     writes,
+)
+from test_branch_base import (
+    REFRESH_FAILED,
+    REMOTES_UNLISTED,
+    cannot_list_the_remotes,
+    fetches_spawned,
+    git_that,
+    on_path,
 )
 from test_story_mandate import conferred_log_relative, planned_conferring_records
 
@@ -821,6 +835,185 @@ def test_an_approval_at_run_time_leaves_what_an_approval_at_planning_leaves(
 
 
 # --------------------------------------------------------------------------
+# The base the approval refreshes, the remote it asks, and the push it reports
+#
+# Driven in this process, through `approve_waiting_plan` with a stream standing
+# in for the terminal, so a `git` written by `tests/test_branch_base.py` stands
+# in for the remote's behaviour on every system and the fetches the approval
+# starts are recorded as they are started.
+# --------------------------------------------------------------------------
+
+
+def with_a_gone_upstream(unapproved: Unapproved) -> None:
+    """Point the base's upstream at a branch the remote does not carry, so a
+    refresh of it fails and says so while everything else the approval does
+    with the remote goes on working."""
+    assert unapproved.planning.git(
+        "config", "branch.main.merge", "refs/heads/gone-from-the-remote"
+    ).returncode == 0
+
+
+def approve_here(unapproved: Unapproved, reply: str,
+                 base: str | None = None) -> plan_approval.Outcome:
+    return plan_approval.approve_waiting_plan(
+        unapproved.story_id, HARNESS_ROOT, unapproved.planning.root,
+        base=base, stream=Replies(reply))
+
+
+def test_the_approval_refreshes_no_base_the_developer_declared(
+        tmp_path: Path, monkeypatch, capsys):
+    """A base named with `--base` is not refreshed, so a refresh that would
+    fail neither refuses the approval nor is mentioned: no fetch is started and
+    the question is asked.
+
+    The control is the same waiting plan approved without the flag, where the
+    refresh's fetch is started and its failure refuses the approval before the
+    question -- so the declared case's silence is the declaration's doing. The
+    reply rejects, so the first approval leaves the plan waiting for the
+    second.
+    """
+    unapproved = leave_unapproved(tmp_path)
+    with_a_gone_upstream(unapproved)
+    before = state_of(unapproved)
+
+    capsys.readouterr()
+    with monkeypatch.context() as watching:
+        started = fetches_spawned(watching)
+        declared = approve_here(unapproved, REJECTS, base="main")
+    printed = capsys.readouterr()
+
+    assert started == []
+    assert RUN_QUESTION in printed.out, printed.out + printed.err
+    assert REFRESH_FAILED not in printed.out + printed.err
+    assert declared == plan_approval.Outcome(False, 1)
+    assert state_of(unapproved) == before
+
+    with monkeypatch.context() as watching:
+        also_started = fetches_spawned(watching)
+        undeclared = approve_here(unapproved, REJECTS)
+    printed = capsys.readouterr()
+
+    assert also_started != []
+    assert undeclared.go_on is False
+    assert RUN_QUESTION not in printed.out, printed.out
+    assert REFRESH_FAILED in printed.out + printed.err, printed.err
+
+
+#: What the remote says when the read-back of a push cannot be made. Unlike
+#: anything the harness would compose, so finding it in what the approval
+#: printed says git's words reached it.
+READ_BACK_REFUSED = "fatal-the-remote-would-not-say-where-the-branch-now-is"
+
+
+def fails_only_the_read_back(said: str) -> str:
+    """What a `git ls-remote` stand-in does: the read-back a push makes of the
+    remote fails, saying `said`, while the approval's own looks at the remote
+    before the question, which each ask with `--heads`, answer as git does."""
+    return (
+        'case " $* " in\n'
+        '  *" --heads "*) ;;\n'
+        f'  *) echo "{said}" >&2; exit 7 ;;\n'
+        "esac\n"
+    )
+
+
+def test_a_push_whose_remote_could_not_be_read_back_is_unconfirmed_and_starts_no_run(
+        tmp_path: Path, monkeypatch, capsys):
+    """git pushes the plan and exits zero, and the remote then cannot be read
+    back: the push is reported as one that could not be confirmed, carrying
+    what git said of the read-back, and is treated as not landed -- no run is
+    started -- without claiming the branch did not reach the remote, which it
+    did.
+
+    Two controls, each the same waiting plan in a target built alike: a push
+    that is read back, where the approval goes on and nothing is said of a
+    confirmation; and a push the remote refuses, where the approval says it
+    could not push -- the claim the unconfirmed report may not make.
+    """
+    unapproved = leave_unapproved(tmp_path / "unconfirmed")
+    planning = unapproved.planning
+    branch_ref = f"refs/heads/{unapproved.branch}"
+
+    capsys.readouterr()
+    with monkeypatch.context() as unread:
+        on_path(unread, git_that(tmp_path / "read-back-fails",
+                                 fails_only_the_read_back(READ_BACK_REFUSED),
+                                 act="ls-remote"))
+        outcome = approve_here(unapproved, APPROVES)
+    printed = capsys.readouterr().out
+
+    assert outcome == plan_approval.Outcome(False, 1), printed
+    tip = unapproved.worktree_git("rev-parse", "HEAD").stdout.strip()
+    assert remote_refs(planning.remote)[branch_ref] == tip, \
+        "the push itself was meant to land"
+    assert READ_BACK_REFUSED in printed, printed
+    assert "could not be confirmed" in printed, printed
+    assert "started no run" in printed, printed
+
+    landed = leave_unapproved(tmp_path / "landed")
+    capsys.readouterr()
+    assert approve_here(landed, APPROVES) == plan_approval.Outcome(True)
+    landed_printed = capsys.readouterr().out
+    assert "could not be confirmed" not in landed_printed, landed_printed
+    assert remote_refs(landed.planning.remote)[f"refs/heads/{landed.branch}"] \
+        == landed.worktree_git("rev-parse", "HEAD").stdout.strip()
+
+    refused = leave_unapproved(tmp_path / "refused")
+    refuse_updates_of(refused.planning.remote, refused.branch)
+    capsys.readouterr()
+    assert approve_here(refused, APPROVES) == plan_approval.Outcome(False, 1)
+    refused_printed = capsys.readouterr().out
+    assert "could not push" in refused_printed, refused_printed
+    assert "could not be confirmed" not in refused_printed
+
+    assert "could not push" not in printed, printed
+
+
+def test_the_approval_refuses_a_remote_list_git_could_not_read_as_an_unreachable_remote(
+        tmp_path: Path, monkeypatch, capsys):
+    """Refused before the question as an unreachable remote is, carrying what
+    git said, rather than approved as a plan with no remote to push to.
+
+    The base tracks nothing, so which remote answers for it is asked of git's
+    listing of the remotes, and it is declared so the approval reaches the
+    reachability check: the refresh, which says the same failure its own way
+    (`tests/test_branch_base.py` holds that), is not made for a declared base.
+
+    The controls are the same waiting plan once git lists its remote, and once
+    it lists none, where the question is asked each time -- so the refusal is
+    the listing's failure, and a repository with no remote is still not
+    refused for one.
+    """
+    planning = make_planning(tmp_path)
+    planning.remote = bare_remote(tmp_path, planning)
+    unapproved = leave_unapproved(tmp_path, planning=planning)
+    before = state_of(unapproved)
+
+    capsys.readouterr()
+    with monkeypatch.context() as unlisted:
+        cannot_list_the_remotes(unlisted, tmp_path / "unlisted-approval")
+        outcome = approve_here(unapproved, REJECTS, base="main")
+    printed = capsys.readouterr()
+
+    assert outcome.go_on is False
+    assert RUN_QUESTION not in printed.out, printed.out
+    assert REMOTES_UNLISTED in printed.err, printed.err
+    assert "could not reach" in printed.err, printed.err
+    assert state_of(unapproved) == before
+
+    assert approve_here(unapproved, REJECTS, base="main") \
+        == plan_approval.Outcome(False, 1)
+    assert RUN_QUESTION in capsys.readouterr().out
+
+    assert planning.git("remote", "remove", "origin").returncode == 0
+    assert approve_here(unapproved, REJECTS, base="main") \
+        == plan_approval.Outcome(False, 1)
+    listed_none = capsys.readouterr()
+    assert RUN_QUESTION in listed_none.out, listed_none.out + listed_none.err
+    assert "could not reach" not in listed_none.err
+
+
+# --------------------------------------------------------------------------
 # A plan staged in its worktree rather than left untracked
 # --------------------------------------------------------------------------
 
@@ -1264,11 +1457,14 @@ def test_an_interrupt_read_at_the_question_exits_with_the_interrupted_status_and
     "::test_an_interrupt_read_at_the_question_exits_with_the_interrupted_status_and_changes_nothing")
 def test_an_interrupt_at_the_question_exits_with_the_interrupted_status_and_changes_nothing(
         tmp_path: Path):
-    """Nothing is in the terminal, so the run waits at the question; the
-    question being printed is the run saying it is there.
+    """Nothing is in the terminal before the signal, so the run waits at the
+    question; the question being printed is the run saying it is there.
 
     Started through the same helper the planning script's interrupt cases use,
-    so the run has SIGINT at its default however this suite was launched."""
+    so the run has SIGINT at its default however this suite was launched, and
+    interrupted through the helper they use too, whose empty answer behind the
+    signal is what lets a signal landing just before the run starts reading
+    be acted on. That answer asks again and chooses nothing."""
     unapproved = leave_unapproved(tmp_path)
     before = state_of(unapproved)
     process, master = start_on_a_pty(
@@ -1277,7 +1473,7 @@ def test_an_interrupt_at_the_question_exits_with_the_interrupted_status_and_chan
         cwd=unapproved.planning.root, env=unapproved.planning.env())
 
     heard = wait_for_the_pty_to_say(master, RUN_QUESTION)
-    os.killpg(os.getpgid(process.pid), signal.SIGINT)
+    interrupt_at_the_question(process, master)
     status, output = drain(process, master)
 
     assert status == plan_approval.INTERRUPTED_EXIT_CODE, heard + output

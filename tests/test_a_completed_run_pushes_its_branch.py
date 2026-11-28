@@ -55,6 +55,12 @@ Every absence asserted here is shown able to fail:
     the target that tracks it, where the record commit is made;
   * "no push and no remote read is spawned without a remote" sits beside the
     same recorder over a run with one, which records both;
+  * "a run whose remotes git could not list says nothing of the branch being
+    only in this clone and withholds ready_to_merge" sits beside the same run
+    with git answering that there is no remote, which says it and sends the
+    status; and "the branch section written for such a run does not say the
+    branch is only in this clone" sits beside the section written with no
+    listing problem, which does;
   * "the account offers no command" for a diverged remote, and "the refusal
     offers none" for a remote that diverged or moved on past the tip, sit
     beside the account and the refusal for a remote that is merely behind,
@@ -1164,6 +1170,119 @@ def test_without_a_remote_nothing_is_spawned_and_the_status_is_still_sent(
         a_completed_run(with_one, harness, monkeypatch, capsys)
     assert len(remote_commands(also_seen, PUSH)) == 1
     assert len(remote_commands(also_seen, READ_BACK)) == 1
+
+
+# ==========================================================================
+# Remotes git could not list
+# ==========================================================================
+
+
+#: What the stand-in git says when it refuses to list the remotes. Written
+#: here and nowhere in the harness, so an account carrying it carries git's
+#: own words.
+LIST_DECLINED = "fatal-the-remotes-would-not-be-listed"
+
+#: The subcommand that lists a repository's remotes, as git spells it.
+LIST_REMOTES = "remote"
+
+
+def remotes_git_cannot_list(patch, tmp_path: Path, name: str) -> None:
+    """git refusing to list the remotes, for as long as `patch` holds.
+
+    Every other git command is the real one. In a target with no remote, whose
+    branch tracks nothing, the listing is the only way left for git to say
+    which remote answers, so with it refused git has said neither that there
+    is a remote nor that there is none.
+    """
+    on_path(patch, git_that(tmp_path / f"{name}-remotes-unlisted",
+                            fails_saying(LIST_DECLINED), act=LIST_REMOTES))
+
+
+def test_a_remote_list_git_could_not_read_is_a_push_that_did_not_land(
+        tmp_path, harness, monkeypatch, capsys):
+    """git could not list the remotes, which is not a repository with no
+    remote. Nothing is pushed, and the push counts as not landed: its one
+    account, opening by saying the branch was not pushed because no remote
+    could be named for it and carrying what git said, is printed, noted and
+    written into the report as any account of a push that did not land is,
+    and the ready_to_merge status is withheld, saying why. The run still
+    completes.
+
+    The control is a target built alike whose git answers that it has no
+    remote: its report and its terminal say the branch exists only in this
+    clone, and the tracker hears ready_to_merge, so the absence of both above
+    is the listing's doing rather than readers that find nothing.
+    """
+    item = an_item_command(tmp_path, "unlisted")
+    target = a_target(tmp_path, "unlisted", remote="", item=item)
+
+    ran = a_completed_run(
+        target, harness, monkeypatch, capsys, item=item,
+        during=lambda patch: remotes_git_cannot_list(patch, tmp_path, "unlisted"))
+
+    push = ran.watch.push
+    assert ran.code == 0
+    assert state_of(target.root)["status"] == "completed"
+    assert push.remote == ""
+    assert LIST_DECLINED in push.list_problem
+    assert push.landed is False
+    assert push.may_announce is False
+
+    opening = story_coordinator.push_opening(push)
+    assert opening == story_coordinator.PUSH_REMOTES_UNLISTED.format(
+        branch=target.branch)
+    account = ran.account
+    assert account == story_coordinator.push_account(push, target.root)
+    assert account.startswith(opening)
+    assert LIST_DECLINED in account
+    assert account in ran.err.splitlines()
+    assert branch_body(report_of(target)) == account
+    assert ONLY_HERE not in account
+    assert [line for line in ran.err.splitlines() if ONLY_HERE in line] == []
+
+    assert item_update.IN_PROGRESS in item.statuses()
+    assert item_update.READY_TO_MERGE not in item.statuses()
+    withheld = withheld_lines(ran.err)
+    assert len(withheld) == 1, ran.err
+    assert opening in withheld[0]
+
+    answered_item = an_item_command(tmp_path, "answered")
+    answered = a_completed_run(
+        a_target(tmp_path, "answered", remote="", item=answered_item), harness,
+        monkeypatch, capsys, item=answered_item)
+    assert answered.code == 0
+    assert answered.watch.push.list_problem == ""
+    assert answered.watch.push.may_announce is True
+    assert ONLY_HERE in branch_body(report_of(answered.target))
+    assert [line for line in answered.err.splitlines() if ONLY_HERE in line]
+    assert answered_item.statuses()[-1] == item_update.READY_TO_MERGE
+    assert withheld_lines(answered.err) == []
+
+
+def test_the_branch_section_says_the_remotes_could_not_be_listed_rather_than_there_is_none():
+    """The section the completion report carries before the push, for a branch
+    no remote resolved for because git could not list the remotes: it carries
+    what git said and does not say the branch exists only in this clone.
+
+    The section for the same branch with no listing problem is the control,
+    which does say it, so the absence is the listing's words replacing that
+    sentence rather than a section that never says it. And an account of a
+    push that did not land still replaces the body whatever the listing said.
+    """
+    branch = "a-branch-no-remote-answers-for"
+    unlisted = branch_body(
+        "\n" + story_coordinator.branch_section("", branch, list_problem=LIST_DECLINED))
+    assert LIST_DECLINED in unlisted
+    assert branch in unlisted
+    assert ONLY_HERE not in unlisted
+
+    remoteless = branch_body("\n" + story_coordinator.branch_section("", branch))
+    assert ONLY_HERE in remoteless
+    assert LIST_DECLINED not in remoteless
+
+    account = "an account of a push that did not land"
+    assert branch_body("\n" + story_coordinator.branch_section(
+        "", branch, account, list_problem=LIST_DECLINED)) == account
 
 
 # ==========================================================================

@@ -316,8 +316,8 @@ HELPER = Path(git_process.__file__).resolve()
 
 #: The calls that start a process, by the module each is called through:
 #: the subprocess module's, the operating system's own, asyncio's, and the
-#: harness's start of a process tree, which a command sent to a remote is
-#: started through.
+#: harness's start of a process tree and its one bounded run, which a command
+#: sent to a remote is run through.
 STARTS = {
     "subprocess": frozenset({"run", "Popen", "call", "check_call",
                              "check_output", "getoutput", "getstatusoutput"}),
@@ -327,7 +327,8 @@ STARTS = {
                      "spawnvp", "spawnvpe", "posix_spawn", "posix_spawnp"}),
     "asyncio": frozenset({"create_subprocess_exec",
                           "create_subprocess_shell"}),
-    process_tree.__name__: frozenset({process_tree.start.__name__}),
+    process_tree.__name__: frozenset({process_tree.start.__name__,
+                                      process_tree.run_bounded.__name__}),
 }
 
 #: The modules whose starts may name the program in any positional argument:
@@ -669,7 +670,7 @@ def test_the_helper_starts_git_and_only_its_exemption_keeps_it_from_the_report()
     other module, and the exemption, by its path alone, is what keeps them
     out of the report above."""
     own = git_starts(HELPER.read_text(encoding="utf-8"))
-    tree_start = f"{process_tree.__name__}.{process_tree.start.__name__}("
+    tree_start = f"{process_tree.__name__}.{process_tree.run_bounded.__name__}("
 
     assert any(tree_start in start for start in own), own
     assert any(tree_start not in start for start in own), own

@@ -34,13 +34,17 @@ Every function returns what happened rather than printing it, the shape
 nothing here prints: a git that failed, a path that is not a repository and a
 repository with no remote are each answered with the empty string, which is the
 one-directional bias every other reader of a target repository here takes —
-nothing establishable is reported as nothing rather than as something false.
+nothing establishable is reported as nothing rather than as something false. A
+caller that acts on there being no remote asks `listing_problem` as well, which
+tells a repository with no remote from one whose remotes git could not list and
+carries what git said of the second.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 import git_process
+import git_words
 import held_answers
 
 #: The kinds of answer this module holds within a run; see `held_answers`.
@@ -115,23 +119,58 @@ def answered(target_root: Path, branch: str) -> bool:
     return held_answers.holds(REMOTE_FOR_A_BRANCH, (str(target_root), branch))
 
 
+def listing_problem(target_root: Path, branch: str | None = None) -> str:
+    """Why git could not say which remote answers for `branch`, or "".
+
+    `resolve` answers both "this repository has no remote" and "git could not
+    list its remotes" with the empty string, and a caller that acts on there
+    being no remote must not treat the second as the first. This tells them
+    apart, inside a run and outside one alike: "" where a remote resolves or
+    git answered that there is none, and otherwise one clause saying git could
+    not name the remote, carrying what git said, read through `git_words`, for
+    a caller to build its sentence on. Inside a run git's answer that there is none is held, so it is
+    not asked again; outside a run, or where git gave no answer, git is asked
+    once more for its words.
+    """
+    if branch is None:
+        branch = current_branch(target_root)
+    if resolve(target_root, branch) or answered(target_root, branch):
+        return ""
+    remote, given, problem = _asked(target_root, branch)
+    if remote or given:
+        return ""
+    return problem
+
+
 def _ask_remote(target_root: Path, branch: str) -> tuple[str, bool]:
+    remote, given, _problem = _asked(target_root, branch)
+    return remote, given
+
+
+def _asked(target_root: Path, branch: str) -> tuple[str, bool, str]:
+    """The remote, whether git gave the answer, and what git said where not."""
     if branch and branch != "HEAD":
         configured = git_process.git(target_root, "config", f"branch.{branch}.remote")
         # `git config` exits 1 for a key that is not set, which is an answer;
         # anything else it exits with is git failing to give one.
         if configured.returncode not in (0, 1):
-            return "", False
+            said = git_words.said(
+                configured, f"git config exited {configured.returncode}")
+            return "", False, (
+                f"git could not read which remote {branch} tracks: "
+                f"{said.rstrip('.')}"
+            )
         remote = configured.stdout.strip() if configured.returncode == 0 else ""
         if remote:
-            return remote, True
+            return remote, True, ""
     remotes = git_process.git(target_root, "remote")
     if remotes.returncode != 0:
-        return "", False
+        said = git_words.said(remotes, f"git remote exited {remotes.returncode}")
+        return "", False, f"git could not list the remotes: {said.rstrip('.')}"
     names = remotes.stdout.split()
     if not names:
-        return "", True
-    return ("origin" if "origin" in names else names[0]), True
+        return "", True, ""
+    return ("origin" if "origin" in names else names[0]), True, ""
 
 
 def push_address(target_root: Path, remote: str) -> str:

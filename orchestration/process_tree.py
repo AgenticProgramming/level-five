@@ -1,4 +1,4 @@
-"""Starting a command so it can be stopped whole, and stopping it.
+"""Starting a command so it can be stopped whole, stopping it, and running it under a bound.
 
 The harness bounds the commands it runs for a target — a configured command,
 a git command sent to a remote, the runner asked for its version — and a
@@ -7,11 +7,30 @@ started, so nothing it spawned outlives the bound. How a command is started
 so that can be done, and how it is done, is the one thing here that differs
 by system, and this module is the one home of both.
 
+The commands the harness runs for a target, every git command it sends to a
+remote, and the runner's version question go through `run_bounded`, the one
+bounded run. One command the harness runs under a time limit does not:
+Windows' own `mklink`, which `directory_link._make_junction` runs once to make
+a link where the junction falls back to it, through `subprocess.run` under its
+own `MKLINK_SECONDS`, being neither a target's command nor one sent to a
+remote. `run_bounded` starts the command through `start`, keeps the command's stdout and stderr
+in anonymous temporary files (`tempfile.TemporaryFile`), which need no
+removal step — the file is gone once the last process holding it lets go,
+on POSIX at once and on Windows when that process ends — waits on the
+command as a process under the bound, and on expiry stops it through `stop`
+and reaps it under the same bound. What is waited on is the command
+answering, not every descendant letting go of its output, and nothing the
+harness does after the command ends can fail because a process still holds
+a file of it. No other module starts or stops a command through `start` and
+`stop`; an agent is started and stopped through `start_agent` and
+`stop_agent`.
+
 On POSIX the command leads a session of its own (`start_new_session`), and
 the stop is a SIGKILL to that session's process group, falling back to the
 process alone where the group is gone. That half is the kill the coordinator,
 the command transport, the filed query and the item update each carried a
-copy of, moved here unchanged and written once.
+copy of, moved here unchanged and written once. POSIX lets a file be removed
+while it is held, so nothing there waits on the processes the stop ended.
 
 On Windows the command is started in a new process group and assigned to a
 job object. The job is assigned just after the process starts, so a process
@@ -19,7 +38,16 @@ the command starts in that first instant is outside it; the stop of a
 command still running therefore first ends its tree by parentage with
 `taskkill /T /F`, which reaches such a process, and then terminates the job,
 which ends every process in it, an orphan whose parent has already gone
-included. Where neither could be done, the process alone is ended. The stop
+included. Terminating a job only begins its processes' end, and a program a
+shell ran is reachable only through the job once the shell's fork exited, so
+immediately before terminating it the stop takes the processes the job
+holds, keeps a waitable handle to each one confirmed to be in this job, and
+after terminating waits until each has ended or `STOP_WAIT_SECONDS` has
+passed. It decides by each process having ended, never by the job's count
+of active processes, which a diagnostic run on a Windows runner showed
+reading zero while a process still held the command's output. Where the
+job's members cannot be read it terminates the job and returns without
+waiting. Where neither could be done, the process alone is ended. The stop
 never raises on either system. A command that ends on its own has its job's
 handle closed once the harness lets go of it, with the job's kill-on-close
 limit lifted first, so nothing the command left running is ended, as on
@@ -30,7 +58,7 @@ well, by `start_agent` and `stop_agent`. On POSIX nothing about how an agent
 is started or stopped changed: it is started as it always was and stopped by
 SIGTERM, a grace period and then SIGKILL. On Windows, where terminating the
 process alone leaves the commands the agent started running, it is started in
-a job of its own and stopped whole.
+a job of its own and stopped whole, gaining the stop's wait through `stop`.
 
 Every function takes the system it acts for, defaulting to the running one;
 naming Windows on another system exercises the decisions here, and only the
@@ -39,7 +67,11 @@ calls into Windows itself are left to a Windows machine.
 from __future__ import annotations
 
 import subprocess
+import tempfile
+import time
 import weakref
+from contextlib import contextmanager
+from dataclasses import dataclass
 
 from operating_system import WINDOWS, resolve
 
@@ -51,11 +83,25 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 #: has been told to end a process tree, not how long anything may take.
 TASKKILL_SECONDS = 30
 
+#: How long the Windows stop waits, after terminating a job, for the processes
+#: the job held to have ended. Terminating a job only begins their end, and a
+#: process still ending holds the files it was given; this bounds that wait
+#: and nothing else. A wait that reaches it returns and tells nobody, since
+#: the caller is already reporting the command's timeout.
+STOP_WAIT_SECONDS = 10
+
 # The job object constants, from the Windows SDK.
+_JOB_OBJECT_BASIC_PROCESS_ID_LIST = 3
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 _PROCESS_TERMINATE = 0x0001
 _PROCESS_SET_QUOTA = 0x0100
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_SYNCHRONIZE = 0x00100000
+
+#: How many times the job's member list is asked for with a larger buffer
+#: before the stop gives up reading it, should processes keep joining.
+_MEMBER_READS = 8
 
 #: The attribute a started process carries its job handle under.
 _JOB = "_l5_job"
@@ -92,7 +138,13 @@ def start(
 
 
 def stop(process: subprocess.Popen, *, system: str | None = None) -> None:
-    """End `process` and every process it started. Never raises."""
+    """End `process` and every process it started. Never raises.
+
+    On Windows it returns once every process the command's job held when the
+    job was terminated has ended, or `STOP_WAIT_SECONDS` has passed; on POSIX,
+    which lets a file be removed while it is held, it returns once the signal
+    is sent.
+    """
     if resolve(system) == WINDOWS:
         _stop_windows(process)
         return
@@ -109,6 +161,109 @@ def stop(process: subprocess.Popen, *, system: str | None = None) -> None:
             process.kill()
         except OSError:
             pass
+
+
+@dataclass(frozen=True)
+class BoundedRun:
+    """What one command run under a bound did.
+
+    `returncode` is the command's exit status, and None where it was killed
+    at the bound, which `timed_out` says. `stdout` and `stderr` are what the
+    command wrote, read whole or up to the limit the caller named.
+    """
+
+    returncode: int | None
+    stdout: bytes = b""
+    stderr: bytes = b""
+    timed_out: bool = False
+
+
+def run_bounded(
+    argv, bound: float, *, input: bytes | None = None,
+    stdout_limit: int | None = None, stderr_limit: int | None = None,
+    system: str | None = None, popen=None, **options,
+) -> BoundedRun:
+    """Run `argv` under `bound` seconds: the one bounded run every caller shares.
+
+    The command is started through `start`, every other keyword handed to it
+    unchanged, so its environment, working directory and stdin are the
+    caller's. Its stdout and stderr go to anonymous temporary files, which
+    need no removal step: each is gone once the last process holding it lets
+    go, so a descendant still holding the output can make nothing here fail
+    on any system. Where `input` is given it is written to the command's
+    stdin first — the stdin is a temporary file holding it, rewound — so a
+    command that never reads it cannot hold the run up. The command is waited
+    on as a process under the bound, and on expiry stopped through `stop` and
+    reaped under the same bound. On macOS and Linux the stop is a signal sent
+    to the group, so the kill and its aftermath cannot between them outlast
+    twice the bound. On Windows the stop between the two waits takes time of
+    its own, counted against neither: `taskkill` runs under `TASKKILL_SECONDS`
+    and the wait on the job's processes under `STOP_WAIT_SECONDS`, so there a
+    command killed at its bound can hold its caller for twice the bound plus
+    both of those.
+
+    A command the platform will not start raises the OSError the start
+    raised, as do temporary files that cannot be made, before anything is
+    started; nothing else raises. `system` is the system this acts for, and
+    `popen` is as `start` takes it.
+    """
+    system = resolve(system)
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, \
+            _stdin_holding(input) as stdin:
+        if stdin is not None:
+            options["stdin"] = stdin
+        process = start(argv, system=system, popen=popen, stdout=out,
+                        stderr=err, **options)
+        timed_out = False
+        try:
+            process.wait(timeout=bound)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            stop(process, system=system)
+            # Reaped under the same bound, so a reap that could wait forever
+            # cannot give back what the kill just established.
+            try:
+                process.wait(timeout=bound)
+            except subprocess.TimeoutExpired:
+                pass
+        stdout = _read_back(out, stdout_limit)
+        stderr = _read_back(err, stderr_limit)
+    return BoundedRun(
+        returncode=None if timed_out else process.returncode,
+        stdout=stdout, stderr=stderr, timed_out=timed_out,
+    )
+
+
+def decoded(data: bytes) -> str:
+    """A bounded run's output as text, line endings as a text-mode read gives them.
+
+    UTF-8 with undecodable bytes replaced, and every CRLF and lone CR read as
+    LF: the reading a file opened as text, or a pipe read in text mode, gives.
+    """
+    text = data.decode("utf-8", "replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+@contextmanager
+def _stdin_holding(data: bytes | None):
+    """A rewound temporary file holding `data`, or None where there is none."""
+    if data is None:
+        yield None
+        return
+    with tempfile.TemporaryFile() as held:
+        held.write(data)
+        held.flush()
+        held.seek(0)
+        yield held
+
+
+def _read_back(file, limit: int | None) -> bytes:
+    """What a bounded run's output file holds, up to `limit`. Never raises."""
+    try:
+        file.seek(0)
+        return file.read() if limit is None else file.read(limit)
+    except (OSError, ValueError):
+        return b""
 
 
 def start_agent(
@@ -290,9 +445,15 @@ def _stop_windows(process: subprocess.Popen) -> None:
     `taskkill` is asked only while the command is still running, since a pid
     whose process has ended may already name another; it ends the command's
     tree by parentage, which reaches a process the command started before its
-    job assignment landed. The job is then terminated, ending everything in
-    it, and its handle closed. Where neither ended anything, the process
-    itself is ended.
+    job assignment landed. Immediately before the job is terminated, the
+    processes it holds are taken, each kept as a handle that can be waited on
+    where it is confirmed to be in this job, so a reused process id names
+    nothing. The job is then terminated, ending everything in it, and the stop
+    waits until each of those processes has ended or `STOP_WAIT_SECONDS` has
+    passed — decided by each process, never by the job's count of active
+    processes — before closing the handles and the job. Where the job's
+    members cannot be read the job is terminated and nothing is waited on.
+    Where neither ended anything, the process itself is ended.
     """
     stopped = False
     if process.poll() is None:
@@ -304,13 +465,16 @@ def _stop_windows(process: subprocess.Popen) -> None:
         if holder:
             holder[0] = None
         kernel32 = None
+        members: list = []
         try:
             kernel32 = _kernel32()
+            members = _member_handles(kernel32, job)
             if kernel32.TerminateJobObject(job, 1):
                 stopped = True
         except (OSError, AttributeError, ImportError, ValueError):
             pass
         if kernel32 is not None:
+            _wait_for_members(kernel32, members, STOP_WAIT_SECONDS)
             try:
                 kernel32.CloseHandle(job)
             except (OSError, AttributeError, ValueError):
@@ -321,6 +485,115 @@ def _stop_windows(process: subprocess.Popen) -> None:
         process.kill()
     except OSError:
         pass
+
+
+def _member_handles(kernel32, job) -> list:
+    """A waitable handle to each process `job` holds, confirmed in it. Never raises.
+
+    Empty where the members cannot be read, which leaves the stop terminating
+    the job without waiting, as it did before it waited.
+    """
+    try:
+        pids = _job_process_ids(kernel32, job)
+    except (OSError, AttributeError, ImportError, ValueError, TypeError):
+        return []
+    handles = []
+    for pid in pids or ():
+        try:
+            handle = _open_member(kernel32, job, pid)
+        except (OSError, AttributeError, ImportError, ValueError, TypeError):
+            handle = None
+        if handle:
+            handles.append(handle)
+    return handles
+
+
+def _job_process_ids(kernel32, job) -> list[int] | None:
+    """The ids of every process `job` holds, however many, or None where unread.
+
+    `QueryInformationJobObject` with `JobObjectBasicProcessIdList`, asked
+    again with a larger list where the job holds more processes than the
+    list had room for.
+    """
+    import ctypes
+
+    capacity = 64
+    for _ in range(_MEMBER_READS):
+        class _ProcessIdList(ctypes.Structure):
+            _fields_ = [
+                ("NumberOfAssignedProcesses", ctypes.c_uint32),
+                ("NumberOfProcessIdsInList", ctypes.c_uint32),
+                ("ProcessIdList", ctypes.c_size_t * capacity),
+            ]
+
+        listing = _ProcessIdList()
+        read = kernel32.QueryInformationJobObject(
+            job, _JOB_OBJECT_BASIC_PROCESS_ID_LIST, ctypes.byref(listing),
+            ctypes.sizeof(listing), None)
+        assigned = int(listing.NumberOfAssignedProcesses)
+        listed = min(int(listing.NumberOfProcessIdsInList), capacity)
+        if read and listed >= assigned:
+            return [int(listing.ProcessIdList[index]) for index in range(listed)]
+        if assigned <= capacity:
+            return None
+        capacity = assigned + 16
+    return None
+
+
+def _open_member(kernel32, job, pid: int):
+    """A waitable handle to `pid` where it is confirmed to be in `job`, else None.
+
+    The handle is opened before the job is asked about it, so the process it
+    names cannot become another by the time it is confirmed: a pid reused by
+    a process outside this job is closed and names nothing.
+    """
+    import ctypes
+
+    try:
+        from ctypes import wintypes
+
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+    except (AttributeError, ImportError, ValueError):
+        pass
+    handle = kernel32.OpenProcess(
+        _SYNCHRONIZE | _PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None
+    inside = ctypes.c_int(0)
+    try:
+        confirmed = kernel32.IsProcessInJob(handle, job, ctypes.byref(inside))
+    except (OSError, AttributeError, ValueError, TypeError):
+        confirmed = 0
+    if confirmed and inside.value:
+        return handle
+    try:
+        kernel32.CloseHandle(handle)
+    except (OSError, AttributeError, ValueError):
+        pass
+    return None
+
+
+def _wait_for_members(kernel32, handles: list, seconds: float) -> None:
+    """Wait until each process `handles` names has ended or `seconds` pass; close them.
+
+    Each handle is waited on in turn under what is left of one deadline, so a
+    process that has ended answers at once and the whole wait is bounded by
+    `seconds`. Never raises.
+    """
+    deadline = time.monotonic() + seconds
+    try:
+        for handle in handles:
+            remaining = max(0, int((deadline - time.monotonic()) * 1000))
+            try:
+                kernel32.WaitForSingleObject(handle, remaining)
+            except (OSError, AttributeError, ValueError, TypeError):
+                pass
+    finally:
+        for handle in handles:
+            try:
+                kernel32.CloseHandle(handle)
+            except (OSError, AttributeError, ValueError):
+                pass
 
 
 def _taskkill(process: subprocess.Popen) -> bool:

@@ -617,10 +617,14 @@ def main() -> None:
     # check that reads it, so a plan is written against the base as the remote
     # holds it rather than as the last fetch left it. A refresh that could not be
     # made prints one line naming why and refuses nothing: the check then reaches
-    # exactly the decision it would have reached before.
-    refresh_reason = story_coordinator.refresh_base(target_root, resolved_base)
-    if refresh_reason:
-        print(refresh_reason)
+    # exactly the decision it would have reached before. A base the developer
+    # named is not refreshed: the leg of the check that reads the refreshed ref
+    # is not asked of a declared base, so nothing is printed about a refresh
+    # that was not made.
+    if base is None:
+        refresh_reason = story_coordinator.refresh_base(target_root, resolved_base)
+        if refresh_reason:
+            print(refresh_reason)
     base_found = story_coordinator.base_problems(
         target_root, resolved_base, base is not None, from_head=False
     )
@@ -631,10 +635,13 @@ def main() -> None:
     # this invocation cannot do what it was asked to do. Asked here, before a
     # worktree is created, before an agent is invoked and before anything is
     # written, because discovering it after a session has run costs the session.
+    # A repository whose remotes git could not list is not one with no remote:
+    # the reachability check answers it as an unreachable remote, so it is
+    # refused here rather than planned on a local claim.
     remote = git_remote.resolve(target_root)
     unreachable = story_ids.remote_unreachable(target_root, remote)
     if unreachable:
-        sys.exit(refuse_unreachable_remote(remote, unreachable))
+        sys.exit(refuse_unreachable_remote(remote or "the remote", unreachable))
     # The workflow the planner is rendered against is the one --workflow named
     # or the one the developer confirmed, and there is no third source: after
     # story-072 no path renders the planner against a name that was neither
@@ -977,6 +984,17 @@ def resume_session(
     if unexcluded:
         print(f"l5-plan: {unexcluded}; planning carries on.")
     remote = git_remote.resolve(target_root)
+    unlisted = "" if remote else git_remote.listing_problem(target_root)
+    if unlisted:
+        # Not a repository with no remote: the claim this worktree holds may
+        # stand on a remote git could not name, so it is not read as local.
+        return story_coordinator.refuse(
+            refusing,
+            [unlisted],
+            f"The claim this session holds is given back or pushed onto through "
+            f"the remote, so a remote git cannot name refuses going back. "
+            f"{nothing}",
+        )
     # The claim this worktree holds, as a reservation, so an end that discards
     # the draft gives back what the first session's end would have given back.
     reservation = story_ids.Reservation(
@@ -1524,13 +1542,35 @@ def refuse_unreachable_remote(remote: str, detail: str) -> int:
 
 
 def refuse_reservation(reservation) -> int:
-    """Refuse an invocation that could not reserve an id to plan under."""
+    """Refuse an invocation that could not reserve an id to plan under.
+
+    A reservation that ended on a claim killed at its bound closes differently
+    from the others: that push may have landed before it was killed, so the
+    claim's branch may now stand on the remote, and saying nothing was created
+    would be saying something nobody established. It says what may stand and
+    what that costs, in the words `plan_approval.give_back` uses for a claim it
+    could not release. A claim the platform would not start sent no push, and
+    a reservation that ran out of ids was refused by the remote every time, so
+    both keep the closing every other refusal here has.
+    """
+    if reservation.claim_may_stand:
+        closing = (
+            f"The claim on {reservation.story_id} was killed at its bound, and a "
+            "push killed there may have landed before it was killed, so "
+            f"{reservation.branch} may now stand on {reservation.remote}. If it "
+            "does, that id is reserved and unused until the ref is deleted. No "
+            "planning worktree was cut and no agent was invoked."
+        )
+    else:
+        closing = (
+            "A claim is refused when the remote already holds that story's "
+            "branch, so a refused claim takes the next id. Nothing was created, "
+            "invoked or written."
+        )
     return story_coordinator.refuse(
         f"l5-plan could not reserve a story id on {reservation.remote}:",
         reservation.problems,
-        "A claim is refused when the remote already holds that story's branch, "
-        "so a refused claim takes the next id. Nothing was created, invoked or "
-        "written.",
+        closing,
     )
 
 
@@ -2018,9 +2058,12 @@ def report(
     # given back. So a plan rejected here is found and offered later under the
     # id it carries, and one approved later — at either place — is pushed onto
     # a ref planning itself claimed rather than one another session holds.
-    # Where the claim or the record cannot be made, whatever was claimed is
-    # given back, the reserved claim and the worktree are kept, nothing is
-    # asked or stamped, and the plan has to carry the reserved id first.
+    # Where the claim or the record cannot be made, the reserved claim and the
+    # worktree are kept, nothing is asked or stamped, and the plan has to carry
+    # the reserved id first. A carried claim whose record could not be written
+    # is given back. One killed at its bound is not, because its push may have
+    # landed, and planning's line says that id is then reserved and unused
+    # until the ref is deleted.
     if reservation is not None and reservation.story_id not in {
         artifact.stem for artifact in artifacts
     }:

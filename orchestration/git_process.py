@@ -45,7 +45,6 @@ that call it and keeps no state.
 from __future__ import annotations
 
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -142,56 +141,29 @@ class Bounded:
     timed_out: bool = False
 
 
-def _read_output(path: Path) -> str:
-    """What a bounded command wrote to one of its output files, or "" where
-    the file was never written."""
-    try:
-        return git_words.writable(path.read_bytes())
-    except OSError:
-        return ""
-
-
 def bounded(argv: Sequence[str], *, bound: float, act: str = "git") -> Bounded:
     """Start one git command against a remote and wait on it under `bound`.
 
-    The command is started through `process_tree.start` with its output going
-    to files rather than pipes and the environment
-    `launching.remote_git_environment` gives, so it can neither ask for a
-    password at a terminal nor hold the wait open through a descendant that
-    keeps the pipes. When the bound passes, everything it started is stopped
-    through `process_tree.stop` and the process is reaped under the same
-    bound. It raises on nothing: a spawn the system refuses, an expiry and an
-    exit all come back as a `Bounded`. `act` names the scratch directory the
-    output is written to, for whoever reads a listing of it.
+    The command runs through `process_tree.run_bounded`, the one bounded run,
+    in the environment `launching.remote_git_environment` gives, so it cannot
+    ask for a password at a terminal. Its output goes to anonymous temporary
+    files rather than pipes and the wait is on the process, so a descendant
+    still holding the output can neither hold the wait open nor, on Windows
+    as anywhere, make a removal step fail: the files need none. When the
+    bound passes, everything it started is stopped and the process is reaped
+    under the same bound. What git wrote comes back with no line ending
+    translated, as text a report can always write. It raises on nothing: a
+    spawn the system refuses, an expiry and an exit all come back as a
+    `Bounded`. `act` is the caller's name for the command, kept for callers
+    that word a failure by it.
     """
-    with tempfile.TemporaryDirectory(prefix=f"l5-{act}-") as scratch:
-        out_path = Path(scratch) / "stdout"
-        err_path = Path(scratch) / "stderr"
-        try:
-            with open(out_path, "wb") as out, open(err_path, "wb") as err:
-                process = process_tree.start(
-                    list(argv),
-                    stdout=out,
-                    stderr=err,
-                    env=launching.remote_git_environment(),
-                )
-        except OSError as problem:
-            return Bounded(spawn_problem=" ".join(str(problem).split()))
-        timed_out = False
-        try:
-            process.wait(timeout=bound)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            process_tree.stop(process)
-            # Reaped after the kill so the command does not linger as a zombie,
-            # and reaped under a bound because a reap that could wait forever
-            # would give back the very guarantee the kill just established.
-            try:
-                process.wait(timeout=bound)
-            except subprocess.TimeoutExpired:
-                pass
-        stdout = _read_output(out_path)
-        stderr = _read_output(err_path)
-    if timed_out:
+    try:
+        run = process_tree.run_bounded(
+            list(argv), bound, env=launching.remote_git_environment())
+    except OSError as problem:
+        return Bounded(spawn_problem=" ".join(str(problem).split()))
+    stdout = git_words.writable(run.stdout)
+    stderr = git_words.writable(run.stderr)
+    if run.timed_out:
         return Bounded(stdout=stdout, stderr=stderr, timed_out=True)
-    return Bounded(returncode=process.returncode, stdout=stdout, stderr=stderr)
+    return Bounded(returncode=run.returncode, stdout=stdout, stderr=stderr)

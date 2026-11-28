@@ -201,6 +201,13 @@ jobs:
   # name carrying the share's number and the run attempt, which no other share
   # or attempt uses. A share asks for no permission beyond reading the
   # repository: the artifact upload uses the runner's own token, not the job's.
+  #
+  # Each share also writes down how long each of its tests took, through
+  # pytest-split's --store-durations, and hands that file on the same way under
+  # a name of its own; the verdict merges every share's file into one and
+  # uploads it, so a later change can commit it and the split can balance the
+  # shares by it. The file it writes to does not exist on the runner, so the
+  # split this run makes is still the even deal described above.
   test-windows-share:
     name: windows share ${{ matrix.share }} of ${{ strategy.job-total }}
     runs-on: windows-latest
@@ -212,6 +219,7 @@ jobs:
         share: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       INCONCLUSIVE_RECORD: inconclusive-record.json
+      DURATIONS_RECORD: test-durations.json
     steps:
       # A worktree the tests cut, nested under the runner's working directory,
       # can run past Windows' 260-character path limit, which git refuses
@@ -251,7 +259,7 @@ jobs:
           TMP: ${{ runner.temp }}
           SPLITS: ${{ strategy.job-total }}
           GROUP: ${{ matrix.share }}
-        run: python -m pytest tests/ -q -n auto --durations=30 --splits $env:SPLITS --group $env:GROUP --splitting-algorithm least_duration --inconclusive-record $env:INCONCLUSIVE_RECORD
+        run: python -m pytest tests/ -q -n auto --durations=30 --splits $env:SPLITS --group $env:GROUP --splitting-algorithm least_duration --inconclusive-record $env:INCONCLUSIVE_RECORD --store-durations --durations-path $env:DURATIONS_RECORD
       # Whatever the suite's outcome, including a share that failed or stopped
       # before its run wrote a record: the verdict names a share whose record
       # is missing, so a missing file here is a warning rather than a second
@@ -262,6 +270,15 @@ jobs:
         with:
           name: inconclusive-record-share-${{ matrix.share }}-attempt-${{ github.run_attempt }}
           path: ${{ env.INCONCLUSIVE_RECORD }}
+          if-no-files-found: warn
+      # The share's test times, whatever its outcome; a share that stopped
+      # before writing them is a warning, and decides nothing.
+      - name: hand this share's test times to the verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-durations-share-${{ matrix.share }}-attempt-${{ github.run_attempt }}
+          path: ${{ env.DURATIONS_RECORD }}
           if-no-files-found: warn
 
   # The verdict, named tests (windows), is the one check that reports the
@@ -315,6 +332,40 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           run-id: ${{ github.run_id }}
+      # Every share's test times, merged into one file and uploaded as
+      # test-durations. These steps come before the judgement so a failing
+      # judgement does not skip them, and each may fail without failing the
+      # verdict: the times are kept for balancing the shares and decide nothing
+      # about the Windows result.
+      - name: download every share's test times
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: test-durations-share-*
+          path: durations
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+      - name: merge every share's test times
+        continue-on-error: true
+        run: |
+          python - <<'EOF'
+          import json, pathlib
+          merged = {}
+          for path in sorted(pathlib.Path("durations").glob("*/*.json")):
+              merged.update(json.loads(path.read_text()))
+          pathlib.Path(".test_durations").write_text(
+              json.dumps(merged, sort_keys=True, indent=4) + "\n")
+          print(f"Merged the times of {len(merged)} tests.")
+          EOF
+      - name: upload the merged test times
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-durations
+          path: .test_durations
+          include-hidden-files: true
+          if-no-files-found: warn
       # With no record downloaded the glob expands to nothing, so the judgement
       # is given no record and says so, rather than being handed the pattern.
       - name: judge every share's record

@@ -47,7 +47,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -232,63 +231,33 @@ def runner_version(directory: Path, runner: str,
 
     The runner is a command the target configured, and nothing says it reads
     its arguments: a wrapper script that ignores them starts the suite again.
-    So it is launched the way every other bounded command a target configured
-    is launched — in a session of its own, so the kill at the bound reaches
-    every process it started and not only the runner, and with its output
-    written to files rather than pipes, so what is waited on is the runner
-    answering and not every descendant letting go of a pipe. On expiry the
-    group is killed and the runner reaped under the same bound, and nothing is
-    recorded. The start and the kill are the platform layer's
-    `process_tree`, as every bounded command's are, rather than a copy of them.
+    So it is run through `process_tree.run_bounded`, the one bounded run,
+    shared with the commands the harness runs for a target and the git
+    commands it sends to a remote: in a session of its own (a job on
+    Windows), so the kill at the bound reaches every process it started and
+    not only the runner, and with its output kept in anonymous temporary files
+    rather than pipes, so what is waited on is the runner answering and not
+    every descendant letting go of a pipe, and nothing is left to remove. On
+    expiry everything it started is stopped and the runner reaped under the
+    same bound, and nothing is recorded.
     """
-
-    with tempfile.TemporaryDirectory(prefix="l5-runner-version-") as scratch:
-        out_path = Path(scratch) / "stdout"
-        err_path = Path(scratch) / "stderr"
-        try:
-            with open(out_path, "w", encoding="utf-8", newline="\n") as out, \
-                    open(err_path, "w", encoding="utf-8", newline="\n") as err:
-                process = process_tree.start(
-                    [runner, "--version"],
-                    cwd=directory,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out,
-                    stderr=err,
-                )
-        except (OSError, ValueError):
-            return None
-        try:
-            process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            process_tree.stop(process)
-            # Reaped under the same bound, so a reap that could wait forever
-            # cannot give back what the kill just established.
-            try:
-                process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                pass
-            return None
-        if process.returncode != 0:
-            return None
-        streams = (_written(out_path), _written(err_path))
+    try:
+        run = process_tree.run_bounded(
+            [runner, "--version"],
+            timeout,
+            cwd=directory,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, ValueError):
+        return None
+    if run.timed_out or run.returncode != 0:
+        return None
+    streams = (process_tree.decoded(run.stdout), process_tree.decoded(run.stderr))
     for stream in streams:
         for line in stream.splitlines():
             if line.strip():
                 return line.rstrip()
     return None
-
-
-def _written(path: Path) -> str:
-    """What the runner wrote to one of its output files, or nothing.
-
-    A file never written, or one this platform cannot read, says nothing
-    rather than raising: the version is a detail of a record, and its absence
-    is recorded as no version.
-    """
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
 
 
 def settings(config: dict) -> tuple[str | None, object]:
