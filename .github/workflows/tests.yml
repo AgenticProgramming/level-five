@@ -182,10 +182,12 @@ jobs:
   # split pytest-split makes. The split count is the matrix's own size,
   # strategy.job-total, so the number of shares is written once, in the
   # matrix's list of shares; the group is the share's own number; and the
-  # least_duration algorithm deals the tests out to the shares in turn, in
-  # name order, so each module's tests are spread across the shares, where the
+  # least_duration algorithm deals the tests out by the times recorded in
+  # .github/test-durations.json, each to the share with the least time dealt
+  # so far, so the shares take about as long as each other, where the
   # plugin's default algorithm would give each share a run of consecutive
-  # modules, and no file of recorded test times has to be kept. Every test the
+  # modules. A test the file does not name is dealt as though it took the
+  # file's average, so a new test needs no edit to the file. Every test the
   # configured command collects runs in exactly one share. The step still
   # points TEMP and TMP at the runner's own temporary folder, on its faster
   # drive, and lists its slowest tests, so a slow share says where its time
@@ -205,9 +207,13 @@ jobs:
   # Each share also writes down how long each of its tests took, through
   # pytest-split's --store-durations, and hands that file on the same way under
   # a name of its own; the verdict merges every share's file into one and
-  # uploads it, so a later change can commit it and the split can balance the
-  # shares by it. The file it writes to does not exist on the runner, so the
-  # split this run makes is still the even deal described above.
+  # uploads it as test-durations, which is what to commit over
+  # .github/test-durations.json when the shares drift apart. The plugin reads
+  # and writes the one path it is given, so the share is given the committed
+  # file: the split reads it before any test runs, and --clean-durations has
+  # the write at the end keep this share's own tests alone, so the merged file
+  # carries each test once, at the time it took in this run. The committed
+  # file is changed only on the runner, never in the repository.
   test-windows-share:
     name: windows share ${{ matrix.share }} of ${{ strategy.job-total }}
     runs-on: windows-latest
@@ -219,7 +225,7 @@ jobs:
         share: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       INCONCLUSIVE_RECORD: inconclusive-record.json
-      DURATIONS_RECORD: test-durations.json
+      DURATIONS_RECORD: .github/test-durations.json
     steps:
       # A worktree the tests cut, nested under the runner's working directory,
       # can run past Windows' 260-character path limit, which git refuses
@@ -259,7 +265,7 @@ jobs:
           TMP: ${{ runner.temp }}
           SPLITS: ${{ strategy.job-total }}
           GROUP: ${{ matrix.share }}
-        run: python -m pytest tests/ -q -n auto --durations=30 --splits $env:SPLITS --group $env:GROUP --splitting-algorithm least_duration --inconclusive-record $env:INCONCLUSIVE_RECORD --store-durations --durations-path $env:DURATIONS_RECORD
+        run: python -m pytest tests/ -q -n auto --durations=30 --splits $env:SPLITS --group $env:GROUP --splitting-algorithm least_duration --inconclusive-record $env:INCONCLUSIVE_RECORD --store-durations --clean-durations --durations-path $env:DURATIONS_RECORD
       # Whatever the suite's outcome, including a share that failed or stopped
       # before its run wrote a record: the verdict names a share whose record
       # is missing, so a missing file here is a warning rather than a second
@@ -279,6 +285,7 @@ jobs:
         with:
           name: test-durations-share-${{ matrix.share }}-attempt-${{ github.run_attempt }}
           path: ${{ env.DURATIONS_RECORD }}
+          include-hidden-files: true
           if-no-files-found: warn
 
   # The verdict, named tests (windows), is the one check that reports the
