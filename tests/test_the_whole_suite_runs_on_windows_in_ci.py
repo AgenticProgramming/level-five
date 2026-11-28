@@ -382,9 +382,17 @@ SPLITTING_ALGORITHM = "--splitting-algorithm"
 SPLIT_OPTIONS = (machine_load.SPLIT_COUNT_OPTION,
                  machine_load.SPLIT_GROUP_OPTION, SPLITTING_ALGORITHM)
 
+#: pytest-split's options by which a share writes down how long each of its
+#: tests took, for a later split to balance the shares by: a flag, and the
+#: file it writes to. Like the algorithm's, the plugin's own names.
+STORE_DURATIONS = "--store-durations"
+DURATIONS_PATH = "--durations-path"
+
 #: What the shares hand pytest that the configured command does not: the
-#: split's options and the record option, each with its value.
-ADDED_BY_THE_SHARES = (*SPLIT_OPTIONS, machine_load.RECORD_OPTION)
+#: split's options, the record option and the durations file, each with its
+#: value.
+ADDED_BY_THE_SHARES = (*SPLIT_OPTIONS, machine_load.RECORD_OPTION,
+                       DURATIONS_PATH)
 
 
 def without(words: list[str], options) -> list[str]:
@@ -421,8 +429,8 @@ def collection_problems(workflow: dict) -> list[str]:
     if tests != positional(configured):
         problems.append(f"the shares run {tests}, where the configured "
                         f"command runs {positional(configured)}")
-    added = (option_names(words) - option_names(configured) - {DURATIONS}
-             - set(ADDED_BY_THE_SHARES))
+    added = (option_names(words) - option_names(configured)
+             - {DURATIONS, STORE_DURATIONS} - set(ADDED_BY_THE_SHARES))
     if added:
         problems.append(f"the shares pass {sorted(added)}, which neither the "
                         f"configured command nor the split passes")

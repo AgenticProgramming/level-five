@@ -1772,17 +1772,22 @@ def test_the_local_index_is_read_through_the_queues_two_reads_and_nothing_else()
     module — one that legitimately spawns a subprocess and one that
     legitimately asks the filed query, both of which the same scans report —
     and, for the operations, the planted source in the test below.
+
+    Since story-284 a module starts git only through `git_process`, so the
+    neighbour that spawns does so through it, and the derivation is held to
+    reaching neither `subprocess` nor that helper.
     """
     source = the_local_index_derivation()
     called = outbox_names_called(source)
     assert INDEX_READS <= called, sorted(called)
     assert called & INDEX_MUST_NOT_REACH == set(), sorted(called)
     assert script_attributes(source, "subprocess") == set()
+    assert script_attributes(source, "git_process") == set()
     assert script_attributes(source, "filed_query") == set()
     assert filed_query.COMMAND_KEY not in source
 
     spawns = introspection.getsource(inspection._tracked)
-    assert script_attributes(spawns, "subprocess")
+    assert script_attributes(spawns, "git_process")
 
     asks = introspection.getsource(inspection.inspect_scope)
     assert script_attributes(asks, "filed_query")

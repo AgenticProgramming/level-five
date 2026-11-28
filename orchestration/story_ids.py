@@ -25,10 +25,10 @@ Every function returns what happened rather than printing it, the shape
 from __future__ import annotations
 
 import re
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import git_process
 import git_remote
 import git_words
 import story_coordinator
@@ -105,13 +105,6 @@ class Release:
     detail: str = ""
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
-    )
-
-
 def _numbers(names) -> list[int]:
     return [
         int(match.group(1))
@@ -139,7 +132,7 @@ def story_branch_refs(target_root: Path, config: dict) -> list[str]:
     the branches beneath it, where `refs/remotes/*/story*` reaches none.
     """
     prefix = config.get("branch_prefix", "story/")
-    listed = _git(
+    listed = git_process.git(
         target_root,
         "for-each-ref",
         "--format=%(refname)",

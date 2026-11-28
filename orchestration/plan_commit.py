@@ -14,11 +14,11 @@ where it is, which is the situation this repository already lived with.
 """
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
+import git_process
 import git_remote
 import git_words
 import story_coordinator
@@ -53,16 +53,6 @@ class PushResult:
     branch: str
     detail: str = ""
     unconfirmed: bool = False
-
-
-def _git(target_root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(target_root), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
 
 
 def snapshot(stories_dir: Path) -> frozenset[Path]:
@@ -179,17 +169,17 @@ def _commit_exactly(
     as it always has; the completion attempt unstages them, so it can put its
     artifact back with nothing left in the index.
     """
-    staged = _git(target_root, "add", "--", *relative)
+    staged = git_process.git(target_root, "add", "--", *relative)
     if staged.returncode != 0:
         return CommitResult(relative, subject, "", git_words.said(
             staged, f"git add exited {staged.returncode}"))
-    committed = _git(target_root, "commit", "-m", subject, "--", *relative)
+    committed = git_process.git(target_root, "commit", "-m", subject, "--", *relative)
     if committed.returncode != 0:
         if unstage_if_refused:
-            _git(target_root, "restore", "--staged", "--", *relative)
+            git_process.git(target_root, "restore", "--staged", "--", *relative)
         return CommitResult(relative, subject, "", git_words.said(
             committed, f"git commit exited {committed.returncode}"))
-    revision = _git(target_root, "rev-parse", "HEAD")
+    revision = git_process.git(target_root, "rev-parse", "HEAD")
     sha = revision.stdout.strip() if revision.returncode == 0 else ""
     return CommitResult(relative, subject, sha)
 

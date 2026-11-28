@@ -431,9 +431,10 @@ FINISHED_COMMAND = {
         "the bounded run's read of the anonymous file its command's error "
         "output was kept in, handed back whole in the run it returns to the "
         "caller that ran the command",
-    ("orchestration/story_coordinator.py", "_bounded_remote", "run.stderr"):
-        "git's error output carried into the outcome of a remote command, "
-        "which `_remote_detail` hands whole to the rule",
+    ("orchestration/git_process.py", "bounded", "run.stderr"):
+        "git's error output carried into the answer to a remote command, "
+        "which `_bounded_remote` copies into the outcome `_remote_detail` "
+        "hands whole to the rule",
 }
 
 CLASSIFICATION = {**NOT_GIT, **FINISHED_COMMAND}

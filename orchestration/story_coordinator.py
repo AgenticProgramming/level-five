@@ -84,14 +84,13 @@ import exclusive_lock
 import brief_key
 import context_assembler
 import directory_link
+import git_process
 import git_remote
 import git_words
 import harness_config
 import held_answers
 import item_update
-import launching
 import outbox_sweep
-import process_tree
 import story_inspection
 import schema_validator
 import story_parser
@@ -2915,16 +2914,15 @@ def append_event(
 
 
 def _git(target_root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(target_root), *args],
-        capture_output=True,
-        text=True,
-        # UTF-8 on every system rather than the locale's encoding, and
-        # round-tripping any byte that is not UTF-8, so a diff read here and
-        # applied elsewhere carries a file's bytes unchanged.
-        encoding="utf-8",
-        errors="surrogateescape",
-    )
+    """`git -C <target_root> <args>`, through the one helper that starts git.
+
+    The name is kept because the coordinator's calls, and tests, go through
+    it. Its ordinary output is git's bytes decoded as UTF-8 with no line ending
+    translated and a byte that is not UTF-8 kept, so a path read here and
+    handed back to git names the file it named; its error stream is text a
+    report can always write. See `git_process`.
+    """
+    return git_process.git(target_root, *args, errors="surrogateescape")
 
 
 def _revision(root: Path, revision: str = "HEAD") -> str:
@@ -3200,50 +3198,28 @@ def _bounded_remote(argv: list[str], *, act: str, bound: float) -> _RemoteOutcom
     pre-push hook waiting on input -- are not reached by `GIT_TERMINAL_PROMPT`,
     because the middle two ask on `/dev/tty`.
 
-    The command runs through `process_tree.run_bounded`, the one bounded run,
-    so what is bounded is the command *answering*: its output is kept in
-    anonymous temporary files rather than pipes and the wait is on the
-    process. `communicate` would wait for pipes to reach end of file, a
-    different event: a command that exited zero while something it spawned
-    still holds the inherited descriptors -- git's own background maintenance
-    is the obvious candidate -- would be killed and reported as one that never
-    answered, and the reap after a kill would wait on a descendant that
-    escaped the group. The temporary files need no removal step, so a process
-    still holding one, on Windows as anywhere, can make nothing here fail.
-    What git said reaches `_remote_detail` whole, in the outcome, and is read
-    there through `git_words`.
+    What is bounded is the command *answering*, and that is why the output goes
+    to files rather than to pipes. `communicate` waits for the pipes to reach
+    end of file, which is a different event: a command that exited zero while
+    something it spawned still holds the inherited descriptors -- git's own
+    background maintenance is the obvious candidate -- would be killed and
+    reported as one that never answered, which is exactly backwards. It would
+    also make the reap after the kill unbounded, since a descendant that
+    escaped the group by starting a session of its own holds those pipes open
+    for as long as it lives. Waiting on the process itself has neither
+    property, and the reap is bounded by the same bound so the kill and its
+    aftermath cannot between them outlast twice the bound.
+
+    The start, the wait, the kill and the reading of the two files are
+    `git_process.bounded`'s, the one helper that starts git; what is kept here
+    is the bound each caller reads at call time, the act a failure is worded
+    by, and the outcome every caller decides from. The helper's answer carries
+    the same fields the outcome does, so it is carried across whole -- what
+    git said is read nowhere here; `_remote_detail` reads it through
+    `git_words`.
     """
-    try:
-        run = process_tree.run_bounded(
-            argv, bound, env=launching.remote_git_environment())
-    except OSError as problem:
-        return _RemoteOutcome(
-            spawn_problem=" ".join(str(problem).split()), act=act,
-            bound=bound,
-        )
-    # What the command managed to say before it was killed is kept, though
-    # a stalled command has usually said nothing.
-    stdout = _read_remote_output(run.stdout)
-    stderr = _read_remote_output(run.stderr)
-    if run.timed_out:
-        return _RemoteOutcome(stdout=stdout, stderr=stderr, timed_out=True,
-                              act=act, bound=bound)
-    return _RemoteOutcome(
-        returncode=run.returncode, stdout=stdout, stderr=stderr, act=act,
-        bound=bound,
-    )
-
-
-def _read_remote_output(data: bytes) -> str:
-    """What a bounded remote command wrote to one of its output files, as text.
-
-    Bytes this platform cannot decode are replaced rather than raising, and
-    line endings are read as a text read gives them: `_bounded_remote` raises
-    on nothing, and what a command said is a detail in a sentence rather than
-    something anything decides from -- except the read-back's answer, which is
-    parsed, and an unreadable answer there reads as one naming no tip.
-    """
-    return process_tree.decoded(data)
+    finished = git_process.bounded(argv, bound=bound, act=act)
+    return _RemoteOutcome(**asdict(finished), act=act, bound=bound)
 
 
 def _remote_detail(outcome: _RemoteOutcome) -> str:
@@ -5627,13 +5603,17 @@ def _build_clone(
     stage started. Nothing here reverts to HEAD — a file an earlier stage of
     the same run created has no HEAD version, and its pre-stage state is
     knowable all the same.
+
+    Every git step that carries the story into the clone is checked, and a
+    step that fails stops the build with a `RuntimeError` in git's own words:
+    the clone, reading the tracked edits, applying them, listing the
+    untracked files, staging inside the clone and the commit. A clone missing
+    the story's changes would otherwise be tested as though it held them. The
+    tracked edits cross as bytes, through `git_process`, so no line ending is
+    translated on the way out of the target or on the way into the clone.
     """
-    result = subprocess.run(
+    result = git_process.run(
         ["git", "clone", "--quiet", "--no-local", str(target_root), str(clone)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
     )
     if result.returncode != 0:
         raise RuntimeError(
@@ -5641,15 +5621,21 @@ def _build_clone(
             f"{git_words.said(result, f'git clone exited {result.returncode}')}"
         )
 
-    diff = _git(target_root, "diff", "--binary", "HEAD").stdout
-    if diff.strip():
-        applied = subprocess.run(
-            ["git", "-C", str(clone), "apply", "--whitespace=nowarn", "-"],
-            input=diff,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="surrogateescape",
+    # The tracked edits cross as the bytes `git diff` wrote and reach `git
+    # apply` as those same bytes: no line ending is translated on the way out
+    # or on the way in, so a file holding Windows line endings, a carriage
+    # return on its own, bytes that are not UTF-8 or binary content arrives in
+    # the clone exactly as the working tree holds it.
+    diff = git_process.git(target_root, "diff", "--binary", "HEAD",
+                           as_bytes=True)
+    if diff.returncode != 0:
+        raise RuntimeError(
+            f"Could not read the working tree's changes in {target_root}: "
+            f"{git_words.said(diff, f'git diff exited {diff.returncode}')}"
+        )
+    if diff.stdout.strip():
+        applied = git_process.git(
+            clone, "apply", "--whitespace=nowarn", "-", input=diff.stdout,
         )
         if applied.returncode != 0:
             raise RuntimeError(
@@ -5657,9 +5643,15 @@ def _build_clone(
                 f"{git_words.said(applied, f'git apply exited {applied.returncode}')}"
             )
 
-    untracked = _git(
-        target_root, "ls-files", "--others", "--exclude-standard", "-z"
-    ).stdout.split("\0")
+    # Read exactly, a byte that is not UTF-8 kept and no line ending
+    # translated, so a name holding a carriage return names the file it names.
+    listed = _git(target_root, "ls-files", "--others", "--exclude-standard", "-z")
+    if listed.returncode != 0:
+        raise RuntimeError(
+            f"Could not list the untracked files in {target_root}: "
+            f"{git_words.said(listed, f'git ls-files exited {listed.returncode}')}"
+        )
+    untracked = listed.stdout.split("\0")
     for rel in filter(None, untracked):
         source = target_root / rel
         if not source.is_file():
@@ -5676,7 +5668,12 @@ def _build_clone(
             )
         restore_from_baseline(baseline, clone, revert)
 
-    _git(clone, "add", "-A")
+    staged = _git(clone, "add", "-A")
+    if staged.returncode != 0:
+        raise RuntimeError(
+            f"Could not stage the working tree in {clone}: "
+            f"{git_words.said(staged, f'git add exited {staged.returncode}')}"
+        )
     commit = _git(
         clone,
         "-c",
@@ -5769,6 +5766,12 @@ def run_clean_clone(
     derived from `command_to_run`, because only the caller knows what it
     substituted. An empty scope says the configured command ran unnarrowed,
     which is what every whole-suite caller here means.
+
+    A configured command that cannot be started in a clone that was built is
+    reported here, `ran` false with the reason that the command could not be
+    run, so every caller records it in those words; a clone that cannot be
+    built still raises, and each caller records that as a clone that could
+    not be built.
     """
     argv = command_words.split(command_to_run)
     runner = verification_runner or argv[0]
@@ -5791,14 +5794,26 @@ def run_clean_clone(
     _build_clone(target_root, clone, revert=revert, baseline=baseline)
     _link_interpreter_roots(target_root, clone, [argv[0], runner])
 
-    result = subprocess.run(
-        [runner, *argv[1:]],
-        cwd=clone,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    try:
+        result = subprocess.run(
+            [runner, *argv[1:]],
+            cwd=clone,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError as error:
+        # The clone was built; what could not be started is the configured
+        # command, so the reason points at the configuration rather than at
+        # the clone, for every caller alike.
+        return CleanCloneResult(
+            ran=False,
+            command=command,
+            runner=runner,
+            scope=scope,
+            reason=f"the configured command could not be run in the clone: {error}",
+        )
     output = result.stdout + result.stderr
     return CleanCloneResult(
         ran=True,
@@ -6218,6 +6233,11 @@ def clean_clone_check(
     The whole suite starts when the check reaches it, whether or not another
     run of the same repository is running its own: suites share the machine's
     cores.
+
+    A clone that cannot be built is recorded as a check that could not run,
+    `ran` false with the reason, as the revert check and the suite census
+    record theirs, so the caller escalates through the route every unrun
+    clean-clone check takes.
     """
     _suite_rerun_started(
         run_dir,
@@ -6249,6 +6269,18 @@ def clean_clone_check(
             result = _with_what_was_tested(
                 result, Path(result.clone_path), target_root, config
             )
+    except (RuntimeError, OSError) as error:
+        # A clone that cannot be built is a check that could not run, recorded
+        # with why, as the revert check and the suite census record theirs;
+        # the run then escalates through the route an unrun clean-clone check
+        # already takes, rather than ending with a traceback and no stop.
+        result = CleanCloneResult(
+            ran=False,
+            command=config["test_command"],
+            runner=config.get("verification_runner") or config["test_command"],
+            scope=(),
+            reason=f"the clone could not be built: {error}",
+        )
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if result.ran:
@@ -12407,10 +12439,8 @@ def _restore_paths(target_root: Path, checkpoint: str, paths) -> str:
                         f"{checkpoint} holds it, so it was neither restored "
                         f"nor removed: {problem}")
             if held:
-                shown = subprocess.run(
-                    ["git", "-C", str(target_root), "show",
-                     f"{checkpoint}:{path}"],
-                    capture_output=True,
+                shown = git_process.git(
+                    target_root, "show", f"{checkpoint}:{path}", as_bytes=True,
                 )
                 if shown.returncode != 0:
                     return (f"{path} could not be read at the checkpoint: "

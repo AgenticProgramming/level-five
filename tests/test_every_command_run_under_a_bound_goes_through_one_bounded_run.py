@@ -57,9 +57,9 @@ import pytest
 import agent_runner
 import command_transport
 import filed_query
+import git_process
 import item_update
 import process_tree
-import story_coordinator
 import suite_pass
 from test_each_os_difference_is_decided_in_the_platform_layer import (
     HARNESS_ROOT,
@@ -83,7 +83,7 @@ AGENTS_OWN = frozenset({AGENT_START, AGENT_STOP})
 EXEMPT = Path(process_tree.__file__).resolve()
 
 #: The modules whose time-limited command moved onto the bounded run.
-MOVED_CALLERS = (story_coordinator, suite_pass, filed_query, item_update,
+MOVED_CALLERS = (git_process, suite_pass, filed_query, item_update,
                  command_transport)
 
 

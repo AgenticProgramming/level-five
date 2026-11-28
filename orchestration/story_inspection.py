@@ -151,13 +151,13 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import sys
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import atomic_write
+import git_process
 import harness_config
 import inspection
 import story_brief
@@ -364,20 +364,18 @@ def _held(target_root: Path) -> tuple[str, ...]:
     nothing at to read, and it is excluded on exactly the terms a committed
     deletion is.
 
-    Run through a module-local subprocess call with a fixed argument list, the
-    idiom `inspection._tracked` already uses. A repository git cannot answer
-    for holds nothing here rather than raising: this module may not raise, and
-    an inspection is not the place to discover a broken checkout.
+    Run with a fixed argument list through `git_process`, the one helper that
+    starts git for the harness, as `inspection._tracked` is. A repository git
+    cannot answer for holds nothing here rather than raising: this module may
+    not raise, and an inspection is not the place to discover a broken
+    checkout.
     """
     argv = [
         "git", "-C", str(target_root), "ls-files",
         "--cached", "--others", "--exclude-standard", "-z",
     ]
     try:
-        completed = subprocess.run(  # noqa: S603 - a fixed argument list
-            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-            encoding="utf-8", errors="replace",
-        )
+        completed = git_process.run(argv)
     except OSError:
         return ()
     if completed.returncode != 0:

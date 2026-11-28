@@ -25,6 +25,11 @@ the second through — a check that failed everything would be no check.
 story-033 is about how the clone underneath all of that is obtained, and
 its half of this module begins where the section banner says so.
 
+story-284's section, at the foot of the module, holds what the clone
+carries: a story's uncommitted changes reach it byte for byte, a build that
+cannot carry them stops in git's words, and a clone that cannot be built is
+recorded as a clean-clone check that could not run.
+
 Nothing here invokes a model: every run goes through a fake agent runner,
 and every clone source is a local filesystem path.
 """
@@ -42,6 +47,7 @@ from pathlib import Path
 import pytest
 
 import brief_key
+import command_words
 import context_assembler
 import harness_config
 import launching
@@ -287,10 +293,13 @@ def record_of(run_dir: Path, artifact: str = ARTIFACT) -> dict:
     return json.loads((run_dir / artifact).read_text(encoding="utf-8"))
 
 
-def git(root: Path, *args: str) -> str:
+def git(root: Path, *args: str, as_bytes: bool = False) -> str | bytes:
+    """What git wrote to its ordinary output: as text, or, where `as_bytes` is
+    set, as the bytes it wrote, for a test comparing a clone's bytes with the
+    working tree's. The suite's own call, never the helper under test."""
     return subprocess.run(
         ["git", "-C", str(root), *args],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=not as_bytes, check=True,
     ).stdout
 
 
@@ -1601,10 +1610,13 @@ MUTANTS = {
         "                clean_clone = {}",
     ),
     # A tree copy rather than a commit: the story is present as pending
-    # edits, so a test reading git history never sees it.
+    # edits, so a test reading git history never sees it. Since story-284 the
+    # coordinator checks what staging answered, so the mutant swaps the
+    # staging for a command that succeeds and stages nothing rather than
+    # deleting the line.
     "a clone the story was never committed into": (
-        '    _git(clone, "add", "-A")\n',
-        "",
+        '    staged = _git(clone, "add", "-A")\n',
+        '    staged = _git(clone, "status")\n',
     ),
     # The configured runner ignored in favor of the command's own first word.
     "an interpreter the configuration did not name": (
@@ -2207,3 +2219,293 @@ def test_the_clone_keeps_the_source_history_rather_than_shallowing_it(
     # The clone holds one more: the working tree, committed by the builder.
     assert git(clone, "rev-list", "--count", "HEAD").strip() \
         == str(int(source_commits) + 1)
+
+
+# ==========================================================================
+# story-284: the clone carries the story's changes byte for byte, and a
+# build that cannot carry them stops
+#
+# `_build_clone` carries the working tree's tracked edits into the clone as
+# the patch `git diff --binary HEAD` writes, and it used to read that patch
+# and hand it to `git apply` as text. Reading turned every Windows line
+# ending, and every carriage return on its own, into a Unix one on every
+# system, so a patch touching such a file no longer matched it or carried
+# other bytes into the clone; writing on Windows turned every Unix line
+# ending into a Windows one, so git refused even a binary patch there. The
+# untracked listing was read the same way, so a name holding a carriage
+# return named a file that does not exist and the file was left behind.
+# Three of the build's git steps went unchecked, so a failed diff, listing or
+# staging left a clone without the story's changes and the check went on as
+# though it held them; and a clone that could not be built ended the run
+# with a traceback rather than a recorded stop.
+#
+# The comparisons read bytes on both sides: the working tree's from what the
+# test wrote, the clone's from its commit through this module's own git
+# call. The suite turns git's line-ending conversion off for every git it
+# starts, so the bytes a test writes are the bytes git stores. The macOS and
+# Linux runs observe the reading half; the writing half changes bytes on
+# Windows alone, where the Windows CI job runs these same tests.
+# ==========================================================================
+
+#: A tracked file's content at HEAD and in the working tree, for each kind of
+#: content a text-mode pipe would change on its way into the clone.
+TRACKED_CHANGES = {
+    "Windows line endings throughout": (
+        b"first\r\nsecond\r\n",
+        b"first\r\nsecond, changed\r\nthird\r\n"),
+    "Windows and Unix line endings and a carriage return alone in one file": (
+        b"one\r\ntwo\nthree\n",
+        b"one\r\ntwo, changed\nalone\rin a line\r\nends on a carriage return\r"),
+    "bytes that are not UTF-8": (
+        b"caf\xe9\n",
+        b"caf\xe9 cr\xe8me\r\n\xff\xfe\x80\n"),
+    "binary content": (
+        bytes(range(256)),
+        bytes(reversed(range(256))) + b"\x00\r\n\r"),
+}
+
+#: Where the tracked file is kept, relative to the repository root.
+TRACKED_PATH = "data/held.bin"
+
+
+@pytest.mark.parametrize("held", sorted(TRACKED_CHANGES))
+def test_a_tracked_change_reaches_the_clone_exactly_as_the_working_tree_holds_it(
+    target, tmp_path, held,
+):
+    before, after = TRACKED_CHANGES[held]
+    path = target / TRACKED_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(before)
+    commit_setup(target, "a tracked file for this test")
+    path.write_bytes(after)
+    clone = tmp_path / "clone"
+
+    story_coordinator._build_clone(target, clone)
+
+    assert git(clone, "cat-file", "blob", f"HEAD:{TRACKED_PATH}",
+               as_bytes=True) == after
+    assert (clone / TRACKED_PATH).read_bytes() == after
+
+
+#: What an untracked file holds: every kind of byte a text-mode pipe changes.
+UNTRACKED_CONTENT = b"untracked\r\nmixed\nalone\rin a line\xff\xfe\n"
+
+#: An untracked file's name holding letters outside ASCII, a comma and
+#: spaces, which every system allows in a name.
+NAME_EVERY_SYSTEM_HOLDS = "naïve café, ünïcode name.txt"
+
+#: An untracked file's name holding a carriage return, which macOS and Linux
+#: allow in a name and Windows does not.
+NAME_HOLDING_A_CARRIAGE_RETURN = "carriage\rreturn.txt"
+
+
+def an_untracked_file_reaches_the_clone(target: Path, clone: Path,
+                                        name: str) -> None:
+    """Build a clone of `target` holding an untracked file named `name`, and
+    hold that the clone's commit carries it under that name, byte for byte."""
+    (target / name).write_bytes(UNTRACKED_CONTENT)
+
+    story_coordinator._build_clone(target, clone)
+
+    committed = git(clone, "ls-files", "-z", as_bytes=True).split(b"\0")
+    assert name.encode("utf-8") in committed, committed
+    assert git(clone, "cat-file", "blob", f"HEAD:{name}",
+               as_bytes=True) == UNTRACKED_CONTENT
+
+
+def test_an_untracked_file_reaches_the_clone_under_the_name_it_has(
+    target, tmp_path,
+):
+    an_untracked_file_reaches_the_clone(target, tmp_path / "clone",
+                                        NAME_EVERY_SYSTEM_HOLDS)
+
+
+@conftest.skipped_on_windows(
+    "tests/test_clean_clone_check.py::"
+    "test_an_untracked_file_reaches_the_clone_under_the_name_it_has")
+def test_an_untracked_file_whose_name_holds_a_carriage_return_reaches_the_clone(
+    target, tmp_path,
+):
+    """Windows cannot hold a carriage return in a file name, so only macOS
+    and Linux can make this file. There the listing read as text turned the
+    carriage return into a line feed and named a file that does not exist,
+    so the file never reached the clone. On Windows the listing is held to
+    naming each file by the name it has through the test the skip names."""
+    an_untracked_file_reaches_the_clone(target, tmp_path / "clone",
+                                        NAME_HOLDING_A_CARRIAGE_RETURN)
+
+
+#: The steps of the build that carry the story into the clone and whose
+#: failure once went unchecked, each by the words its git command starts
+#: with after the repository it names.
+UNCHECKED_STEPS = {
+    "reading the tracked edits": ("diff", "--binary"),
+    "listing the untracked files": ("ls-files", "--others"),
+    "staging inside the clone": ("add", "-A"),
+}
+
+#: The clone itself, by the word its git command starts with.
+CLONING = ("clone",)
+
+#: Every step whose failure means the clone cannot be built.
+BUILD_STEPS = {"the clone itself": CLONING, **UNCHECKED_STEPS}
+
+
+def refusing(monkeypatch, tmp_path: Path, words: tuple[str, ...]) -> list:
+    """Make the one git command of the build that `words` names fail, in git's
+    own words.
+
+    The spawn is intercepted, as `clone_argv` intercepts it, rather than the
+    coordinator's helpers: the command's own argument list is run with the
+    repository it reads swapped for a directory that does not exist, so git
+    refuses it and says why, and every other command runs as it would.
+    Answers the list each refused command's answer is appended to, as git
+    gave it.
+    """
+    original = subprocess.run
+    nowhere = str(tmp_path / "no-such-repository")
+    refused: list[subprocess.CompletedProcess] = []
+
+    def spy(args, *rest, **options):
+        argv = ([str(word) for word in args]
+                if isinstance(args, (list, tuple)) else [])
+        if words == CLONING and argv[:2] == ["git", *CLONING]:
+            argv = [*argv[:-2], nowhere, argv[-1]]
+        elif (argv[:2] == ["git", "-C"]
+              and tuple(argv[3:3 + len(words)]) == words):
+            argv = ["git", "-C", nowhere, *argv[3:]]
+        else:
+            return original(args, *rest, **options)
+        finished = original(argv, *rest, **options)
+        refused.append(finished)
+        return finished
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    return refused
+
+
+def gits_words(refused: list) -> str:
+    """The first line git wrote refusing the one command `refusing` armed,
+    asserting there was exactly one and that git said something."""
+    assert len(refused) == 1, refused
+    assert refused[0].returncode != 0
+    said = refused[0].stderr
+    if isinstance(said, bytes):
+        said = said.decode("utf-8", errors="replace")
+    lines = [line.strip() for line in said.splitlines() if line.strip()]
+    assert lines, refused[0]
+    return lines[0]
+
+
+@pytest.mark.parametrize("step", sorted(UNCHECKED_STEPS))
+def test_a_step_that_fails_stops_the_build_in_gits_words(
+    dirty_transport_target, tmp_path, monkeypatch, step,
+):
+    """The target carries an uncommitted story for each step to lose, a
+    tracked edit and an untracked file, and the build stops rather than
+    making a clone without them."""
+    refused = refusing(monkeypatch, tmp_path, UNCHECKED_STEPS[step])
+
+    with pytest.raises(RuntimeError) as stopped:
+        story_coordinator._build_clone(dirty_transport_target,
+                                       tmp_path / "clone")
+
+    assert gits_words(refused) in str(stopped.value)
+
+
+@pytest.mark.parametrize("step", sorted(BUILD_STEPS))
+def test_a_clone_that_cannot_be_built_is_recorded_as_a_check_that_could_not_run(
+    dirty_transport_target, tmp_path, monkeypatch, step,
+):
+    refused = refusing(monkeypatch, tmp_path, BUILD_STEPS[step])
+    run_dir = run_dir_of(dirty_transport_target)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    result = story_coordinator.clean_clone_check(
+        run_dir, dirty_transport_target, {"test_command": "sh -c 'true'"},
+        ARTIFACT, stage_name=VERIFIER_STAGE["name"])
+
+    words = gits_words(refused)
+    assert result.ran is False
+    assert words in result.reason
+    record = record_of(run_dir)
+    assert record["ran"] is False
+    assert words in record["reason"]
+    assert schema_validator.validate(record, SCHEMA) == []
+
+
+#: What the check says of a clone it could not build, and of a configured
+#: command it could not start in a clone it did build: the program's own
+#: report for each input below, and what tells a developer whether to look at
+#: git and the clone or at the configuration.
+CLONE_NOT_BUILT = "the clone could not be built"
+COMMAND_NOT_RUN = "could not be run"
+
+
+def test_a_command_that_cannot_be_started_in_a_built_clone_is_not_reported_as_an_unbuilt_clone(
+    target, tmp_path, monkeypatch,
+):
+    """The clone is built and the configured command names a program that
+    does not exist, so what could not run is the command, and the reason
+    points at the configuration rather than at git and the clone.
+
+    The system's own error for that program is got here by starting the same
+    argument list. Windows' message for a program it cannot find does not name
+    the path, so the message is held rather than the path."""
+    missing = tmp_path / "no-such-program" / "suite"
+    command = command_words.join([str(missing), "tests/"])
+    with pytest.raises(OSError) as unstartable:
+        subprocess.run(command_words.split(command), capture_output=True)
+    error = str(unstartable.value)
+    run_dir = run_dir_of(target)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    result = story_coordinator.clean_clone_check(
+        run_dir, target, {"test_command": command},
+        ARTIFACT, stage_name=VERIFIER_STAGE["name"])
+
+    record = record_of(run_dir)
+    assert result.ran is False
+    assert record["ran"] is False
+    for reason in (result.reason, record["reason"]):
+        assert error in reason
+        assert COMMAND_NOT_RUN in reason
+        assert CLONE_NOT_BUILT not in reason
+    assert schema_validator.validate(record, SCHEMA) == []
+
+    # The control for that absence: with the same command configured and the
+    # clone itself refused, the same check's reason does say the clone could
+    # not be built, so the assertion above is looking where that would show.
+    refusing(monkeypatch, tmp_path, CLONING)
+    unbuilt = story_coordinator.clean_clone_check(
+        run_dir, target, {"test_command": command},
+        ARTIFACT, stage_name=VERIFIER_STAGE["name"])
+    assert unbuilt.ran is False
+    assert CLONE_NOT_BUILT in unbuilt.reason
+    assert CLONE_NOT_BUILT in record_of(run_dir)["reason"]
+
+
+def test_a_run_whose_clone_cannot_be_built_escalates_as_an_unrun_check_does(
+    story_target, harness_root, tmp_path, monkeypatch,
+):
+    """Where it used to end with a traceback and no recorded stop, the run
+    escalates naming git's reason, records the check it could not run so a
+    resume runs it again, and completes nothing."""
+    configure(story_target, test_command=CORRECT_TEST_COMMAND)
+    refused = refusing(monkeypatch, tmp_path, CLONING)
+    runner = Runner(story_target, [PASS])
+
+    assert story_coordinator.run_story(
+        "story-001", harness_root, story_target, runner) == 2
+
+    run_dir = run_dir_of(story_target)
+    words = gits_words(refused)
+    entry = history_of(run_dir)[-1]
+    assert entry["event"] == "escalated"
+    assert words in entry["message"]
+    assert record_of(run_dir)["ran"] is False
+    unrun = read_state(run_dir)["unrun_check"]
+    assert unrun[story_coordinator.UNRUN_CHECK] \
+        == story_coordinator.UNRUN_CLEAN_CLONE
+    assert unrun[story_coordinator.UNRUN_STAGE] == VERIFYING
+    assert not (run_dir / "completion-report.md").exists()

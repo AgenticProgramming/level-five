@@ -50,6 +50,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+import git_process
 import git_remote
 import git_words
 import harness_config
@@ -105,11 +106,11 @@ class _Unanswered(Exception):
 
 
 def _git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
-    answered = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        input=stdin,
-        capture_output=True,
-    )
+    """What git wrote to its ordinary output, as bytes, through `git_process`.
+
+    Raises `_Unanswered` naming git's words where git exits non-zero.
+    """
+    answered = git_process.git(repo, *args, input=stdin, as_bytes=True)
     if answered.returncode != 0:
         opening = f"git {' '.join(args)} exited {answered.returncode}"
         said = git_words.said(answered, "")

@@ -100,7 +100,6 @@ from __future__ import annotations
 
 import json
 import pydoc
-import subprocess
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -109,6 +108,7 @@ from typing import Sequence, TextIO
 
 import brief_key as brief_key_field
 import exclusive_lock
+import git_process
 import git_remote
 import git_words
 import harness_config
@@ -153,13 +153,6 @@ RENAME_ADVICE = (
     "A plan is offered only under the id its planning worktree holds; rename "
     "the plan to"
 )
-
-
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
-    )
 
 
 # --------------------------------------------------------------------------
@@ -503,7 +496,7 @@ def head_of(worktree: Path) -> str:
     """The commit the worktree stands at, or the empty string where git cannot
     say. Taken before anything is committed, it is what the worktree was cut
     from."""
-    result = _git(worktree, "rev-parse", "--verify", "HEAD")
+    result = git_process.git(worktree, "rev-parse", "--verify", "HEAD")
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
@@ -861,7 +854,7 @@ def _git_path(worktree: Path, name: str) -> tuple[Path | None, str]:
     directory for a linked worktree, so the record and the lock belong to the
     one planning worktree and go when it is removed.
     """
-    result = _git(worktree, "rev-parse", "--git-path", name)
+    result = git_process.git(worktree, "rev-parse", "--git-path", name)
     if result.returncode != 0 or not result.stdout.strip():
         return None, git_words.said(result, "git could not name the worktree's git directory")
     path = Path(result.stdout.strip())
@@ -1290,18 +1283,18 @@ def planning_trees(invoked_root: Path, config: dict) -> list[PlanningTree]:
 
 
 def _committed_at_head(root: Path, relative: str) -> bool:
-    return _git(root, "cat-file", "-e", f"HEAD:{relative}").returncode == 0
+    return git_process.git(root, "cat-file", "-e", f"HEAD:{relative}").returncode == 0
 
 
 def _untracked(root: Path, relative: str) -> list[str]:
-    result = _git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", relative)
+    result = git_process.git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", relative)
     if result.returncode != 0:
         return []
     return sorted(entry for entry in result.stdout.split("\0") if entry)
 
 
 def _staged_as_added(root: Path, relative: str) -> list[str]:
-    result = _git(
+    result = git_process.git(
         root, "diff", "--cached", "--name-only", "--diff-filter=A", "-z", "--", relative
     )
     if result.returncode != 0:
@@ -1426,7 +1419,7 @@ def waiting_among(
 
 def _changed_paths(root: Path) -> list[str]:
     """Every path the worktree reports changed, untracked files one by one."""
-    result = _git(root, "status", "--porcelain", "--untracked-files=all")
+    result = git_process.git(root, "status", "--porcelain", "--untracked-files=all")
     if result.returncode != 0:
         return []
     paths = []
@@ -1442,7 +1435,7 @@ def _changed_paths(root: Path) -> list[str]:
 
 def _commits_not_on(root: Path, base: str, tip: str) -> list[str]:
     """The commits `tip` carries that `base` does not, one line each."""
-    result = _git(root, "log", "--format=%h %s", f"{base}..{tip}")
+    result = git_process.git(root, "log", "--format=%h %s", f"{base}..{tip}")
     if result.returncode != 0:
         return [f"{tip}: {git_words.said(result, 'git could not compare it with ' + base)}"]
     return [line for line in result.stdout.splitlines() if line.strip()]
@@ -1488,7 +1481,7 @@ def _branch_problems(
     tip = listed.stdout.split()[0] if listed.stdout.split() else ""
     if not tip:
         return problems
-    if _git(invoked_root, "cat-file", "-e", f"{tip}^{{commit}}").returncode != 0:
+    if git_process.git(invoked_root, "cat-file", "-e", f"{tip}^{{commit}}").returncode != 0:
         problems.append(
             f"{branch} on {remote} is at {tip[:12]}, a commit this clone does "
             f"not have, so it is not on {base}"
@@ -2021,7 +2014,7 @@ def approve_waiting_plan(
                 False, story_coordinator._refuse_unresolved_workflow_token(unresolved)
             )
         resolved_base = story_coordinator.resolve_base(invoked_root, config, base)
-        if _git(invoked_root, "rev-parse", "--verify", f"{resolved_base}^{{commit}}").returncode != 0:
+        if git_process.git(invoked_root, "rev-parse", "--verify", f"{resolved_base}^{{commit}}").returncode != 0:
             return Outcome(False, story_coordinator._refuse_base(
                 resolved_base,
                 [f"the base {resolved_base} does not resolve to a commit in {invoked_root}"],

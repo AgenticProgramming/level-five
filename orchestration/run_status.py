@@ -93,13 +93,13 @@ NO_COLOR is unset or empty.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import brief_key
+import git_process
 import harness_config
 import outbox
 import outbox_sweep
@@ -205,13 +205,6 @@ class Listing:
     base: Base | None
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
-    )
-
-
 def _runs_dir(target_root: Path, config: dict | None = None) -> Path:
     if config is None:
         config = harness_config.load_config(target_root)
@@ -281,7 +274,7 @@ def _mtime(path: Path | None) -> float | None:
 
 def _tip_time(root: Path, ref: str) -> float | None:
     """When `ref`'s tip commit was made, or None where git cannot say."""
-    result = _git(root, "log", "-1", "--format=%ct", ref)
+    result = git_process.git(root, "log", "-1", "--format=%ct", ref)
     if result.returncode != 0:
         return None
     try:
@@ -420,7 +413,7 @@ def read_base(target_root: Path, config: dict) -> Base:
     """
     name = story_coordinator.resolve_base(target_root, config, None)
     refs: list[str] = []
-    if _git(target_root, "rev-parse", "--verify", "--quiet", name).returncode == 0:
+    if git_process.git(target_root, "rev-parse", "--verify", "--quiet", name).returncode == 0:
         refs.append(name)
     tracking = story_coordinator._base_tracking_ref(target_root, name)
     if tracking:
@@ -435,7 +428,7 @@ def read_base(target_root: Path, config: dict) -> Base:
 
 def _ahead_of_base(root: Path, ref: str, base: Base) -> bool:
     """Whether `ref` carries commits none of the base's refs has."""
-    result = _git(root, "rev-list", "--count", ref, "--not", *base.refs)
+    result = git_process.git(root, "rev-list", "--count", ref, "--not", *base.refs)
     if result.returncode != 0:
         return False
     try:
@@ -852,7 +845,7 @@ def _committed_plans(primary: Path, config: dict) -> set[str]:
     """The story ids of the plans committed in the primary tree's stories
     directory."""
     stories = config.get("stories_dir", ".harness/stories")
-    listed = _git(primary, "ls-tree", "-r", "--name-only", "HEAD", "--", stories)
+    listed = git_process.git(primary, "ls-tree", "-r", "--name-only", "HEAD", "--", stories)
     if listed.returncode != 0:
         return set()
     found = set()
@@ -990,10 +983,10 @@ def _committed_texts(root: Path, relatives: list[str]) -> dict[str, str]:
     if not relatives:
         return {}
     try:
-        result = subprocess.run(
-            ["git", "-C", str(root), "cat-file", "--batch"],
+        result = git_process.git(
+            root, "cat-file", "--batch",
             input="".join(f"HEAD:{relative}\n" for relative in relatives).encode(),
-            capture_output=True,
+            as_bytes=True,
         )
     except OSError:
         return {}

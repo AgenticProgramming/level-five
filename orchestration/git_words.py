@@ -43,18 +43,37 @@ WARNING = "warning:"
 ADVICE = "hint:"
 
 
-def _text(value) -> str:
-    """A command's output as text, whether it was captured as text or bytes."""
+def writable(value) -> str:
+    """A command's output as text any report can write, captured as text or bytes.
+
+    Bytes are decoded as UTF-8 with a byte that is not UTF-8 turned into a
+    replacement character, and text carrying a surrogate-escaped byte -- which
+    no file or terminal can be written with -- has that byte turned into one
+    too. So a report of what git said can always be appended to a run's
+    records and printed, whatever bytes git wrote. No line ending is changed.
+    """
     if value is None:
         return ""
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).decode("utf-8", errors="replace")
-    return str(value)
+    text = str(value)
+    try:
+        encoded = text.encode("utf-8", errors="surrogateescape")
+    except UnicodeEncodeError:
+        encoded = text.encode("utf-8", errors="replace")
+    return encoded.decode("utf-8", errors="replace")
+
+
+def error_output(finished) -> str:
+    """What a finished command wrote to its error stream, as text any report
+    can write; see `writable`. `git_process` hands every caller git's error
+    output read through this."""
+    return writable(getattr(finished, "stderr", None))
 
 
 def _lines(value) -> list[str]:
     """The non-blank lines of one output, each stripped."""
-    return [line.strip() for line in _text(value).splitlines() if line.strip()]
+    return [line.strip() for line in writable(value).splitlines() if line.strip()]
 
 
 def _marked(line: str, prefix: str) -> bool:

@@ -1089,6 +1089,16 @@ def test_the_listing_and_highest_known_read_the_story_branches_through_one_funct
 #: fixture rather than read out of the commit graph.
 HIGHEST_KNOWN_AT_BASELINE = "story_ids.highest_known.at-story-229-baseline.py.txt"
 
+#: The `_git` the baseline text calls. Since story-284 `story_ids` keeps no
+#: wrapper of its own and starts git through `git_process`, so the module as
+#: it was is given back the name its text calls, answering as the deleted
+#: wrapper did: git's output as text, a byte that is not UTF-8 replaced.
+GIT_AS_IT_WAS = (
+    "def _git(root, *args):\n"
+    "    return git_process.git(root, *args)\n"
+    "\n\n"
+)
+
 
 def highest_known_as_it_was(tmp_path: Path):
     """`story_ids` with `highest_known` put back as it stood, everything else
@@ -1097,7 +1107,8 @@ def highest_known_as_it_was(tmp_path: Path):
     today = conftest.function_source(source, "highest_known")
     return conftest.load_mutant(
         STORY_IDS_PATH,
-        [(today, conftest.history_fixture(HIGHEST_KNOWN_AT_BASELINE))],
+        [(today, conftest.history_fixture(HIGHEST_KNOWN_AT_BASELINE)),
+         ("def _numbers(", GIT_AS_IT_WAS + "def _numbers(")],
         name="story_ids_as_it_was", tmp_path=tmp_path)
 
 
