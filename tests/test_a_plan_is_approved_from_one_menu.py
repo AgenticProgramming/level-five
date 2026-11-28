@@ -66,7 +66,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -114,6 +113,7 @@ from test_plan_commit import (
     committed_paths,
     conferring_paths,
     drain,
+    interrupt_at_the_question,
     kept_worktree,
     kept_worktree_in,
     planning,  # noqa: F401 - the fixture, used by name
@@ -788,11 +788,16 @@ def test_an_interrupt_read_at_the_menu_exits_interrupted_and_changes_nothing(
                          ids=["interrupted at the menu", "approve and run"])
 def test_an_interrupt_at_the_menu_exits_interrupted_and_changes_nothing(
         harness: Harness, planning, answered: bool):
-    """Nothing is in the terminal, so the session waits at the menu, and the
-    prompt being printed is the session saying it is there; the interrupt
-    exits with the interrupted status and leaves the plan unstamped, nothing
-    committed or pushed and no run started. The control is the same session
-    with approve and run already in the terminal."""
+    """Nothing is in the terminal before the signal, so the session waits at
+    the menu, and the prompt being printed is the session saying it is there;
+    the interrupt exits with the interrupted status and leaves the plan
+    unstamped, nothing committed or pushed and no run started. The control is
+    the same session with approve and run already in the terminal.
+
+    The interrupt is sent through `interrupt_at_the_question`, whose empty
+    answer behind the signal is what lets a signal landing just before the
+    session starts reading be acted on. That answer asks again and chooses
+    nothing."""
     process, master = start_on_a_pty(
         plan_command(harness, "add a thing"), cwd=planning.root,
         env=harness.env(planning, L5_STUB_WRITE=writes(*ONE)),
@@ -800,7 +805,7 @@ def test_an_interrupt_at_the_menu_exits_interrupted_and_changes_nothing(
     heard = ""
     if not answered:
         heard = wait_for_the_pty_to_say(master, ONE_PLAN)
-        os.killpg(os.getpgid(process.pid), signal.SIGINT)
+        interrupt_at_the_question(process, master)
     status, output = drain(process, master)
 
     if answered:

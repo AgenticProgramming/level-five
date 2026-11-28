@@ -80,8 +80,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -268,13 +266,14 @@ def run_bounded(settings: Settings, question: str,
     get an answer comes back as a reason — so a caller may be total by
     consuming the reason and a caller that refuses may print it.
 
-    Written once and called twice, by the dedupe question below and by the
-    brief fetch in `brief_fetch`, so both are bounded the same way rather than
-    by two spellings of one bound that can disagree. What it holds is the
-    spawn and the reading of it: a new session so the timeout's kill reaches
-    the process group rather than the command alone, output to temporary files
-    rather than pipes so what is read into memory is bounded by this read
-    rather than by how much the command chose to print, one byte past
+    Called by the dedupe question below and by the brief fetch in
+    `brief_fetch`, so both are bounded the same way. The spawn itself is
+    `process_tree.run_bounded`, the bounded run shared by the commands the
+    harness runs for a target and sends to a remote: a session of its own (a job on Windows) so the timeout's
+    kill reaches everything the command started, output kept in anonymous
+    temporary files rather than pipes, the question written to its stdin
+    first, and the command waited on as a process rather than its output
+    closing. What this holds is the reading of it: one byte past
     `MAX_STDOUT_BYTES` so an answer that reaches the bound can be told from one
     that exceeds it without the whole of it being read, and a tail of stderr
     carried back in the reason a non-zero exit gives.
@@ -296,42 +295,31 @@ def run_bounded(settings: Settings, question: str,
             "empty argument list"
         )
 
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        try:
-            process = process_tree.start(  # noqa: S603 - the command is the target's
-                argv,
-                stdin=subprocess.PIPE,
-                stdout=out,
-                stderr=err,
-                cwd=str(target_root) if target_root is not None else None,
-            )
-        except OSError as error:
-            return None, (
-                f"the command could not be launched: {settings.command}: {error}"
-            )
+    try:
+        run = process_tree.run_bounded(  # noqa: S603 - the command is the target's
+            argv,
+            settings.timeout,
+            input=question.encode("utf-8"),
+            stdout_limit=MAX_STDOUT_BYTES + 1,
+            stderr_limit=ERROR_TAIL_LENGTH * 2,
+            cwd=str(target_root) if target_root is not None else None,
+        )
+    except OSError as error:
+        return None, (
+            f"the command could not be launched: {settings.command}: {error}"
+        )
+    if run.timed_out:
+        return None, (
+            f"the command ran past its timeout of {settings.timeout} seconds "
+            f"and was killed: {settings.command}"
+        )
+    raw = run.stdout
+    stderr = run.stderr.decode("utf-8", "replace")
 
-        try:
-            process.communicate(question.encode("utf-8"), timeout=settings.timeout)
-        except subprocess.TimeoutExpired:
-            process_tree.stop(process)
-            try:
-                process.communicate()
-            except Exception:  # noqa: BLE001 - the answer is already decided
-                pass
-            return None, (
-                f"the command ran past its timeout of {settings.timeout} seconds "
-                f"and was killed: {settings.command}"
-            )
-
-        out.seek(0)
-        raw = out.read(MAX_STDOUT_BYTES + 1)
-        err.seek(0)
-        stderr = err.read(ERROR_TAIL_LENGTH * 2).decode("utf-8", "replace")
-
-    if process.returncode != 0:
+    if run.returncode != 0:
         said = _tail(stderr)
         return None, (
-            f"the command exited {process.returncode} and did not answer"
+            f"the command exited {run.returncode} and did not answer"
             + (f": {said}" if said else "")
         )
 

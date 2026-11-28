@@ -696,15 +696,31 @@ def push(process: str, target_root: Path, remote: str) -> bool:
     """Push the story branch to `remote`, and say what happened.
 
     A push that fails removes nothing: the commits are only in `target_root`,
-    so that worktree is named as where to push from.
+    so that worktree is named as where to push from. The push is reported as
+    made only where it landed — the remote read back holding the branch's tip
+    — and a push git reported as made whose remote could not be read back is
+    reported as unconfirmed and treated as not landed, so nothing is published
+    and no run is started on it. That line opens with
+    `story_coordinator.PUSH_UNCONFIRMED`, the sentence the run's own push opens
+    such an account with, so the two cannot come to say it differently.
     """
     pushed = plan_commit.push_commit(target_root, remote)
     if not pushed.pushed:
-        print(
-            f"{process}: could not push {pushed.branch} to "
-            f"{pushed.remote or '<no remote>'}: {pushed.detail}\n"
-            f"{process}: the commit is intact on {pushed.branch}; push it yourself."
-        )
+        if pushed.unconfirmed:
+            unconfirmed = story_coordinator.PUSH_UNCONFIRMED.format(
+                branch=pushed.branch, remote=pushed.remote)
+            print(
+                f"{process}: {unconfirmed}: {pushed.detail}\n"
+                f"{process}: the commit is intact on {pushed.branch}; it is "
+                f"not known whether {pushed.remote} holds it, so check it or "
+                f"push it yourself."
+            )
+        else:
+            print(
+                f"{process}: could not push {pushed.branch} to "
+                f"{pushed.remote or '<no remote>'}: {pushed.detail}\n"
+                f"{process}: the commit is intact on {pushed.branch}; push it yourself."
+            )
         print(
             f"{process}: kept the worktree {target_root}, which is where "
             f"{pushed.branch} is checked out and where the commit is."
@@ -1053,7 +1069,7 @@ def hold_carried_id(
 
     Called as soon as a session's artifacts are known and none carries the
     reserved id, before anything is asked. In order: the carried id is claimed
-    on the remote with `story_ids.claim`, at the commit the worktree was cut
+    on the remote through `story_ids._claim`, at the commit the worktree was cut
     from — the claim a reservation already makes — so the plan can be approved
     later without taking over a ref another planning session holds; the
     planning record is rewritten to name it as the id this worktree holds; and
@@ -1061,9 +1077,14 @@ def hold_carried_id(
     claimed or given back, and the record still names the carried id.
 
     Returns whether the worktree now holds the carried id. Where the claim or
-    the record cannot be made, whatever this claimed is given back, the
-    reserved claim is kept, and it returns False for the caller to refuse:
-    the plan then has to carry the reserved id before running that id offers it.
+    the record cannot be made, the reserved claim is kept and it returns False
+    for the caller to refuse: the plan then has to carry the reserved id before
+    running that id offers it. A carried claim the record could not be
+    written for is given back. A carried claim killed at its bound is not: its
+    push may have landed, so the carried branch may stand on the remote, and
+    the line it prints names that id as reserved and unused until the ref is
+    deleted. Only a claim the remote refused is said to be another planning
+    session's; a claim the platform would not start sent no push.
 
     Every line this prints names each story through `brief_key.story_name` and
     composes no name of its own: the plan's story as `names` — the approval
@@ -1111,11 +1132,24 @@ def hold_carried_id(
             f"commit {worktree} stands at."
         )
         return False
-    made, detail = story_ids.claim(invoked_root, remote, carried_branch, start)
-    if not made:
+    # The claim's whole outcome, read as `story_ids.reserve` reads it: a claim
+    # the remote refused is somebody else's id, while one that was not
+    # answered learned nothing about that, and one killed at its bound may
+    # have landed. Only the first is said to be another session's.
+    claimed = story_ids._claim(invoked_root, remote, carried_branch, start)
+    if not claimed.made:
+        if not claimed.ended:
+            closing = " Another planning session may hold it."
+        elif claimed.may_stand:
+            closing = (
+                f" If {carried_branch} does stand on {remote}, that id is "
+                f"reserved and unused until the ref is deleted."
+            )
+        else:
+            closing = ""
         print(
             f"{process}: could not claim {carried_name} on {remote} as "
-            f"{carried_branch}: {detail}. Another planning session may hold it."
+            f"{carried_branch}: {claimed.detail}.{closing}"
         )
         return False
     print(
@@ -1432,7 +1466,19 @@ def _branch_problems(
             problems.append(f"{branch} carries {line}, which is not on {base}")
     if not remote:
         return problems
-    listed = _git(invoked_root, "ls-remote", "--heads", remote, f"refs/heads/{branch}")
+    # A read of the remote, so it goes through the one bounded, prompt-free
+    # remote run under the read bound, read at call time.
+    listed = story_coordinator._bounded_remote(
+        ["git", "-C", str(invoked_root), "ls-remote", "--heads", remote,
+         f"refs/heads/{branch}"],
+        act="ls-remote", bound=story_coordinator.FETCH_TIMEOUT_SECONDS,
+    )
+    if listed.timed_out or listed.spawn_problem:
+        problems.append(
+            f"{remote} could not say where {branch} is: "
+            f"{story_coordinator._remote_detail(listed)}"
+        )
+        return problems
     if listed.returncode != 0:
         problems.append(
             f"{remote} could not say where {branch} is: "
@@ -1980,7 +2026,13 @@ def approve_waiting_plan(
                 resolved_base,
                 [f"the base {resolved_base} does not resolve to a commit in {invoked_root}"],
             ))
-        refresh = story_coordinator.refresh_base(invoked_root, resolved_base)
+        # A base the developer named is not refreshed: the leg of the check
+        # that reads the refreshed ref is not asked of a declared base, so
+        # nothing is refused about a refresh that was not made.
+        refresh = (
+            story_coordinator.refresh_base(invoked_root, resolved_base)
+            if base is None else ""
+        )
         if refresh:
             return Outcome(False, story_coordinator._refuse_base(resolved_base, [refresh]))
         base_found = story_coordinator.base_problems(
@@ -1989,11 +2041,14 @@ def approve_waiting_plan(
         if base_found:
             return Outcome(False, story_coordinator._refuse_base(resolved_base, base_found))
         remote = git_remote.resolve(invoked_root)
+        # Remotes git could not list are answered by the reachability check as
+        # an unreachable remote, and refused as one, rather than read as a
+        # repository with no remote.
         unreachable = story_ids.remote_unreachable(invoked_root, remote)
         if unreachable:
             return Outcome(False, story_coordinator.refuse(
-                f"l5-run could not reach {remote}, where the plan for {named} "
-                f"would be pushed:",
+                f"l5-run could not reach {remote or 'the remote'}, where the "
+                f"plan for {named} would be pushed:",
                 [unreachable],
                 f"An approved plan is pushed before its run starts, so an "
                 f"unreachable remote refuses the approval. {nothing}",

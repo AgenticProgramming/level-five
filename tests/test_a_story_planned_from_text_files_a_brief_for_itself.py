@@ -144,6 +144,7 @@ from test_an_unapproved_plan_is_approved_when_its_story_is_run import (
     run_l5_run,
     stories_relative,
 )
+from test_branch_base import answers_at_once, git_that, on_path
 from test_command_transport import KILL_BOUND_SECONDS, LONGER_THAN_ANY_BOUND
 from test_every_line_names_a_story_by_its_brief_first import (
     lines_naming_the_number,
@@ -342,6 +343,10 @@ CANNOT_BE_ASKED = 'echo "the tracker could not be asked" >&2\nexit 1\n'
 
 #: Passed as `query` to a target configuring no filed-query command at all.
 NO_QUERY = object()
+
+#: The git subcommand the completion attempt's push stand-in intercepts, as
+#: git spells it.
+PUSH = "push"
 
 
 @dataclasses.dataclass
@@ -1630,6 +1635,66 @@ def test_a_push_that_did_not_land_publishes_nothing_sends_no_status_and_says_so(
     assert questions_asked(plan.target.questions) == []
     assert any(CANONICAL in line and plan.branch in line
                for line in printed.splitlines()), printed
+
+
+def test_a_push_that_exited_zero_without_moving_the_remote_announces_nothing_in_the_runs_words(
+        tmp_path, planning_harness, monkeypatch):
+    """git reports the push of the key commit as made and the remote's branch
+    does not move. The attempt pushes as the run's own completion pushes, read
+    back, so this is a push that did not land and `may_announce` does not
+    hold: nothing is published onto the item, so no ready_to_merge is sent,
+    and what the attempt says of it is what the run's completion says of a
+    push that did not land — the account and the opening the coordinator
+    composes from the push this attempt made. Nothing is written into the run
+    directory.
+
+    The landed completion at the head of this section, built alike, is the
+    control that publishes; the planted file is the control for the run
+    directory's comparison.
+    """
+    plan = unlinked(tmp_path, planning_harness, "moves-nothing")
+    plan.target.sync_does(LANDS)
+    clone = a_clone_on_the_story_branch(tmp_path, plan)
+    run_dir = as_completed(clone, plan)
+    run_files = files_under(run_dir)
+    refs = remote_refs(plan.target.planning.remote)
+    pushes = []
+    real = story_coordinator.push_story_branch
+
+    def watched(tree, *rest, **named):
+        push = real(tree, *rest, **named)
+        pushes.append((tree, push))
+        return push
+
+    with monkeypatch.context() as patch:
+        patch.setattr(story_coordinator, "push_story_branch", watched)
+        on_path(patch, git_that(tmp_path / "push-moves-nothing",
+                                answers_at_once(), act=PUSH))
+        printed = completed(plan, planning_harness, clone)
+
+    [(tree, push)] = pushes
+    assert push.pushed is not None and push.pushed.succeeded, push
+    assert push.landed is False
+    assert push.may_announce is False
+    assert remote_refs(plan.target.planning.remote) == refs
+    committed = git(clone, "show", f"HEAD:{plan.target.relative(plan.story_id)}")
+    assert recorded_on(committed) == (CANONICAL, LABEL)
+
+    assert questions_asked(plan.target.questions) == []
+
+    lines = printed.splitlines()
+    account = (f"{own_brief.COMPLETION_PROCESS}: "
+               f"{story_coordinator.push_account(push, tree)}")
+    assert account in lines, printed
+    opening = story_coordinator.push_opening(push)
+    assert opening == story_coordinator.PUSH_NOT_REACHED.format(
+        branch=plan.branch, remote=push.remote)
+    assert any(opening in line and CANONICAL in line
+               for line in lines if line != account), printed
+
+    assert files_under(run_dir) == run_files
+    (run_dir / "planted.txt").write_text("planted\n", encoding="utf-8")
+    assert files_under(run_dir) != run_files
 
 
 def test_a_commit_that_fails_leaves_the_tree_as_it_found_it(

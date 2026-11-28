@@ -408,6 +408,12 @@ CLASSIFICATION = {
     # whole; its control stops the same command with only its job terminated
     # and waits a second on the same read, expecting the limit to pass, for
     # the reason the first control does.
+    # The bounded run's real cases hand it that same limit as their bound,
+    # which only stops a command that never answers from holding up the
+    # suite; the Windows stop's wait on its bound is driven on a stand-in
+    # clock that only the stand-in kernel's waits move; and the stop that
+    # waits for real on Windows is asked, once it has returned, whether each
+    # process has ended, giving none of them any time.
     # The child's sleep is read as a clock, so this is not a limit on a hang
     # alone, and neither half reports a precondition.
     "test_a_timed_out_command_is_stopped_with_everything_it_started.py":

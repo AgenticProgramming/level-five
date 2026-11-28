@@ -40,12 +40,19 @@ class CommitResult:
 
 @dataclass(frozen=True)
 class PushResult:
-    """What the push of that commit did, including why it did not happen."""
+    """What the push of that commit did, including why it did not happen.
+
+    `pushed` is true only where the push landed: the remote was read back
+    holding the branch's tip. `unconfirmed` is a push git reported as made
+    whose remote could not then be read back; it is not pushed, and nothing
+    said of it may claim the branch did not reach the remote.
+    """
 
     pushed: bool
     remote: str
     branch: str
     detail: str = ""
+    unconfirmed: bool = False
 
 
 def _git(target_root: Path, *args: str) -> subprocess.CompletedProcess:
@@ -188,13 +195,25 @@ def _commit_exactly(
 
 
 def push_commit(target_root: Path, remote: str = "") -> PushResult:
-    """Push HEAD to the resolved remote, reporting rather than failing.
+    """Push the branch HEAD stands on to the resolved remote, and read it back.
 
-    `git push <remote> HEAD` pushes the branch under its own name without
-    writing tracking configuration into the developer's repository as a side
-    effect of planning. A rejected push and a repository with no remote are
-    both reported and neither rolls anything back: the commit stays where it
-    is, reachable, exactly as it was before the push was attempted.
+    The plan's push is the run's push: it goes through
+    `story_coordinator.push_story_branch`, so it is bounded at
+    `PUSH_TIMEOUT_SECONDS` and prompt-free, pushes the branch under its own
+    name without writing tracking configuration into the developer's
+    repository, and then reads the remote back. It reports from the
+    `BranchPush` that returns: pushed only where the push landed, meaning the
+    remote was read back holding the branch's tip; unconfirmed, and not
+    pushed, where git exited zero and the remote could not be read back. A
+    push killed at its bound or never started is worded as `_remote_detail`
+    words it; one git refused carries what git said, as before; and one git
+    exited zero on that did not land is worded by
+    `story_coordinator.exited_zero_account`, the words the run's own push
+    gives it. A rejected
+    push and a repository with no remote are both reported and neither rolls
+    anything back: the commit stays where it is, reachable, exactly as it was
+    before the push was attempted. A repository whose remotes git could not
+    list is reported as that, not as one with no remote.
 
     `remote` is the remote a caller has already resolved, and it is the whole
     of what a caller pushing from somewhere else needs. Since story-117 the
@@ -209,9 +228,22 @@ def push_commit(target_root: Path, remote: str = "") -> PushResult:
     branch = git_remote.current_branch(target_root)
     remote = remote or git_remote.resolve(target_root)
     if not remote:
+        problem = git_remote.listing_problem(target_root)
+        if problem:
+            return PushResult(False, "", branch, problem)
         return PushResult(False, "", branch, "no remote configured")
-    pushed = _git(target_root, "push", remote, "HEAD")
-    if pushed.returncode != 0:
-        return PushResult(False, remote, branch, git_words.said(
-            pushed, f"git push exited {pushed.returncode}"))
-    return PushResult(True, remote, branch)
+    push = story_coordinator.push_story_branch(target_root, branch, remote)
+    if push.landed:
+        return PushResult(True, remote, branch)
+    pushed = push.pushed
+    if pushed is not None and (pushed.timed_out or pushed.spawn_problem):
+        detail = story_coordinator._remote_detail(pushed)
+    elif pushed is not None and not pushed.succeeded:
+        detail = git_words.said(pushed, f"git push exited {pushed.returncode}")
+    else:
+        # git exited zero and the push did not land: the remote could not be
+        # read back, or it is not at the tip. Worded by the one account the
+        # run's own push gives of that, so the two say the same of one push.
+        detail = story_coordinator.exited_zero_account(push, target_root)
+    return PushResult(False, remote, branch, detail,
+                      unconfirmed=push.unconfirmed)

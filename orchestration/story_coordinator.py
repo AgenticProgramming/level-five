@@ -3075,18 +3075,22 @@ def _base_remote(target_root: Path, base: str) -> str:
     return git_remote.resolve(target_root, base)
 
 
-#: Every git command this module sends to a remote -- the two fetches, the
-#: run's push of its story branch and the read-back of that branch's tip -- is
-#: started with git's terminal prompting off, and on Windows with Git
+#: Every git command the harness sends to a remote -- the two fetches, every
+#: push of a story branch and the read-back of its tip, and, from
+#: `story_ids` and `plan_approval`, planning's reachability check, id claim and
+#: release and the approval's look at the remote story branch -- goes through
+#: `_bounded_remote` and is started with git's terminal prompting off, and on
+#: Windows with Git
 #: Credential Manager's interactive prompts off too. The environment that says
 #: so is built by `launching.remote_git_environment`, not here: this module
 #: reads no environment at all, so no flag or variable anywhere can tell a
 #: check here to stand down, and the standing scan in
 #: `tests/test_foreign_work_refusal.py` holds it to that.
 
-#: The bound in seconds on every *read* this module makes of a remote: the two
-#: fetches -- the refresh below and `fetch_story_branch` -- and the read-back of
-#: a story branch's tip, which the run makes after its push and the two re-run
+#: The bound in seconds on every *read* the harness makes of a remote: the two
+#: fetches -- the refresh below and `fetch_story_branch` -- planning's
+#: reachability check, the approval's look at the remote story branch, and the
+#: read-back of a story branch's tip, which every push makes and the two re-run
 #: refusals make to say whether the remote holds a finished branch. Deliberately
 #: one bound for all of them rather than one per site: each is one ref asked of
 #: the same remote, so a second constant would be a second answer that can
@@ -3105,8 +3109,10 @@ def _base_remote(target_root: Path, base: str) -> str:
 #: Adding the key later, if a real remote proves this wrong, is a small change.
 FETCH_TIMEOUT_SECONDS = 20
 
-#: The bound in seconds on the run's push of its story branch, which is longer
-#: than the read bound above for two reasons, and both are the push's own. A
+#: The bound in seconds on every push the harness makes: the run's push of its
+#: story branch, the plan's push and the completion attempt's push (all through
+#: `push_story_branch`), and planning's id claim and its release. It is longer
+#: than the read bound above for two reasons, and both are a push's own. A
 #: push carries every commit the story made over the network rather than one
 #: ref's worth of answer, so a slow link takes longer over it. And a push runs
 #: the repository's own pre-push hooks before it sends anything, inside this
@@ -3116,9 +3122,10 @@ FETCH_TIMEOUT_SECONDS = 20
 #: nobody is there to answer, as hung rather than slow. Like the read bound it
 #: is a real duration, because zero would be no bound, and it is a constant in
 #: harness source rather than a configured key for the same reason: nothing
-#: about a completed run's push is a target's choice to tune. A push killed at
-#: the bound costs a completed run nothing but a printed command, which is the
-#: whole of what being generous here risks.
+#: about a push the harness makes is a target's choice to tune. A push killed
+#: at the bound costs a completed run nothing but a printed command, and a plan
+#: or a claim a sentence saying so, which is the whole of what being generous
+#: here risks.
 PUSH_TIMEOUT_SECONDS = 300
 
 
@@ -3127,8 +3134,10 @@ class _RemoteOutcome:
     """What one bounded git command against a remote did.
 
     Every site that sends git to a remote consumes this one shape -- the two
-    fetches, the run's push of its story branch, and the read-back of that
-    branch's tip -- so no site words an outcome its own way. `act` is the git
+    fetches, every push of a story branch and the read-back of its tip, and
+    planning's reachability check, claim and release and the approval's look
+    at the remote story branch -- so no site words an expiry or a refused
+    start its own way. `act` is the git
     subcommand that was run and `bound` the seconds it was given, both carried
     so the words describing a failure name the act that failed and the bound it
     was killed at: a push is never described as a fetch.
@@ -3169,11 +3178,14 @@ def _bounded_fetch(argv: list[str]) -> _RemoteOutcome:
 def _bounded_remote(argv: list[str], *, act: str, bound: float) -> _RemoteOutcome:
     """Spawn one git command against a remote, wait on it under `bound`, report.
 
-    The one bounded, prompt-free way this module runs git against a remote:
-    the two fetches through `_bounded_fetch`, the run's push of its story
-    branch under `PUSH_TIMEOUT_SECONDS`, and the read-back of that branch's tip
-    under `FETCH_TIMEOUT_SECONDS`. `act` names the git subcommand, so a failure
-    is worded as what it was.
+    The one bounded, prompt-free way the harness runs git against a remote:
+    the two fetches through `_bounded_fetch`, every push of a story branch —
+    the run's, a plan's and the completion attempt's, all through
+    `push_story_branch` — under `PUSH_TIMEOUT_SECONDS`, the read-back of that
+    branch's tip, and planning's reachability check, id claim and release and
+    l5-run's approval's look at the remote story branch. A read is given
+    `FETCH_TIMEOUT_SECONDS` and a push `PUSH_TIMEOUT_SECONDS`. `act` names the
+    git subcommand, so a failure is worded as what it was.
 
     It raises on nothing, so a caller can be total: a platform that refuses the
     spawn, a command that exits non-zero and a command that never comes back
@@ -3188,74 +3200,50 @@ def _bounded_remote(argv: list[str], *, act: str, bound: float) -> _RemoteOutcom
     pre-push hook waiting on input -- are not reached by `GIT_TERMINAL_PROMPT`,
     because the middle two ask on `/dev/tty`.
 
-    What is bounded is the command *answering*, and that is why the output goes
-    to files rather than to pipes. `communicate` waits for the pipes to reach
-    end of file, which is a different event: a command that exited zero while
-    something it spawned still holds the inherited descriptors -- git's own
-    background maintenance is the obvious candidate -- would be killed and
-    reported as one that never answered, which is exactly backwards. It would
-    also make the reap after the kill unbounded, since a descendant that
-    escaped the group by starting a session of its own holds those pipes open
-    for as long as it lives. Waiting on the process itself has neither
-    property, and the reap is bounded by the same bound so the kill and its
-    aftermath cannot between them outlast twice the bound.
+    The command runs through `process_tree.run_bounded`, the one bounded run,
+    so what is bounded is the command *answering*: its output is kept in
+    anonymous temporary files rather than pipes and the wait is on the
+    process. `communicate` would wait for pipes to reach end of file, a
+    different event: a command that exited zero while something it spawned
+    still holds the inherited descriptors -- git's own background maintenance
+    is the obvious candidate -- would be killed and reported as one that never
+    answered, and the reap after a kill would wait on a descendant that
+    escaped the group. The temporary files need no removal step, so a process
+    still holding one, on Windows as anywhere, can make nothing here fail.
+    What git said reaches `_remote_detail` whole, in the outcome, and is read
+    there through `git_words`.
     """
-    with tempfile.TemporaryDirectory(prefix=f"l5-{act}-") as scratch:
-        out_path = Path(scratch) / "stdout"
-        err_path = Path(scratch) / "stderr"
-        try:
-            with open(out_path, "w", encoding="utf-8", newline="\n") as out, \
-                    open(err_path, "w", encoding="utf-8", newline="\n") as err:
-                process = process_tree.start(
-                    argv,
-                    stdout=out,
-                    stderr=err,
-                    env=launching.remote_git_environment(),
-                )
-        except OSError as problem:
-            return _RemoteOutcome(
-                spawn_problem=" ".join(str(problem).split()), act=act,
-                bound=bound,
-            )
-        timed_out = False
-        try:
-            process.wait(timeout=bound)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            process_tree.stop(process)
-            # Reaped after the kill so the command does not linger as a zombie,
-            # and reaped under a bound because a reap that could wait forever
-            # would give back the very guarantee the kill just established.
-            try:
-                process.wait(timeout=bound)
-            except subprocess.TimeoutExpired:
-                pass
-        # What the command managed to say before it was killed is kept, though
-        # a stalled command has usually said nothing.
-        stdout = _read_remote_output(out_path)
-        stderr = _read_remote_output(err_path)
-    if timed_out:
+    try:
+        run = process_tree.run_bounded(
+            argv, bound, env=launching.remote_git_environment())
+    except OSError as problem:
+        return _RemoteOutcome(
+            spawn_problem=" ".join(str(problem).split()), act=act,
+            bound=bound,
+        )
+    # What the command managed to say before it was killed is kept, though
+    # a stalled command has usually said nothing.
+    stdout = _read_remote_output(run.stdout)
+    stderr = _read_remote_output(run.stderr)
+    if run.timed_out:
         return _RemoteOutcome(stdout=stdout, stderr=stderr, timed_out=True,
                               act=act, bound=bound)
     return _RemoteOutcome(
-        returncode=process.returncode, stdout=stdout, stderr=stderr, act=act,
+        returncode=run.returncode, stdout=stdout, stderr=stderr, act=act,
         bound=bound,
     )
 
 
-def _read_remote_output(path: Path) -> str:
-    """What a bounded remote command wrote to one of its output files.
+def _read_remote_output(data: bytes) -> str:
+    """What a bounded remote command wrote to one of its output files, as text.
 
-    A file that was never written, or that carries bytes this platform cannot
-    decode, reports nothing rather than raising: `_bounded_remote` raises on
-    nothing, and what a command said is a detail in a sentence rather than
+    Bytes this platform cannot decode are replaced rather than raising, and
+    line endings are read as a text read gives them: `_bounded_remote` raises
+    on nothing, and what a command said is a detail in a sentence rather than
     something anything decides from -- except the read-back's answer, which is
     parsed, and an unreadable answer there reads as one naming no tip.
     """
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
+    return process_tree.decoded(data)
 
 
 def _remote_detail(outcome: _RemoteOutcome) -> str:
@@ -3295,7 +3283,18 @@ def refresh_base(target_root: Path, base: str) -> str:
     information: either the ref was refreshed, or there was nothing to refresh
     — no remote, no remote-tracking counterpart, or a counterpart that is not a
     remote-tracking ref at all. A single sentence means a refresh was attempted
-    and could not be made, and it is the caller's to print and to record.
+    and could not be made, or that git could not list the remotes to say which
+    one to refresh from (`git_remote.listing_problem`), which is not a
+    repository with no remote; it is the caller's to print and to record.
+
+    It is asked only where the developer declared no base: leg two of
+    `base_problems`, the check the refresh exists for, is not asked of a
+    declared base, so l5-plan, a run's pre-flight and l5-run's approval
+    refresh only an undeclared one and say nothing of a refresh they did not
+    make. The base half of a run's finished-story check reads the counterpart
+    too, and for a declared base it reads it as the last fetch left it, so a
+    completion that reached the remote's base after that fetch, and is not on
+    the local base, is not found by that check.
 
     This exists because `base_problems`' second leg compares the base against
     its *local* remote-tracking ref, and nothing refreshed that ref first: a
@@ -3312,8 +3311,9 @@ def refresh_base(target_root: Path, base: str) -> str:
     credentials reports a reason rather than hanging a pre-flight on a password
     prompt.
 
-    The fetch is also bounded at `FETCH_TIMEOUT_SECONDS`, and the process group
-    it leads is killed at that bound. Prompt suppression does not reach every
+    The fetch is also bounded at `FETCH_TIMEOUT_SECONDS`, through the one
+    bounded run (`_bounded_remote`), and everything it started is stopped at
+    that bound. Prompt suppression does not reach every
     way a remote can decline to answer: a TCP connection to a host that drops
     packets rather than refusing them simply waits, and an unknown ssh host key
     or a passphrase with no agent asks on `/dev/tty`, which
@@ -3331,10 +3331,13 @@ def refresh_base(target_root: Path, base: str) -> str:
     """
     tracking = _base_tracking_ref(target_root, base)
     if tracking is None or not tracking.startswith("refs/remotes/"):
+        if tracking is None:
+            return _unlisted_refresh(target_root, base, "")
         return ""
     remote = _base_remote(target_root, base)
     if not remote:
-        return ""
+        return _unlisted_refresh(
+            target_root, base, tracking.removeprefix("refs/remotes/"))
     merge = _git(target_root, "config", f"branch.{base}.merge")
     remote_branch = merge.stdout.strip() if merge.returncode == 0 else ""
     if not remote_branch:
@@ -3357,6 +3360,30 @@ def refresh_base(target_root: Path, base: str) -> str:
     return (
         f"the base {base} could not be refreshed from {remote} ({detail}), so "
         f"the base check answered from {short} as the last fetch left it"
+    )
+
+
+def _unlisted_refresh(target_root: Path, base: str, short: str) -> str:
+    """The refresh's sentence where git could not list the remotes, or "".
+
+    "" where a remote resolves or git answered that there is none — the
+    refresh then had nothing to do, as before. Otherwise the one sentence a
+    refresh that could not be made is reported by, carrying what git said,
+    since a repository whose remotes could not be listed is not one with no
+    remote. A root that is not a repository has nothing to refresh, as before.
+    """
+    if _git(target_root, "rev-parse", "--git-dir").returncode != 0:
+        return ""
+    problem = git_remote.listing_problem(target_root, base)
+    if not problem:
+        return ""
+    answered_from = (
+        f"from {short} as the last fetch left it" if short
+        else "from what this clone knows"
+    )
+    return (
+        f"the base {base} could not be refreshed ({problem.rstrip('.')}), so "
+        f"the base check answered {answered_from}"
     )
 
 
@@ -3614,10 +3641,15 @@ class StoryBranchFetch:
     sentence saying why this clone could not ask, and a caller that has one may
     not say anything about what the remote holds, because nothing established
     it.
+
+    `fetched` is whether a fetch was made at all. It is false where the branch
+    already resolved here, so the remote was not asked, and a caller that then
+    finds the branch lacking may say only what this clone holds.
     """
 
     resolved: bool
     problem: str = ""
+    fetched: bool = True
 
 
 def fetch_story_branch(
@@ -3638,8 +3670,11 @@ def fetch_story_branch(
     fetch killed at the `FETCH_TIMEOUT_SECONDS` bound together with the process
     group it leads — being bounded changes nothing about what this answers, a
     fetch killed at the bound leaving the branch unfetched — a non-zero
-    exit carrying what git said, and a clone with no remote configured at all
-    each come back as their own sentence. The problem is empty when the fetch
+    exit carrying what git said, a clone with no remote configured at all and
+    a clone whose remotes git could not list (`git_remote.listing_problem`)
+    each come back as their own sentence. `fetched` says whether a fetch was
+    made; it is false where the branch already resolved here, so the remote
+    was not asked. The problem is empty when the fetch
     succeeded, when the branch already resolved without a fetch, and when the
     fetch exited zero without producing the branch — the last because a remote
     that answered and did not have the branch is a remote that does not have
@@ -3663,9 +3698,22 @@ def fetch_story_branch(
     remote nobody reached.
     """
     if branch_exists(target_root, branch):
-        return StoryBranchFetch(resolved=True)
+        # No fetch is made, so the remote is not asked, and this says so.
+        return StoryBranchFetch(resolved=True, fetched=False)
     remote = git_remote.resolve(target_root)
     if not remote:
+        problem = git_remote.listing_problem(target_root)
+        if problem:
+            # git could not list the remotes, which is not a clone with no
+            # remote: it is said as what it is, carrying what git said.
+            return StoryBranchFetch(
+                resolved=False,
+                problem=(
+                    f"{problem.rstrip('.')}, so {target_root} could not ask "
+                    f"for branch {branch}"
+                ),
+                fetched=False,
+            )
         # Not silence: a clone with no remote is one that could not ask, and a
         # caller told nothing here would say the branch is absent from a remote
         # that does not exist. Decided before any fetch is spawned, so the
@@ -3676,6 +3724,7 @@ def fetch_story_branch(
                 f"there is no remote configured in {target_root} to ask for "
                 f"branch {branch}"
             ),
+            fetched=False,
         )
     fetched = _bounded_fetch(
         [
@@ -3973,12 +4022,19 @@ class BranchPush:
     read back, nothing established either way, and the push is `unconfirmed`:
     it still counts as not landed, and nothing the run says of it may claim
     the branch did not reach the remote.
+
+    `list_problem` is what git said where no remote resolved because git could
+    not list the remotes, rather than because there are none. Nothing was
+    spawned then either, but the push counts as not landed and announces
+    nothing: a repository whose remotes could not be read is not one with no
+    remote.
     """
 
     remote: str = ""
     branch: str = ""
     pushed: _RemoteOutcome | None = None
     standing: RemoteStanding | None = None
+    list_problem: str = ""
 
     @property
     def landed(self) -> bool:
@@ -3995,9 +4051,12 @@ class BranchPush:
         """Whether the tracker may be told the story is ready to merge.
 
         Where no remote resolves there is no stale branch to merge from, so it
-        may; otherwise only where the push landed.
+        may; otherwise only where the push landed. Where the remotes could not
+        be listed it may not.
         """
-        return not self.remote or self.landed
+        if not self.remote:
+            return not self.list_problem
+        return self.landed
 
 
 #: How the run says a push did not reach its remote, in every case but one:
@@ -4012,23 +4071,39 @@ PUSH_NOT_REACHED = "{branch} did not reach {remote}"
 #: it -- see `BranchPush.unconfirmed`.
 PUSH_UNCONFIRMED = "the push of {branch} to {remote} could not be confirmed"
 
+#: How the run says a push was not made because git could not list the
+#: remotes: nothing was sent, and nothing established that there is no remote.
+PUSH_REMOTES_UNLISTED = (
+    "{branch} was not pushed, because no remote could be named for it")
+
 
 def push_opening(push: BranchPush) -> str:
     """What an account of a push that did not land opens with.
 
+    `PUSH_REMOTES_UNLISTED` where the remotes could not be listed,
     `PUSH_UNCONFIRMED` where git exited zero and the remote could not be read
     back, and `PUSH_NOT_REACHED` in every other case.
     """
-    opening = PUSH_UNCONFIRMED if push.unconfirmed else PUSH_NOT_REACHED
+    if push.list_problem and not push.remote:
+        opening = PUSH_REMOTES_UNLISTED
+    else:
+        opening = PUSH_UNCONFIRMED if push.unconfirmed else PUSH_NOT_REACHED
     return opening.format(branch=push.branch, remote=push.remote)
 
 
-def push_story_branch(target_root: Path, branch: str) -> BranchPush:
+def push_story_branch(
+    target_root: Path, branch: str, remote: str = ""
+) -> BranchPush:
     """Push `branch` to the remote that answers for it, and read it back.
 
-    The remote is `git_remote.resolve(target_root, branch)`, the one rule every
+    `remote` is the remote the caller has already resolved, where it has one
+    — planning pushes its plan to the remote it reserved the id against, so the
+    plan's push and its read-back reach that remote and no other. Omitted, the
+    remote is `git_remote.resolve(target_root, branch)`, the one rule every
     asker in the harness calls, so no second place in the source decides
-    between remotes. Within a run it is the answer the completion report's
+    between remotes. Where none resolves because git could not list the
+    remotes, the push carries what git said in `list_problem` rather than
+    reporting no remote. Within a run it is the answer the completion report's
     branch section was resolved from only where no agent took a turn between
     that section and this push, so there the section names the remote this
     push reaches; where the post-story inspection ran between them, `_complete`
@@ -4053,9 +4128,13 @@ def push_story_branch(target_root: Path, branch: str) -> BranchPush:
     guard around this call in `_report_push`, which accounts for a push that
     could not be attempted as it accounts for one that did not land.
     """
-    remote = git_remote.resolve(target_root, branch)
     if not remote:
-        return BranchPush(branch=branch)
+        remote = git_remote.resolve(target_root, branch)
+    if not remote:
+        return BranchPush(
+            branch=branch,
+            list_problem=git_remote.listing_problem(target_root, branch),
+        )
     local = _branch_tip(target_root, branch)
     # What this clone knew of the remote before the push, taken before the push
     # because a push git reports as landed moves the ref this clone keeps for
@@ -4094,16 +4173,41 @@ def push_account(push: BranchPush, run_root: Path) -> str:
     """
     standing = push.standing
     pushed = push.pushed
+    if push.list_problem and not push.remote:
+        return (
+            f"{push_opening(push)}: {push.list_problem.rstrip('.')}. "
+            f"{push.branch} is in this clone and nothing was sent; once git "
+            "can list the remotes, push it from here."
+        )
     if pushed is not None and not pushed.succeeded:
-        prevented = _remote_detail(pushed)
-    elif push.unconfirmed:
+        rest = remote_standing_account(standing, run_root) if standing is not None else ""
+        return (
+            f"{push_opening(push)}: {_remote_detail(pushed).rstrip('.')}. {rest}"
+        ).strip()
+    return f"{push_opening(push)}: {exited_zero_account(push, run_root)}"
+
+
+def exited_zero_account(push: BranchPush, run_root: Path) -> str:
+    """What is said of a push git exited zero on that did not land, after its opening.
+
+    The one wording of the two pushes that exited zero without landing: where
+    the remote could not be read back, that git exited zero; otherwise that it
+    did and the remote's branch is not at this branch's tip. The standing's own
+    account follows, saying what the remote is not known to hold and the
+    command that sends it, or that the remote could not be read back and what
+    git said of that. `push_account` opens it with `push_opening`, and the plan
+    push (`plan_commit.push_commit`) carries it as its detail, so the run and
+    the plan say the same of the same push. A push git refused, one killed at
+    its bound and one never started are worded where each caller words them,
+    not here.
+    """
+    if push.unconfirmed:
         prevented = "git push exited 0"
     else:
         prevented = "git push exited 0, but the remote's branch is not at this branch's tip"
+    standing = push.standing
     rest = remote_standing_account(standing, run_root) if standing is not None else ""
-    return (
-        f"{push_opening(push)}: {prevented.rstrip('.')}. {rest}"
-    ).strip()
+    return f"{prevented}. {rest}".strip()
 
 
 def unattempted_push_account(
@@ -4153,18 +4257,28 @@ def unattempted_push_account(
     )
 
 
-def branch_section(remote: str, branch: str, account: str = "") -> str:
+def branch_section(
+    remote: str, branch: str, account: str = "", list_problem: str = ""
+) -> str:
     """The completion report's account of what becomes of the branch.
 
     Written before the completion commit, so where a remote resolves it says
     what is about to happen and that this section is rewritten if it does not:
     left as written, it means the push landed. Where none resolves it says the
-    branch exists only in this clone. `account` is the one account of a push
-    that did not land, which replaces the section's body when there is one;
-    every other section of the report is left byte for byte as it was.
+    branch exists only in this clone — unless git could not list the remotes,
+    where `list_problem` carries what git said and the section says that
+    instead, never that no remote is configured. `account` is the one account
+    of a push that did not land, which replaces the section's body when there
+    is one; every other section of the report is left byte for byte as it was.
     """
     if account:
         body = account
+    elif not remote and list_problem:
+        body = (
+            f"{list_problem.rstrip('.')}, so it is not known whether a remote "
+            f"answers for {branch}. The coordinator asks again when it pushes, "
+            f"and rewrites this section to say why if the push does not land."
+        )
     elif remote:
         body = (
             f"The coordinator pushes {branch} to {remote} once its last commit "
@@ -15110,7 +15224,9 @@ def _report_branch_on_remote(target_root: Path, branch: str) -> None:
     reads the remote through `read_remote_standing`, bounded and prompt-free
     like every other git command this module sends to a remote, and it never
     pushes. Where no remote resolves, or the branch does not resolve in this
-    clone, it says nothing, so each refusal says exactly what it said before.
+    clone, it says nothing, so each refusal says exactly what it said before —
+    except where git could not list the remotes, which it says, carrying what
+    git said, rather than reading it as a repository with no remote.
 
     It prints and changes nothing: not the refusal's exit status, not any file,
     not any ref. Guarded whole, because a refusal may not fail on a report
@@ -15118,7 +15234,18 @@ def _report_branch_on_remote(target_root: Path, branch: str) -> None:
     """
     try:
         remote = git_remote.resolve(target_root, branch)
-        if not remote or not _branch_tip(target_root, branch):
+        if not remote:
+            # A repository whose remotes git could not list is not one with
+            # no remote, so it is said rather than passed over.
+            problem = git_remote.listing_problem(target_root, branch)
+            if problem and _branch_tip(target_root, branch):
+                print(
+                    f"{problem.rstrip('.')}, so whether a remote holds "
+                    f"{branch}'s finished work is not known.",
+                    file=sys.stderr,
+                )
+            return
+        if not _branch_tip(target_root, branch):
             return
         standing = read_remote_standing(target_root, remote, branch)
         if standing.holds_tip:
@@ -17038,7 +17165,12 @@ def _complete(run_dir: Path, state: RunState, story: dict, target_root: Path,
     # between them, so the run forgets that answer after it and the push asks
     # git again, as it did before the run held anything.
     remote = git_remote.resolve(target_root, state.branch)
-    branch_report = branch_section(remote, state.branch)
+    branch_report = branch_section(
+        remote, state.branch,
+        list_problem=(
+            "" if remote else git_remote.listing_problem(target_root, state.branch)
+        ),
+    )
     # Whether a stage of this workflow declares an inspection decides two
     # things below: what the cost line can say its figure includes, and which
     # of the two end-of-run steps follows the completion commit. One reading
@@ -17479,6 +17611,11 @@ def _withheld_because(push: BranchPush | None, branch: str) -> str:
             f"to merge while it is not known whether the remote's branch holds "
             f"the work"
         )
+    if push is not None and push.list_problem and not push.remote:
+        return (
+            f"{push_opening(push)}, so the board is not told the story is ready "
+            f"to merge while no remote is known to hold the work"
+        )
     remote = push.remote if push is not None and push.remote else "its remote"
     return (
         f"{PUSH_NOT_REACHED.format(branch=branch, remote=remote)}, so the board "
@@ -17554,6 +17691,19 @@ def _report_push(
         else:
             _commit_completion_records(run_dir, state, target_root)
         return None
+    if not push.remote and push.list_problem:
+        # git could not list the remotes, which is not a repository with no
+        # remote: the push counts as not landed, its one account is used three
+        # times as any other's is, and nothing announces the story.
+        try:
+            account = push_account(push, target_root)
+        except Exception as problem:  # noqa: BLE001 - reporting may not fail a completion
+            account = f"{push_opening(push)}: {problem}"
+        _record_push_account(
+            run_dir, state, report, branch_report, remote, account
+        )
+        _commit_completion_records(run_dir, state, target_root)
+        return push
     if not push.remote:
         print(
             f"{state.branch} exists only in this clone: no remote is configured "
@@ -18228,7 +18378,18 @@ def run_story(
             # remote: saying the branch is absent from it would be a statement
             # the fetch did not establish, and telling the developer to plan a
             # story that may already be planned is how that statement misleads.
-            if fetched.problem:
+            # And where the branch already resolved here no fetch was made, so
+            # the remote was not asked at all: the refusal says what this clone
+            # holds and nothing about the remote.
+            if fetched.resolved and not fetched.fetched:
+                print(
+                    f"No story artifact at {story_path}, and branch "
+                    f"{invoked_branch} in this clone carries none at "
+                    f"{relative_story}. The remote was not asked, because the "
+                    f"branch already resolves here.",
+                    file=sys.stderr,
+                )
+            elif fetched.problem:
                 print(
                     f"No story artifact at {story_path}, and this clone could "
                     f"not reach the remote to find out whether branch "
@@ -18511,8 +18672,14 @@ def run_story(
         # the check that reads it, inside this guard so a resume — and a story
         # branch that already exists — does no network work. A refresh that
         # could not be made is printed and carried, never refused: the check
-        # then reaches exactly the decision it would have reached before.
-        refresh_reason = refresh_base(target_root, resolved_base)
+        # then reaches exactly the decision it would have reached before. A
+        # base the developer named is not refreshed at all, because the leg of
+        # the check that reads the refreshed ref is not asked of a declared
+        # base. The finished-story check below also reads the counterpart, and
+        # for a declared base it reads it as the last fetch left it. Nothing is
+        # printed or recorded about a refresh not made.
+        if base is None:
+            refresh_reason = refresh_base(target_root, resolved_base)
         if refresh_reason:
             print(refresh_reason)
         # Asked without its HEAD-standing-on-the-base leg: since story-117 a run

@@ -15,9 +15,9 @@ released, and a release that could not be made is reported rather than passed
 over. A session that ended with a draft kept keeps its claim, because going
 back to that session can still write the story under that id. Where a
 session's artifact carries an id other than the reserved one, planning first
-claims the id the artifact carries, with the same `claim`, and only then gives
-the reserved one back; where that claim cannot be made, the reserved claim is
-kept.
+claims the id the artifact carries, through `_claim`, the same claim a
+reservation makes, and only then gives the reserved one back; where that claim
+cannot be made, the reserved claim is kept.
 
 Every function returns what happened rather than printing it, the shape
 `plan_commit` and `worktrees` have. Nothing here raises and nothing here prints.
@@ -29,6 +29,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import git_remote
 import git_words
 import story_coordinator
 
@@ -77,6 +78,11 @@ class Reservation:
     is true on a *local* claim: nothing was pushed, nothing has to be released,
     and `local` says so, because a caller telling a developer their id is
     reserved when no remote heard of it would be telling them something false.
+
+    `claim_may_stand` is true where the reservation ended on a claim killed at
+    its bound: a push killed there may have landed before it was killed, so
+    `branch` may now stand on `remote` with nothing to consume it. A caller
+    refusing such a reservation says so, rather than that nothing was created.
     """
 
     story_id: str
@@ -86,6 +92,7 @@ class Reservation:
     local: bool = False
     attempts: int = 0
     problems: list[str] = field(default_factory=list)
+    claim_may_stand: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,22 +174,108 @@ def highest_known(target_root: Path, config: dict) -> int:
     return max(known, default=0)
 
 
+def _remote_git(target_root: Path, *args: str, bound: float):
+    """One git command against a remote, through the one bounded remote run.
+
+    Every command this module sends a remote — the reachability check, the
+    claim and the release — goes through `story_coordinator._bounded_remote`,
+    prompting off and bounded, so a remote that never answers costs planning
+    the bound and a sentence rather than a hung invocation. `bound` is read by
+    the caller at call time, so a bound substituted for the constant is the
+    bound the command gets.
+    """
+    return story_coordinator._bounded_remote(
+        ["git", "-C", str(target_root), *args], act=args[0], bound=bound)
+
+
+def _not_answered(outcome) -> bool:
+    """Whether a remote command was killed at its bound or never started."""
+    return bool(outcome.timed_out or outcome.spawn_problem)
+
+
 def remote_unreachable(target_root: Path, remote: str) -> str:
     """Why `remote` cannot be reached, or "" when it can.
 
     Asked before a worktree is created, before an agent is invoked and before
     anything is written, because a reservation that cannot be made means the
     whole invocation cannot do what it was asked to do — and discovering that
-    after a session has run costs the session.
+    after a session has run costs the session. With no remote it answers ""
+    where git answered that there is none, and what git said where it could
+    not list the remotes, which is refused as an unreachable remote is. It is
+    a read, bounded at
+    `FETCH_TIMEOUT_SECONDS`; one killed at that bound or never started is
+    worded as `_remote_detail` words it.
     """
     if not remote:
-        return ""
-    result = _git(target_root, "ls-remote", "--exit-code", "--heads", remote, "HEAD")
+        # A repository whose remotes git could not list is not one with no
+        # remote, so it is answered as a remote that cannot be reached.
+        return git_remote.listing_problem(target_root)
+    result = _remote_git(
+        target_root, "ls-remote", "--exit-code", "--heads", remote, "HEAD",
+        bound=story_coordinator.FETCH_TIMEOUT_SECONDS)
+    if _not_answered(result):
+        return story_coordinator._remote_detail(result)
     # An exit code of 2 is "no matching refs", which is a remote that answered
     # about a repository with no branches. Only a failure to reach it counts.
     if result.returncode in (0, 2):
         return ""
     return git_words.said(result, f"git could not reach {remote}")
+
+
+@dataclass(frozen=True)
+class _Claim:
+    """What one claim did: made, refused by the remote, or not answered.
+
+    `ended` is a claim killed at its bound or one the platform would not
+    start: nothing was learned about whether the id is free, so the
+    reservation ends there rather than walking on to the next id. `detail`
+    then says whether the claim's ref is known to stand on the remote, and
+    `may_stand` is true for a claim killed at its bound, whose push may have
+    landed before it was killed.
+    """
+
+    made: bool
+    detail: str = ""
+    ended: bool = False
+    may_stand: bool = False
+
+
+def _claim(
+    target_root: Path, remote: str, branch: str, start_point: str
+) -> _Claim:
+    result = _remote_git(
+        target_root,
+        "push",
+        "--porcelain",
+        f"--force-with-lease=refs/heads/{branch}:",
+        remote,
+        f"{start_point}:refs/heads/{branch}",
+        bound=story_coordinator.PUSH_TIMEOUT_SECONDS,
+    )
+    if result.spawn_problem:
+        return _Claim(False, (
+            f"{story_coordinator._remote_detail(result)}; no push was sent, "
+            f"so this claim did not put {branch} on {remote}"
+        ), ended=True)
+    if result.timed_out:
+        return _Claim(False, (
+            f"{story_coordinator._remote_detail(result)}; whether {branch} "
+            f"now stands on {remote} is not known, because a push killed at "
+            "its bound may have landed before it was killed"
+        ), ended=True, may_stand=True)
+    created = any(
+        line.startswith("*\t") and line.split("\t")[1].endswith(
+            f":refs/heads/{branch}")
+        for line in result.stdout.splitlines()
+    )
+    if result.returncode == 0 and created:
+        return _Claim(True)
+    # git says why on its error output when it rejected the push, and says
+    # nothing there when the push was the no-op above; the porcelain line on
+    # its ordinary output is what carries the reason in that case, which is
+    # the case `git_words` reads the ordinary output for.
+    return _Claim(False, git_words.said(
+        result, "git refused the claim without saying why"))
 
 
 def claim(
@@ -193,8 +286,12 @@ def claim(
     `--force-with-lease=<ref>:` with an empty expected value is git's way of
     saying the named ref must not already exist, so the remote is what decides
     whether this id is free. Returns whether the claim was made and, when it
-    was not, what git said — which the caller reads as "somebody else has that
-    id" and tries the next one.
+    was not, why. A claim the remote refused carries what git said, which the
+    reservation reads as "somebody else has that id" and tries the next one.
+    A claim killed at `PUSH_TIMEOUT_SECONDS` or one the platform would not
+    start is not a refusal: it is worded as `_remote_detail` words it, says
+    whether the claim's ref is known to stand on the remote, and ends the
+    reservation rather than moving on.
 
     The lease alone does not answer the question, because a ref that already
     stands at the very commit being pushed makes the push a no-op: git reports
@@ -204,27 +301,8 @@ def claim(
     created it, `=` when there was nothing to do and `!` when it was rejected —
     so a claim is made only where the push *created* the ref.
     """
-    result = _git(
-        target_root,
-        "push",
-        "--porcelain",
-        f"--force-with-lease=refs/heads/{branch}:",
-        remote,
-        f"{start_point}:refs/heads/{branch}",
-    )
-    created = any(
-        line.startswith("*\t") and line.split("\t")[1].endswith(
-            f":refs/heads/{branch}")
-        for line in result.stdout.splitlines()
-    )
-    if result.returncode == 0 and created:
-        return True, ""
-    # git says why on its error output when it rejected the push, and says
-    # nothing there when the push was the no-op above; the porcelain line on
-    # its ordinary output is what carries the reason in that case, which is
-    # the case `git_words` reads the ordinary output for.
-    return False, git_words.said(
-        result, "git refused the claim without saying why")
+    made = _claim(target_root, remote, branch, start_point)
+    return made.made, made.detail
 
 
 def reserve(
@@ -238,7 +316,9 @@ def reserve(
 
     The candidate is `highest_known` plus one; a refused claim means the remote
     already holds that ref, so the next id is tried, bounded by `maximum` and
-    naming the bound when it is reached.
+    naming the bound when it is reached. A claim killed at its bound or never
+    started ends the reservation there, saying whether its ref is known to
+    stand on the remote.
 
     A repository with no remote configured plans on a *local* claim: there is
     nothing to push to, so the candidate is taken as it stands and the
@@ -260,10 +340,24 @@ def reserve(
     for attempt in range(1, maximum + 1):
         story_id = format_story_id(candidate)
         branch = story_coordinator.story_branch(config, story_id)
-        made, detail = claim(target_root, remote, branch, start_point)
-        if made:
+        made = _claim(target_root, remote, branch, start_point)
+        if made.made:
             return Reservation(story_id, branch, remote, True, attempts=attempt)
-        refusals.append(f"{story_id}: {detail}")
+        if made.ended:
+            # Nothing was learned about whether this id is free, so the next
+            # id is not tried: a remote that never answers would be asked the
+            # bound's worth of time once per id.
+            return Reservation(
+                story_id, branch, remote, False, attempts=attempt,
+                problems=[
+                    f"the claim on {story_id} was not answered, so no further "
+                    "id was tried",
+                    *refusals,
+                    f"{story_id}: {made.detail}",
+                ],
+                claim_may_stand=made.may_stand,
+            )
+        refusals.append(f"{story_id}: {made.detail}")
         candidate += 1
     story_id = format_story_id(candidate - 1)
     return Reservation(
@@ -291,7 +385,11 @@ def release(target_root: Path, remote: str, branch: str) -> Release:
     """
     if not remote:
         return Release(branch, "", True, "no remote, so the claim was local")
-    result = _git(target_root, "push", remote, "--delete", branch)
+    result = _remote_git(target_root, "push", remote, "--delete", branch,
+                         bound=story_coordinator.PUSH_TIMEOUT_SECONDS)
+    if _not_answered(result):
+        return Release(branch, remote, False,
+                       story_coordinator._remote_detail(result))
     if result.returncode != 0:
         return Release(
             branch,

@@ -20,14 +20,18 @@ module holds it in two ways.
 
   * **no second copy of the rule.** A source scan finds every read, under
     `orchestration/`, `scripts/` and `hooks/` outside the rule's own module,
-    of the attribute a finished command carries its error output in, whether
-    it is read as an attribute or by name through `getattr`, and each is
-    classified here, with its reason, as a read of a command that is not git.
-    The scan does not read error output taken from the pair `communicate()`
-    returns, nor error output read back from a file a command was told to
-    write it to. A read the scan finds that is not classified reddens this,
-    and so does a classification naming a read the scan no longer finds. Both
-    are shown against planted modules, beside one that reads git's words
+    of a command's error output: the attribute a finished command carries it
+    in, read as an attribute or by name through `getattr`; the second of the
+    pair `communicate()` returns, unpacked or taken by its index; and a file
+    the command was told to write it to, read back through the file or
+    through the path it was opened at. Each read is classified here, with its
+    reason, as one of two kinds: a read of a command that is not git, or a
+    read that only builds the finished command and hands it back whole to a
+    caller or to the rule -- and a read of that second kind is held to being
+    in a definition that hands back a finished command carrying the error
+    output. A read the scan finds that is not classified reddens this, and so
+    does a classification naming a read the scan no longer finds. Each route
+    is shown against a planted module, beside one that reads git's words
     through the rule, and the rule's own module read as if it were any other
     is shown reported, so its exemption is what keeps it from being reported
     rather than a scan that sees nothing.
@@ -207,9 +211,113 @@ def _is_named_read(node: ast.AST) -> bool:
             and node.args[1].value == ERROR_OUTPUT)
 
 
+#: The method that waits on a started command and hands back the pair of its
+#: outputs, the error output second.
+PAIR = "communicate"
+ERROR_OUTPUT_IN_THE_PAIR = 1
+
+#: The calls that open a file a command can be told to write its error output
+#: to, by the name each is called by however it is qualified.
+FILE_OPENERS = frozenset({"open", "TemporaryFile", "NamedTemporaryFile",
+                          "SpooledTemporaryFile", "fdopen"})
+
+#: The calls on a file, or on the path it was opened at, that read it back.
+FILE_READS = frozenset({"read", "readline", "readlines", "read_text",
+                        "read_bytes"})
+
+
+def _called(call: ast.Call) -> str:
+    """The name a call is made by, however it is qualified."""
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return func.id if isinstance(func, ast.Name) else ""
+
+
+def _is_pair_read(node: ast.AST) -> bool:
+    """The error output taken from the pair `communicate()` returns: the pair
+    unpacked with its second named, or the pair indexed for its second."""
+    def is_pair(value: ast.AST) -> bool:
+        return (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
+                and value.func.attr == PAIR)
+
+    if isinstance(node, ast.Assign) and is_pair(node.value):
+        return any(
+            isinstance(target, (ast.Tuple, ast.List))
+            and len(target.elts) > ERROR_OUTPUT_IN_THE_PAIR
+            and isinstance(target.elts[ERROR_OUTPUT_IN_THE_PAIR], ast.Name)
+            and target.elts[ERROR_OUTPUT_IN_THE_PAIR].id != "_"
+            for target in node.targets)
+    return (isinstance(node, ast.Subscript) and is_pair(node.value)
+            and isinstance(node.slice, ast.Constant)
+            and node.slice.value == ERROR_OUTPUT_IN_THE_PAIR)
+
+
+def _scopes(tree: ast.Module) -> list[list[ast.AST]]:
+    """The nodes of each definition in `tree`, nested ones included, and the
+    module's own top-level nodes outside every definition, as one list each,
+    so a name a file is bound to is followed within the code that binds it."""
+    scopes = [list(ast.walk(node)) for node in ast.walk(tree)
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    top: list[ast.AST] = []
+    pending = [node for node in tree.body
+               if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                        ast.ClassDef))]
+    while pending:
+        node = pending.pop()
+        top.append(node)
+        pending += [child for child in ast.iter_child_nodes(node)
+                    if not isinstance(child, (ast.FunctionDef,
+                                              ast.AsyncFunctionDef, ast.ClassDef))]
+    return [*scopes, top]
+
+
+def _file_reads(nodes: list[ast.AST]) -> list[ast.Call]:
+    """Every read, among `nodes`, of a file a command was told to write its
+    error output to, through the file or through the path it was opened at.
+
+    The file is a name bound to a file an opener made -- by `with ... as` or
+    by assignment -- and handed to a call as its `stderr`. A read is a read
+    call on that name or on the path the file was opened at, or the name or
+    the path handed to any other call, which is how a helper reads it back.
+    """
+    opened: dict[str, str] = {}
+    for node in nodes:
+        pairs = []
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            pairs = [(item.context_expr, item.optional_vars) for item in node.items]
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+            pairs = [(node.value, node.targets[0])]
+        for value, target in pairs:
+            if (isinstance(value, ast.Call) and _called(value) in FILE_OPENERS
+                    and isinstance(target, ast.Name)):
+                path = value.args[0] if value.args else None
+                opened[target.id] = path.id if isinstance(path, ast.Name) else ""
+    told = {keyword.value.id for node in nodes if isinstance(node, ast.Call)
+            for keyword in node.keywords
+            if keyword.arg == ERROR_OUTPUT and isinstance(keyword.value, ast.Name)
+            and keyword.value.id in opened}
+    names = told | {opened[name] for name in told if opened[name]}
+    reads = []
+    for node in nodes:
+        if not isinstance(node, ast.Call) or _called(node) in FILE_OPENERS:
+            continue
+        func = node.func
+        read_call = (isinstance(func, ast.Attribute) and func.attr in FILE_READS
+                     and isinstance(func.value, ast.Name) and func.value.id in names)
+        handed_on = any(isinstance(argument, ast.Name) and argument.id in names
+                        for argument in node.args)
+        if read_call or handed_on:
+            reads.append(node)
+    return reads
+
+
 def error_output_reads(source: str) -> list[tuple[str, str]]:
     """Every read of a command's error output in `source`, each as the
-    definition it is in and the code it is.
+    definition it is in and the code it is: the attribute a finished command
+    carries it in, read as an attribute or by name; the pair `communicate()`
+    returns, taken for its second; and a file the command was told to write
+    it to, read back.
 
     The process's own error stream is left out however the module reached
     `sys` -- imported under another name or bound to one -- by the resolver
@@ -224,8 +332,13 @@ def error_output_reads(source: str) -> list[tuple[str, str]]:
                      and isinstance(node.ctx, ast.Load)
                      and not (isinstance(node.value, ast.Name)
                               and node.value.id in streams))
-        if attribute or _is_named_read(node):
+        if attribute or _is_named_read(node) or _is_pair_read(node):
             found.append((owners.get(id(node), ""), ast.unparse(node)))
+    for nodes in _scopes(tree):
+        for node in _file_reads(nodes):
+            read = (owners.get(id(node), ""), ast.unparse(node))
+            if read not in found:
+                found.append(read)
     return found
 
 
@@ -273,10 +386,13 @@ def shipped_sources() -> dict[str, str]:
 
 
 #: Every read of a command's error output outside the rule's module, and why
-#: it is not a read of git's words. Declared rather than inferred, so a module
-#: that starts reading a command's error output is one whose reason a person
-#: had to write down -- and one reading git's that way is one the rule missed.
-CLASSIFICATION = {
+#: it is not a read of git's words, in one of two kinds. Declared rather than
+#: inferred, so a module that starts reading a command's error output is one
+#: whose reason a person had to write down -- and one reading git's that way
+#: is one the rule missed.
+#:
+#: The first kind: a read of a command that is not git.
+NOT_GIT = {
     ("orchestration/story_coordinator.py", "run_clean_clone", "result.stderr"):
         "the suite's output in the clean-clone check, kept whole as the run's "
         "evidence: the command is the target's test command, not git",
@@ -289,7 +405,38 @@ CLASSIFICATION = {
     ("orchestration/directory_link.py", "_make_junction", "completed.stderr"):
         "the platform's answer to a junction it was asked to make: the command "
         "is Windows' own `mklink`, not git",
+    ("orchestration/command_transport.py", "CommandTransport.file", "run.stderr"):
+        "the outbox's filing command's error output, whose tail says why a "
+        "filing was refused or deferred: the command is the target's tracker "
+        "command, not git",
+    ("orchestration/filed_query.py", "run_bounded", "run.stderr"):
+        "the filed query's error output, whose tail a non-zero exit carries: "
+        "the command is the target's tracker command, not git",
+    ("orchestration/item_update.py", "invoke", "run.stderr"):
+        "the item-update or suite-pass command's error output, whose tail a "
+        "non-zero exit carries: the command is the target's tracker command, "
+        "not git",
+    ("orchestration/suite_pass.py", "runner_version", "run.stderr"):
+        "the runner's answer to being asked its version, which some runners "
+        "write on their error output: the command is the target's test "
+        "runner, not git",
 }
+
+#: The second kind: a read that only builds the finished command and hands it
+#: back whole, to a caller or to the rule, deciding nothing from what the
+#: command said.
+FINISHED_COMMAND = {
+    ("orchestration/process_tree.py", "run_bounded",
+     "_read_back(err, stderr_limit)"):
+        "the bounded run's read of the anonymous file its command's error "
+        "output was kept in, handed back whole in the run it returns to the "
+        "caller that ran the command",
+    ("orchestration/story_coordinator.py", "_bounded_remote", "run.stderr"):
+        "git's error output carried into the outcome of a remote command, "
+        "which `_remote_detail` hands whole to the rule",
+}
+
+CLASSIFICATION = {**NOT_GIT, **FINISHED_COMMAND}
 
 
 def test_every_read_of_a_commands_error_output_outside_the_rule_is_classified():
@@ -336,6 +483,37 @@ PLANTED_READS = {
     "a read at the module's top level":
         "import subprocess\n\n"
         "said = subprocess.run(['git', 'status'], capture_output=True).stderr\n",
+    "the pair communicate() returns, unpacked":
+        "import subprocess\n\n\ndef commit(root):\n"
+        "    process = subprocess.Popen(['git', '-C', root, 'commit'],\n"
+        "                               stdout=subprocess.PIPE,\n"
+        "                               stderr=subprocess.PIPE, text=True)\n"
+        "    _, said = process.communicate()\n"
+        "    return said.strip()\n",
+    "the pair communicate() returns, indexed":
+        "import subprocess\n\n\ndef commit(root):\n"
+        "    process = subprocess.Popen(['git', '-C', root, 'commit'],\n"
+        "                               stdout=subprocess.PIPE,\n"
+        "                               stderr=subprocess.PIPE, text=True)\n"
+        "    return process.communicate()[1].strip()\n",
+    "a file the command was told to write it to":
+        "import subprocess\nimport tempfile\n\n\ndef commit(root):\n"
+        "    with tempfile.TemporaryFile() as err:\n"
+        "        subprocess.run(['git', '-C', root, 'commit'], stderr=err)\n"
+        "        err.seek(0)\n"
+        "        return err.read().decode()\n",
+    "a file read back by a helper":
+        "import subprocess\nimport tempfile\n\n\ndef commit(root):\n"
+        "    err = tempfile.TemporaryFile()\n"
+        "    subprocess.run(['git', '-C', root, 'commit'], stderr=err)\n"
+        "    return read_back(err)\n",
+    "the path that file was opened at":
+        "import subprocess\nfrom pathlib import Path\n\n\n"
+        "def commit(root, scratch):\n"
+        "    path = Path(scratch) / 'stderr'\n"
+        "    with open(path, 'w') as err:\n"
+        "        subprocess.run(['git', '-C', root, 'commit'], stderr=err)\n"
+        "    return path.read_text()\n",
 }
 
 PLANTED = "orchestration/planted.py"
@@ -356,6 +534,56 @@ def test_the_scan_reports_a_read_that_is_not_classified(route):
     found = error_output_reads(PLANTED_READS[route])
     assert scan_problems(modules, {(PLANTED, owner, code): "planted"
                                    for owner, code in found}, RULE_MODULE) == []
+
+
+def hands_back_a_finished_command(source: str, owner: str) -> bool:
+    """Whether the definition `owner` in `source` hands back a finished
+    command carrying the error output: a return of a call that is given it by
+    name, which is what a read of the second kind builds."""
+    tree = ast.parse(source)
+    owners = _enclosing(tree)
+    return any(
+        isinstance(node, ast.Return) and isinstance(node.value, ast.Call)
+        and owners.get(id(node)) == owner
+        and any(keyword.arg == ERROR_OUTPUT for keyword in node.value.keywords)
+        for node in ast.walk(tree))
+
+
+@pytest.mark.parametrize("read", sorted(FINISHED_COMMAND),
+                         ids=lambda read: f"{read[0]}::{read[1]}")
+def test_a_read_that_builds_the_finished_command_is_in_a_definition_handing_it_back(
+        read):
+    module, owner, _code = read
+    source = (HARNESS_ROOT / module).read_text(encoding="utf-8")
+
+    assert hands_back_a_finished_command(source, owner), read
+
+
+#: A definition reading a command's error output and deciding from it, rather
+#: than handing the finished command back: a read the second kind does not
+#: cover, beside the same read handed back whole.
+DECIDES_FROM_IT = """\
+import subprocess
+
+
+def rejected(root):
+    run = subprocess.run(["git", "-C", root, "push"], capture_output=True)
+    return b"rejected" in run.stderr
+
+
+def pushed(root):
+    run = subprocess.run(["git", "-C", root, "push"], capture_output=True)
+    return subprocess.CompletedProcess(run.args, run.returncode,
+                                       stdout=run.stdout, stderr=run.stderr)
+"""
+
+
+def test_a_definition_that_decides_from_what_the_command_said_is_not_handing_it_back():
+    """The control for the check above: a definition reading the error output
+    and returning a decision is not one handing back a finished command, and
+    the same read in a definition that does hand one back is."""
+    assert not hands_back_a_finished_command(DECIDES_FROM_IT, "rejected")
+    assert hands_back_a_finished_command(DECIDES_FROM_IT, "pushed")
 
 
 def test_the_scan_reports_a_classification_whose_read_is_gone():

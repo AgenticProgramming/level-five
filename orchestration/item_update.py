@@ -84,8 +84,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -314,9 +312,13 @@ def invoke(command: str, timeout: float, question: dict,
 
     The invocation both configured commands that say something to a tracker
     and read nothing back go through — the item-update command and the
-    suite-pass command — so the split of the command line, the launch in a
-    session of its own, the bound, the process-group kill, the bounded tail of
-    stderr and the reading of the exit code are written once. Each caller reads
+    suite-pass command — so the split of the command line, the bounded tail of
+    stderr and the reading of the exit code are written once. The run itself
+    is `process_tree.run_bounded`, the bounded run shared by the commands the
+    harness runs for a target and sends to a remote: the question is written to its stdin first, its
+    output is kept in anonymous temporary files, it is waited on as a process
+    under the bound, and on expiry everything it started is stopped and it is
+    reaped under that bound. Its stdout is kept and never read. Each caller reads
     its own key and bound and composes its own question; what an answer means
     is the same for both: zero was done, anything else was not, and no code is
     a retry. `environment` is added to the command's environment, from values
@@ -340,45 +342,35 @@ def invoke(command: str, timeout: float, question: dict,
     child_environment = dict(os.environ)
     child_environment.update(environment or {})
 
-    with tempfile.TemporaryFile() as err:
-        try:
-            process = process_tree.start(  # noqa: S603 - the command is the target's
-                argv,
-                stdin=subprocess.PIPE,
-                # Not read: no reference is recorded and nothing is parsed, so
-                # a command that printed a page publishes exactly as one that
-                # printed nothing.
-                stdout=subprocess.DEVNULL,
-                stderr=err,
-                cwd=str(target_root) if target_root is not None else None,
-                env=child_environment,
-            )
-        except OSError as error:
-            return _not_published(
-                f"the command could not be launched: {command}: {error}"
-            )
+    payload = json.dumps(question, sort_keys=True).encode("utf-8")
+    try:
+        run = process_tree.run_bounded(  # noqa: S603 - the command is the target's
+            argv,
+            timeout,
+            input=payload,
+            # Not read: no reference is recorded and nothing is parsed, so a
+            # command that printed a page publishes exactly as one that
+            # printed nothing.
+            stdout_limit=0,
+            stderr_limit=ERROR_TAIL_LENGTH * 2,
+            cwd=str(target_root) if target_root is not None else None,
+            env=child_environment,
+        )
+    except OSError as error:
+        return _not_published(
+            f"the command could not be launched: {command}: {error}"
+        )
+    if run.timed_out:
+        return _not_published(
+            f"the command ran past its bound of {timeout} seconds and was "
+            f"killed: {command}"
+        )
+    stderr = run.stderr.decode("utf-8", "replace")
 
-        payload = json.dumps(question, sort_keys=True).encode("utf-8")
-        try:
-            process.communicate(payload, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            process_tree.stop(process)
-            try:
-                process.communicate()
-            except Exception:  # noqa: BLE001 - the answer is already decided
-                pass
-            return _not_published(
-                f"the command ran past its bound of {timeout} seconds and was "
-                f"killed: {command}"
-            )
-
-        err.seek(0)
-        stderr = err.read(ERROR_TAIL_LENGTH * 2).decode("utf-8", "replace")
-
-    if process.returncode != 0:
+    if run.returncode != 0:
         said = _tail(stderr)
         return _not_published(
-            f"the command exited {process.returncode} and did not publish"
+            f"the command exited {run.returncode} and did not publish"
             + (f": {said}" if said else "")
         )
 

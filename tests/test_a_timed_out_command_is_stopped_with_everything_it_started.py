@@ -15,14 +15,31 @@ with its kill-on-close limit lifted, so what the command left running is left
 alone, as on POSIX. An agent the run stops is stopped the same way on Windows,
 where ending Claude Code alone leaves the commands it started running.
 
+Terminating a job only begins the end of what it holds, and a process still
+ending holds the files it was given, which Windows will not let be removed.
+So the Windows stop takes the processes its job holds immediately before
+terminating it, keeps a handle it can wait on to each one confirmed to be in
+the job, and waits on each until it has ended or `STOP_WAIT_SECONDS` has
+passed -- by that process, never by the job's count of active processes,
+which a diagnostic on a Windows runner saw read zero while a process still
+held the command's output.
+
 The decisions are tested on every machine by naming the system to
-`process_tree` with stand-ins for what it calls. The stop itself is tested for
-real on whichever system runs the suite: a command that starts a child of its
-own is stopped, and the pipe both of them hold is read to its end, which comes
-only once neither is left alive. On Windows the same reading is made of a
-command whose child was started before the job assignment, the case the
-`taskkill` that comes first exists for, beside the same command stopped
-without that `taskkill`, whose child the job alone does not reach.
+`process_tree` with stand-ins for what it calls, the stop's wait among them:
+a stand-in kernel whose count of the job's processes reads zero while each is
+still ending, which the stop waits on one by one; a job holding more processes
+than a first list has room for; a reused id naming a process outside the job;
+processes that never end, waited on until the bound and no longer; a job
+whose members cannot be read, terminated and not waited on; and each of the
+wait's calls refusing, which never makes the stop raise. The stop itself is
+tested for real on whichever system runs the suite: a command that starts a
+child of its own is stopped, and the pipe both of them hold is read to its
+end, which comes only once neither is left alive. On Windows the same reading
+is made of a command whose child was started before the job assignment, the
+case the `taskkill` that comes first exists for, beside the same command
+stopped without that `taskkill`, whose child the job alone does not reach; and
+a command whose program only its job reaches is stopped, and every process
+its job held is found to have ended at the moment the stop returns.
 """
 from __future__ import annotations
 
@@ -30,6 +47,8 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -238,6 +257,212 @@ def test_on_windows_the_stop_never_raises_however_every_step_fails(monkeypatch):
                     taskkill=OSError("no taskkill"), kill_raises=True)
 
 
+# --------------------------------------------------------------------------
+# The stop's wait, named to Windows: terminating a job only begins the end of
+# what it holds, so the stop waits on each process the job held, by that
+# process, until it has ended or the bound has passed.
+# --------------------------------------------------------------------------
+
+#: What `WaitForSingleObject` answers for a process that has ended, and for a
+#: wait that reached the time it was given: the Windows SDK's values.
+WAIT_OBJECT_0 = 0x00000000
+WAIT_TIMEOUT = 0x00000102
+
+#: The ids of the processes a job the stand-in kernel holds. The first is the
+#: command's own, as the stand-in process `Started` carries it.
+HELD = (Started().pid, 5151, 6262)
+
+
+class Clock:
+    """A stand-in for the clock the stop's wait reads, moved only by waits."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+    def perf_counter(self):
+        return self.now
+
+    def time(self):
+        return self.now
+
+
+class HoldingKernel(Kernel):
+    """The stand-in kernel, holding processes in the job it is asked about.
+
+    It lists `members` when asked for the job's process ids, and answers any
+    other question about the job with a structure left as it was made, so a
+    count of active processes read from it reads zero while every process is
+    still ending -- the reading a diagnostic on a Windows runner made. A pid in
+    `outside` names a process outside the job, as a reused id does. A process
+    has ended once the job is terminated and it is waited on, unless
+    `never_ending` is set, when every wait runs the whole time it was given on
+    `clock` and answers that the time passed. `unreadable` refuses the list,
+    and `raises` names the one call that raises instead of answering.
+    """
+
+    def __init__(self, members=HELD, *, outside=(), unreadable=False,
+                 never_ending=False, clock: Clock | None = None,
+                 raises: str = ""):
+        super().__init__(terminated=1)
+        self.members = list(members)
+        self.outside = set(outside)
+        self.unreadable, self.never_ending = unreadable, never_ending
+        self.clock, self.raising = clock, raises
+        self.pids: dict[int, int] = {}
+        self.unclosed: set[int] = set()
+        self.waited: list[tuple[int, int]] = []
+
+    def _answer(self, call: str) -> None:
+        if self.raising == call:
+            raise OSError(f"{call} refused")
+
+    def QueryInformationJobObject(self, job, kind, info, size, returned):  # noqa: N802
+        self.calls.append("list members")
+        self._answer("QueryInformationJobObject")
+        if self.unreadable:
+            return 0
+        if kind != process_tree._JOB_OBJECT_BASIC_PROCESS_ID_LIST:
+            return 1
+        listing = info._obj
+        room = len(listing.ProcessIdList)
+        listing.NumberOfAssignedProcesses = len(self.members)
+        listing.NumberOfProcessIdsInList = min(room, len(self.members))
+        for index, pid in enumerate(self.members[:room]):
+            listing.ProcessIdList[index] = pid
+        return 1 if room >= len(self.members) else 0
+
+    def OpenProcess(self, access, inherit, pid):  # noqa: N802 - the Windows name
+        self.calls.append(f"open {pid}")
+        self._answer("OpenProcess")
+        handle = 100000 + pid
+        self.pids[handle] = pid
+        self.unclosed.add(handle)
+        return handle
+
+    def IsProcessInJob(self, handle, job, inside):  # noqa: N802 - the Windows name
+        self._answer("IsProcessInJob")
+        inside._obj.value = 0 if self.pids[handle] in self.outside else 1
+        return 1
+
+    def WaitForSingleObject(self, handle, milliseconds):  # noqa: N802
+        pid = self.pids[handle]
+        self.calls.append(f"wait {pid}")
+        self._answer("WaitForSingleObject")
+        self.waited.append((pid, milliseconds))
+        if self.never_ending:
+            self.clock.now += milliseconds / 1000
+            return WAIT_TIMEOUT
+        assert "terminate job" in self.calls, "waited on a process nothing ended"
+        return WAIT_OBJECT_0
+
+    def CloseHandle(self, handle):  # noqa: N802 - the Windows name
+        if handle not in self.pids:
+            return super().CloseHandle(handle)
+        self.calls.append(f"close {self.pids[handle]}")
+        self._answer("CloseHandle")
+        self.unclosed.discard(handle)
+        return 1
+
+
+def test_on_windows_the_stop_waits_on_each_process_its_job_held_once_it_is_terminated(
+        monkeypatch):
+    # The members are taken immediately before the job is terminated, each
+    # kept as a handle, and each waited on once it has been terminated -- by
+    # that process, although a count of the job's active processes would read
+    # zero here; then each handle is closed, and the job's last.
+    kernel = HoldingKernel()
+    process, _ran = stop_on_windows(monkeypatch, job=True, kernel=kernel)
+
+    terminated = kernel.calls.index("terminate job")
+    assert kernel.calls.index("list members") < terminated
+    assert [pid for pid, _ in kernel.waited] == list(HELD)
+    for pid in HELD:
+        assert kernel.calls.index(f"open {pid}") < terminated
+        assert kernel.calls.index(f"wait {pid}") > terminated
+        assert kernel.calls.index(f"close {pid}") > kernel.calls.index(f"wait {pid}")
+    assert kernel.unclosed == set()
+    assert kernel.calls[-1] == "close"
+    assert process.done == []
+
+
+def test_on_windows_the_stop_waits_on_every_process_however_many_the_job_holds(
+        monkeypatch):
+    # More processes than a list the stop first asks with is likely to have
+    # room for: the stand-in refuses a list too short for them all, as
+    # Windows does, and every one of them is waited on all the same.
+    held = [10000 + number for number in range(1000)]
+    kernel = HoldingKernel(held)
+    stop_on_windows(monkeypatch, job=True, kernel=kernel)
+
+    assert [pid for pid, _ in kernel.waited] == held
+    assert kernel.unclosed == set()
+
+
+def test_on_windows_a_reused_process_id_outside_the_job_is_not_waited_on(monkeypatch):
+    reused = HELD[-1]
+    kernel = HoldingKernel(outside={reused})
+    stop_on_windows(monkeypatch, job=True, kernel=kernel)
+
+    assert [pid for pid, _ in kernel.waited] == [pid for pid in HELD if pid != reused]
+    # Its handle was opened to ask, and closed once the answer was no.
+    assert f"open {reused}" in kernel.calls
+    assert kernel.calls.index(f"close {reused}") < kernel.calls.index("terminate job")
+    assert kernel.unclosed == set()
+
+
+def test_on_windows_the_stop_stops_waiting_at_its_bound(monkeypatch):
+    # Processes that never end: each wait runs the whole time it is given, on
+    # a clock nothing else moves, so the waits between them can only be held
+    # to the bound by the stop itself. They are waited on until the bound has
+    # passed and no longer, every handle is closed, and the stop returns.
+    clock = Clock()
+    monkeypatch.setattr(process_tree, "time", clock)
+    started_at = clock.now
+    kernel = HoldingKernel(never_ending=True, clock=clock)
+    stop_on_windows(monkeypatch, job=True, kernel=kernel)
+
+    bound = process_tree.STOP_WAIT_SECONDS * 1000
+    given = [milliseconds for _, milliseconds in kernel.waited]
+    assert [pid for pid, _ in kernel.waited] == list(HELD)
+    assert given[0] > 0, "the stop did not wait at all"
+    assert sum(given) <= bound, given
+    assert clock.now - started_at <= process_tree.STOP_WAIT_SECONDS
+    assert kernel.unclosed == set()
+    assert kernel.calls[-1] == "close"
+
+
+@pytest.mark.parametrize("refusal", ["unreadable", "QueryInformationJobObject"])
+def test_on_windows_a_job_whose_members_cannot_be_read_is_terminated_and_not_waited_on(
+        monkeypatch, refusal):
+    # The control is the first test of the stop's wait above: the same kernel
+    # answering the list is waited on, process by process.
+    kernel = (HoldingKernel(unreadable=True) if refusal == "unreadable"
+              else HoldingKernel(raises=refusal))
+    process, _ran = stop_on_windows(monkeypatch, job=True, kernel=kernel)
+
+    assert kernel.waited == []
+    assert not any(call.startswith(("open ", "wait ")) for call in kernel.calls)
+    assert "terminate job" in kernel.calls
+    assert kernel.calls[-1] == "close"
+    assert process.done == []
+
+
+@pytest.mark.parametrize("refusing", ["OpenProcess", "IsProcessInJob",
+                                      "WaitForSingleObject", "CloseHandle"])
+def test_on_windows_the_stop_s_wait_never_raises_whichever_call_refuses(
+        monkeypatch, refusing):
+    kernel = HoldingKernel(raises=refusing)
+    process, _ran = stop_on_windows(monkeypatch, job=True, kernel=kernel)
+
+    assert "terminate job" in kernel.calls
+    assert kernel.calls[-1] == "close"
+    assert process.done == []
+    assert getattr(process, process_tree._JOB) is None
+
+
 @conftest.skipped_on_windows(
     "tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py"
     "::test_on_windows_a_taskkill_that_fails_falls_back_to_the_process_alone")
@@ -301,6 +526,162 @@ def test_on_windows_an_agent_is_started_in_a_job_and_on_posix_as_it_always_was(
     assert on_windows.options == {"text": True,
                                   **process_tree.popen_options(system=WINDOWS)}
     assert assigned == [on_windows]
+
+
+# --------------------------------------------------------------------------
+# The one bounded run, process_tree.run_bounded.
+# --------------------------------------------------------------------------
+
+#: The bound a stand-in command is run under. Nothing real waits on it. A run
+#: of a stand-in names its system, POSIX unless it is about the system, since
+#: on Windows a job would be made for the stand-in's made-up pid.
+BOUND = 7
+
+
+class Answers(Started):
+    """A stand-in command that answers at once with `RETURNCODE`, keeping the
+    stdin it was handed as it stood when it was started."""
+
+    RETURNCODE = 3
+
+    def __init__(self, argv=None, **options):
+        super().__init__(argv, **options)
+        stdin = options.get("stdin")
+        self.read_in = stdin.read() if hasattr(stdin, "read") else None
+        self.returncode = self.RETURNCODE
+
+
+class NeverAnswers(Answers):
+    """A stand-in command whose first wait reaches its bound; the reap after
+    the stop answers."""
+
+    def wait(self, timeout=None):
+        super().wait(timeout)
+        if len(self.done) == 1:
+            raise subprocess.TimeoutExpired("command", timeout)
+        return self.returncode
+
+
+def test_a_bounded_run_hands_back_the_status_of_a_command_that_answered():
+    run = process_tree.run_bounded(["command"], BOUND, system=POSIX, popen=Answers)
+
+    assert run.timed_out is False
+    assert run.returncode == Answers.RETURNCODE
+
+
+def test_a_bounded_run_writes_its_callers_input_to_the_command_s_stdin_first():
+    # The command finds the whole of the input waiting on its stdin the moment
+    # it starts, so a command that never reads it cannot hold the run up.
+    handed = b"the caller's question\n"
+    started = []
+
+    def popen(argv, **options):
+        started.append(Answers(argv, **options))
+        return started[-1]
+
+    process_tree.run_bounded(["command"], BOUND, input=handed, system=POSIX,
+                              popen=popen)
+
+    assert started[0].read_in == handed
+
+
+@pytest.mark.parametrize("system", [POSIX, WINDOWS])
+def test_a_command_past_its_bound_is_stopped_for_the_system_named_and_reaped_under_it(
+        monkeypatch, system):
+    stopped, started = [], []
+    monkeypatch.setattr(process_tree, "stop",
+                        lambda process, system=None: stopped.append((process, system)))
+    monkeypatch.setattr(process_tree, "_assign_job", lambda process: None)
+
+    def popen(argv, **options):
+        started.append(NeverAnswers(argv, **options))
+        return started[-1]
+
+    run = process_tree.run_bounded(["command"], BOUND, system=system, popen=popen)
+
+    assert run.timed_out is True
+    assert run.returncode is None
+    assert stopped == [(started[0], system)]
+    # Waited on as a process under the bound, then reaped under the same bound.
+    assert started[0].done == [f"wait {BOUND}", f"wait {BOUND}"]
+    # Started as the system named starts a command so it can be stopped whole.
+    for option, value in process_tree.popen_options(system=system).items():
+        assert started[0].options[option] == value
+
+
+def test_a_command_that_answers_is_not_stopped(monkeypatch):
+    # The control for the stop above: the same run, the command answering.
+    stopped = []
+    monkeypatch.setattr(process_tree, "stop",
+                        lambda process, system=None: stopped.append(process))
+
+    run = process_tree.run_bounded(["command"], BOUND, system=POSIX, popen=Answers)
+
+    assert run.timed_out is False
+    assert stopped == []
+
+
+def test_a_command_the_platform_will_not_start_raises_what_the_start_raised():
+    refused = OSError("there is no such command to start")
+
+    def popen(argv, **options):
+        raise refused
+
+    with pytest.raises(OSError) as raised:
+        process_tree.run_bounded(["command"], BOUND, system=POSIX, popen=popen)
+    assert raised.value is refused
+
+
+#: A command that reads its stdin and writes what it read on its stdout and a
+#: line of its own on its stderr, as bytes so no system's line endings are
+#: added, and exits with the status named on its command line.
+ECHOES_AND_EXITS = (
+    "import sys\n"
+    "said = sys.stdin.buffer.read()\n"
+    "sys.stdout.buffer.write(said)\n"
+    "sys.stderr.buffer.write(b'zzz-on-the-error-output')\n"
+    "sys.exit(int(sys.argv[1]))\n")
+
+
+def test_a_bounded_run_reads_what_the_command_wrote_whole_or_up_to_a_limit():
+    handed = b"zzz-the-question-the-command-echoes"
+    argv = [sys.executable, "-c", ECHOES_AND_EXITS, "5"]
+
+    whole = process_tree.run_bounded(argv, NEVER_STOPPED_LIMIT, input=handed)
+    assert (whole.returncode, whole.stdout, whole.stderr, whole.timed_out) == (
+        5, handed, b"zzz-on-the-error-output", False)
+
+    limited = process_tree.run_bounded(argv, NEVER_STOPPED_LIMIT, input=handed,
+                                       stdout_limit=3, stderr_limit=0)
+    assert (limited.stdout, limited.stderr) == (handed[:3], b"")
+
+
+def test_a_bounded_run_leaves_no_file_of_its_command_s_output(monkeypatch, tmp_path):
+    # Its output is kept in anonymous temporary files, which need no removal
+    # step and are gone once nothing holds them: after the run, the directory
+    # temporary files are made in holds nothing of it. The control is the same
+    # directory holding a temporary file made there by name, so the listing
+    # looks where the run's files would have been.
+    scratch = tmp_path / "temporary-files"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+
+    run = process_tree.run_bounded(
+        [sys.executable, "-c", ECHOES_AND_EXITS, "0"], NEVER_STOPPED_LIMIT,
+        input=b"zzz-written-out")
+    assert run.stdout == b"zzz-written-out"
+    assert list(scratch.iterdir()) == []
+
+    with tempfile.NamedTemporaryFile(delete=False) as named:
+        named.write(b"kept")
+    assert [path.name for path in scratch.iterdir()] == [Path(named.name).name]
+
+
+def test_bounded_output_is_read_as_a_text_read_gives_it():
+    # Every caller that read its command's output as text read CRLF and a lone
+    # CR as LF, and undecodable bytes as replaced; the bounded run's output,
+    # read as text, is read the same way.
+    assert process_tree.decoded(b"one\r\ntwo\rthree\n\xff") == "one\ntwo\nthree\n�"
 
 
 # --------------------------------------------------------------------------
@@ -450,6 +831,90 @@ def test_on_windows_the_job_alone_does_not_reach_a_child_started_before_it(
     finally:
         os.kill(child, signal.SIGTERM)
         process.communicate()
+
+
+#: A command whose program only its job reaches, as Git for Windows' sh
+#: running sleep is. Told to go on its stdin -- once `process_tree.start` has
+#: returned, so once its job is assigned -- it runs a middle process that
+#: starts the program and exits at once, so the program's parent is gone and
+#: nothing by parentage leads to it from the command. It says the program's
+#: pid and then waits on its stdin, which nothing writes to again.
+COMMAND_WHOSE_PROGRAM_ONLY_ITS_JOB_REACHES = """\
+import subprocess, sys
+sys.stdin.readline()
+middle = subprocess.run(
+    [sys.executable, "-c",
+     "import subprocess, sys; "
+     "program = subprocess.Popen("
+     "[sys.executable, '-c', 'import time; time.sleep(600)'], "
+     "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
+     "stderr=subprocess.DEVNULL); "
+     "print(program.pid, flush=True)"],
+    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+print("started", middle.stdout.split()[0], flush=True)
+sys.stdin.readline()
+"""
+
+
+@conftest.windows_only("a job object terminated by the stop, and its processes "
+                       "waited on through Windows itself")
+def test_on_windows_every_process_the_job_held_has_ended_when_the_stop_returns():
+    import ctypes
+    from ctypes import wintypes
+
+    mine = ctypes.WinDLL("kernel32", use_last_error=True)
+    mine.OpenProcess.restype = wintypes.HANDLE
+    mine.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    mine.WaitForSingleObject.restype = wintypes.DWORD
+    mine.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    mine.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    process = process_tree.start(
+        [sys.executable, "-c", COMMAND_WHOSE_PROGRAM_ONLY_ITS_JOB_REACHES],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    program = None
+    held: dict[int, int] = {}
+    try:
+        process.stdin.write("go\n")
+        process.stdin.flush()
+        started = process.stdout.readline().split()
+        assert started[:1] == ["started"], started
+        program = int(started[1])
+
+        job = getattr(process, process_tree._JOB, None)
+        assert job, "the command was given no job"
+        members = process_tree._job_process_ids(process_tree._kernel32(), job)
+        assert members, "the job's processes could not be read"
+        # The test holds what it sets out to hold only where the job held a
+        # process besides the command: the program, reached by nothing else.
+        assert program in members, (program, members)
+        assert set(members) - {process.pid}, members
+        for pid in members:
+            handle = mine.OpenProcess(process_tree._SYNCHRONIZE, False, pid)
+            assert handle, f"process {pid} of the job could not be opened"
+            held[pid] = handle
+
+        process_tree.stop(process)
+
+        # Asked at once, with no time given: a process still ending answers
+        # that the time passed rather than that it has ended.
+        still_running = [pid for pid, handle in held.items()
+                         if mine.WaitForSingleObject(handle, 0) != WAIT_OBJECT_0]
+        assert still_running == [], (
+            f"processes the job held were still running when the stop "
+            f"returned: {still_running}")
+    finally:
+        for handle in held.values():
+            mine.CloseHandle(handle)
+        if program is not None:
+            try:
+                os.kill(program, signal.SIGTERM)
+            except OSError:
+                pass
+        process.kill()
+        process.stdin.close()
+        process.stdout.close()
+        process.wait()
 
 
 @conftest.windows_only("the job object a started command is put in")
