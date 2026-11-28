@@ -79,15 +79,32 @@ check reporting the violation it exists to catch:
     that could not ask, each of which reports one -- so the empty string is a
     fetch that established something rather than a field nothing ever fills;
   * "no configuration key was added for the fetch bound" sits beside the same
-    reader over the same schema, which finds the bounds that *are* configured.
+    reader over the same schema, which finds the bounds that *are* configured;
+  * "a run and l5-plan given a declared base start no refresh, move no
+    tracking ref, and print and note nothing about one" sits beside the same
+    constructions with the base undeclared, where the refresh's fetch is
+    started, the tracking ref moves and the line and the note appear;
+  * "a story branch here without its artifact is refused without speaking for
+    the remote or sending the developer back to plan, and starts no fetch"
+    sits beside the refusal given where the remote was asked and answered
+    without the branch, whose claim and direction the absent clauses are taken
+    from and whose fetch the same recorder sees;
+  * "a remote list git could not read is not answered as a repository with no
+    remote" -- by the refresh, the story fetch, a re-run's look at the remote,
+    the reservation check and l5-plan's reservation -- sits beside the same
+    repository once git lists its remotes and once it lists none, where the
+    no-remote answer is the one given.
 
 Since story-146 `fetch_story_branch` reports *why* it could not ask as well as
 whether the branch resolves, so the four ways it can fail to ask -- a spawn the
 platform refused, an expiry at the bound, a non-zero exit, and no remote
 configured at all -- are each driven here against the same clone and asserted
-to produce their own sentence. What each of those sentences then makes
-`run_story` print is a different subject and lives in
-`test_a_run_that_could_not_ask_the_remote_says_so.py`.
+to produce their own sentence; a remote list git could not read is driven
+beside them, in the section on remotes git could not list. What each of those
+sentences then makes `run_story` print is a different subject and lives in
+`test_a_run_that_could_not_ask_the_remote_says_so.py` -- except the refusal
+for a story branch that already resolves here, where no fetch is made at all,
+which is driven here beside the one given where the remote was asked.
 
 No model is invoked anywhere in this file.
 """
@@ -135,9 +152,11 @@ from test_plan_commit import (
 HARNESS_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS_ROOT / "orchestration"))
 
+import git_remote  # noqa: E402
 import harness_config  # noqa: E402
 import launching  # noqa: E402
 import story_coordinator  # noqa: E402
+import story_ids  # noqa: E402
 
 COORDINATOR_REL = "orchestration/story_coordinator.py"
 COORDINATOR_PATH = HARNESS_ROOT / COORDINATOR_REL
@@ -1028,6 +1047,82 @@ def test_that_same_repository_reports_it_when_the_branch_is_not_there_yet(
     assert len(notes(stale_tracking)) == 1
 
 
+def fetches_spawned(patch) -> list[list[str]]:
+    """Every git fetch started while `patch` holds, as its argument list.
+
+    Recorded at `Popen` as each is started, rather than read out of the source,
+    so what a test asserts is the fetches a call really made. Every other
+    process is started exactly as it would have been.
+    """
+    seen: list[list[str]] = []
+    real = subprocess.Popen
+
+    def watched(command, *args, **kwargs):
+        argv = ([str(word) for word in command]
+                if isinstance(command, (list, tuple)) else [])
+        if "fetch" in argv:
+            seen.append(argv)
+        return real(command, *args, **kwargs)
+
+    patch.setattr(story_coordinator.subprocess, "Popen", watched)
+    return seen
+
+
+def refresh_notes(target_root: Path) -> list[str]:
+    """The notes a run recorded about a refresh it could not make."""
+    return [entry["message"] for entry in notes(target_root)
+            if REFRESH_FAILED in entry["message"]]
+
+
+def test_a_run_makes_no_refresh_of_a_base_the_developer_declared(
+    make_based, tmp_path, capsys, monkeypatch,
+):
+    """A base named with `--base` is not refreshed: the leg of the base check
+    that reads the refreshed ref is not asked of a declared base, so a refresh
+    would be network work nothing reads, and a sentence about it would be a
+    sentence about nothing the run decided.
+
+    The remote's fetch URL is pointed at nothing, so a refresh that was made
+    would fail and say so in a line and a note, and every fetch the run starts
+    is recorded as it is started. The run declaring its base starts none,
+    prints no such line and records no such note.
+
+    The control is a repository built the same way and run without the flag,
+    where the refresh's fetch is started and the line and the note appear --
+    so the three absences are the declaration's doing rather than a run that
+    could not have refreshed anything.
+    """
+    declared = make_based("declared-base-not-refreshed")
+    unreachable_remote(lambda *args: git(declared, *args), tmp_path)
+
+    capsys.readouterr()
+    with monkeypatch.context() as watching:
+        started = fetches_spawned(watching)
+        code, runner = run(declared, base=DEFAULT_BRANCH)
+    printed = capsys.readouterr()
+
+    assert code == 0, printed.err
+    assert runner.calls != []
+    assert started == []
+    assert REFRESH_FAILED not in printed.out + printed.err
+    assert refresh_notes(declared) == []
+
+    # The control: the same repository undeclared.
+    undeclared = make_based("undeclared-base-refreshed")
+    unreachable_remote(lambda *args: git(undeclared, *args), tmp_path)
+
+    capsys.readouterr()
+    with monkeypatch.context() as watching:
+        also_started = fetches_spawned(watching)
+        code, runner = run(undeclared)
+    printed = capsys.readouterr()
+
+    assert code == 0, printed.err
+    assert also_started != []
+    assert REFRESH_FAILED in printed.out
+    assert len(refresh_notes(undeclared)) == 1
+
+
 # --------------------------------------------------------------------------
 # A fetch that answers with nothing
 #
@@ -1245,8 +1340,9 @@ def escapes_into_its_own_session(directory: Path, marker: Path) -> Path:
     ship.
 
     The descendant inherits whatever stdout and stderr the subject was given --
-    files in a scratch directory under `_bounded_fetch`, pipes under the
-    control -- and holds them for `LONGER_THAN_ANY_BOUND` after writing its
+    the anonymous temporary files `process_tree.run_bounded` keeps a bounded
+    command's output in under `_bounded_fetch`, pipes under the control --
+    and holds them for `LONGER_THAN_ANY_BOUND` after writing its
     marker. That is the whole point: which of the two events a waiter waits on
     is what separates the two cases.
     """
@@ -1540,8 +1636,9 @@ def test_what_a_failing_remote_said_still_reaches_the_reported_sentence(
     """A fetch that exits non-zero is reported exactly as it was before this
     story, and that is not free.
 
-    Bounding the fetch moved its output off pipes and onto files -- a wait on
-    the pipes is a wait for the fetch's *descendants* to let go of them, which
+    Bounding the fetch moved its output off pipes and onto the anonymous
+    temporary files the one bounded run keeps it in -- a wait on the pipes is
+    a wait for the fetch's *descendants* to let go of them, which
     is a different event from the fetch answering. So what a remote said now
     reaches the sentence by a route nothing else here exercises, and a break in
     it would show up only as a detail that quietly stopped naming the remote's
@@ -1959,6 +2056,257 @@ def test_a_clone_that_already_holds_the_story_branch_spawns_no_fetch(
         also_spawned = fetches_of_the_branch(watching)
         story_coordinator.fetch_story_branch(based, config, STORY_BRANCH)
     assert also_spawned != []
+
+
+# --------------------------------------------------------------------------
+# A story branch here that carries no artifact
+#
+# Where the story branch already resolves in this clone no fetch is made, so
+# the remote is not asked, and the fetch says so. A run that then finds no
+# artifact on that branch may say only what this clone holds: the sentence a
+# run prints where the remote was asked and answered without the branch would
+# speak for a remote nobody asked.
+# --------------------------------------------------------------------------
+
+
+def take_the_story_out_of_the_tree(root: Path) -> str:
+    """Commit the removal of `root`'s story artifact, and give back its path
+    relative to `root` as a run names it.
+
+    Which is the tree a clone that did not plan the story holds: the artifact
+    was written and committed somewhere else.
+    """
+    artifact = root / ".harness" / "stories" / f"{STORY_ID}.yaml"
+    assert artifact.is_file(), artifact
+    artifact.unlink()
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "the story was planned somewhere else")
+    return artifact.relative_to(root).as_posix()
+
+
+def refused_run(target_root: Path, patch, capsys) -> tuple[int, str, list]:
+    """Drive `run_story` while `patch` holds, recording the fetches it starts;
+    its status, what it wrote to stderr, and those fetches."""
+    capsys.readouterr()
+    started = fetches_spawned(patch)
+    code, _ = run(target_root)
+    return code, capsys.readouterr().err, started
+
+
+def test_a_branch_here_without_its_artifact_is_refused_for_what_this_clone_holds(
+    make_based, tmp_path, monkeypatch, capsys,
+):
+    """The story branch resolves here and carries no artifact, so no fetch is
+    made and the refusal says what this clone holds and that the remote was not
+    asked -- and neither speaks for the remote nor sends the developer back to
+    plan the story.
+
+    The two absences are controlled by the refusal a run gives where the remote
+    *was* asked and answered without the branch, printed by the same function
+    for the same story id on a repository differing in that alone: the claim
+    about the remote and the direction to plan again are both found there, and
+    the clauses asserted absent here are taken from that sentence rather than
+    spelled here. The fetch the same reader records there is the control for
+    the fetch not started here.
+    """
+    here = make_based("a-branch-here-without-its-artifact")
+    relative = take_the_story_out_of_the_tree(here)
+    git(here, "branch", STORY_BRANCH)
+
+    answer = story_coordinator.fetch_story_branch(
+        here, config_of(here), STORY_BRANCH)
+    assert answer.resolved is True
+    assert answer.fetched is False
+    assert answer.problem == ""
+
+    with monkeypatch.context() as watching:
+        code, printed, started = refused_run(here, watching, capsys)
+
+    assert code == 1
+    assert started == []
+    assert str(here / relative) in printed
+    assert STORY_BRANCH in printed
+    assert relative in printed
+    assert "in this clone" in printed, printed
+    assert "was not asked" in printed, printed
+
+    # The control: the remote asked, answering without the branch.
+    asked = make_based("the-remote-asked-and-answered")
+    take_the_story_out_of_the_tree(asked)
+    with monkeypatch.context() as answering:
+        on_path(answering, git_that(tmp_path / "answering-without-the-branch",
+                                    answers_at_once()))
+        fetched = story_coordinator.fetch_story_branch(
+            asked, config_of(asked), STORY_BRANCH)
+        assert fetched.fetched is True
+        assert fetched.resolved is False and fetched.problem == ""
+        code, ordinary, also_started = refused_run(asked, answering, capsys)
+
+    assert code == 1
+    assert also_started != []
+    assert ", and " in ordinary, ordinary
+    claim = ordinary.split(", and ", 1)[1].strip()
+    direction = ordinary.strip().rsplit(". ", 1)[1]
+    assert "on the remote" in claim and direction in claim, ordinary
+
+    assert claim not in printed, printed
+    assert direction not in printed, printed
+    assert "on the remote" not in printed, printed
+    assert "was not asked" not in ordinary, ordinary
+
+
+# --------------------------------------------------------------------------
+# Remotes git could not list
+#
+# `git_remote.resolve` answers "this repository has no remote" and "git could
+# not list its remotes" alike, with nothing. Every reader that acts on there
+# being no remote tells the second from the first, and says it as what it is,
+# carrying what git said. Each is driven below with a `git` whose listing of
+# the remotes fails, beside the same repository once git lists them, and once
+# it lists none.
+#
+# `resolve` asks the branch's own tracking setting before it lists the
+# remotes, so the branch each reader asks about tracks nothing here: a base
+# whose upstream is unset, or a story branch pushed without one.
+# --------------------------------------------------------------------------
+
+
+#: What git says when it cannot list the remotes. Deliberately unlike anything
+#: the harness would compose, so finding it in a sentence says git's own words
+#: reached it.
+REMOTES_UNLISTED = "fatal-git-could-not-read-the-remotes-it-keeps"
+
+
+def cannot_list_the_remotes(patch, directory: Path) -> None:
+    """Make `git remote`, the listing of the remotes, fail saying
+    `REMOTES_UNLISTED` while `patch` holds, and every other git command answer
+    truthfully -- `git config branch.<name>.remote` and `git ls-remote` among
+    them, which name the subcommand as no argument of their own."""
+    on_path(patch, git_that(directory, fails_saying(REMOTES_UNLISTED),
+                            act="remote"))
+
+
+def tracking_nothing(root: Path, branch: str = DEFAULT_BRANCH) -> Path:
+    """`root` with `branch`'s upstream unset, so which remote answers for it is
+    asked of the listing of the remotes."""
+    git(root, "branch", "--unset-upstream", branch)
+    assert git_remote.resolve(root, branch) == "origin"
+    return root
+
+
+def test_a_refresh_whose_remotes_git_could_not_list_says_so(
+    make_based, tmp_path, monkeypatch,
+):
+    """Reported as a refresh that could not be made, carrying what git said,
+    rather than as a base with nothing to refresh.
+
+    The controls are the same repository once git lists its remotes, where the
+    refresh is made, and once it lists none, where there is nothing to refresh
+    -- so the sentence is the listing's failure and not a repository with no
+    remote, which still answers nothing.
+    """
+    root = tracking_nothing(make_based("remotes-unlisted-refresh"))
+
+    with monkeypatch.context() as unlisted:
+        cannot_list_the_remotes(unlisted, tmp_path / "unlisted-refresh")
+        reason = story_coordinator.refresh_base(root, DEFAULT_BRANCH)
+
+    assert REFRESH_FAILED in reason, reason
+    assert REMOTES_UNLISTED in reason, reason
+    assert DEFAULT_BRANCH in reason
+    assert "\n" not in reason, "one line, printed at an entry point"
+
+    assert story_coordinator.refresh_base(root, DEFAULT_BRANCH) == ""
+    git(root, "remote", "remove", "origin")
+    assert story_coordinator.refresh_base(root, DEFAULT_BRANCH) == ""
+
+
+def test_a_story_fetch_whose_remotes_git_could_not_list_says_so_and_not_that_there_are_none(
+    based, tmp_path, monkeypatch,
+):
+    """No fetch is made, and the reason carries what git said rather than the
+    sentence a clone with no remote configured is given.
+
+    The controls are the same clone once git lists its remotes, where the
+    branch is fetched, and once it lists none, where the no-remote sentence is
+    given -- and the absence of that sentence here is held against it.
+    """
+    only_on_the_remote(based)
+    tracking_nothing(based)
+    config = config_of(based)
+
+    with monkeypatch.context() as unlisted:
+        cannot_list_the_remotes(unlisted, tmp_path / "unlisted-story-fetch")
+        answer = story_coordinator.fetch_story_branch(based, config, STORY_BRANCH)
+
+    assert answer.resolved is False
+    assert answer.fetched is False
+    assert REMOTES_UNLISTED in answer.problem, answer.problem
+    assert STORY_BRANCH in answer.problem
+    assert "\n" not in answer.problem
+
+    listed = story_coordinator.fetch_story_branch(based, config, STORY_BRANCH)
+    assert listed.resolved is True and listed.fetched is True
+    assert listed.problem == ""
+
+    git(based, "branch", "-q", "-D", STORY_BRANCH)
+    git(based, "remote", "remove", "origin")
+    none = story_coordinator.fetch_story_branch(based, config, STORY_BRANCH)
+    assert "no remote" in none.problem, none.problem
+    assert REMOTES_UNLISTED not in none.problem
+
+    assert "no remote" not in answer.problem, answer.problem
+
+
+def test_a_re_run_s_look_at_the_remote_says_git_could_not_list_the_remotes(
+    based, tmp_path, monkeypatch, capsys,
+):
+    """Beneath a re-run refusal, a clone whose remotes git could not list is
+    told so, carrying what git said, rather than passed over as a clone with
+    no remote. The control is the same clone once git lists none, where the
+    same report says nothing."""
+    git(based, "branch", STORY_BRANCH)
+
+    capsys.readouterr()
+    with monkeypatch.context() as unlisted:
+        cannot_list_the_remotes(unlisted, tmp_path / "unlisted-report")
+        story_coordinator._report_branch_on_remote(based, STORY_BRANCH)
+    said = capsys.readouterr().err
+
+    assert REMOTES_UNLISTED in said, said
+    assert STORY_BRANCH in said
+
+    git(based, "remote", "remove", "origin")
+    story_coordinator._report_branch_on_remote(based, STORY_BRANCH)
+    assert capsys.readouterr().err == ""
+
+
+def test_the_reservation_check_refuses_remotes_git_could_not_list_as_unreachable(
+    based, tmp_path, monkeypatch,
+):
+    """The check l5-plan's reservation and l5-run's approval refuse an
+    unreachable remote by: a remote list git could not read resolves no
+    remote, and is answered with what git said rather than as a repository
+    with no remote to reserve against.
+
+    The controls are the same clone once git lists its remote, which is
+    reachable, and once it lists none, which plans on a local claim -- both
+    answered with nothing.
+    """
+    tracking_nothing(based)
+
+    with monkeypatch.context() as unlisted:
+        cannot_list_the_remotes(unlisted, tmp_path / "unlisted-reservation")
+        remote = git_remote.resolve(based)
+        unreachable = story_ids.remote_unreachable(based, remote)
+
+    assert remote == ""
+    assert REMOTES_UNLISTED in unreachable, unreachable
+
+    assert story_ids.remote_unreachable(based, git_remote.resolve(based)) == ""
+    git(based, "remote", "remove", "origin")
+    assert git_remote.resolve(based) == ""
+    assert story_ids.remote_unreachable(based, "") == ""
 
 
 def configured_keys() -> list[str]:
@@ -2492,6 +2840,111 @@ def test_l5_plan_still_refuses_a_declared_base_that_does_not_resolve(
     assert "no-such-branch" in result.stderr
     assert planning.head() == before_head
     assert remote_refs(planning.remote) == before_refs
+
+
+def test_l5_plan_makes_no_refresh_of_a_base_the_developer_declared(
+    planning: Planning,
+):
+    """The remote's base has moved on and this checkout has not heard, so a
+    refresh would bring `origin/main` forward. Declared with `--base`, the base
+    is not refreshed -- the leg of the check that reads the refreshed ref is
+    not asked of a declared base -- so `origin/main` stays where the last fetch
+    left it and the plan is written.
+
+    The control is the test below: the same construction without the flag,
+    where the refresh moves `origin/main` to the commit the remote moved to --
+    so the ref standing still here is the declaration's doing rather than a
+    refresh that could not have moved it.
+    """
+    moved = move_the_remote_on(planning.git)
+    stood_at = planning.git("rev-parse", "origin/main").stdout.strip()
+    assert stood_at != moved
+    before_head = planning.head()
+
+    result = run_plan(planning, "--base", "main", "add a thing",
+                      L5_STUB_WRITE=planning_stub())
+
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert planning.git("rev-parse", "origin/main").stdout.strip() == stood_at
+    assert planning.planned_head() != before_head, "the plan was not committed"
+
+
+def test_l5_plan_refreshes_that_same_base_when_it_is_not_declared(
+    planning: Planning,
+):
+    """The control for the test above: the refresh brings `origin/main` to the
+    commit the remote moved to, and the check that reads it then refuses."""
+    moved = move_the_remote_on(planning.git)
+
+    result = run_plan(planning, "add a thing", L5_STUB_WRITE=planning_stub())
+
+    assert result.returncode == 1
+    assert planning.git("rev-parse", "origin/main").stdout.strip() == moved
+    assert "behind" in result.stderr
+
+
+def test_l5_plan_says_nothing_of_a_refresh_it_did_not_make(planning: Planning):
+    """The base's upstream names a branch the remote does not carry, so a
+    refresh would fail and say so. Declared, no refresh is made, nothing is
+    printed about one, and the plan is written.
+
+    The control is `test_l5_plan_reports_a_refresh_it_could_not_make_and_plans_anyway`,
+    the same construction without the flag, where the line is printed.
+    """
+    planning.git("config", "branch.main.merge", "refs/heads/gone-from-the-remote")
+    before_head = planning.head()
+
+    result = run_plan(planning, "--base", "main", "add a thing",
+                      L5_STUB_WRITE=planning_stub())
+
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert REFRESH_FAILED not in result.stdout + result.stderr
+    assert planning.planned_head() != before_head, "the plan was not committed"
+
+
+@conftest.skipped_on_windows(
+    "tests/test_branch_base.py"
+    "::test_the_reservation_check_refuses_remotes_git_could_not_list_as_unreachable")
+def test_l5_plan_refuses_a_remote_list_git_could_not_read_before_anything_is_created(
+    tmp_path: Path, monkeypatch,
+):
+    """Refused as an unreachable remote is, naming what git said, above the
+    worktree and the session -- rather than planned on the local claim a
+    repository with no remote plans on.
+
+    Driven with a `git` on PATH whose listing of the remotes fails, which the
+    planning script finds as its own git on macOS and Linux; Windows starts no
+    such stand-in for a child process, so there the check this refusal is made
+    from is held by the test the marker names. The base tracks nothing, so
+    which remote answers for it is asked of that listing.
+
+    The control is the same repository the moment git lists its remotes again,
+    where the same invocation plans, claims and pushes -- so the refusal, and
+    the nothing it created, are the listing's failure.
+    """
+    planning = make_planning(tmp_path)
+    planning.remote = bare_remote(tmp_path, planning)
+    planning.git("remote", "set-head", "origin", "main")
+    before_head = planning.head()
+    before_refs = remote_refs(planning.remote)
+
+    with monkeypatch.context() as unlisted:
+        cannot_list_the_remotes(unlisted, tmp_path / "unlisted-l5-plan")
+        refused = run_plan(planning, "add a thing", L5_STUB_WRITE=planning_stub())
+
+    assert refused.returncode == 1, refused.stdout + refused.stderr
+    assert REMOTES_UNLISTED in refused.stderr, refused.stderr
+    assert "reserve" in refused.stderr, refused.stderr
+    assert planning.head() == before_head, "HEAD moved"
+    assert remote_refs(planning.remote) == before_refs, "something was claimed"
+    assert planning.status() == ""
+    assert not planning.log.exists(), "the session was invoked"
+
+    # The control.
+    planned = run_plan(planning, "add a thing", L5_STUB_WRITE=planning_stub())
+    assert planned.returncode == 0, planned.stdout + planned.stderr
+    assert REMOTES_UNLISTED not in planned.stdout + planned.stderr
+    assert remote_refs(planning.remote) != before_refs
 
 
 # --------------------------------------------------------------------------

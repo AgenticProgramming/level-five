@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -160,16 +159,19 @@ class CommandTransport:
         environment = {**os.environ, KEY_ENVIRONMENT_VARIABLE: key}
 
         try:
-            process = process_tree.start(  # noqa: S603 - the command is the target's
+            # The bounded run the target's commands share: the
+            # document is written to its stdin first, its output is kept in
+            # anonymous temporary files rather than pipes, it is waited on as
+            # a process under the timeout, and on expiry everything it started
+            # is stopped and it is reaped under that same bound — so the
+            # transport leaves nothing behind and a grandchild still holding
+            # an output stream cannot keep the wait open.
+            run = process_tree.run_bounded(  # noqa: S603 - the command is the target's
                 argv,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                self.timeout,
+                input=document.encode("utf-8"),
                 cwd=str(self.cwd) if self.cwd is not None else None,
                 env=environment,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
             )
         except OSError as error:
             # Nothing was established about whether the request arrived,
@@ -181,23 +183,16 @@ class CommandTransport:
                 f"the command could not be launched: {self.command}: {error}"
             )
 
-        try:
-            stdout, stderr = process.communicate(document, timeout=self.timeout)
-        except subprocess.TimeoutExpired:
-            process_tree.stop(process)
-            # Reap it, so the transport leaves nothing behind. The group is
-            # dead by now, so this cannot wait on a child holding the pipes.
-            try:
-                stdout, stderr = process.communicate()
-            except Exception:  # noqa: BLE001 - the answer is already decided
-                stdout, stderr = "", ""
+        stdout = process_tree.decoded(run.stdout)
+        stderr = process_tree.decoded(run.stderr)
+        if run.timed_out:
             return deferred(
                 f"the command ran past its timeout of {self.timeout} seconds "
                 f"and was killed: {self.command}"
                 + (f": {_tail(stderr)}" if _tail(stderr) else "")
             )
 
-        if process.returncode == 0:
+        if run.returncode == 0:
             reference = last_reference(stdout)
             if not reference:
                 return deferred(
@@ -212,7 +207,7 @@ class CommandTransport:
                 )
             return filed(reference)
 
-        error = _tail(stderr) or f"the command exited {process.returncode} and said nothing"
-        if process.returncode == TRANSIENT_EXIT_CODE:
+        error = _tail(stderr) or f"the command exited {run.returncode} and said nothing"
+        if run.returncode == TRANSIENT_EXIT_CODE:
             return deferred(error)
         return refused(error)

@@ -21,6 +21,14 @@ same check reporting the violation it exists to catch:
     fixture whose stub added an artifact, where HEAD does move;
   * "nothing was pushed" sits beside the same remote after a run that did
     push, where its refs do move;
+  * "a plan push that exited zero and moved nothing is not pushed", directly
+    and through l5-plan, sits beside the same push landing, where the remote
+    moves and l5-plan says it pushed; "a push whose read-back was refused is
+    not reported as pushed" sits beside the same approval push once the remote
+    reads back again, which reports it; "the remote the caller did not name
+    was left where it was" sits beside the same call naming no remote, which
+    moves it; and "a remote list git could not read is not told as no remote"
+    sits beside the same repository once git lists its remotes, which is;
   * "no `git add -A` and no staging outside the new artifacts" sits beside the
     same scanner run over copies of this story's own source with each of those
     violations planted in it;
@@ -64,9 +72,11 @@ import conftest
 # module loads on Windows too; a test using it there fails naming it.
 pty = conftest.module_where_it_exists("pty")
 
+import git_remote  # noqa: E402
 import harness_config  # noqa: E402
 import machine_load  # noqa: E402
 import plan_approval
+import plan_commit
 import plan_mandate
 import story_coordinator
 import worktrees
@@ -813,6 +823,260 @@ def test_a_rejected_push_leaves_the_commit_intact_and_unamended(
 
 
 # --------------------------------------------------------------------------
+# The plan push is the run's push: read back, and pushed only where it landed.
+#
+# The git stand-ins are `tests/test_branch_base.py`'s, imported inside each
+# test that uses them rather than at the top, because that module imports
+# this one's fixtures and a module-level import either way round would be a
+# cycle.
+# --------------------------------------------------------------------------
+
+#: What the stand-in git says when it refuses to read the remote back, and
+#: when it refuses to list the remotes. Written here and nowhere in the
+#: harness, so a detail carrying one carries git's own words.
+READ_BACK_DECLINED = "fatal-the-remote-would-not-be-read-back"
+LISTING_DECLINED = "fatal-the-remotes-would-not-be-listed"
+
+#: The git subcommands the stand-ins below intercept, as git spells them: the
+#: push, the read of the remote's tip back, and the listing of the remotes.
+PUSH = "push"
+READ_BACK = "ls-remote"
+LIST_REMOTES = "remote"
+
+#: The name the approval's push is told it reports for. Any name would do;
+#: the approval prints it at the head of each line it says.
+PROCESS_NAME = "a-planning-process"
+
+
+def ahead_of_its_remote(tmp_path: Path, name: str) -> tuple[Planning, Path]:
+    """A repository tracking a bare `origin`, with one commit origin lacks."""
+    planning = make_planning(tmp_path / name)
+    remote = bare_remote(tmp_path / name, planning, upstream=True)
+    made = planning.git("commit", "-q", "--allow-empty", "-m", "a plan origin lacks")
+    assert made.returncode == 0, made.stderr
+    return planning, remote
+
+
+def recording_the_runs_push(patch) -> list:
+    """Every `BranchPush` the run's push returns while `patch` holds, so a test
+    can ask the run's own account of the very push the plan reported on."""
+    pushes = []
+    real = story_coordinator.push_story_branch
+
+    def recording(*args, **kwargs):
+        pushes.append(real(*args, **kwargs))
+        return pushes[-1]
+
+    patch.setattr(story_coordinator, "push_story_branch", recording)
+    return pushes
+
+
+def worded_as_the_run_words_it(result, pushes: list, run_root: Path) -> None:
+    """What the plan says of a push that did not land is what the run's own
+    account of that same push says after its opening, so the plan and the run
+    cannot come to word one push two ways."""
+    assert len(pushes) == 1, pushes
+    assert result.detail, result
+    account = story_coordinator.push_account(pushes[0], run_root)
+    assert account.endswith(result.detail), (account, result.detail)
+
+
+def test_the_plan_push_counts_as_pushed_only_where_the_remote_reads_back_at_the_tip(
+        tmp_path: Path, monkeypatch):
+    """An exit status of zero is not the whole answer: the plan push is read
+    back, as the run's push is, and one that exited zero and moved nothing is
+    not pushed. Nothing established that the remote could not be read, so it
+    is not unconfirmed either.
+
+    The landed push beside it, from a repository built alike through the same
+    call, is the control: its remote does move, so the remote left where it
+    was below is the stand-in's doing rather than a reader that sees nothing.
+    """
+    from test_branch_base import answers_at_once, git_that, on_path
+
+    landed, landed_remote = ahead_of_its_remote(tmp_path, "landed")
+    pushed = plan_commit.push_commit(landed.root, "origin")
+    assert pushed.pushed is True, pushed
+    assert pushed.unconfirmed is False
+    assert remote_refs(landed_remote)[f"refs/heads/{pushed.branch}"] == landed.head()
+
+    moved_nothing, remote = ahead_of_its_remote(tmp_path, "moved-nothing")
+    before = remote_refs(remote)
+    with monkeypatch.context() as patch:
+        on_path(patch, git_that(tmp_path / "push-moves-nothing",
+                                answers_at_once(), act=PUSH))
+        pushes = recording_the_runs_push(patch)
+        result = plan_commit.push_commit(moved_nothing.root, "origin")
+
+    assert result.pushed is False, result
+    assert result.unconfirmed is False
+    assert result.remote == "origin"
+    assert remote_refs(remote) == before
+    assert remote_refs(remote)[f"refs/heads/{result.branch}"] != moved_nothing.head()
+    worded_as_the_run_words_it(result, pushes, moved_nothing.root)
+
+
+def test_a_plan_push_whose_remote_cannot_be_read_back_is_unconfirmed_and_not_reported_pushed(
+        tmp_path: Path, monkeypatch, capsys):
+    """git pushes for real and the read-back is refused, so nothing established
+    whether the remote holds the plan: the push is unconfirmed and not pushed,
+    and carries what git said. The approval's push, which l5-plan and l5-run's
+    approval both report through, reports nothing as pushed and answers that
+    the push did not land, so nothing is published and no run is started on
+    it.
+
+    The remote does hold the tip, which is what makes "unconfirmed" the right
+    word rather than "did not land". The control for the pushed line's absence
+    is the same approval push once the remote reads back again, which prints
+    it.
+    """
+    from test_branch_base import fails_saying, git_that, on_path
+
+    planning, remote = ahead_of_its_remote(tmp_path, "unread")
+    with monkeypatch.context() as patch:
+        on_path(patch, git_that(tmp_path / "read-back-refused",
+                                fails_saying(READ_BACK_DECLINED), act=READ_BACK))
+        pushes = recording_the_runs_push(patch)
+        result = plan_commit.push_commit(planning.root, "origin")
+        plans_push = list(pushes)
+        capsys.readouterr()
+        approved = plan_approval.push(PROCESS_NAME, planning.root, "origin")
+        said = capsys.readouterr().out
+
+    assert result.pushed is False, result
+    assert result.unconfirmed is True
+    assert READ_BACK_DECLINED in result.detail
+    assert remote_refs(remote)[f"refs/heads/{result.branch}"] == planning.head()
+    worded_as_the_run_words_it(result, plans_push, planning.root)
+
+    reported_pushed = f"{PROCESS_NAME}: pushed {result.branch} to {result.remote}"
+    assert approved is False
+    assert READ_BACK_DECLINED in said
+    assert reported_pushed not in said, said
+
+    assert plan_approval.push(PROCESS_NAME, planning.root, "origin") is True
+    assert reported_pushed in capsys.readouterr().out
+
+
+def test_the_plan_push_goes_to_and_is_read_back_from_the_remote_its_caller_resolved(
+        tmp_path: Path):
+    """The branch tracks origin and the caller names another remote, as l5-plan
+    names the one it reserved the id against: the push lands there, and is
+    read back there too, since it counts as pushed only where the remote read
+    back holds the tip.
+
+    origin is left where it was. The control is the same call naming no
+    remote, which resolves the origin the branch tracks and moves it, so the
+    origin left behind is the named remote being the one pushed to rather than
+    a remote no push could reach.
+    """
+    planning = make_planning(tmp_path / "two-remotes")
+    other = bare_remote(tmp_path / "two-remotes", planning, name="other")
+    origin = bare_remote(tmp_path / "two-remotes", planning, upstream=True)
+    made = planning.git("commit", "-q", "--allow-empty", "-m", "a plan neither holds")
+    assert made.returncode == 0, made.stderr
+    assert git_remote.resolve(planning.root) == "origin"
+
+    result = plan_commit.push_commit(planning.root, "other")
+
+    branch = f"refs/heads/{result.branch}"
+    assert result.pushed is True, result
+    assert result.remote == "other"
+    assert remote_refs(other)[branch] == planning.head()
+    assert remote_refs(origin)[branch] != planning.head()
+
+    unnamed = plan_commit.push_commit(planning.root)
+    assert unnamed.pushed is True, unnamed
+    assert unnamed.remote == "origin"
+    assert remote_refs(origin)[branch] == planning.head()
+
+
+def test_a_repository_whose_remotes_git_could_not_list_is_told_so_rather_than_no_remote(
+        tmp_path: Path, monkeypatch):
+    """git fails to list the remotes of a repository whose branch tracks
+    nothing, so nothing says which remote answers. That is not a repository
+    with no remote: the push is not made, and what it reports is git's own
+    words, as `git_remote.listing_problem` gives them.
+
+    The same repository once git lists its remotes again, and lists none, is
+    the control: it is told it has no remote, in words that are not git's, so
+    the detail above is the listing's doing rather than how every repository
+    without a remote is reported.
+    """
+    from test_branch_base import fails_saying, git_that, on_path
+
+    planning = make_planning(tmp_path / "unlisted")
+    with monkeypatch.context() as patch:
+        on_path(patch, git_that(tmp_path / "listing-refused",
+                                fails_saying(LISTING_DECLINED), act=LIST_REMOTES))
+        told = git_remote.listing_problem(planning.root)
+        result = plan_commit.push_commit(planning.root)
+
+    assert LISTING_DECLINED in told
+    assert result.pushed is False
+    assert result.remote == ""
+    assert result.detail == told
+
+    remoteless = plan_commit.push_commit(planning.root)
+    assert git_remote.listing_problem(planning.root) == ""
+    assert remoteless.pushed is False
+    assert remoteless.remote == ""
+    assert LISTING_DECLINED not in remoteless.detail
+    assert remoteless.detail != result.detail
+
+
+@conftest.skipped_on_windows(
+    "tests/test_plan_commit.py"
+    "::test_the_plan_push_counts_as_pushed_only_where_the_remote_reads_back_at_the_tip")
+def test_l5_plan_reports_no_plan_pushed_where_its_push_moved_nothing(
+        tmp_path: Path, planning: Planning, monkeypatch):
+    """l5-plan's own plan push exits zero and moves nothing: l5-plan says it
+    could not push, does not say it pushed, exits non-zero, and the remote
+    holds no commit the session made; the plan is committed on its branch,
+    where it stays.
+
+    Only the plan push is made to move nothing. The stand-in intercepts the
+    refspec that push alone carries, so the reservation's claim before it,
+    which pushes the same branch from the base, is the real one.
+
+    The control is a repository built alike planned without the stand-in,
+    where l5-plan says it pushed and the remote gains the plan commit.
+
+    Skipped on Windows, where a git stand-in written as a script is started
+    in git's place only inside this process and l5-plan, a process of its own,
+    starts the real git. The test the marker names holds the same rule on
+    Windows, at the plan push l5-plan calls.
+    """
+    from test_branch_base import answers_at_once, git_that, on_path
+
+    branch = planning.planned_branch()
+    plan_push = f"refs/heads/{branch}:refs/heads/{branch}"
+    reported_pushed = f"l5-plan: pushed {branch} to origin"
+    before = remote_refs(planning.remote)
+    with monkeypatch.context() as patch:
+        on_path(patch, git_that(tmp_path / "plan-push-moves-nothing",
+                                answers_at_once(), act=plan_push))
+        result = run_plan(planning, L5_STUB_WRITE=writes(
+            (".harness/stories/story-900.yaml", artifact())))
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert reported_pushed not in result.stdout, result.stdout
+    assert branch in result.stdout
+    assert refs_carrying_a_new_commit(planning, before) == {}
+    assert committed_paths(planning.root, branch) == [".harness/stories/story-900.yaml"]
+
+    control = make_planning(tmp_path / "control")
+    control.remote = bare_remote(tmp_path / "control", control, upstream=True)
+    control_before = remote_refs(control.remote)
+    landed = run_plan(control, L5_STUB_WRITE=writes(
+        (".harness/stories/story-900.yaml", artifact())))
+
+    assert landed.returncode == 0, landed.stdout + landed.stderr
+    assert reported_pushed in landed.stdout, landed.stdout
+    assert refs_carrying_a_new_commit(control, control_before) != {}
+
+
+# --------------------------------------------------------------------------
 # The commit subject.
 # --------------------------------------------------------------------------
 
@@ -995,7 +1259,11 @@ def drain(process, master: int,
     or the child exited while something else still held its terminal, which is
     typically a descendant it left behind. Both look alike from here, because
     "its output never reached end of file" is what either produces, so the
-    failure says which rather than leaving a reader to guess.
+    failure says which rather than leaving a reader to guess. It also carries
+    everything this read before the deadline. A child that said nothing at
+    all is told apart from one that printed a line on its way to stalling,
+    such as a lost interrupt's "Exception ignored", and a hang nobody could
+    reproduce leaves that much behind.
 
     Every caller starts its child in a session of its own, as `start_on_a_pty`
     does, so the child leads a process group of its own, named by its pid.
@@ -1008,7 +1276,7 @@ def drain(process, master: int,
             remaining = expires - time.monotonic()
             if remaining <= 0 or not selector.select(timeout=remaining):
                 # Read before the kill, after which every child has exited.
-                raise _expired(process, deadline, process.poll())
+                raise _expired(process, deadline, process.poll(), output)
             try:
                 chunk = os.read(master, 4096)
             except OSError:
@@ -1020,18 +1288,20 @@ def drain(process, master: int,
             status = process.wait(timeout=max(expires - time.monotonic(), 0))
         except subprocess.TimeoutExpired:
             # The wait that timed out is itself the reading: still running.
-            raise _expired(process, deadline, None) from None
+            raise _expired(process, deadline, None, output) from None
     finally:
         selector.close()
         os.close(master)
     return status, output.decode(errors="replace")
 
 
-def _expired(process, deadline: float, exited: int | None) -> AssertionError:
+def _expired(process, deadline: float, exited: int | None,
+             output: bytes = b"") -> AssertionError:
     """Kill the child's process group, reap the child, and say what expired.
 
     `exited` is the child's status as it stood when the deadline expired, or
-    None if it was still running then.
+    None if it was still running then. `output` is what was read from the
+    child before the deadline, and the failure quotes it.
     """
     # Named by the child's pid rather than asked of the child: a child that has
     # already exited cannot be asked its group on every platform, and that is
@@ -1049,7 +1319,8 @@ def _expired(process, deadline: float, exited: int | None) -> AssertionError:
                  f"held its terminal, typically a descendant it left behind")
     return AssertionError(
         f"the {deadline:g}s drain deadline expired and {found}; its process "
-        f"group was killed and the child reaped")
+        f"group was killed and the child reaped. Before the deadline it had "
+        f"said: {output.decode(errors='replace')!r}")
 
 
 #: How long a test waits for the session under the pty to write the artifact it
@@ -1152,6 +1423,56 @@ def wait_for_the_pty_to_say(master: int, said: str,
     finally:
         selector.close()
     return heard
+
+
+#: What `interrupt_at_the_question` puts in the terminal behind the interrupt:
+#: an empty answer, which the menu reader takes as no choice and asks again.
+EMPTY_ANSWER = "\n"
+
+
+def interrupt_at_the_question(process, master: int) -> None:
+    """Interrupt a script waiting at a question, then put an empty answer in
+    its terminal so that its read of the answer returns.
+
+    Python runs a signal's handler either before the next instruction of the
+    code it is running, or once the signal has interrupted a system call the
+    script is blocked in and the call has returned early. Printing a question
+    tells this test that the script is on
+    its way to reading the answer, not that it is already reading. A signal
+    that arrives after the script's last instruction before that read, but
+    before the read itself begins, is acted on by neither. The handler waits
+    until the read returns, and with nothing in the terminal the read never
+    does. The script then waits at its question until `drain`'s deadline, as
+    though it had never heard the signal.
+
+    A loaded machine opens that window: the script can be descheduled between
+    printing the question and reading the answer, while this process hears
+    the question and sends the signal. In story-285's clean-clone run, the
+    case that interrupts l5-plan at its approval question failed this way. The
+    script was still running at the deadline, and nothing on its path could
+    have held it there.
+
+    So the empty answer follows the signal. Every question this is used at is
+    read through `plan_mandate.menu_choice`, which takes an empty answer as no
+    choice and asks again, so the answer can never choose anything:
+
+      * a read the signal interrupted has already ended in the interrupt, and
+        it never reads the answer;
+      * a read the signal arrived just before returns the answer, and the
+        waiting handler runs before the script does anything with it;
+      * a script that does not hear the interrupt at all, which is what these
+        cases exist to catch, is asked again, waits again, and is drained to
+        its deadline as it was before.
+
+    A write refused because the child has already closed its side of the
+    terminal is passed over. Closing it means the child has exited, so there
+    is no read left to return, and `drain` reports the status it exited with.
+    """
+    os.killpg(os.getpgid(process.pid), signal.SIGINT)
+    try:
+        os.write(master, EMPTY_ANSWER.encode())
+    except OSError:
+        pass
 
 
 #: Where an interrupt is delivered to a script started through
@@ -1406,10 +1727,13 @@ def test_an_interrupt_after_the_session_ends_exits_as_interrupted_rather_than_dy
 
     The point is reached by what the script says rather than by waiting a
     chosen number of seconds: the stub writes and exits at once, nothing is
-    put in the terminal, and the script therefore stops at the approval
-    question and stays there. The question being printed is the script saying
-    it is past the session and inside the work this case is about, so the
-    signal lands where it is meant to on a machine of any speed.
+    put in the terminal before the signal, and the script therefore stops at
+    the approval question and stays there. The question being printed is the
+    script saying it is past the session and inside the work this case is
+    about, so the signal lands where it is meant to on a machine of any speed.
+    The empty answer `interrupt_at_the_question` puts behind the signal is
+    what lets a signal that lands just before the script starts reading be
+    acted on. It asks the question again and chooses nothing.
     """
     process, master = run_plan_on_a_pty(
         planning,
@@ -1417,7 +1741,7 @@ def test_an_interrupt_after_the_session_ends_exits_as_interrupted_rather_than_dy
     )
     heard = wait_for_the_pty_to_say(
         master, plan_approval.question(plan_mandate.RECORDED_BY))
-    os.killpg(os.getpgid(process.pid), signal.SIGINT)
+    interrupt_at_the_question(process, master)
 
     status, output = drain(process, master)
 

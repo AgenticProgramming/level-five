@@ -25,8 +25,13 @@ caller that lists problems one per line (`said_lines`). Where git said nothing,
 the report is the caller's own fallback naming what failed.
 
 The rule takes the finished command whole -- anything carrying `stderr`,
-`stdout` and `returncode`, as text or as bytes -- so no caller reads git's
-error output itself. It asks no question about which system it is on.
+`stdout` and `returncode`, as text or as bytes. A caller reads git's error
+output in one of two ways only: through this rule, or in a read that only
+builds that finished command and hands it back whole to a caller or to the
+rule -- the bounded run's read of the files a command's output was kept in
+(`process_tree.run_bounded`), and `_bounded_remote` carrying git's output
+into the outcome `_remote_detail` hands here. Neither decides anything from
+what git said. It asks no question about which system it is on.
 """
 
 from __future__ import annotations

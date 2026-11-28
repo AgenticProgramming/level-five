@@ -402,15 +402,18 @@ def complete(story_id: str, harness_root: Path, target_root: Path) -> None:
     composes the same brief from the committed plan, files it or finds it
     already filed, sends it, resolves its canonical key and label, records
     them on the artifact, commits that change alone under a subject of its
-    own, pushes the story branch and publishes the committed plan onto the
-    item as ready to merge. Where the push does not land it publishes nothing,
-    sends no status and says so; where the commit fails the artifact is put
-    back as it was. It writes nothing into the run directory, and nothing here
-    changes the exit status the run returned.
+    own, pushes the story branch through `story_coordinator.push_story_branch`
+    — the run's own push, bounded and read back — and publishes the committed
+    plan onto the item as ready to merge only where `BranchPush.may_announce`
+    holds, the rule the run's own completion announces by. Where it does not,
+    it publishes nothing, sends no status and says what the run's completion
+    says of a push that did not land, through `push_opening` and
+    `push_account`; where the commit fails the artifact is put back as it
+    was. It writes nothing into the run directory, and nothing here changes
+    the exit status the run returned.
     """
     import plan_approval
     import plan_commit
-    import git_remote
 
     process = COMPLETION_PROCESS
     try:
@@ -452,12 +455,27 @@ def complete(story_id: str, harness_root: Path, target_root: Path) -> None:
             )
             return
         print(f"{process}: committed {', '.join(committed.paths)} as {committed.subject}")
-        if not plan_approval.push(process, tree, git_remote.resolve(tree, branch)):
+        # The run's own push and its own rule: the story is announced only
+        # where `BranchPush.may_announce` holds, and a push that did not land
+        # is said in the words the run's completion says it in.
+        push = story_coordinator.push_story_branch(tree, branch)
+        if not push.may_announce:
+            print(f"{process}: {story_coordinator.push_account(push, tree)}")
             print(
                 f"{process}: published nothing onto {key} and sent no status, "
-                f"because the push of {branch} did not land."
+                f"because {story_coordinator.push_opening(push)}."
             )
             return
+        if push.remote:
+            print(
+                f"{process}: pushed {branch} to {push.remote}, which now holds "
+                f"its tip {push.standing.local_tip[:12]}"
+            )
+        else:
+            print(
+                f"{process}: {branch} exists only in this clone: no remote is "
+                f"configured for it, so it was not pushed"
+            )
         plan_approval.publish(
             process, [artifact], config, tree,
             names={story_id: named}, status=plan_approval.READY_TO_MERGE,

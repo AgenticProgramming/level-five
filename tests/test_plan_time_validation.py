@@ -419,6 +419,13 @@ def pre_story_harness(tmp_path: Path) -> Path:
     schemas, workflows and rules, are symlinks to the real ones, so the old
     code loads the same definitions the new code does and the comparison is
     about this story's change rather than about two different workflows.
+
+    Today's modules reach into the coordinator for names the recovered one
+    never defined, and each such name is answered from today's coordinator
+    (`conftest.with_todays_coordinator_for_what_it_lacks`), so the recovered
+    script runs to the end of its own behaviour rather than stopping on a
+    name: since story-285 the plan's push, which the recovered script makes
+    through today's `plan_commit`, is the run's push.
     """
     root = tmp_path / "pre-story-harness"
     (root / "scripts").mkdir(parents=True)
@@ -430,9 +437,10 @@ def pre_story_harness(tmp_path: Path) -> Path:
             continue
         os.symlink(module, root / "orchestration" / module.name)
     (root / "orchestration" / "story_coordinator.py").write_text(
-        conftest.with_todays_restriction_derivation(
-            conftest.repointed_at_todays_signature(
-                show("orchestration/story_coordinator.py"))),
+        conftest.with_todays_coordinator_for_what_it_lacks(
+            conftest.with_todays_restriction_derivation(
+                conftest.repointed_at_todays_signature(
+                    show("orchestration/story_coordinator.py")))),
         encoding="utf-8")
     for script in ("l5-plan", "l5-run"):
         written = root / "scripts" / script

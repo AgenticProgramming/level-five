@@ -592,9 +592,11 @@ def test_with_no_remote_nothing_is_claimed_and_the_plan_is_offered_under_its_id(
 # --------------------------------------------------------------------------
 
 
-#: The two ways an id is claimed: the claim a reservation makes, and the
-#: helper planning makes it on a carried id through.
-CLAIMING_CALLS = ("story_ids.claim(", "hold_carried_id(")
+#: The ways an id is claimed: through ``story_ids._claim``, which a
+#: reservation and planning's carried claim both make their claim through;
+#: through the public ``story_ids.claim`` that wraps it; and through the
+#: helper planning claims a carried id through.
+CLAIMING_CALLS = ("story_ids.claim(", "story_ids._claim(", "hold_carried_id(")
 
 
 def claims_made_in(source: str) -> list[str]:
@@ -621,6 +623,21 @@ def test_the_claim_scan_reports_a_run_time_approval_that_claims():
         + "    story_ids.claim(invoked_root, '', '', '')\n" + body[opening:])
     assert planted != source
     assert claims_made_in(planted) == ["story_ids.claim("]
+
+
+def test_the_claim_scan_reports_a_run_time_approval_that_claims_through_the_private_claim():
+    """The control for the spelling plan_approval itself claims a carried id
+    with: the same body with ``story_ids._claim`` planted at its top is
+    reported, so the scan cannot go blind to the claim this module makes."""
+    source = (HARNESS_ROOT / "orchestration" / "plan_approval.py").read_text(
+        encoding="utf-8")
+    body = conftest.function_source(source, "approve_waiting_plan")
+    opening = body.index('    """', body.index("def approve_waiting_plan"))
+    planted = source.replace(
+        body, body[:opening]
+        + "    story_ids._claim(invoked_root, '', '', '')\n" + body[opening:])
+    assert planted != source
+    assert claims_made_in(planted) == ["story_ids._claim("]
 
 
 # --------------------------------------------------------------------------

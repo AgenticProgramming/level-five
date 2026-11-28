@@ -460,6 +460,72 @@ def with_todays_restriction_derivation(source: str) -> str:
     return f"{source}\n\n{today[opening:closing].rstrip()}\n"
 
 
+#: The name today's coordinator is loaded under inside a harness whose own
+#: `story_coordinator` was recovered from an earlier revision, so the two are
+#: never one module and neither shadows the other in `sys.modules`.
+TODAYS_COORDINATOR_MODULE = "story_coordinator_as_it_is_today"
+
+#: What `with_todays_coordinator_for_what_it_lacks` appends to a recovered
+#: coordinator: a module-level `__getattr__`, which Python asks only for a
+#: name the module itself does not define (PEP 562). Today's coordinator is
+#: loaded once, on the first such name, from the file it is in today.
+ANSWERED_FROM_TODAY = '''
+
+def __getattr__(name):
+    # Appended by tests/conftest.py's with_todays_coordinator_for_what_it_lacks:
+    # a name this recovered coordinator never defined is answered by today's.
+    if name.startswith("__"):
+        raise AttributeError(name)
+    import importlib.util
+    import sys
+    today = sys.modules.get({module!r})
+    if today is None:
+        spec = importlib.util.spec_from_file_location({module!r}, {path!r})
+        today = importlib.util.module_from_spec(spec)
+        sys.modules[{module!r}] = today
+        try:
+            spec.loader.exec_module(today)
+        except BaseException:
+            del sys.modules[{module!r}]
+            raise
+    try:
+        return getattr(today, name)
+    except AttributeError:
+        raise AttributeError(
+            f"module {{__name__!r}} has no attribute {{name!r}}") from None
+'''
+
+
+def with_todays_coordinator_for_what_it_lacks(source: str) -> str:
+    """Recovered coordinator source, answering each name it lacks from today's.
+
+    The hazard `with_todays_restriction_derivation` repairs, met again from a
+    module that reaches further into the coordinator. Since story-285 today's
+    `plan_commit.push_commit` pushes through the run's push,
+    `story_coordinator.push_story_branch`, and words what it reports through
+    `_remote_detail` and `exited_zero_account`. A harness mixing today's
+    `plan_commit` with a coordinator recovered from before those existed dies
+    on the push with an AttributeError, and the recovered script then fails on
+    a name rather than on its own behaviour, which stops the comparison being
+    about its own subject.
+
+    Slicing the push into the recovered source, as the restriction derivation
+    is sliced, would carry everything the push reaches -- the bounded remote
+    run, the read-back and the accounts of what the remote holds -- into a
+    namespace whose other names are the recovered ones. So instead a name the
+    recovered module does not define is looked up in today's coordinator,
+    loaded beside it under `TODAYS_COORDINATOR_MODULE`, where each of today's
+    functions runs among today's own names. A name the recovered coordinator
+    does define is still its own, so everything the recovered script and the
+    recovered coordinator do between them is what they did; nothing under
+    tests/ carries a copy of what today's coordinator says, and everything the
+    revision carried stays byte for byte what it was.
+    """
+    today = HARNESS_ROOT / "orchestration" / "story_coordinator.py"
+    return source + ANSWERED_FROM_TODAY.format(
+        module=TODAYS_COORDINATOR_MODULE, path=str(today))
+
+
 def shipped_workflow(root: Path = HARNESS_ROOT,
                      name: str = "story-workflow") -> dict:
     """The named workflow under `root`, resolved against this repository's config.

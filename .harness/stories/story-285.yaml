@@ -1,0 +1,359 @@
+story:
+  id: story-285
+  title: Every remote git command and every time-limited command goes through one bounded run, and on Windows a command killed at its limit is reported as timed out and the run carries on
+  description: |
+    On Windows, a git command sent to a remote that runs past its time limit
+    should be stopped and reported as timed out, as it is on macOS and Linux.
+    Instead the run crashes. An experiment on a GitHub Windows machine showed
+    why. Windows' kill only starts ending the processes. A program the command
+    ran can be reached only through the group the command was put in, because
+    its parent has already exited, and it is still ending a few milliseconds
+    after the stop returns, holding the file the command's error output went
+    to. Windows refuses to delete a file that is held open, so the cleanup
+    raises and the run dies. The same crash happens when git finishes normally
+    but leaves a helper running that still holds its output. The code that
+    runs a command under a time limit is copied into every module that runs
+    one, and the coordinator's copy and the test runner's version check keep
+    their output this way. Several commands sent to a remote have no time limit
+    at all — reserving a story id, pushing a plan, l5-run's push after a
+    completed run — so a remote that never answers hangs them for good.
+
+    The work gives the harness one routine for running a command under a time
+    limit. It keeps the command's output in temporary files that need no
+    removal step, which Windows removes itself once the last process holding
+    them lets go. It waits for the command under its limit, and at the limit
+    stops everything the command started; on Windows the stop now waits until
+    every process it ended has actually ended. Every time-limited command goes
+    through this routine, and so does every git command the harness sends to a
+    remote, including the ones that had no limit. A push counts as landed only
+    where the remote is read back holding the branch's tip, and nothing says
+    "planned" or "ready to merge" until it has. Along the way, a base the
+    developer named is no longer refreshed for a check that never reads it, a
+    refusal says a remote lacks a story only where the remote was actually
+    asked, and a repository whose remotes git could not list is told so rather
+    than treated as one with no remote.
+
+    It leaves alone the time limits themselves and how a timeout, a refused
+    start and a failed command are worded, which are right on every system. It
+    leaves alone how the stop works on macOS and Linux, which let a file be
+    removed while it is held, so nothing there waits on the processes the stop
+    ended. And it leaves alone what each caller does with what a command said.
+
+    This story is planned from the brief filed under 595. It also carries the
+    work of the briefs filed under 275, 541 and 598, which are closed as
+    superseded by it. Of 275 it carries the parts still open: a declared base
+    refreshed for a check that never reads it, l5-plan's and l5-run's remote
+    operations before a run left unbounded, a refusal that speaks for a remote
+    nobody asked, and a remote list git could not read reported as no remote.
+    The story-branch fetch's prompt suppression and the two fetches' shared
+    wording, which 275 also asked for, are already in the code.
+
+    The evidence. CI run 45838668490 (job 139974190923, tests (windows)), on
+    the merge commit of #590, and main's latest completed Windows run,
+    45952228940, fail seven cases in tests/test_branch_base.py with
+    PermissionError [WinError 32] on the stderr file in the TemporaryDirectory
+    of story_coordinator._bounded_remote, raised by its cleanup, followed by
+    NotADirectoryError [WinError 267] from that cleanup's own error handler.
+    Five are kills: test_a_fetch_that_never_answers_is_killed_at_the_bound_and_reported,
+    test_the_kill_reaches_the_process_group_the_fetch_leads,
+    test_a_stalled_fetch_of_a_story_branch_leaves_it_a_branch_this_clone_lacks,
+    test_the_two_fetches_word_the_same_outcome_the_same_way[expiry], and the
+    fixture of test_each_reason_names_the_thing_that_made_that_way_of_not_asking_itself.
+    Two are commands that answered while a child still held the output:
+    test_that_same_child_writes_its_marker_when_its_fetch_is_not_killed and
+    test_a_descendant_still_holding_the_output_does_not_extend_the_bound. A
+    diagnostic made during planning, GitHub Actions run 46024272634 on a
+    windows-latest runner (Windows build 26100, git 2.56.1.windows.1, Python
+    3.10.11), drove the timed-out case with the shipped process_tree and Git
+    for Windows' sh running a script that sleeps. Every process the command
+    started was in its job, and every one had ended within about 15 ms of the
+    stop returning; a backgrounded child that would have written a marker had
+    it survived never wrote it. So nothing outlives the kill. But in every
+    timed-out trial the sleep.exe the shell ran was still alive and holding the
+    output file when process_tree.stop returned. taskkill /T cannot reach it,
+    because its parent, the shell's fork, exited when it started the program,
+    and TerminateJobObject, which does reach it, only begins its end. Removing
+    the file was refused in 18 of 19 such trials. Waiting until the job's count
+    of active processes read zero did not help: the count read zero while the
+    process still held the file, and removal was refused in 8 of 8. Waiting on
+    a handle to each process the job held freed the file at once, in 8 of 8. A
+    command that answered at once, leaving a child that held its output for
+    three seconds, held the file for exactly those three seconds.
+
+    The stop. process_tree._stop_windows takes the processes the job holds
+    (QueryInformationJobObject with JobObjectBasicProcessIdList) immediately
+    before TerminateJobObject, keeps a waitable handle to each one
+    IsProcessInJob confirms is in this job, and after terminating waits on
+    those handles under a bound declared beside TASKKILL_SECONDS, closing them
+    and the job before it returns. It never decides by the job's count of
+    active processes. Every POSIX half in process_tree stays the code it is.
+
+    The bounded run. process_tree gains the one function every time-limited
+    command runs through. The command is started by start, with its stdout and
+    stderr in anonymous temporary files (tempfile.TemporaryFile, the form
+    filed_query.run_bounded and item_update.invoke already use, which on
+    Windows is deleted when its last handle closes), waited on as a process
+    with any input written to its stdin first, and on expiry stopped by stop
+    and reaped under the same bound. Only a refused start raises.
+    story_coordinator._bounded_remote, suite_pass.runner_version,
+    filed_query.run_bounded, item_update.invoke and
+    command_transport.CommandTransport.file move onto it.
+
+    The remote commands. story_ids.remote_unreachable, story_ids.claim,
+    story_ids.release and plan_approval._branch_problems' ls-remote go through
+    _bounded_remote. The plan push goes through push_story_branch, given the
+    remote its caller resolved, and own_brief's completion attempt pushes
+    through push_story_branch and announces by BranchPush.may_announce.
+    refresh_base is asked only where the base was not declared, in
+    scripts/l5-plan, run_story and plan_approval's approval. StoryBranchFetch
+    says when no fetch was made, and run_story's refusal reads it. git_remote
+    lets a caller tell a repository with no remote from one whose remotes git
+    could not list, outside a run as well as inside one, and every reader that
+    acts on there being no remote reads the difference.
+
+    The tests that hold it. A standing scan holds that no module but
+    process_tree starts or stops a command through process_tree.start and
+    process_tree.stop, and another that no module sends git a remote
+    subcommand except through _bounded_remote, each with planted controls. A
+    windows_only test holds the stop's wait for real. The test that keeps
+    git's words in one place, tests/test_a_report_of_what_git_said_leads_with_its_reason.py,
+    learns the read through the pair communicate() returns and the read
+    through an output file, and lists a read that only builds the finished
+    command handed back whole as a second kind. That is the first of the two
+    designs 598 offered; the other would have had git_words read a command's
+    output files itself.
+
+    What the change could break, asked before the tasks and criteria were
+    written. A second implementation: the bounded run was written once per
+    module that ran one, and two pushes of a branch existed, planning's and the
+    run's. Both become one. In the machinery that validates the system, the new
+    scans reuse shipped_modules from
+    tests/test_each_os_difference_is_decided_in_the_platform_layer.py and the
+    resolvers _reached and _is_member from
+    tests/test_no_test_bounds_the_machine.py, the stalled remote commands are
+    driven through test_branch_base's stalling git (git_that, never_answers,
+    on_path), and the stop's tests extend their own module's stand-in kernel
+    and child-starting command. Searched were orchestration/, scripts/ and
+    hooks/ for every spawn given a bound and every git remote subcommand, and
+    tests/ for stalling-git stand-ins, kernel stand-ins and source-scan
+    resolvers. Another path doing the same job: every remote git command
+    outside _bounded_remote is brought into it; the agent's stop shares stop
+    and gains the wait with no edit; directory_link's mklink is Windows' own
+    command run to make a link and stays as it is. Looked in were the places
+    the sweep covered, .harness/scripts/github.sh, .github/workflows/, and the
+    open briefs filed against process_tree.py, suite_pass.py, story_ids.py,
+    plan_commit.py, own_brief.py, git_remote.py and plan_approval.py, of which
+    only the briefs folded here are on this mechanism. The second time through:
+    the bounded run keeps nothing between calls; the job handle is still
+    closed once, whichever of the stop and the release comes first, and the
+    handles the stop waits on are its own and closed by it; a resumed planning
+    session rebuilds its reservation from the remote lookup, so it reads the
+    remote-list distinction too; a resumed run already makes no refresh, and a
+    stage retry does not repeat pre-flight; the completion attempt runs once
+    after a run completes and, where its push does not land, publishes nothing
+    and says so. Validation that can fail if the change is wrong: the seven
+    branch-base cases are red on Windows today and turn green only once the
+    output needs no removal; the windows_only stop test fails if the stop
+    returns before what it ended has ended; on the Mac, the stop's logic tests
+    fail if it waits on the job's count or not at all, the scans fail on their
+    planted violations, the stalled reservation and push cases fail unless the
+    command is killed at its bound because the stand-in sleeps far past it,
+    the declared-base cases fail if a refresh is spawned, and the completion
+    attempt's case fails if ready_to_merge is sent for a push that exited zero
+    without moving the remote. A value absent, unwritable or unreadable:
+    temporary files that cannot be made raise before the command starts, and
+    each caller words that as a command that could not be started; a job whose
+    members cannot be read is terminated and the stop returns without waiting,
+    as today; a wait that reaches its bound returns, and nobody is told,
+    because the caller is already reporting the timeout; an unreadable remote
+    list is told; a read-back that cannot be made is unconfirmed, as today.
+    Written statements the change makes untrue: the docstrings and comments in
+    process_tree, _bounded_remote, _read_remote_output, refresh_base,
+    suite_pass.runner_version, filed_query.run_bounded, item_update.invoke,
+    command_transport, plan_commit.push_commit and story_ids.claim, the
+    PUSH_TIMEOUT_SECONDS comment, git_words' docstring, the architecture
+    passages the documentation task names, and test_branch_base's helper
+    docstrings that say the output goes to files in a scratch directory. Every
+    one of them is in this story's scope. Looked in were the places the sweep
+    covered, README.md, .harness/standards/, .harness/scripts/,
+    .github/workflows/, prompts/ and the open briefs.
+  workflow: story-workflow
+
+tasks:
+  - Implementer. In orchestration/process_tree.py, make the Windows stop return once what it ended has ended. Immediately before terminating the job, take the processes the job holds, however many there are, keeping a handle that can be waited on to each one confirmed to be in this job, so a reused process id names nothing. Terminate the job, then wait until each of those processes has ended or a bound declared in process_tree beside TASKKILL_SECONDS has passed, and close the handles and the job. Decide by each process having ended, never by the job's count of active processes. Where the job's members cannot be read, terminate the job and return as today. The stop still never raises, and stop_agent gains the wait through stop.
+  - Implementer. In orchestration/process_tree.py, add the one function every time-limited command runs through. It starts the command through start with whatever stdin, environment and working directory its caller gives, writes its stdout and stderr to anonymous temporary files that need no removal step, waits on the command as a process under the bound (writing a caller's input to its stdin first where one is given), and on expiry stops it through stop and reaps it under the same bound. It hands back the exit status or that the command was killed at the bound, with what the command wrote, read whole or up to a limit the caller names. A command the platform will not start raises the OSError the start raised, and nothing else raises. It takes the system it acts for, as every function of the layer does.
+  - Implementer. Move story_coordinator._bounded_remote, suite_pass.runner_version, filed_query.run_bounded, item_update.invoke and command_transport.CommandTransport.file onto that function. Each keeps its argv, environment, working directory and stdin, its words for every outcome, its result shapes, and the text it reads of the command's output, line endings included. _bounded_fetch stays the one-line caller of _bounded_remote it is, reading FETCH_TIMEOUT_SECONDS at call time.
+  - Implementer. Send every git command the harness sends to a remote through _bounded_remote, with prompting off, under FETCH_TIMEOUT_SECONDS for a read and PUSH_TIMEOUT_SECONDS for a push. That covers story_ids.remote_unreachable's reachability check, story_ids.claim and story_ids.release, plan_approval._branch_problems' look at the remote story branch, and plan_commit's push. Word an expiry or a refused start in the words _remote_detail gives it, and keep each site's words for a command git answered. A claim killed at its bound, or one the platform would not start, ends the reservation rather than moving on to the next id, and its refusal says whether the claim's ref is known to stand on the remote. A claim the remote refused moves on to the next id, as now.
+  - Implementer. Make the plan push the run's push. story_coordinator.push_story_branch takes the remote its caller has already resolved, where it has one. plan_commit.push_commit pushes through it and reports from the BranchPush it returns, so that l5-plan and l5-run's approval report a plan as pushed, publish it and start a run only where the push landed. A push git reported as made but that could not be read back is reported as unconfirmed and treated as not landed. What l5-plan and the approval do where no remote resolves is unchanged.
+  - Implementer. In orchestration/own_brief.py's completion attempt, push through story_coordinator.push_story_branch, and publish and send ready_to_merge only where BranchPush.may_announce holds. Where it does not, say what the run's own completion says of a push that did not land, through push_opening and push_account, and write nothing into the run directory.
+  - Implementer. Refresh the base only where it was not named. In scripts/l5-plan's pre-flight, run_story's pre-flight and plan_approval's approval, ask story_coordinator.refresh_base only where no base was declared, because leg two of base_problems, the refresh's only reader, is not asked of a declared base. Nothing is printed, recorded or refused about a refresh that was not made.
+  - Implementer. Have story_coordinator.fetch_story_branch say when it made no fetch because the branch already resolves here. Have run_story's refusal for a branch that resolves here and carries no artifact say what this clone holds and that the remote was not asked, without saying the remote lacks the artifact and without telling the developer to plan the story again. Where the remote was asked and answered without the branch, the refusal is the one given today.
+  - Implementer. In orchestration/git_remote.py, let a caller tell a repository with no remote from one whose remotes git could not list, outside a run as well as inside one. At every reader that acts on there being no remote, say the second as what it is, carrying what git said. Those readers are refresh_base, fetch_story_branch, push_story_branch, the completion report's branch section, the re-run report's look at the remote, l5-plan's reservation and its resume path, l5-run's approval and plan_commit's push. The refresh and the fetch report it; l5-plan's reservation and l5-run's approval refuse as they refuse an unreachable remote; and a completed run's push counts as not landed and announces nothing.
+  - Implementer. In orchestration/git_words.py's docstring, replace the sentence saying no caller reads git's error output itself with the second kind of listed read: one that only builds the finished command handed back whole to a caller or to the rule. Correct every docstring and comment the change makes untrue. That means process_tree's module docstring and stop's; _bounded_remote's, _read_remote_output's and refresh_base's; suite_pass.runner_version's; filed_query.run_bounded's; item_update.invoke's; command_transport's comment that the killed group cannot hold the pipes; plan_commit.push_commit's; story_ids.claim's account of a refused claim; and the PUSH_TIMEOUT_SECONDS comment, which comes to cover every push the harness makes.
+  - Tester. Write tests/test_every_command_run_under_a_bound_goes_through_one_bounded_run.py, a standing scan over the shipped modules that reddens on a module other than process_tree starting or stopping a command through process_tree.start or process_tree.stop, however the module reached them. Agents' start_agent and stop_agent are not such a start or stop. Show each route by a planted control beside a module that goes through the bounded run, and have the scan assert that it found modules to read.
+  - Tester. Write tests/test_every_git_command_sent_to_a_remote_is_bounded.py. First, a standing scan that reddens on a module sending git a remote subcommand other than through _bounded_remote, with planted controls; lists of subcommands that say what an agent may not run are not sends. Second, driven cases in which the reachability check, the claim, the release, l5-run's approval's look at the remote story branch and the plan push are each killed at their bound and reported in the words an expiry is given, through test_branch_base's stalling git (git_that, never_answers, on_path) rather than a copy. Third, a claim killed at its bound ending the reservation, beside a claim the remote refused moving on to the next id.
+  - Tester. In tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py, extend the stand-in kernel so the stop's logic, named to Windows on every system, is shown to wait on each process the job held rather than on the job's count, to stop waiting at its bound, to wait on nothing where the members cannot be read, and never to raise. Add a windows_only test that drives a command whose program only its job reaches, as Git for Windows' sh running sleep is, and holds that every process the job held has ended at the moment the stop returns, asserting for itself that the job held a process besides the command.
+  - Tester. In tests/test_a_report_of_what_git_said_leads_with_its_reason.py, have the scan find a read of a command's error output made through the pair communicate() returns and through a file the command was told to write it to, each shown by a planted control. Classify every read it then finds: commands that are not git as before, and the second kind, a read that only builds the finished command handed back whole to a caller or to the rule, for the bounded run's read of its output files and _bounded_remote's carrying of git's output into the outcome _remote_detail hands to the rule. State the module docstring's claim about what the scan finds to what it now finds.
+  - Tester. Cover the rest where each mechanism is already tested. A declared base makes no refresh in l5-plan, in a run's pre-flight and in l5-run's approval, beside an undeclared base refreshed as before (tests/test_branch_base.py, tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py). A branch here without an artifact is refused in words that do not speak for the remote. A remote list git could not read is told as that at each kind of reader. The plan push is read back (tests/test_plan_commit.py). The completion attempt withholds ready_to_merge for a push that did not land (tests/test_a_story_planned_from_text_files_a_brief_for_itself.py), and a completed run's push counts a remote list git could not read as not landed (tests/test_a_completed_run_pushes_its_branch.py). Classify in tests/test_no_test_bounds_the_machine.py any module that newly puts a time limit on a wait for a child process, and correct test_branch_base's helper docstrings that say a bounded command's output goes to files in a scratch directory.
+  - Documenter. In .harness/docs/ARCHITECTURE.md, describe as built: the one bounded run and its callers; the Windows stop's wait and why it waits on each process rather than the job's count, with the diagnostic's finding; output kept in files that need no removal and why; every remote git command bounded and prompt-free, the claim's expiry ending the reservation; the plan push read back; the completion attempt's rule, stated as one rule with the run's own completion; the declared-base refresh; the refusal for a local branch without an artifact; the remote list that could not be read; and the git-words scan's second kind of read, with the claim about what that scan finds stated to what it finds. Rewrite the passages that say a bounded command's output goes to files under a temporary directory, that the outbox's command is read through pipes and its group is dead before the reap, that the filed query's bounded run is written once and called twice, and that a refresh is made for every base, and update the module entries for process_tree.py, git_words.py and the layer's list of the callers that reach the bounded spawn and kill.
+
+acceptance_criteria:
+  - On Windows, a git command sent to a remote and killed at its bound is reported as killed at that bound, in the words a timeout is reported in on every system, and the call that sent it returns that outcome without raising, so the run carries on.
+  - On every system, a time-limited command that answers while something it started still holds its output is reported by its own exit status, with its output read, and nothing raises.
+  - The output of every time-limited command is kept so that nothing the harness does after the command ends can fail because a process still holds a file of it, and no file of it is left once every process holding it has let go.
+  - On Windows, when process_tree.stop returns for a command that had a job, every process that was in that job when the stop terminated it has ended, or a bound declared in process_tree has passed; whether a process has ended is decided by that process and not by the job's count of active processes; and the stop never raises. On macOS and Linux the stop is the code it was.
+  - Every time-limited command — the remote git commands, the runner's version question, the outbox's filing command, the filed query and the item update — is started, waited on, stopped at its bound and reaped through one function in process_tree. No other module starts or stops a command through process_tree.start or process_tree.stop, and agents keep start_agent and stop_agent. A standing scan holds this, reddening on a module that starts or stops a command another way, as planted controls show.
+  - Each moved caller returns, for each outcome it distinguishes, what it returned before, in the same words, from the same text of the command's output, with the same environment, working directory and stdin. The exception is that the outbox's filing command, the filed query and the item update now wait on the command answering rather than on its output closing, and reap a command killed at its bound under that bound.
+  - Every git command the harness sends to a remote runs through _bounded_remote with prompting off, under FETCH_TIMEOUT_SECONDS for a read and PUSH_TIMEOUT_SECONDS for a push. That covers the fetches, the run's push and read-back, the reachability check, the id claim and its release, l5-run's approval's look at the remote story branch, the plan push and the completion attempt's push. One killed at its bound is reported in the words _remote_detail gives an expiry, and a standing scan holds that no module sends git a remote subcommand any other way, as planted controls show.
+  - A claim killed at its bound, or one the platform would not start, ends the reservation, and its refusal says whether the claim's ref is known to stand on the remote. A claim the remote refused moves on to the next id as before.
+  - l5-plan and l5-run's approval report a plan as pushed, publish it and start its run only where the push landed, meaning the remote the invocation reserved the id against was read back holding the branch's tip. A push git reported as made that could not be read back is reported as unconfirmed and treated as not landed.
+  - The completion attempt pushes through push_story_branch, and publishes the story onto its item and sends ready_to_merge only where BranchPush.may_announce holds. Where it does not, it says what the run's own completion says of a push that did not land, and it writes nothing into the run directory.
+  - A base the developer named is not refreshed by l5-plan, by a run's pre-flight or by l5-run's approval, and nothing is printed, recorded or refused about a refresh for it. A base not named is refreshed, and a refresh that could not be made is reported or refused, exactly as before.
+  - Where the story branch resolves in this clone and carries no artifact, the refusal says what this clone holds and that the remote was not asked, and neither says the remote lacks the artifact nor tells the developer to plan the story again. Where the remote was asked and answered without the branch, the refusal is the one given before.
+  - Wherever the harness acts on there being no remote, a repository whose remotes git could not list is told so, carrying what git said, and is not treated as one with no remote.
+  - The test that keeps git's words in one place finds a read of a command's error output made through the pair communicate() returns and through a file the command was told to write it to, each shown by a planted control. It classifies every read it then finds, including, as a second kind, a read that only builds the finished command handed back whole to a caller or to the rule, and git_words' docstring states that kind.
+  - A windows_only test holds that, when the stop returns for a command whose program only its job reached, every process the job held has ended, and it asserts for itself that the job held a process besides the command.
+  - .harness/docs/ARCHITECTURE.md describes all of this as built, and no passage of it still states what this story changed.
+
+technical_plan:
+  implementation_steps:
+    - Make the Windows stop wait first, so everything built on stop inherits it.
+    - Add the bounded run beside start and stop, then move the time-limited callers onto it one at a time, checking each caller's own tests as it moves.
+    - Route the planning and approval remote commands through _bounded_remote, then give push_story_branch the caller's remote and move the plan push and the completion attempt onto it.
+    - Make the refresh guard, the fetch's no-fetch state and the remote-list distinction, then correct the docstrings and comments the change makes untrue.
+  likely_file_changes:
+    - file: orchestration/process_tree.py
+      stage: implementer
+      reason: The Windows stop waits on each process its job held, and the one bounded run is added beside start and stop.
+    - file: orchestration/story_coordinator.py
+      stage: implementer
+      reason: _bounded_remote runs through the bounded run, push_story_branch takes the caller's remote, a run's pre-flight refreshes only an undeclared base, the fetch says when it made none, the remote-list readers tell no remote from git not saying, and the docstrings and the push bound's comment are corrected.
+    - file: orchestration/suite_pass.py
+      stage: implementer
+      reason: The runner's version question runs through the bounded run.
+    - file: orchestration/filed_query.py
+      stage: implementer
+      reason: The filed query's bounded run is the shared one.
+    - file: orchestration/item_update.py
+      stage: implementer
+      reason: The item update runs through the bounded run.
+    - file: orchestration/command_transport.py
+      stage: implementer
+      reason: The outbox's filing command runs through the bounded run and waits on the command rather than its pipes.
+    - file: orchestration/story_ids.py
+      stage: implementer
+      reason: The reachability check, the claim and the release are bounded and prompt-free, a claim's expiry ends the reservation, and the remote list is read for whether git answered.
+    - file: orchestration/plan_commit.py
+      stage: implementer
+      reason: The plan push goes through the run's push with the caller's remote and reports from its read-back.
+    - file: orchestration/plan_approval.py
+      stage: implementer
+      reason: The approval refreshes only an undeclared base, its look at the remote story branch is bounded, its push reports from the read-back, and it refuses a remote list git could not read.
+    - file: orchestration/own_brief.py
+      stage: implementer
+      reason: The completion attempt pushes through push_story_branch and announces only where may_announce holds.
+    - file: orchestration/git_remote.py
+      stage: implementer
+      reason: A caller can tell a repository with no remote from one whose remotes git could not list, outside a run as well as inside one.
+    - file: orchestration/git_words.py
+      stage: implementer
+      reason: Its docstring states the second kind of listed read.
+    - file: scripts/l5-plan
+      stage: implementer
+      reason: Its pre-flight refreshes only an undeclared base and refuses a remote list git could not read, at the reservation and on its resume path.
+    - file: tests/test_every_command_run_under_a_bound_goes_through_one_bounded_run.py
+      stage: tester
+      reason: New standing scan holding the bounded run as the only start and stop of a time-limited command, with planted controls.
+    - file: tests/test_every_git_command_sent_to_a_remote_is_bounded.py
+      stage: tester
+      reason: New standing scan holding every remote git command bounded, with planted controls, and the driven cases of planning's and the approval's remote commands killed at their bounds.
+    - file: tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py
+      stage: tester
+      reason: The stop's wait, named to Windows with the stand-in kernel and made for real in a windows_only test.
+    - file: tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+      stage: tester
+      reason: The scan finds reads through a communicate pair and through an output file, and lists the second kind of read.
+    - file: tests/test_branch_base.py
+      stage: tester
+      reason: The declared-base refresh, the refusal for a local branch without an artifact, the remote list git could not read, and its helper docstrings.
+    - file: tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+      stage: tester
+      reason: The approval refreshes only an undeclared base, bounds its look at the remote, reports its push from the read-back and refuses a remote list git could not read.
+    - file: tests/test_plan_commit.py
+      stage: tester
+      reason: The plan push is read back before it is reported as pushed.
+    - file: tests/test_a_story_planned_from_text_files_a_brief_for_itself.py
+      stage: tester
+      reason: The completion attempt withholds ready_to_merge for a push that did not land.
+    - file: tests/test_a_completed_run_pushes_its_branch.py
+      stage: tester
+      reason: A completed run's push counts a remote list git could not read as not landed.
+    - file: tests/test_no_test_bounds_the_machine.py
+      stage: tester
+      reason: Classification of any module that newly puts a time limit on a wait for a child process.
+    - file: .harness/docs/ARCHITECTURE.md
+      stage: documenter
+      reason: The passages describing the bounded commands, the stop, the remote commands, the refresh, the refusals, the remote lookup and the git-words scan describe the code as built.
+
+scope:
+  modify:
+    - orchestration/process_tree.py
+    - orchestration/story_coordinator.py
+    - orchestration/suite_pass.py
+    - orchestration/filed_query.py
+    - orchestration/item_update.py
+    - orchestration/command_transport.py
+    - orchestration/story_ids.py
+    - orchestration/plan_commit.py
+    - orchestration/plan_approval.py
+    - orchestration/own_brief.py
+    - orchestration/git_remote.py
+    - orchestration/git_words.py
+    - scripts/l5-plan
+    - tests/test_every_command_run_under_a_bound_goes_through_one_bounded_run.py
+    - tests/test_every_git_command_sent_to_a_remote_is_bounded.py
+    - tests/test_a_timed_out_command_is_stopped_with_everything_it_started.py
+    - tests/test_a_report_of_what_git_said_leads_with_its_reason.py
+    - tests/test_branch_base.py
+    - tests/test_an_unapproved_plan_is_approved_when_its_story_is_run.py
+    - tests/test_plan_commit.py
+    - tests/test_a_story_planned_from_text_files_a_brief_for_itself.py
+    - tests/test_a_completed_run_pushes_its_branch.py
+    - tests/test_no_test_bounds_the_machine.py
+    - .harness/docs/ARCHITECTURE.md
+  do_not_modify:
+    - orchestration/agent_runner.py (an agent is started and stopped by start_agent and stop_agent, which keep its streamed output and its grace period; on Windows its stop gains the wait through stop with no edit here)
+    - orchestration/directory_link.py (its time-limited mklink is Windows' own command run once to make a link, neither a target's command nor one sent to a remote, and it is already classified for what it is in the git-words scan)
+    - hooks/bash_guard.py (its lists of git subcommands say what an agent may not run, and the remote-git scan must read them as a list and never as a send)
+    - .github/workflows/tests.yml (the Windows shares already run the whole suite on every pull request, which is where the Windows halves of this story first run, and nothing about how CI runs changes)
+    - .harness/scripts/github.sh (the configured tracker command is run exactly as before; only how the harness waits on it and keeps its output changes)
+    - .harness/docs/model-accounts.md (its planned sections name the platform layer for stopping a process tree, which stays true, and planned sections are kept as written)
+    - README.md (its platform paragraph says stopping a command and everything it started is held in the platform layer, which stays true)
+    - tests/history-fixtures/ (copies of shipped files at named past revisions that other tests compare against, so an edit would break the comparison they exist for)
+    - .harness/standards/ (the standards this work is judged against, and nothing they say changes)
+
+verification_requirements:
+  - Every criterion the Mac can establish is established there. That covers the stop's logic named to Windows with the stand-in kernel, the bounded run on macOS, the moved callers' unchanged outcomes, the scans and their planted controls, the stalled remote commands killed at their bounds, the declared-base refresh, the refusals, the remote list, the read-back plan push and the completion attempt.
+  - The verification names the criteria only the Windows CI shares on the story's pull request can establish — the timed-out remote command and the command that answered with a child still holding its output on Windows, the Windows stop's wait made for real, and the windows_only stop test — since a run made on a Mac cannot execute them.
+  - The seven tests/test_branch_base.py cases red on Windows today assert after the story exactly what they asserted before it.
+  - No test is removed, skipped or loosened to get the run through, and every adaptation of an existing test still fails where the behaviour it holds breaks.
+  - The configured test command passes, and so does its clean-clone run under verification_runner.
+
+constraints:
+  - FETCH_TIMEOUT_SECONDS and PUSH_TIMEOUT_SECONDS keep their values, and how a timeout, a refused start and a failed command are worded at every existing site is unchanged.
+  - The POSIX half of every process_tree function is the code it is today.
+  - The bounded run asks no question about which system it is on; it takes the system it acts for and passes it to start and stop.
+  - The names tests reach keep working. story_coordinator._bounded_remote stays. story_coordinator._bounded_fetch stays and reads story_coordinator.FETCH_TIMEOUT_SECONDS at call time. A patch of subprocess.Popen still reaches the spawn. suite_pass.runner_version, item_update.invoke and filed_query.run_bounded stay. process_tree.stop, _kernel32, _assign_job and _taskkill stay.
+  - A remote git command is still waited on as a process, with one wait under its bound and, after a kill, one reap under the same bound.
+  - The plan push goes to the remote its caller resolved, in the developer's own checkout, and reserved the id against.
+  - No configuration key is added, and only the standard library is used.
+
+mandate:
+  source:
+    kind: human
+  conferred_at: 2026-11-27 09:07:48
+  conferred_by: jerod.wilkerson <30474318+jerodw@users.noreply.github.com>
+  recorded_by: l5-plan
+
+brief_key: 595
+brief_label: #595
