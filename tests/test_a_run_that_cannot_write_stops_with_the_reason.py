@@ -197,8 +197,13 @@ def harness(tmp_path) -> Path:
 
 
 def write(path: Path, text: str) -> None:
+    """Write as a stage would, through `open`, so `disk_faults` sees the write
+    on every interpreter: before Python 3.11 `Path.write_text` opens through
+    an `io.open` pathlib bound when it was imported, which the patch never
+    reaches, and a pick armed by a stage's output would never arm."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
 
 
 class Runner:
